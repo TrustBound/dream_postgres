@@ -34,7 +34,7 @@ import dream_postgres/driver/connection.{
 }
 import dream_postgres/driver/pool.{
   type HoldError, type Pool, type StartError, ConnectFailed, HoldDeadlinePassed,
-  PoolConfig, PoolStopped, hold, start as start_pool,
+  NoDatabase, PoolConfig, PoolStopped, hold, start as start_pool,
 }
 import dream_postgres/internal/cell.{type Cell, Null, Text}
 import gleam/bit_array.{base16_encode, from_string}
@@ -371,6 +371,7 @@ pub fn hold_error_label(error: HoldError) -> String {
     HoldDeadlinePassed -> "HoldDeadlinePassed"
     ConnectFailed(error:) -> "ConnectFailed " <> connect_error_label(error)
     PoolStopped -> "PoolStopped"
+    NoDatabase -> "NoDatabase"
   }
 }
 

@@ -3,15 +3,16 @@
 
 import dream_postgres/driver/connection.{
   type ConnectionConfig, type ConnectionEvent, Backoff, CacheStatements,
-  ConnectionConfig,
+  ConnectionConfig, full_jitter,
 }
 import dream_postgres/driver/login.{type ConfigError, PreferChannelBinding}
 import dream_postgres/driver/message.{Protocol30}
+import dream_postgres/driver/sink.{type Sink}
 import dream_postgres/driver/statement_cache.{default_limit}
 import dream_postgres/driver/transport.{
   type AddressError, NoTls, TransportConfig, address,
 }
-import gleam/erlang/process.{type Name, type Subject}
+import gleam/erlang/process.{type Name}
 import gleam/option.{type Option, None, Some}
 import gleam/result.{map_error, try}
 import pog.{type Config, type Message}
@@ -60,14 +61,14 @@ pub fn bench_server() -> ServerSettings {
 /// ## Returns
 ///
 /// - `Ok(ConnectionConfig)`: plain TCP, a setup timeout of 5 seconds, a
-///   reconnect backoff of 100 milliseconds to 5 seconds, and a cache of
+///   reconnect backoff of 100 milliseconds to 5 seconds with full jitter, and a cache of
 ///   the driver's default size
 /// - `Error(SettingsError)`: the address or the login settings are not
 ///   valid
 pub fn connection_config(
   server: ServerSettings,
   application_name: String,
-  events: Option(Subject(ConnectionEvent)),
+  events: Option(Sink(ConnectionEvent)),
 ) -> Result(ConnectionConfig, SettingsError) {
   use server_address <- try(
     address(server.host, server.port) |> map_error(AddressRefused),
@@ -88,9 +89,10 @@ pub fn connection_config(
     login: login_config,
     setup_timeout_milliseconds: 5000,
     cancel_timeout_milliseconds: 2000,
-    reconnect: Backoff(100, 5000),
+    reconnect: Backoff(100, 5000, full_jitter),
     events:,
     notifications: None,
+    notices: None,
     statements: CacheStatements(default_limit),
   ))
 }
