@@ -1,0 +1,48 @@
+# The PostgreSQL server of the bench (see bench/README.md). Run it as the
+# compose project dream_postgres_test, from the repository root:
+#
+#   docker compose -p dream_postgres_test -f bench/docker-compose.yml up -d --wait bench-postgres
+#
+# Remove it, with its data volume, with this command only:
+#
+#   docker compose -p dream_postgres_test -f bench/docker-compose.yml rm -s -f -v bench-postgres
+#
+# Never use `down` for this project: the driver-16 to driver-19 servers of
+# the root docker-compose.yml run in the same project, and `down` could stop
+# them.
+#
+# The image dream-test-postgres:16 is the one of the root docker-compose.yml
+# (postgres:16-alpine with pgvector). It must be built already: this file
+# has no build section.
+#
+# The data is on the image's anonymous volume, not on a tmpfs, so it
+# survives the `docker restart` of the soak. `rm -v` deletes the volume.
+# The server keeps its default durability settings, so the soak's check of
+# the audit rows after each restart is a real check.
+#
+# The container and the network have fixed names, so the soak's docker
+# commands name only this service: `docker restart` of the container, and
+# `docker network disconnect` and `connect` of the container and its own
+# network.
+
+services:
+  bench-postgres:
+    image: dream-test-postgres:16
+    container_name: dream_postgres_bench_postgres
+    environment:
+      POSTGRES_USER: bench
+      POSTGRES_PASSWORD: bench
+      POSTGRES_DB: bench
+    ports:
+      - "5450:5432"
+    networks:
+      - bench
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bench -d bench"]
+      interval: 1s
+      timeout: 5s
+      retries: 30
+
+networks:
+  bench:
+    name: dream_postgres_bench
