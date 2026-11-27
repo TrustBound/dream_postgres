@@ -34,7 +34,8 @@
 //// A hold makes no span of its own: each statement on the held connection
 //// has its span, and the OTel semantic conventions give a pool's signals
 //// as metrics (`db.client.connection.count`, `.pending_requests`,
-//// `.timeouts`, `.wait_time`, `.use_time`; docs/db/database-metrics.md,
+//// `.timeouts`, `.wait_time`, `.use_time`; docs/db/database-metrics.md at
+//// commit 7c8eb86d04,
 //// in development status), not as spans. The pool events and `status` give
 //// the numbers that those metrics read.
 ////
@@ -48,6 +49,9 @@ import dream_postgres/driver/pool_member.{
   type Member, type MemberReport, MemberConfig, MemberReady, MemberStarted,
   SessionBack, SessionLost,
 }
+import dream_postgres/driver/sink.{
+  type Delivery, type Sink, Delivered, MapFailed,
+}
 import gleam/bool.{guard}
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -57,7 +61,7 @@ import gleam/erlang/process.{
   type Timer,
 }
 import gleam/int.{range}
-import gleam/list.{append, count, each, find, find_map, partition}
+import gleam/list.{append, count, each, find, find_map, fold, partition}
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/otp/static_supervisor.{OneForOne}
@@ -70,7 +74,7 @@ import gleam/string
 /// Everything a pool needs.
 pub type PoolConfig(attachment) {
   PoolConfig(
-    /// The settings of each connection process. The `events` subject of
+    /// The settings of each connection process. The `events` sink of
     /// these settings gets every event of every connection process of the
     /// pool: a connection that replaces another starts with its own
     /// `Connected`.
@@ -81,7 +85,10 @@ pub type PoolConfig(attachment) {
     attachment: attachment,
     /// Where the pool tells what each member does, in the order it changed
     /// its state: a hold sent after an event sees the state of that event.
-    events: Option(Subject(PoolEvent)),
+    /// The sink's map runs in the pool's process. When it crashes, the
+    /// pool drops the sink and sends no more events (see
+    /// `driver/sink`).
+    events: Option(Sink(PoolEvent)),
     /// How often the pool looks for connections to check. A connection is
     /// checked when it was free and unused for a whole interval. It must be
     /// 1 or more.
@@ -149,6 +156,9 @@ pub type HoldError {
   ConnectFailed(error: ConnectError)
   /// The pool stops, or it is gone.
   PoolStopped
+  /// The pool has no database: it started with
+  /// `supervised_without_database`, so it has no connection to hold.
+  NoDatabase
 }
 
 /// Why a request that only reads from the pool failed: no pool process
@@ -225,8 +235,12 @@ type Settings(attachment) {
     size: Int,
     health_check_interval_milliseconds: Int,
     shutdown_deadline_milliseconds: Int,
-    events: Option(Subject(PoolEvent)),
+    /// The events sink, `None` from the time its map crashed.
+    events: Option(Sink(PoolEvent)),
     attachment: attachment,
+    /// `False` for a pool from `supervised_without_database`, which has no
+    /// member and refuses each hold with `NoDatabase`.
+    has_database: Bool,
   )
 }
 
@@ -375,6 +389,47 @@ fn start_child(
   start_manager(config, size, Some(name)) |> result.map(started_child)
 }
 
+/// A pool under a name that has no database, as a child of a gleam_otp
+/// supervisor, for a program that runs with no database, for example
+/// with recorded answers in place of the server. It is a `supervised`
+/// pool of no member: it starts no connection and dials nothing, so the
+/// connection settings are not used. `from_name`, `attachment`, `status`
+/// and `catalog` work as for any pool: `status` shows no connection, and
+/// the catalog is empty. Each `hold` gives `NoDatabase` at once and never
+/// waits. The pool tells no member event, and `PoolStopping` when it
+/// stops. The supervisor starts it again and shuts it down as it does a
+/// pool of `supervised`.
+///
+/// ## Parameters
+///
+/// - `config`: the attachment, the events and the deadlines
+/// - `name`: the name of the manager process
+///
+/// ## Returns
+///
+/// A transient worker child, with the shutdown time of `supervised`. A
+/// health check interval below 1 fails the start with `InitFailed` and
+/// the `StartError` as text.
+pub fn supervised_without_database(
+  config: PoolConfig(attachment),
+  name: Name(PoolMessage(attachment)),
+) -> ChildSpecification(Pool(attachment)) {
+  supervision.worker(fn() { start_child_without_database(config, name) })
+  |> supervision.restart(Transient)
+  |> supervision.timeout(config.shutdown_deadline_milliseconds + 10_000)
+}
+
+fn start_child_without_database(
+  config: PoolConfig(attachment),
+  name: Name(PoolMessage(attachment)),
+) -> Result(actor.Started(Pool(attachment)), actor.StartError) {
+  use Nil <- try(
+    check_health_check_interval(config) |> map_error(setting_refused),
+  )
+  start_manager_with(config, 0, Some(name), False)
+  |> result.map(started_child)
+}
+
 fn setting_refused(error: StartError) -> actor.StartError {
   actor.InitFailed(string.inspect(error))
 }
@@ -406,6 +461,12 @@ fn check_settings(
   size: Int,
 ) -> Result(Nil, StartError) {
   use <- guard(size < 1, Error(InvalidSize(size)))
+  check_health_check_interval(config)
+}
+
+fn check_health_check_interval(
+  config: PoolConfig(attachment),
+) -> Result(Nil, StartError) {
   let interval = config.health_check_interval_milliseconds
   use <- guard(interval < 1, Error(InvalidHealthCheckInterval(interval)))
   Ok(Nil)
@@ -422,8 +483,20 @@ fn start_manager(
   size: Int,
   name: Option(Name(PoolMessage(attachment))),
 ) -> Result(actor.Started(Subject(PoolMessage(attachment))), actor.StartError) {
+  start_manager_with(config, size, name, True)
+}
+
+/// Starts the manager. A manager with no database has `size` 0: it starts
+/// no member and dials nothing.
+fn start_manager_with(
+  config: PoolConfig(attachment),
+  size: Int,
+  name: Option(Name(PoolMessage(attachment))),
+  has_database: Bool,
+) -> Result(actor.Started(Subject(PoolMessage(attachment))), actor.StartError) {
   let settings =
     Settings(
+      has_database:,
       size:,
       health_check_interval_milliseconds: config.health_check_interval_milliseconds,
       shutdown_deadline_milliseconds: config.shutdown_deadline_milliseconds,
@@ -603,6 +676,7 @@ pub fn stop(pool: Pool(attachment), deadline_milliseconds: Int) -> Nil {
 /// - `Error(ConnectFailed(error))`: no connection is connected, and the
 ///   last connect failed with `error`
 /// - `Error(PoolStopped)`: the pool stops, or it is gone
+/// - `Error(NoDatabase)`: the pool has no database
 pub fn hold(
   pool: Pool(attachment),
   deadline_milliseconds: Int,
@@ -788,7 +862,16 @@ fn check_out_request(
   let waiter = Waiter(id:, caller:, reply:, timer:)
   State(..state, waiters: append(state.waiters, [waiter]), next_id: id + 1)
   |> refuse_while_draining
+  |> refuse_without_database
   |> settle_checkout(id)
+}
+
+/// A pool with no database refuses each hold at once.
+fn refuse_without_database(state: State(attachment)) -> State(attachment) {
+  case state.settings.has_database {
+    True -> state
+    False -> refuse_waiters(state, NoDatabase)
+  }
 }
 
 /// A checkout that no free connection serves at once waits, and the
@@ -800,9 +883,8 @@ fn settle_checkout(
   let state = settle(state)
   case list.any(state.waiters, waiter_has_id(_, waiter_id)) {
     True -> tell(state, HoldWaiting(list.length(state.waiters)))
-    False -> Nil
+    False -> state
   }
-  state
 }
 
 /// A pool that drains refuses each checkout at once.
@@ -815,7 +897,7 @@ fn refuse_while_draining(state: State(attachment)) -> State(attachment) {
 
 fn expire(state: State(attachment), waiter_id: Int) -> State(attachment) {
   let #(expired, others) = partition(state.waiters, waiter_has_id(_, waiter_id))
-  each(expired, refuse_waiter(state, _, HoldDeadlinePassed))
+  let state = fold(expired, state, refuse_waiter(HoldDeadlinePassed))
   State(..state, waiters: others)
 }
 
@@ -827,18 +909,20 @@ fn refuse_waiters(
   state: State(attachment),
   error: HoldError,
 ) -> State(attachment) {
-  each(state.waiters, refuse_waiter(state, _, error))
+  let state = fold(state.waiters, state, refuse_waiter(error))
   State(..state, waiters: [])
 }
 
+/// A step of a fold over waiters: each one gets the error, and the
+/// subscriber hears of each refusal.
 fn refuse_waiter(
-  state: State(attachment),
-  waiter: Waiter,
   error: HoldError,
-) -> Nil {
-  process.cancel_timer(waiter.timer)
-  process.send(waiter.reply, Error(error))
-  tell(state, HoldRefused(error))
+) -> fn(State(attachment), Waiter) -> State(attachment) {
+  fn(state: State(attachment), waiter: Waiter) {
+    process.cancel_timer(waiter.timer)
+    process.send(waiter.reply, Error(error))
+    tell(state, HoldRefused(error))
+  }
 }
 
 /// Hands free connections to the waiters, oldest first. When none is
@@ -914,7 +998,6 @@ fn hand_out(
       next_id: lease_id + 1,
     )
   tell(state, MemberHeld(slot_id))
-  state
 }
 
 /// The last connect error, while no connection is connected.
@@ -958,7 +1041,6 @@ fn release(
     State(..state, holders:)
     |> update_slot(holder.slot, returned(_, lease_id))
   tell(state, MemberReturned(holder.slot))
-  state
 }
 
 fn returned(slot: Slot, lease_id: Int) -> Slot {
@@ -1006,19 +1088,36 @@ fn after_report(
   state: State(attachment),
   report: MemberReport,
 ) -> State(attachment) {
-  let changed = state_after_report(state, report)
   let slot_id = report_slot(report)
-  option.map(event_of_report(report), tell(changed, _))
-  case slot_is_free(state, slot_id), slot_is_free(changed, slot_id) {
-    False, True -> tell(changed, MemberFree(slot_id))
-    _before, _after -> Nil
+  let changed = state_after_report(state, report)
+  let told =
+    event_of_report(report)
+    |> option.map(tell(changed, _))
+    |> option.unwrap(changed)
+  case slot_is_free(state, slot_id), slot_is_free(told, slot_id) {
+    False, True -> tell(told, MemberFree(slot_id))
+    True, True | True, False | False, False -> told
   }
-  changed
 }
 
-fn tell(state: State(attachment), event: PoolEvent) -> Nil {
-  option.map(state.settings.events, process.send(_, event))
-  Nil
+/// Sends the event through the events sink, if the pool has one. A sink
+/// whose map crashed is dropped: the pool sends nothing to it again.
+fn tell(state: State(attachment), event: PoolEvent) -> State(attachment) {
+  case state.settings.events {
+    Some(events) -> after_delivery(state, sink.deliver(events, event))
+    None -> state
+  }
+}
+
+fn after_delivery(
+  state: State(attachment),
+  delivery: Delivery,
+) -> State(attachment) {
+  case delivery {
+    Delivered -> state
+    MapFailed ->
+      State(..state, settings: Settings(..state.settings, events: None))
+  }
 }
 
 fn slot_is_free(state: State(attachment), slot_id: Int) -> Bool {
@@ -1157,9 +1256,10 @@ fn drain(
 ) -> State(attachment) {
   process.send_after(state.subject, deadline_milliseconds, DrainDeadlinePassed)
   let first_stop = state.phase == Serving
-  guard(when: !first_stop, return: Nil, otherwise: fn() {
-    tell(state, PoolStopping)
-  })
+  let state =
+    guard(when: !first_stop, return: state, otherwise: fn() {
+      tell(state, PoolStopping)
+    })
   State(
     ..state,
     phase: Draining,

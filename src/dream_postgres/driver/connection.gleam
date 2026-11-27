@@ -54,6 +54,9 @@ import dream_postgres/driver/query.{
   CopyRow, CopySend, CopyStarted, CopyTo, CopyWait, Finished, NoCopyStarted,
   Notice, ParameterChanged, ScriptFailure, Send, ServerError, Wait,
 }
+import dream_postgres/driver/sink.{
+  type Delivery, type Sink, Delivered, MapFailed,
+}
 import dream_postgres/driver/statement_cache.{
   type CachedStatement, type StatementCache, CachedStatement,
 }
@@ -83,7 +86,7 @@ import gleam/erlang/process.{
 }
 import gleam/erlang/reference.{type Reference}
 import gleam/int.{min}
-import gleam/list.{append, filter_map, fold, reverse, try_map}
+import gleam/list.{filter_map, fold, reverse, try_map}
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/otp/supervision.{type ChildSpecification}
@@ -91,11 +94,30 @@ import gleam/result.{map_error, try}
 
 // Types -----------------------------------------------------------------------
 
-/// How long the process waits before it connects again after a loss: the
-/// first delay, then twice that after each failed attempt, up to the
-/// longest delay.
+/// How long the process waits before it connects again after a loss. The
+/// capped delay is the first delay, twice that after each failed attempt,
+/// up to the longest delay. The strategy turns each step into the wait,
+/// which the driver keeps between 0 and the longest delay.
 pub type Backoff {
-  Backoff(first_delay_milliseconds: Int, longest_delay_milliseconds: Int)
+  Backoff(
+    first_delay_milliseconds: Int,
+    longest_delay_milliseconds: Int,
+    /// The wait for each step. `full_jitter` is the default.
+    strategy: fn(BackoffStep) -> Int,
+  )
+}
+
+/// What a backoff strategy gets for each wait.
+pub type BackoffStep {
+  BackoffStep(
+    /// The number of failed attempts so far, 0 for the first wait.
+    attempt: Int,
+    /// The first delay, doubled for each failed attempt, up to the longest
+    /// delay.
+    capped_delay_milliseconds: Int,
+    /// The wait before the previous attempt, 0 for the first wait.
+    previous_wait_milliseconds: Int,
+  )
 }
 
 /// Everything a connection process needs.
@@ -119,11 +141,24 @@ pub type ConnectionConfig {
     reconnect: Backoff,
     /// Where the process tells of each loss and each reconnect, for
     /// example to its pool.
-    events: Option(Subject(ConnectionEvent)),
+    events: Option(Sink(ConnectionEvent)),
     /// Where the process sends each notification at once, as it arrives,
     /// also while the connection is idle, for example to the listener.
     /// With `None`, each notification goes with the next outcome.
-    notifications: Option(Subject(Notification)),
+    notifications: Option(Sink(Notification)),
+    /// Where the process sends each notice at once, as it arrives: during
+    /// the login, during any request, and while the connection is idle.
+    /// An outcome holds only the notices of its own request, so a notice
+    /// of a prepare, a COPY, a failed statement, a housekeeping statement
+    /// or of idle time reaches the app only here. With `None`, those go
+    /// to no one.
+    ///
+    /// The map of each of these three sinks runs in the connection
+    /// process. When it crashes, the process drops that sink: it sets the
+    /// field to `None` in its own settings, and sends nothing to it again
+    /// (see `driver/sink`). A notification after a dropped
+    /// `notifications` sink goes with the next outcome.
+    notices: Option(Sink(ServerReport)),
     statements: StatementCaching,
   )
 }
@@ -202,7 +237,9 @@ pub type Outcome {
     /// The result columns, for the client's decoders.
     columns: List(ColumnDescription),
     result: CommandResult,
-    /// Each notice since the last outcome, in order.
+    /// Each notice that arrived during the request of this outcome, in
+    /// order. The last outcome of a script holds the notices of the whole
+    /// script.
     notices: List(ServerReport),
     /// Each notification since the last outcome, in order. An app that
     /// wants notifications uses the listener, which has its own connection.
@@ -444,7 +481,13 @@ pub opaque type Connection {
 
 /// The text of a statement, and the caller's name of it for its span.
 pub opaque type Statement {
-  Statement(sql: String, name: Option(String))
+  Statement(
+    sql: String,
+    name: Option(String),
+    /// The text that the span records as `db.query.text` in place of the
+    /// SQL. It never goes to the server.
+    span_text: Option(String),
+  )
 }
 
 /// What a caller can read of the connection without a request to the
@@ -501,7 +544,7 @@ type Message {
   SnapshotRequest(reply: ReplyTo(Snapshot))
   StopRequest(reply: ReplyTo(Nil))
   SocketMessage(message: Dynamic)
-  ReconnectNow(attempt: Int)
+  ReconnectNow(attempt: Int, previous_wait_milliseconds: Int)
   ExitSignal(exit: ExitMessage)
   /// A chunk of the COPY `id` from its caller. The process answers each
   /// chunk: when it went to the socket, or with the end of the COPY.
@@ -520,7 +563,7 @@ type Message {
   OpenRequest(reply: ReplyTo(Result(Nil, ConnectError)))
   /// A supervised process tries to connect and log in for the first time.
   /// A failed attempt sends it again after the reconnect backoff.
-  OpenAttempt(attempt: Int)
+  OpenAttempt(attempt: Int, previous_wait_milliseconds: Int)
 }
 
 /// What the caller of a COPY tells the process while its COPY runs. No
@@ -547,6 +590,18 @@ type CopyEnding {
   AbandonCopy
 }
 
+/// A prepared statement, with the last warning code of its prepare for
+/// its span.
+type Prepared {
+  Prepared(description: StatementDescription, warning_code: Option(String))
+}
+
+/// What the caller of a COPY gets at its end: its value, with the last
+/// warning code of the COPY for its span.
+type CopyDone(value) {
+  CopyDone(value: value, warning_code: Option(String))
+}
+
 /// What the process pushes to the caller of a COPY. The caller waits for
 /// a push or for the end of the process, so each wait ends.
 type CopyPush {
@@ -555,7 +610,7 @@ type CopyPush {
   PushedRow(row: BitArray)
   /// The end of the COPY: its row count, or why there is none. The
   /// process pushes it once.
-  PushedEnd(result: Result(Int, CopyFault))
+  PushedEnd(result: Result(Int, CopyFault), warning_code: Option(String))
 }
 
 /// The caller's side of a COPY that runs.
@@ -619,9 +674,20 @@ type Request {
 type StatementRequest {
   PrepareStatement(
     sql: String,
-    reply: ReplyTo(Result(StatementDescription, PrepareError)),
+    source: DescriptionSource,
+    reply: ReplyTo(Result(Prepared, PrepareError)),
   )
   RunStatement(details: RunDetails)
+}
+
+/// Where the description of a prepare comes from when the cache holds the
+/// statement.
+type DescriptionSource {
+  /// The cache's description, from the statement's last prepare.
+  CachedDescription
+  /// The server's description now: the cached statement is closed and
+  /// prepared again.
+  ServerDescription
 }
 
 /// What a run needs. `previous` is the description of a statement that
@@ -642,7 +708,7 @@ type Running {
   /// A prepare of the unnamed statement, with no cache.
   RunningPrepare(
     state: PrepareState,
-    reply: ReplyTo(Result(StatementDescription, PrepareError)),
+    reply: ReplyTo(Result(Prepared, PrepareError)),
   )
   /// A run in one round trip on the unnamed statement, with no cache.
   RunningRun(
@@ -707,8 +773,12 @@ type State {
     next_id: Int,
     /// The key of this session for a CancelRequest.
     cancel_key: Option(CancelKey),
-    /// The notices and notifications since the last outcome, newest first.
+    /// The notices of the running request and the notifications since the
+    /// last outcome, newest first.
     pending: List(AsynchronousMessage),
+    /// The last warning code (class 01) of the running request, for the
+    /// span of a request whose result holds no notices.
+    warning_code: Option(String),
     /// The named statements of this session.
     cache: StatementCache,
     /// A COPY that ended, until its caller finishes its side.
@@ -789,7 +859,7 @@ fn receive_push(
 fn receive_end(
   pushes: ReplyTo(CopyPush),
   timeout: Int,
-) -> Result(Result(Int, CopyFault), CallFailure)
+) -> Result(#(Result(Int, CopyFault), Option(String)), CallFailure)
 
 /// Turns the pushes off: a push that comes later is dropped, and the
 /// pushes that wait in the mailbox are taken out.
@@ -901,7 +971,7 @@ fn start_child(
   config: ConnectionConfig,
 ) -> Result(actor.Started(Connection), actor.StartError) {
   actor.new_with_initialiser(config.setup_timeout_milliseconds, fn(subject) {
-    process.send(subject, OpenAttempt(0))
+    process.send(subject, OpenAttempt(0, 0))
     initialise(subject, config)
   })
   |> actor.on_message(handle_message)
@@ -936,17 +1006,23 @@ fn initialise(
 /// A first open of a supervised process. A failed one leaves the process
 /// up, refusing requests as not connected, and tries again after the
 /// reconnect backoff.
-fn attempt_first_open(state: State, attempt: Int) -> State {
+fn attempt_first_open(
+  state: State,
+  attempt: Int,
+  previous_wait_milliseconds: Int,
+) -> State {
   case open_session(state.config) {
-    Ok(session) -> {
-      let state = connected_state(state, session)
-      tell(state, Connected)
-      state
-    }
+    Ok(session) ->
+      connected_state(state, session) |> tell(Connected) |> read_messages
     Error(error) -> {
-      tell(state, ConnectFailed(error))
-      let delay = backoff_delay(state.config.reconnect, attempt)
-      process.send_after(state.subject, delay, OpenAttempt(attempt + 1))
+      let state = tell(state, ConnectFailed(error))
+      let wait =
+        backoff_wait(
+          state.config.reconnect,
+          attempt,
+          previous_wait_milliseconds,
+        )
+      process.send_after(state.subject, wait, OpenAttempt(attempt + 1, wait))
       State(..state, link: Lost(RefusedNotConnected(error)))
     }
   }
@@ -960,10 +1036,9 @@ fn open_first(
 ) -> actor.Next(State, Message) {
   case open_session(state.config) {
     Ok(session) -> {
-      let state = connected_state(state, session)
-      tell(state, Connected)
+      let state = connected_state(state, session) |> tell(Connected)
       reply(reply_to, Ok(Nil))
-      actor.continue(state)
+      actor.continue(read_messages(state))
     }
     Error(error) -> {
       reply(reply_to, Error(error))
@@ -989,6 +1064,7 @@ fn new_state(config: ConnectionConfig, subject: Subject(Message)) -> State {
     next_id: 1,
     cancel_key: None,
     pending: [],
+    warning_code: None,
     cache: new_cache(config),
     copy: None,
   )
@@ -1001,8 +1077,11 @@ fn new_cache(config: ConnectionConfig) -> StatementCache {
   }
 }
 
+/// The state of a session that just logged in. Bytes that came after the
+/// login's ReadyForQuery wait in the buffer, for `read_messages` after
+/// the process told of the login.
 fn connected_state(state: State, session: Session) -> State {
-  let notices = reverse(session.outcome.notices) |> list.map(Notice)
+  let state = fold(session.outcome.notices, state, send_notice)
   State(
     ..state,
     link: Open(session.socket, session.bytes),
@@ -1010,7 +1089,7 @@ fn connected_state(state: State, session: Session) -> State {
     tracker: track(new_tracker(), session.outcome.transaction_status, None),
     cache: new_cache(state.config),
     cancel_key: session.outcome.cancel_key,
-    pending: append(notices, state.pending),
+    pending: state.pending,
   )
 }
 
@@ -1030,7 +1109,9 @@ pub fn stop(connection: Connection) -> Nil {
 
 // Requests --------------------------------------------------------------------
 
-/// A statement with no name: its span is named after the database.
+/// A statement with no name: its span is named after its operation and
+/// the database, for example `SELECT app`, or after the database alone
+/// when the operation is not known, as after a failure.
 ///
 /// ## Parameters
 ///
@@ -1040,12 +1121,13 @@ pub fn stop(connection: Connection) -> Nil {
 ///
 /// The statement.
 pub fn statement(sql: String) -> Statement {
-  Statement(sql:, name: None)
+  Statement(sql:, name: None, span_text: None)
 }
 
 /// Names a statement for its span. The name is recorded as
 /// `db.query.summary`, and it becomes the span's name (OTel semantic
-/// conventions, docs/db/database-spans.md: "The **span name** SHOULD be
+/// conventions at commit 7c8eb86d04, docs/db/database-spans.md line 56:
+/// "The **span name** SHOULD be
 /// `{db.query.summary}` if a summary is available."). So it must be
 /// low-cardinality and hold no value: one name for one kind of statement,
 /// for example `post.create`. The name plays no part in the statement
@@ -1061,6 +1143,37 @@ pub fn statement(sql: String) -> Statement {
 /// The statement with the name.
 pub fn named(statement: Statement, name: String) -> Statement {
   Statement(..statement, name: Some(name))
+}
+
+/// Sets the text that the statement's span records as `db.query.text`, in
+/// place of the SQL, for example the SQL with its secrets or literals
+/// replaced. The SQL is still what the server runs, and the key of the
+/// statement cache: the span text never goes to the server.
+///
+/// A script (`run_script`) records no text without it, because its SQL is
+/// not parameterized and may hold values (OTel semantic conventions at
+/// commit 7c8eb86d04, docs/db/database-spans.md note 15, line 303:
+/// "Non-parameterized query text SHOULD NOT be collected by default
+/// unless there is sanitization that excludes sensitive data"). With a
+/// span text, the script records it, as the sanitized form (lines
+/// 462-466). The caller makes sure that it holds no secret.
+///
+/// ## Parameters
+///
+/// - `statement`: the statement
+/// - `text`: the text for the span
+///
+/// ## Returns
+///
+/// The statement with the span text.
+pub fn span_text(statement: Statement, text text: String) -> Statement {
+  Statement(..statement, span_text: Some(text))
+}
+
+/// The text that the span of a statement records: its span text when the
+/// caller set one, else its SQL.
+fn recorded_text(statement: Statement) -> Option(String) {
+  option.or(statement.span_text, Some(statement.sql))
 }
 
 fn span_target(config: ConnectionConfig) -> SpanTarget {
@@ -1093,9 +1206,9 @@ fn traced(
   result
 }
 
-fn prepare_ending(result: Result(value, PrepareError)) -> SpanEnd {
+fn prepare_ending(result: Result(Prepared, PrepareError)) -> SpanEnd {
   case result {
-    Ok(_value) -> Worked(operation: None)
+    Ok(prepared) -> Worked(operation: None, warning_code: prepared.warning_code)
     Error(error) ->
       failed_ending(prepare_error_name(error), prepare_report(error))
   }
@@ -1109,14 +1222,26 @@ fn outcome_ending(result: Result(Outcome, RunError)) -> SpanEnd {
 }
 
 fn worked_ending(outcome: Outcome) -> SpanEnd {
-  Worked(operation: Some(trace.operation_of_tag(outcome.result.tag)))
+  Worked(
+    operation: Some(trace.operation_of_tag(outcome.result.tag)),
+    warning_code: warning_code([outcome]),
+  )
+}
+
+/// The last warning code of the notices of the outcomes, in order.
+fn warning_code(outcomes: List(Outcome)) -> Option(String) {
+  outcomes
+  |> list.flat_map(fn(outcome) { outcome.notices })
+  |> list.map(fn(notice) { notice.code })
+  |> trace.last_warning_code
 }
 
 /// A script names its operation only when it ran exactly one statement.
 fn script_ending(result: Result(List(Outcome), ScriptError)) -> SpanEnd {
   case result {
     Ok([outcome]) -> worked_ending(outcome)
-    Ok(_several_or_none) -> Worked(operation: None)
+    Ok(several_or_none) ->
+      Worked(operation: None, warning_code: warning_code(several_or_none))
     Error(error) ->
       failed_ending(script_error_name(error), script_report(error))
   }
@@ -1124,15 +1249,16 @@ fn script_ending(result: Result(List(Outcome), ScriptError)) -> SpanEnd {
 
 /// The server confirmed the COPY with its CopyInResponse or
 /// CopyOutResponse, and ends it with the tag `COPY`.
-fn copy_ending(result: Result(value, CopyError(reason))) -> SpanEnd {
+fn copy_ending(result: Result(CopyDone(value), CopyError(reason))) -> SpanEnd {
   case result {
-    Ok(_value) -> Worked(operation: Some("COPY"))
+    Ok(done) -> Worked(operation: Some("COPY"), warning_code: done.warning_code)
     Error(error) -> failed_ending(copy_error_name(error), copy_report(error))
   }
 }
 
 /// `error.type` is the server's SQLSTATE when there is one, else the
-/// error's name (OTel database-spans: `error.type` "SHOULD match the
+/// error's name (OTel semantic conventions at commit 7c8eb86d04,
+/// docs/db/database-spans.md note 9: `error.type` "SHOULD match the
 /// `db.response.status_code` returned by the database or the client
 /// library, or the canonical name of exception that occurred").
 fn failed_ending(name: String, report: Option(ServerReport)) -> SpanEnd {
@@ -1254,7 +1380,13 @@ fn copy_report(error: CopyError(reason)) -> Option(ServerReport) {
   }
 }
 
-/// Prepares a statement and describes it, before any run.
+/// Prepares a statement and describes it, before any run. A statement
+/// that the cache holds is answered from the cache, with no round trip.
+/// That description can be stale: after a schema change that changes the
+/// statement's result columns, such as `ALTER TABLE ... ALTER COLUMN
+/// TYPE` or `DROP COLUMN`, it still shows the old columns, and a run of
+/// the statement gives `RunStatementChanged` with the new description.
+/// `describe_current` always asks the server.
 ///
 /// ## Parameters
 ///
@@ -1275,13 +1407,58 @@ pub fn prepare(
   statement: Statement,
   deadline_milliseconds: Int,
 ) -> Result(StatementDescription, PrepareError) {
-  use <- traced(connection, statement, Some(statement.sql), _, prepare_ending)
-  request(
-    connection,
-    prepare_request(statement.sql, _),
-    deadline_milliseconds,
-    PrepareFailed,
-  )
+  {
+    use <-
+      traced(connection, statement, recorded_text(statement), _, prepare_ending)
+    request(
+      connection,
+      prepare_request(statement.sql, CachedDescription, _),
+      deadline_milliseconds,
+      PrepareFailed,
+    )
+  }
+  |> result.map(fn(prepared) { prepared.description })
+}
+
+/// Prepares a statement and gives the server's description of it now. A
+/// statement that the cache holds is closed and prepared again under a
+/// new name, in one round trip, and the cache keeps the new description
+/// for the next run. A Describe of the cached statement cannot give it:
+/// after a change of the result columns the server refuses that Describe
+/// with 0A000, "cached plan must not change result type" (checked on
+/// PostgreSQL 16 and 19).
+///
+/// ## Parameters
+///
+/// - `connection`: the connection
+/// - `sql`: the statement
+/// - `deadline_milliseconds`: the longest time to wait for the answer
+///
+/// ## Returns
+///
+/// - `Ok(StatementDescription)`: the parameter types and the result
+///   columns, as the server describes them now
+/// - `Error(PrepareRefused(report, status))`: the server refused it
+/// - `Error(PrepareUnencodable(error))`: the SQL cannot be written
+/// - `Error(PrepareNotConnected(error))`: a supervised process has not
+///   connected yet
+/// - `Error(PrepareFailed(failure))`: the request failed on its connection
+pub fn describe_current(
+  connection: Connection,
+  statement: Statement,
+  deadline_milliseconds: Int,
+) -> Result(StatementDescription, PrepareError) {
+  {
+    use <-
+      traced(connection, statement, recorded_text(statement), _, prepare_ending)
+    request(
+      connection,
+      prepare_request(statement.sql, ServerDescription, _),
+      deadline_milliseconds,
+      PrepareFailed,
+    )
+  }
+  |> result.map(fn(prepared) { prepared.description })
 }
 
 /// Runs a statement with its parameters. Each cell carries its own format.
@@ -1314,7 +1491,8 @@ pub fn run(
   result_formats: List(Format),
   deadline_milliseconds: Int,
 ) -> Result(Outcome, RunError) {
-  use <- traced(connection, statement, Some(statement.sql), _, outcome_ending)
+  use <-
+    traced(connection, statement, recorded_text(statement), _, outcome_ending)
   run_without_span(
     connection,
     statement.sql,
@@ -1351,10 +1529,12 @@ pub fn run_script(
   statement: Statement,
   deadline_milliseconds: Int,
 ) -> Result(List(Outcome), ScriptError) {
-  // A script is not parameterized, so its text may hold values: it is not
-  // recorded (database-spans.md: "Non-parameterized query text SHOULD NOT
-  // be collected by default unless there is sanitization").
-  use <- traced(connection, statement, None, _, script_ending)
+  // A script is not parameterized, so its SQL may hold values: it is not
+  // recorded (OTel semantic conventions at commit 7c8eb86d04,
+  // docs/db/database-spans.md note 15: "Non-parameterized query text SHOULD NOT
+  // be collected by default unless there is sanitization"). A span text is
+  // the caller's sanitized form, so the span records it (see `span_text`).
+  use <- traced(connection, statement, statement.span_text, _, script_ending)
   run_script_without_span(connection, statement.sql, deadline_milliseconds)
 }
 
@@ -1631,18 +1811,22 @@ pub fn copy_from(
   deadline_milliseconds: Int,
   produce: fn(CopySender) -> Result(Nil, reason),
 ) -> Result(Int, CopyError(reason)) {
-  use <- traced(connection, statement, Some(statement.sql), _, copy_ending)
-  use sender <- with_sender(connection, deadline_milliseconds)
-  use Nil <- try(start_copy(
-    sender,
-    CopyFrom,
-    statement.sql,
-    deadline_milliseconds,
-  ))
-  case produce(sender) {
-    Ok(Nil) -> end_copy(sender, CompleteCopy)
-    Error(reason) -> end_copy(sender, AbandonCopy) |> abandoned(reason)
+  {
+    use <-
+      traced(connection, statement, recorded_text(statement), _, copy_ending)
+    use sender <- with_sender(connection, deadline_milliseconds)
+    use Nil <- try(start_copy(
+      sender,
+      CopyFrom,
+      statement.sql,
+      deadline_milliseconds,
+    ))
+    case produce(sender) {
+      Ok(Nil) -> end_copy(sender, CompleteCopy)
+      Error(reason) -> end_copy(sender, AbandonCopy) |> abandoned(reason)
+    }
   }
+  |> result.map(fn(done) { done.value })
 }
 
 /// Sends one chunk of the data of a `copy_from`, and returns when the
@@ -1722,15 +1906,19 @@ pub fn copy_to(
   initial: value,
   fold: fn(value, BitArray) -> Result(value, reason),
 ) -> Result(value, CopyError(reason)) {
-  use <- traced(connection, statement, Some(statement.sql), _, copy_ending)
-  use sender <- with_sender(connection, deadline_milliseconds)
-  use Nil <- try(start_copy(
-    sender,
-    CopyTo,
-    statement.sql,
-    deadline_milliseconds,
-  ))
-  read_rows(sender, initial, fold)
+  {
+    use <-
+      traced(connection, statement, recorded_text(statement), _, copy_ending)
+    use sender <- with_sender(connection, deadline_milliseconds)
+    use Nil <- try(start_copy(
+      sender,
+      CopyTo,
+      statement.sql,
+      deadline_milliseconds,
+    ))
+    read_rows(sender, initial, fold)
+  }
+  |> result.map(fn(done) { done.value })
 }
 
 /// Runs `copy` with a new sender, and turns the sender's pushes off after
@@ -1829,11 +2017,12 @@ fn read_rows(
   sender: CopySender,
   accumulator: value,
   fold: fn(value, BitArray) -> Result(value, reason),
-) -> Result(value, CopyError(reason)) {
+) -> Result(CopyDone(value), CopyError(reason)) {
   case next_push(sender) {
     Ok(PushedRow(row:)) -> fold_row(sender, fold(accumulator, row), fold)
-    Ok(PushedEnd(result:)) ->
-      take_end(sender, result) |> result.replace(accumulator)
+    Ok(PushedEnd(result:, warning_code:)) ->
+      take_end(sender, result)
+      |> result.replace(CopyDone(accumulator, warning_code))
     Error(error) -> Error(leave_copy(sender, error))
   }
 }
@@ -1844,7 +2033,7 @@ fn fold_row(
   sender: CopySender,
   folded: Result(value, reason),
   fold: fn(value, BitArray) -> Result(value, reason),
-) -> Result(value, CopyError(reason)) {
+) -> Result(CopyDone(value), CopyError(reason)) {
   case folded {
     Ok(accumulator) -> {
       notify(sender, RowTaken)
@@ -1868,9 +2057,9 @@ fn take_end(
 /// refusal is the server's answer to the CopyFail, or the error that made
 /// the function fail; any other error is a failure of the connection.
 fn abandoned(
-  ended: Result(Int, CopyError(reason)),
+  ended: Result(CopyDone(Int), CopyError(reason)),
   reason: reason,
-) -> Result(value, CopyError(reason)) {
+) -> Result(CopyDone(value), CopyError(reason)) {
   case ended {
     Ok(_count) | Error(CopyRefused(..)) -> Error(AppFailed(reason))
     Error(AppFailed(..) as error)
@@ -1887,10 +2076,13 @@ fn abandoned(
 fn end_copy(
   sender: CopySender,
   ending: CopyEnding,
-) -> Result(Int, CopyError(reason)) {
+) -> Result(CopyDone(Int), CopyError(reason)) {
   notify(sender, Finish(ending))
   case receive_end(sender.pushes, sender.wait_milliseconds) {
-    Ok(ended) -> map_error(ended, copy_fault_error)
+    Ok(#(ended, warning_code)) ->
+      ended
+      |> result.map(CopyDone(_, warning_code))
+      |> map_error(copy_fault_error)
     Error(failure) ->
       Error(leave_copy(sender, CopyFailed(call_failure(failure))))
   }
@@ -1898,9 +2090,10 @@ fn end_copy(
 
 fn prepare_request(
   sql: String,
-  reply_to: ReplyTo(Result(StatementDescription, PrepareError)),
+  source: DescriptionSource,
+  reply_to: ReplyTo(Result(Prepared, PrepareError)),
 ) -> Request {
-  StatementRequest(PrepareStatement(sql, reply_to))
+  StatementRequest(PrepareStatement(sql, source, reply_to))
 }
 
 fn run_request(
@@ -2001,13 +2194,19 @@ fn handle_message(
     ExitSignal(_exit) -> stop_process(state, None)
     SocketMessage(socket_message) ->
       actor.continue(socket_message_received(state, socket_message))
-    ReconnectNow(attempt:) -> actor.continue(reconnect(state, attempt))
+    ReconnectNow(attempt:, previous_wait_milliseconds:) ->
+      actor.continue(reconnect(state, attempt, previous_wait_milliseconds))
     SendChunk(id:, chunk:, reply: reply_to) ->
       actor.continue(chunk_received(state, id, chunk, reply_to))
     CopyNotice(id:, notice:) -> actor.continue(copy_notice(state, id, notice))
     CallerDown(down:) -> actor.continue(caller_down(state, down))
     OpenRequest(reply_to) -> open_first(state, reply_to)
-    OpenAttempt(attempt:) -> actor.continue(attempt_first_open(state, attempt))
+    OpenAttempt(attempt:, previous_wait_milliseconds:) ->
+      actor.continue(attempt_first_open(
+        state,
+        attempt,
+        previous_wait_milliseconds,
+      ))
   }
 }
 
@@ -2073,7 +2272,13 @@ fn accept_request(state: State, ticket: Ticket) -> State {
   case state.current, state.copy, state.link {
     None, None, Open(socket:, ..) -> {
       let current = Current(ticket.id, ticket.timer, False, False, False)
-      begin(State(..state, current: Some(current)), socket, ticket.request)
+      State(
+        ..state,
+        current: Some(current),
+        pending: list.filter(state.pending, is_notification),
+        warning_code: None,
+      )
+      |> begin(socket, ticket.request)
     }
     Some(_in_progress), _, _ | _, Some(_copy), _ ->
       State(..state, waiting: [ticket, ..state.waiting])
@@ -2150,7 +2355,7 @@ fn begin_unnamed(
   statement: StatementRequest,
 ) -> State {
   case statement {
-    PrepareStatement(sql:, reply: reply_to) ->
+    PrepareStatement(sql:, reply: reply_to, ..) ->
       start_step(
         state,
         socket,
@@ -2195,6 +2400,13 @@ fn statement_sql(statement: StatementRequest) -> String {
   }
 }
 
+/// A run uses the statement of the cache. A prepare always asks the
+/// server, because its answer is the server's description now, which a
+/// A run uses the statement of the cache, and so does a prepare that
+/// takes the cache's description. A prepare that wants the server's
+/// description now closes the cached statement and prepares it again
+/// under a new name, in one round trip, and the cache keeps what the
+/// server answered (see `describe_current`).
 fn serve_cached(
   state: State,
   socket: transport.Connection,
@@ -2202,9 +2414,13 @@ fn serve_cached(
   cached: CachedStatement,
 ) -> State {
   case statement {
-    PrepareStatement(reply: reply_to, ..) -> {
-      reply(reply_to, Ok(cached.description))
+    PrepareStatement(source: CachedDescription, reply: reply_to, ..) -> {
+      reply(reply_to, Ok(Prepared(cached.description, warning_code: None)))
       next_request(state)
+    }
+    PrepareStatement(sql:, source: ServerDescription, ..) -> {
+      let cache = statement_cache.forget(state.cache, sql)
+      prepare_named(State(..state, cache:), socket, statement)
     }
     RunStatement(details) -> run_cached(state, socket, details, cached)
   }
@@ -2375,7 +2591,7 @@ fn refuse_running(running: Running, failure: RequestFailure) -> Nil {
     RunningCachedRun(details:, ..) ->
       reply(details.reply, Error(RunFailed(failure)))
     RunningCopy(session:, ..) ->
-      answer_session(session, Error(CopyFaultFailed(failure)))
+      answer_session(session, Error(CopyFaultFailed(failure)), None)
   }
 }
 
@@ -2570,8 +2786,7 @@ fn idle_message(
   case message {
     ParameterStatus(name:, value:) ->
       State(..state, parameters: dict.insert(state.parameters, name, value))
-    NoticeResponse(report) ->
-      State(..state, pending: [Notice(report), ..state.pending])
+    NoticeResponse(report) -> keep_asynchronous(state, Notice(report))
     NotificationResponse(process_id:, channel:, payload:) ->
       keep_asynchronous(state, query.Notification(process_id, channel, payload))
     ErrorResponse(report) -> lose(state, socket, ServerEndedConnection(report))
@@ -2664,7 +2879,7 @@ fn advance(
 }
 
 fn prepare_finisher(
-  reply_to: ReplyTo(Result(StatementDescription, PrepareError)),
+  reply_to: ReplyTo(Result(Prepared, PrepareError)),
 ) -> Finisher(query.Outcome(StatementDescription, ServerReport)) {
   fn(state, _socket, outcome) { finish_prepare(state, outcome, reply_to) }
 }
@@ -2774,11 +2989,15 @@ fn failed(
 fn finish_prepare(
   state: State,
   outcome: query.Outcome(StatementDescription, ServerReport),
-  reply_to: ReplyTo(Result(StatementDescription, PrepareError)),
+  reply_to: ReplyTo(Result(Prepared, PrepareError)),
 ) -> State {
   let state = after_step(state, outcome.asynchronous_messages)
   let tracker = track_prepare(state.tracker, outcome)
-  let result = outcome.result |> map_error(PrepareRefused(_, outcome.status))
+  let warning_code = state.warning_code
+  let result =
+    outcome.result
+    |> result.map(Prepared(_, warning_code:))
+    |> map_error(PrepareRefused(_, outcome.status))
   reply(reply_to, result)
   State(..state, tracker:)
 }
@@ -2887,7 +3106,9 @@ fn prepared(
 ) -> State {
   case request {
     PrepareStatement(reply: reply_to, ..) -> {
-      reply(reply_to, Ok(cached.description))
+      let prepared =
+        Prepared(cached.description, warning_code: state.warning_code)
+      reply(reply_to, Ok(prepared))
       state
     }
     RunStatement(details) -> run_prepared(state, socket, details, cached)
@@ -3047,16 +3268,63 @@ fn after_message(state: State, message: AsynchronousMessage) -> State {
   }
 }
 
-/// Keeps a notice for the next outcome. A notification goes at once to the
-/// notifications subscriber when there is one, in the order the server
-/// sent it, and is kept for the next outcome otherwise.
+/// Sends a notice to the notices subscriber, if any, and keeps it for the
+/// outcome of the request that runs: the next request drops the notices
+/// that no outcome took, so none goes with a later request. A
+/// notification goes at once to the notifications subscriber when there
+/// is one, in the order the server sent it, and is kept for the next
+/// outcome otherwise.
 fn keep_asynchronous(state: State, message: AsynchronousMessage) -> State {
   case message, state.config.notifications {
-    query.Notification(process_id:, channel:, payload:), Some(subscriber) -> {
-      process.send(subscriber, Notification(process_id:, channel:, payload:))
-      state
+    query.Notification(process_id:, channel:, payload:), Some(subscriber) ->
+      sink.deliver(subscriber, Notification(process_id:, channel:, payload:))
+      |> keep_notifications(state, _)
+    Notice(report:), _subscriber -> {
+      let state = send_notice(state, report)
+      State(
+        ..state,
+        pending: [message, ..state.pending],
+        warning_code: trace.later_warning_code(state.warning_code, report.code),
+      )
     }
-    _other, _subscriber -> State(..state, pending: [message, ..state.pending])
+    query.Notification(..), None | ParameterChanged(..), _subscriber ->
+      State(..state, pending: [message, ..state.pending])
+  }
+}
+
+/// Sends a notice through the notices sink, if the process has one.
+fn send_notice(state: State, report: ServerReport) -> State {
+  case state.config.notices {
+    Some(notices) -> sink.deliver(notices, report) |> keep_notices(state, _)
+    None -> state
+  }
+}
+
+/// A notices sink whose map crashed is dropped.
+fn keep_notices(state: State, delivery: Delivery) -> State {
+  case delivery {
+    Delivered -> state
+    MapFailed ->
+      State(..state, config: ConnectionConfig(..state.config, notices: None))
+  }
+}
+
+/// A notifications sink whose map crashed is dropped.
+fn keep_notifications(state: State, delivery: Delivery) -> State {
+  case delivery {
+    Delivered -> state
+    MapFailed ->
+      State(
+        ..state,
+        config: ConnectionConfig(..state.config, notifications: None),
+      )
+  }
+}
+
+fn is_notification(message: AsynchronousMessage) -> Bool {
+  case message {
+    query.Notification(..) -> True
+    Notice(..) | ParameterChanged(..) -> False
   }
 }
 
@@ -3207,9 +3475,10 @@ fn copy_finished(
 ) -> State {
   let state = after_step(state, outcome.asynchronous_messages)
   let tracker = track_step(state.tracker, outcome)
+  let warning_code = state.warning_code
   let #(state, ended) = copy_result(state, outcome)
   let ended = deadline_result(state, ended)
-  State(..state, tracker:, copy: settle_copy(session, ended))
+  State(..state, tracker:, copy: settle_copy(session, ended, warning_code))
   |> next_request
 }
 
@@ -3251,20 +3520,25 @@ fn deadline_result(
 fn settle_copy(
   session: CopySession,
   ended: Result(Int, CopyFault),
+  warning_code: Option(String),
 ) -> Option(EndedCopy) {
-  answer_session(session, ended)
+  answer_session(session, ended, warning_code)
   close_session(session, ended)
 }
 
 /// Gives the end of the COPY to each chunk that waits for it, and to the
 /// caller: to its start, when it still waits for the start, else as a
 /// push.
-fn answer_session(session: CopySession, ended: Result(Int, CopyFault)) -> Nil {
+fn answer_session(
+  session: CopySession,
+  ended: Result(Int, CopyFault),
+  warning_code: Option(String),
+) -> Nil {
   list.each(session.waiting_chunks, reply(_, chunk_answer(ended)))
   case session.start {
     Some(start) ->
       reply(start, result.replace(ended, Nil) |> map_error(StartEnded))
-    None -> reply(session.pushes, PushedEnd(ended))
+    None -> reply(session.pushes, PushedEnd(ended, warning_code))
   }
 }
 
@@ -3518,8 +3792,8 @@ fn end_link(
   transport.close(socket)
   option.map(state.running, refuse_running(_, running_error))
   list.each(reverse(state.waiting), refuse_ticket(_, refusal))
-  tell(state, Disconnected(end))
-  schedule_reconnect(state, 0)
+  let state = tell(state, Disconnected(end))
+  schedule_reconnect(state, 0, 0)
   State(
     ..end_current(state),
     link: Lost(refusal),
@@ -3535,45 +3809,91 @@ fn refuse_ticket(ticket: Ticket, refusal: Refusal) -> Nil {
   refuse(ticket.request, refusal)
 }
 
-fn tell(state: State, event: ConnectionEvent) -> Nil {
-  option.map(state.config.events, process.send(_, event))
+/// Sends the event through the events sink, if the process has one.
+fn tell(state: State, event: ConnectionEvent) -> State {
+  case state.config.events {
+    Some(events) -> sink.deliver(events, event) |> keep_events(state, _)
+    None -> state
+  }
+}
+
+/// An events sink whose map crashed is dropped.
+fn keep_events(state: State, delivery: Delivery) -> State {
+  case delivery {
+    Delivered -> state
+    MapFailed ->
+      State(..state, config: ConnectionConfig(..state.config, events: None))
+  }
+}
+
+fn schedule_reconnect(
+  state: State,
+  attempt: Int,
+  previous_wait_milliseconds: Int,
+) -> Nil {
+  let wait =
+    backoff_wait(state.config.reconnect, attempt, previous_wait_milliseconds)
+  process.send_after(state.subject, wait, ReconnectNow(attempt, wait))
   Nil
 }
 
-fn schedule_reconnect(state: State, attempt: Int) -> Nil {
-  let delay = backoff_delay(state.config.reconnect, attempt)
-  process.send_after(state.subject, delay, ReconnectNow(attempt))
-  Nil
-}
-
-/// The delay before a reconnect: the first delay, doubled for each failed
-/// attempt, up to the longest.
+/// The wait before a reconnect: the strategy's wait for the step, kept
+/// between 0 and the longest delay.
 ///
 /// ## Parameters
 ///
 /// - `backoff`: the backoff settings
 /// - `attempt`: the number of failed attempts so far, 0 for the first
+/// - `previous_wait_milliseconds`: the wait before the previous attempt,
+///   0 for the first
 ///
 /// ## Returns
 ///
-/// The delay in milliseconds.
-pub fn backoff_delay(backoff: Backoff, attempt: Int) -> Int {
+/// The wait in milliseconds.
+pub fn backoff_wait(
+  backoff: Backoff,
+  attempt: Int,
+  previous_wait_milliseconds: Int,
+) -> Int {
   let doubled =
     int.bitwise_shift_left(backoff.first_delay_milliseconds, min(attempt, 30))
-  min(doubled, backoff.longest_delay_milliseconds)
+  let capped_delay_milliseconds =
+    min(doubled, backoff.longest_delay_milliseconds)
+  BackoffStep(attempt:, capped_delay_milliseconds:, previous_wait_milliseconds:)
+  |> backoff.strategy
+  |> int.clamp(min: 0, max: backoff.longest_delay_milliseconds)
+}
+
+/// The default strategy: a random wait between 0 and the capped delay,
+/// both included. This is "Full Jitter" of the AWS Architecture Blog,
+/// "Exponential Backoff And Jitter":
+/// `sleep = random_between(0, min(cap, base * 2 ** attempt))`. It spreads
+/// the reconnects of many connections after one outage.
+///
+/// ## Parameters
+///
+/// - `step`: the step of the wait
+///
+/// ## Returns
+///
+/// The wait in milliseconds.
+pub fn full_jitter(step: BackoffStep) -> Int {
+  int.random(step.capped_delay_milliseconds + 1)
 }
 
 /// Each `ReconnectNow` comes from one loss or one failed attempt, while
 /// the link is lost, so the process connects only when it has no socket.
-fn reconnect(state: State, attempt: Int) -> State {
+fn reconnect(
+  state: State,
+  attempt: Int,
+  previous_wait_milliseconds: Int,
+) -> State {
   case open_session(state.config) {
-    Ok(session) -> {
-      tell(state, Reconnected)
-      connected_state(state, session)
-    }
+    Ok(session) ->
+      tell(state, Reconnected) |> connected_state(session) |> read_messages
     Error(connect_error) -> {
-      tell(state, ReconnectFailed(connect_error))
-      schedule_reconnect(state, attempt + 1)
+      let state = tell(state, ReconnectFailed(connect_error))
+      schedule_reconnect(state, attempt + 1, previous_wait_milliseconds)
       state
     }
   }

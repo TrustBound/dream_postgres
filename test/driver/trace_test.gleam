@@ -6,7 +6,7 @@
 import dream_postgres/driver/catalog
 import dream_postgres/driver/connection.{
   type Connection, copy_from, copy_to, named, prepare, run, run_script,
-  statement,
+  statement, stop,
 }
 import dream_postgres/driver/listener.{type Listener}
 import dream_postgres/driver/login.{PreferChannelBinding}
@@ -19,8 +19,10 @@ import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit
 import dream_test/unit_context.{describe, it}
-import driver/proxy.{type Proxy, start_proxy, stop_proxy}
-import driver/server_connection.{connection_setup}
+import driver/proxy.{type Proxy, answer_next_request, start_proxy, stop_proxy}
+import driver/server_connection.{
+  connection_setup, run_control_script, start_connection,
+}
 import driver/server_listener.{start_listener, subscribe_to}
 import driver/server_pool.{
   type ProxiedPool, health_check_config, start_proxied_pool, stop_proxied_pool,
@@ -34,13 +36,17 @@ import driver/test_tracer.{
 }
 import fixtures/copy_callbacks.{collect_row, send_then_fail}
 import fixtures/expected_failure.{expect_failure}
+import fixtures/notice_bytes.{warning_notice_bytes}
+import gleam/bit_array
 import gleam/erlang/process
 import gleam/int.{to_string}
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/result.{map_error, try}
 import gleam/string.{inspect}
 import matchers/extract_command_result.{extract_command_result}
 import matchers/extract_command_rows.{extract_command_rows}
+import matchers/extract_span_attribute.{extract_span_attribute}
+import matchers/extract_span_name.{extract_span_name}
 
 /// The tests of the spans of statements.
 pub fn tests() -> TestSuite {
@@ -48,6 +54,7 @@ pub fn tests() -> TestSuite {
   suite.group("the span of a statement", [
     statement_tests(),
     copy_tests(),
+    prepare_warning_tests(),
     span_tests(),
     housekeeping_tests(),
   ])
@@ -124,7 +131,7 @@ fn housekeeping_tests() -> TestSuite {
           |> should
           |> be_equal([
             RecordedSpan(
-              name: database,
+              name: "SELECT " <> database,
               kind: "client",
               attributes: [
                 #("db.namespace", database),
@@ -145,6 +152,28 @@ fn housekeeping_tests() -> TestSuite {
 }
 
 const port = "5441"
+
+/// A statement that raises one warning, of the default code 01000.
+const warning_sql = "DO $$BEGIN RAISE WARNING 'late'; END$$"
+
+/// A statement that raises the warnings 01003 and 01004, then a notice of
+/// the code 00000.
+const several_warnings_sql =
+  "DO $$BEGIN RAISE WARNING 'first' USING ERRCODE = '01003'; RAISE WARNING 'second' USING ERRCODE = '01004'; RAISE NOTICE 'plain'; END$$"
+
+/// A statement that raises a warning, then fails.
+const warns_then_fails_sql =
+  "DO $$BEGIN RAISE WARNING 'disk almost full'; RAISE EXCEPTION 'boom'; END$$"
+
+/// Makes a function that warns, for a COPY of its result.
+const warning_function_sql =
+  "CREATE OR REPLACE FUNCTION pg_temp.warn() RETURNS int LANGUAGE plpgsql AS $$BEGIN RAISE WARNING 'copied'; RETURN 1; END$$"
+
+/// A COPY of the result of the function that warns.
+const warning_copy_sql = "COPY (SELECT pg_temp.warn()) TO STDOUT"
+
+/// A statement that raises a notice of the code 00000 only.
+const notice_sql = "DO $$BEGIN RAISE NOTICE 'plain'; END$$"
 
 fn statement_tests() -> TestSuite {
   describe("of a statement", connection_setup(first_driver_server), [
@@ -182,6 +211,101 @@ fn statement_tests() -> TestSuite {
       )
       |> or_fail_with("Expected the span of the named statement")
     }),
+    it(
+      "records a warning's code as its status code and stays OK",
+      fn(connection: Connection) {
+        {
+          record_spans_here()
+          use _outcome <- try(
+            run(connection, statement(warning_sql), [], [], 5000)
+            |> map_error(inspect),
+          )
+          next_span()
+        }
+        |> should
+        |> be_equal(
+          Ok(RecordedSpan(
+            name: "DO " <> database,
+            kind: "client",
+            attributes: [
+              #("db.namespace", database),
+              #("db.operation.name", "DO"),
+              #("db.query.text", warning_sql),
+              #("db.response.status_code", "01000"),
+              #("db.system.name", "postgresql"),
+              #("server.address", "localhost"),
+              #("server.port", port),
+            ],
+            failed: False,
+          )),
+        )
+        |> or_fail_with("Expected the code 01000 and no failure")
+      },
+    ),
+    it(
+      "records the code of the last of several warnings",
+      fn(connection: Connection) {
+        {
+          record_spans_here()
+          use _outcome <- try(
+            run(connection, statement(several_warnings_sql), [], [], 5000)
+            |> map_error(inspect),
+          )
+          next_span()
+        }
+        |> should
+        |> be_ok
+        |> extract_span_attribute(key: "db.response.status_code")
+        |> be_equal(Some("01004"))
+        |> or_fail_with("Expected the code of the last warning, 01004")
+      },
+    ),
+    it(
+      "records no status code for a notice that is no warning",
+      fn(connection: Connection) {
+        {
+          record_spans_here()
+          use _outcome <- try(
+            run(connection, statement(notice_sql), [], [], 5000)
+            |> map_error(inspect),
+          )
+          next_span()
+        }
+        |> should
+        |> be_ok
+        |> extract_span_attribute(key: "db.response.status_code")
+        |> be_equal(None)
+        |> or_fail_with("Expected no status code for the code 00000")
+      },
+    ),
+    it(
+      "records no warning of a failed statement on the next statement",
+      fn(connection: Connection) {
+        {
+          record_spans_here()
+          use Nil <- try(
+            expect_failure(run(
+              connection,
+              statement(warns_then_fails_sql),
+              [],
+              [],
+              5000,
+            )),
+          )
+          use _outcome <- try(
+            run(connection, statement("SELECT 1"), [], [], 5000)
+            |> map_error(inspect),
+          )
+          use _failed_span <- try(next_span())
+          next_span()
+        }
+        |> should
+        |> be_ok
+        |> extract_span_attribute(key: "db.response.status_code")
+        |> be_equal(None)
+        |> or_fail_with("Expected no status code on the SELECT")
+      },
+    ),
     it("records no parameter value", fn(connection: Connection) {
       {
         record_spans_here()
@@ -200,7 +324,7 @@ fn statement_tests() -> TestSuite {
       |> should
       |> be_equal(
         Ok(RecordedSpan(
-          name: database,
+          name: "SELECT " <> database,
           kind: "client",
           attributes: [
             #("db.namespace", database),
@@ -229,7 +353,7 @@ fn statement_tests() -> TestSuite {
         |> should
         |> be_equal(
           Ok(RecordedSpan(
-            name: database,
+            name: "SELECT " <> database,
             kind: "client",
             attributes: [
               #("db.namespace", database),
@@ -416,8 +540,97 @@ fn statement_tests() -> TestSuite {
   ])
 }
 
+/// A prepare whose answer comes from the proxy: a warning 01000, then the
+/// answer of a statement with no parameter and no row.
+fn prepare_warning_tests() -> TestSuite {
+  unit.describe("of a prepare", [
+    unit.it("records the warning code of its own notice", fn() {
+      {
+        use #(proxy_port, proxy) <- try(start_proxy(first_driver_server.port))
+        use connection <- try(start_connection(proxy_port))
+        record_spans_here()
+        answer_next_request(
+          proxy,
+          bit_array.concat([
+            warning_notice_bytes("01000", "while preparing"),
+            <<"1":utf8, 4:32, "t":utf8, 6:32, 0:16, "n":utf8, 4:32>>,
+            <<"Z":utf8, 5:32, "I":utf8>>,
+          ]),
+        )
+        let span = {
+          use _description <- try(
+            prepare(connection, statement("SELECT 1 WHERE false"), 5000)
+            |> map_error(inspect),
+          )
+          next_span()
+        }
+        stop(connection)
+        stop_proxy(proxy)
+        span
+      }
+      |> should
+      |> be_ok
+      |> extract_span_attribute(key: "db.response.status_code")
+      |> be_equal(Some("01000"))
+      |> or_fail_with("Expected the code 01000 on the span of the prepare")
+    }),
+  ])
+}
+
 fn copy_tests() -> TestSuite {
   describe("of a COPY", connection_setup(first_driver_server), [
+    it("records the warning code of its own notice", fn(connection: Connection) {
+      {
+        use Nil <- try(run_control_script(connection, warning_function_sql))
+        record_spans_here()
+        use _rows <- try(
+          copy_to(
+            connection,
+            statement(warning_copy_sql),
+            5000,
+            [],
+            collect_row,
+          )
+          |> map_error(inspect),
+        )
+        next_span()
+      }
+      |> should
+      |> be_ok
+      |> extract_span_attribute(key: "db.response.status_code")
+      |> be_equal(Some("01000"))
+      |> or_fail_with("Expected the code 01000 on the span of the COPY")
+    }),
+    it(
+      "records no warning of a COPY on the next statement",
+      fn(connection: Connection) {
+        {
+          use Nil <- try(run_control_script(connection, warning_function_sql))
+          record_spans_here()
+          use _rows <- try(
+            copy_to(
+              connection,
+              statement(warning_copy_sql),
+              5000,
+              [],
+              collect_row,
+            )
+            |> map_error(inspect),
+          )
+          use _outcome <- try(
+            run(connection, statement("SELECT 1"), [], [], 5000)
+            |> map_error(inspect),
+          )
+          use _copy_span <- try(next_span())
+          next_span()
+        }
+        |> should
+        |> be_ok
+        |> extract_span_attribute(key: "db.response.status_code")
+        |> be_equal(None)
+        |> or_fail_with("Expected no status code on the SELECT")
+      },
+    ),
     it("of a COPY TO records the operation COPY", fn(connection: Connection) {
       {
         record_spans_here()
@@ -436,7 +649,7 @@ fn copy_tests() -> TestSuite {
       |> should
       |> be_equal(
         Ok(RecordedSpan(
-          name: database,
+          name: "COPY " <> database,
           kind: "client",
           attributes: [
             #("db.namespace", database),
@@ -505,7 +718,7 @@ fn span_tests() -> TestSuite {
           SpanTarget(database: "app", host: "db.example.com", port: 5432),
           SpanQuery(summary: None, text: None),
         )
-        |> trace.end(Worked(operation: None))
+        |> trace.end(Worked(operation: None, warning_code: None))
         next_span()
       }
       |> should
@@ -522,6 +735,54 @@ fn span_tests() -> TestSuite {
         )),
       )
       |> or_fail_with("Expected no server.port for 5432")
+    }),
+    unit.it("without a summary is named after its operation and target", fn() {
+      {
+        record_spans_here()
+        trace.start(
+          SpanTarget(database: "app", host: "db.example.com", port: 5432),
+          SpanQuery(summary: None, text: None),
+        )
+        |> trace.end(Worked(operation: Some("INSERT"), warning_code: None))
+        next_span()
+      }
+      |> should
+      |> be_ok
+      |> extract_span_name
+      |> be_equal("INSERT app")
+      |> or_fail_with("Expected the name INSERT app")
+    }),
+    unit.it("with a summary keeps the summary as its name", fn() {
+      {
+        record_spans_here()
+        trace.start(
+          SpanTarget(database: "app", host: "db.example.com", port: 5432),
+          SpanQuery(summary: Some("user.create"), text: None),
+        )
+        |> trace.end(Worked(operation: Some("INSERT"), warning_code: None))
+        next_span()
+      }
+      |> should
+      |> be_ok
+      |> extract_span_name
+      |> be_equal("user.create")
+      |> or_fail_with("Expected the summary as the name")
+    }),
+    unit.it("with an empty operation keeps its target as its name", fn() {
+      {
+        record_spans_here()
+        trace.start(
+          SpanTarget(database: "app", host: "db.example.com", port: 5432),
+          SpanQuery(summary: None, text: None),
+        )
+        |> trace.end(Worked(operation: Some(""), warning_code: None))
+        next_span()
+      }
+      |> should
+      |> be_ok
+      |> extract_span_name
+      |> be_equal("app")
+      |> or_fail_with("Expected the target as the name")
     }),
     unit.it("names the user's database for an empty database", fn() {
       login.new(

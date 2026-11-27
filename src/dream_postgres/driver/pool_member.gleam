@@ -25,10 +25,12 @@ import dream_postgres/driver/connection.{
   ReconnectFailed, Reconnected,
 }
 import dream_postgres/driver/housekeeping_sql.{health_check, rollback}
+import dream_postgres/driver/sink.{type Delivery, Delivered, MapFailed}
 import dream_postgres/internal/cell.{Idle}
 import gleam/erlang/process.{
   type ExitMessage, type Pid, type Subject, ExitMessage, Normal,
 }
+import gleam/function.{identity}
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/otp/supervision.{type ChildSpecification, Transient}
@@ -38,9 +40,10 @@ import gleam/otp/supervision.{type ChildSpecification, Transient}
 /// What a member needs, the same for each member of a pool.
 pub type MemberConfig {
   MemberConfig(
-    /// The settings of the connection process. Its `events` subject gets
+    /// The settings of the connection process. Its `events` sink gets
     /// every event of each connection process of the member: a replacement
-    /// starts with its own `Connected`.
+    /// starts with its own `Connected`. The member sends each event to it,
+    /// and drops it when its map crashes.
     connection: ConnectionConfig,
     /// The longest time that the query of a health check may take.
     health_check_deadline_milliseconds: Int,
@@ -80,7 +83,7 @@ pub opaque type Member {
 }
 
 type Message {
-  Connect(attempt: Int)
+  Connect(attempt: Int, previous_wait_milliseconds: Int)
   Reset(connection: Connection)
   CheckHealth(connection: Connection)
   EventReceived(event: ConnectionEvent)
@@ -152,7 +155,7 @@ fn initialise(
   let events = process.new_subject()
   let member = Member(subject:, pid: process.self())
   process.send(reports, MemberStarted(slot, member))
-  process.send(subject, Connect(0))
+  process.send(subject, Connect(0, 0))
   let selector =
     process.new_selector()
     |> process.select(subject)
@@ -219,14 +222,14 @@ fn handle_message(
   message: Message,
 ) -> actor.Next(State, Message) {
   case message {
-    Connect(attempt:) -> actor.continue(connect(state, attempt))
+    Connect(attempt:, previous_wait_milliseconds:) ->
+      actor.continue(connect(state, attempt, previous_wait_milliseconds))
     Reset(connection:) -> actor.continue(reset_connection(state, connection))
     CheckHealth(connection:) ->
       actor.continue(check_connection(state, connection))
     EventReceived(event:) -> {
       option.map(report_of_event(state.slot, event), report(state, _))
-      tell(state, event)
-      actor.continue(state)
+      actor.continue(tell(state, event))
     }
     ExitReceived(exit:) -> exit_received(state, exit)
   }
@@ -234,9 +237,16 @@ fn handle_message(
 
 /// Starts a connection process. A failed start is tried again after the
 /// backoff of the connection settings.
-fn connect(state: State, attempt: Int) -> State {
+fn connect(
+  state: State,
+  attempt: Int,
+  previous_wait_milliseconds: Int,
+) -> State {
   let settings =
-    ConnectionConfig(..state.config.connection, events: Some(state.events))
+    ConnectionConfig(
+      ..state.config.connection,
+      events: Some(sink.to(state.events, identity)),
+    )
   case connection.start(settings) {
     Ok(started) -> {
       report(state, MemberConnected(state.slot, started))
@@ -244,9 +254,13 @@ fn connect(state: State, attempt: Int) -> State {
     }
     Error(error) -> {
       report(state, MemberConnectFailed(state.slot, error))
-      let delay =
-        connection.backoff_delay(state.config.connection.reconnect, attempt)
-      process.send_after(state.subject, delay, Connect(attempt + 1))
+      let wait =
+        connection.backoff_wait(
+          state.config.connection.reconnect,
+          attempt,
+          previous_wait_milliseconds,
+        )
+      process.send_after(state.subject, wait, Connect(attempt + 1, wait))
       State(..state, connection: None)
     }
   }
@@ -291,9 +305,9 @@ fn ready(state: State) -> State {
 /// pool hears `MemberReplacing`.
 fn replace(state: State, broken: Connection) -> State {
   connection.stop(broken)
-  drop_stale_events(state)
+  let state = drop_stale_events(state)
   report(state, MemberReplacing(state.slot))
-  connect(state, 0)
+  connect(state, 0, 0)
 }
 
 /// Takes the events that the stopped connection sent before it stopped out
@@ -301,13 +315,10 @@ fn replace(state: State, broken: Connection) -> State {
 /// connection. The stop waits for the process's answer, and the process
 /// sent each of its events before that answer, so they are all here. The
 /// subscriber still gets each of them.
-fn drop_stale_events(state: State) -> Nil {
+fn drop_stale_events(state: State) -> State {
   case process.receive(state.events, 0) {
-    Ok(event) -> {
-      tell(state, event)
-      drop_stale_events(state)
-    }
-    Error(Nil) -> Nil
+    Ok(event) -> tell(state, event) |> drop_stale_events
+    Error(Nil) -> state
   }
 }
 
@@ -338,9 +349,9 @@ fn exit_received(
     }
     False, Normal -> actor.continue(state)
     False, _crashed -> {
-      drop_stale_events(state)
+      let state = drop_stale_events(state)
       report(state, MemberReplacing(state.slot))
-      actor.continue(connect(state, 0))
+      actor.continue(connect(state, 0, 0))
     }
   }
 }
@@ -349,8 +360,23 @@ fn report(state: State, member_report: MemberReport) -> Nil {
   process.send(state.reports, member_report)
 }
 
-/// Gives an event to the subscriber of the connection settings, if any.
-fn tell(state: State, event: ConnectionEvent) -> Nil {
-  option.map(state.config.connection.events, process.send(_, event))
-  Nil
+/// Sends the event of the connection through the events sink of the
+/// connection settings, if they have one.
+fn tell(state: State, event: ConnectionEvent) -> State {
+  case state.config.connection.events {
+    Some(events) -> sink.deliver(events, event) |> keep_events(state, _)
+    None -> state
+  }
+}
+
+/// An events sink whose map crashed is dropped: the member sends nothing
+/// to it again.
+fn keep_events(state: State, delivery: Delivery) -> State {
+  case delivery {
+    Delivered -> state
+    MapFailed -> {
+      let connection = ConnectionConfig(..state.config.connection, events: None)
+      State(..state, config: MemberConfig(..state.config, connection:))
+    }
+  }
 }

@@ -10,12 +10,12 @@
 
 import dream_postgres/driver/connection.{Backoff, Notification, TransportRefused}
 import dream_postgres/driver/listener.{
-  type Listener, type ListenerConfig, type ListenerMessage, ChannelHasZeroByte,
-  ChannelTooLong, ConnectFailed, ListenAnswerUnexpected, ListenDeadlinePassed,
-  ListenFailed, ListenRefused, ListenerConnectionDown, ListenerGone,
-  ListenerNotStarted, ListenerProcessDown, Listening, NotListening,
-  NotificationArrived, SubscribeFailed, SubscriberHasNoProcess, start, stop,
-  subscribe, supervised, unsubscribe,
+  type ListenerConfig, type ListenerMessage, ChannelHasZeroByte, ChannelTooLong,
+  ConnectFailed, ListenAnswerUnexpected, ListenDeadlinePassed, ListenFailed,
+  ListenRefused, ListenerConnectionDown, ListenerGone, ListenerNotStarted,
+  ListenerProcessDown, Listening, NotListening, NotificationArrived,
+  SubscribeFailed, SubscriberHasNoProcess, start, stop, subscribe, supervised,
+  unsubscribe,
 }
 import dream_postgres/driver/transport.{ConnectRefused}
 import dream_postgres/internal/cell.{Idle}
@@ -53,7 +53,13 @@ import driver/server_listener.{
   subscribe_second, subscribe_second_to_other, subscribe_to, subscribed_setup,
   suspend_listener_connection, wait_for_first_message, wait_for_statement,
 }
+import driver/server_named_listener.{
+  type NamedListener, start_configured_named_listener, stop_named_listener,
+  stop_named_listener_after_error,
+}
 import driver/servers.{type Server, driver_servers, first_driver_server}
+import fixtures/backoff_strategies.{capped_delay}
+import fixtures/identity_sink.{identity_sink}
 import fixtures/server_report.{server_report}
 import gleam/erlang/process
 import gleam/int.{to_string}
@@ -61,7 +67,7 @@ import gleam/list.{map}
 import gleam/otp/actor
 import gleam/otp/static_supervisor
 import gleam/result.{flatten, map_error, replace_error, try}
-import gleam/string.{inspect, repeat}
+import gleam/string.{repeat}
 import matchers/extract_arrived_notification.{extract_arrived_notification}
 import matchers/extract_channel_and_payload.{extract_channel_and_payload}
 
@@ -303,7 +309,12 @@ fn subscribe_tests() {
         let channel = repeat("a", 64)
 
         // Act
-        let answer = subscribe(session.listener, channel, process.new_subject())
+        let answer =
+          subscribe(
+            session.listener,
+            channel,
+            identity_sink(process.new_subject()),
+          )
 
         // Assert
         answer
@@ -320,7 +331,12 @@ fn subscribe_tests() {
         let subscriber = process.named_subject(process.new_name("svc827"))
 
         // Act
-        let answer = subscribe(session.listener, session.channel, subscriber)
+        let answer =
+          subscribe(
+            session.listener,
+            session.channel,
+            identity_sink(subscriber),
+          )
 
         // Assert
         answer
@@ -335,7 +351,11 @@ fn subscribe_tests() {
       fn(session: ListenerSession) {
         // Act
         let answer =
-          subscribe(session.listener, "svc827\u{0}zero", process.new_subject())
+          subscribe(
+            session.listener,
+            "svc827\u{0}zero",
+            identity_sink(process.new_subject()),
+          )
 
         // Assert
         answer
@@ -630,7 +650,7 @@ fn subscription_tests() -> TestSuite {
           subscribe(
             subscribed.listener,
             "svc827_stopped",
-            subscribed.subscriber,
+            identity_sink(subscribed.subscriber),
           )
 
         // Assert
@@ -671,12 +691,12 @@ fn build_start_inputs() -> Result(StartInputs, String) {
   use refused <- try(listener_config(
     free_port(),
     "svc827_refused",
-    Backoff(10, 60_000),
+    Backoff(10, 60_000, capped_delay),
   ))
   use served <- try(listener_config(
     first_driver_server.port,
     "svc827_supervised",
-    Backoff(10, 60_000),
+    Backoff(10, 60_000, capped_delay),
   ))
   Ok(StartInputs(refused:, served:))
 }
@@ -704,7 +724,10 @@ fn start_tests() -> TestSuite {
         // Arrange
         let supervisor =
           static_supervisor.new(static_supervisor.OneForOne)
-          |> static_supervisor.add(supervised(inputs.served))
+          |> static_supervisor.add(supervised(
+            inputs.served,
+            process.new_name("listener_test_supervised"),
+          ))
 
         // Act
         let started =
@@ -728,7 +751,7 @@ fn start_tests() -> TestSuite {
 /// be written. Both subscribed before the server listened.
 type LateListener {
   LateListener(
-    listener: Listener,
+    named: NamedListener,
     plain_first: Result(ListenerMessage, String),
     plain_after: Result(ListenerMessage, String),
     zero_byte_first: Result(ListenerMessage, String),
@@ -738,19 +761,21 @@ type LateListener {
 
 fn start_listener_before_server() -> Result(LateListener, String) {
   let port = free_port()
-  use config <- try(listener_config(port, "svc827_late", Backoff(10, 100)))
-  use started <- try(supervised(config).start() |> map_error(inspect))
-  watch_late_listener(started.data, port)
-  |> map_error(fn(error) {
-    stop(started.data)
-    error
-  })
+  use config <- try(listener_config(
+    port,
+    "svc827_late",
+    Backoff(10, 100, capped_delay),
+  ))
+  use named <- try(start_configured_named_listener(config))
+  watch_late_listener(named, port)
+  |> map_error(stop_named_listener_after_error(named, _))
 }
 
 fn watch_late_listener(
-  listener: Listener,
+  named: NamedListener,
   port: Int,
 ) -> Result(LateListener, String) {
+  let listener = named.handle
   let plain = process.new_subject()
   let zero_byte = process.new_subject()
   use _plain_subscription <- try(subscribe_to(listener, "svc827_late", plain))
@@ -765,7 +790,7 @@ fn watch_late_listener(
   let plain_after = receive_message(plain)
   let zero_byte_after = receive_message(zero_byte)
   Ok(LateListener(
-    listener:,
+    named:,
     plain_first:,
     plain_after:,
     zero_byte_first:,
@@ -774,7 +799,7 @@ fn watch_late_listener(
 }
 
 fn stop_late_listener(outcome: LateListener) -> Result(Nil, String) {
-  Ok(stop(outcome.listener))
+  stop_named_listener(outcome.named)
 }
 
 fn late_server_tests() -> TestSuite {
@@ -1006,7 +1031,11 @@ fn listen_failure_tests() -> TestSuite {
 
           // Act
           let answer =
-            subscribe(proxied.listener, proxied.channel, proxied.subscriber)
+            subscribe(
+              proxied.listener,
+              proxied.channel,
+              identity_sink(proxied.subscriber),
+            )
 
           // Assert
           answer
@@ -1029,7 +1058,11 @@ fn listen_failure_tests() -> TestSuite {
 
           // Act
           let answer =
-            subscribe(proxied.listener, proxied.channel, proxied.subscriber)
+            subscribe(
+              proxied.listener,
+              proxied.channel,
+              identity_sink(proxied.subscriber),
+            )
 
           // Assert
           answer
@@ -1047,7 +1080,11 @@ fn listen_failure_tests() -> TestSuite {
 
           // Act
           let answer =
-            subscribe(proxied.listener, proxied.channel, proxied.subscriber)
+            subscribe(
+              proxied.listener,
+              proxied.channel,
+              identity_sink(proxied.subscriber),
+            )
           resume_listener_connection(proxied.listener)
 
           // Assert
@@ -1066,7 +1103,11 @@ fn listen_failure_tests() -> TestSuite {
 
           // Act
           let answer =
-            subscribe(proxied.listener, proxied.channel, proxied.subscriber)
+            subscribe(
+              proxied.listener,
+              proxied.channel,
+              identity_sink(proxied.subscriber),
+            )
 
           // Assert
           answer
@@ -1091,7 +1132,7 @@ fn killed_start_tests() -> TestSuite {
         use config <- try(listener_config(
           port,
           "svc827_killed",
-          Backoff(10, 60_000),
+          Backoff(10, 60_000, capped_delay),
         ))
         let answers = process.new_subject()
         let starter =

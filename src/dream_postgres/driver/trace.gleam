@@ -4,8 +4,9 @@
 //// no OpenTelemetry SDK running, each call is a no-op of the API.
 ////
 //// The attributes follow the OTel semantic conventions for PostgreSQL
-//// (open-telemetry/semantic-conventions, docs/db/postgresql.md and
-//// docs/db/database-spans.md). No parameter value is ever recorded.
+//// (open-telemetry/semantic-conventions at commit 7c8eb86d04,
+//// docs/db/postgresql.md and docs/db/database-spans.md). No parameter
+//// value is ever recorded.
 ////
 //// A span records a call that the app made through `prepare`, `run`,
 //// `run_script`, `copy_from` or `copy_to`. The statements that the driver
@@ -24,7 +25,17 @@ import gleam/option.{type Option, None, Some}
 import gleam/string
 
 /// A span that runs.
-pub type Span
+pub opaque type Span {
+  Span(
+    context: SpanContext,
+    /// The target that names the span when the caller gave no summary,
+    /// for the rename at its end. `None` when the summary names it.
+    target_without_summary: Option(String),
+  )
+}
+
+/// The OpenTelemetry context of a span that runs.
+type SpanContext
 
 /// What the span of a statement of a connection names: the database and
 /// the server of the connection's settings.
@@ -45,8 +56,9 @@ pub type SpanQuery {
 /// How the statement ended, for its span.
 pub type SpanEnd {
   /// It worked. `operation` is the operation of the server's command tag,
-  /// when there is exactly one tag.
-  Worked(operation: Option(String))
+  /// when there is exactly one tag. `warning_code` is the SQLSTATE of the
+  /// last warning (class 01) that the statement got, if any.
+  Worked(operation: Option(String), warning_code: Option(String))
   /// It failed. `error_type` names the error; `status_code` is the
   /// server's SQLSTATE, when the server gave one.
   Failed(error_type: String, status_code: Option(String))
@@ -68,7 +80,9 @@ const default_port = 5432
 /// The span, which `end` must end.
 pub fn start(target: SpanTarget, query: SpanQuery) -> Span {
   // The span name is the summary when the caller gave one, else the
-  // namespace target (database-spans.md lines 56-63 and 69-74).
+  // namespace target until `end` knows the operation (semantic
+  // conventions at commit 7c8eb86d04, docs/db/database-spans.md lines
+  // 56-63 and 69-74).
   let name = option.unwrap(query.summary, target.database)
   let strings =
     [
@@ -78,7 +92,18 @@ pub fn start(target: SpanTarget, query: SpanQuery) -> Span {
     ]
     |> list.append(optional("db.query.summary", query.summary))
     |> list.append(optional("db.query.text", query.text))
-  start_client_span(name, strings, port_attributes(target.port))
+  let context = start_client_span(name, strings, port_attributes(target.port))
+  Span(context:, target_without_summary: target_without_summary(query, target))
+}
+
+fn target_without_summary(
+  query: SpanQuery,
+  target: SpanTarget,
+) -> Option(String) {
+  case query.summary {
+    Some(_summary) -> None
+    None -> Some(target.database)
+  }
 }
 
 /// Ends the span of a statement with its result.
@@ -93,17 +118,84 @@ pub fn start(target: SpanTarget, query: SpanQuery) -> Span {
 /// `Nil`.
 pub fn end(span: Span, ending: SpanEnd) -> Nil {
   case ending {
-    Worked(operation:) ->
-      end_span(span, optional("db.operation.name", operation), False)
+    Worked(operation:, warning_code:) -> {
+      rename(span, operation)
+      end_span(
+        span.context,
+        list.append(
+          optional("db.operation.name", operation),
+          optional("db.response.status_code", warning_code),
+        ),
+        False,
+      )
+    }
     Failed(error_type:, status_code:) ->
       end_span(
-        span,
+        span.context,
         [
           #("error.type", error_type),
           ..optional("db.response.status_code", status_code)
         ],
         True,
       )
+  }
+}
+
+/// Names a span that has no summary `{db.operation.name} {target}` once
+/// its operation is known (semantic conventions at commit 7c8eb86d04,
+/// docs/db/database-spans.md lines 58-60: "If no summary is available,
+/// the span name SHOULD be `{db.operation.name} {target}` provided that a
+/// (low-cardinality) `db.operation.name` is available"). A span with a
+/// summary, or with no operation, keeps its name.
+fn rename(span: Span, operation: Option(String)) -> Nil {
+  case span.target_without_summary, operation {
+    Some(target), Some(operation_name) if operation_name != "" ->
+      update_name(span.context, operation_name <> " " <> target)
+    Some(_target), Some(_empty_operation) -> Nil
+    Some(_target), None -> Nil
+    None, _operation -> Nil
+  }
+}
+
+/// The last warning code of a statement's notices: the last SQLSTATE of
+/// class 01. A successful statement records it as
+/// `db.response.status_code` and stays OK (semantic conventions at commit
+/// 7c8eb86d04, docs/db/postgresql.md line 41: `db.response.status_code`
+/// is "Conditionally Required If response has ended with warning or an
+/// error"; note 3: "Response codes of "Class 02" or higher SHOULD be
+/// considered errors"). Class 00 and the other classes of a notice are
+/// not warnings.
+///
+/// ## Parameters
+///
+/// - `codes`: the SQLSTATE of each notice, in the order they came
+///
+/// ## Returns
+///
+/// - `Some(code)`: the last code of class 01
+/// - `None`: no code of class 01
+pub fn last_warning_code(codes: List(String)) -> Option(String) {
+  list.fold(codes, None, later_warning_code)
+}
+
+/// The last warning code after one more notice: `code` when it is of
+/// class 01, else `last`.
+///
+/// ## Parameters
+///
+/// - `last`: the last warning code so far
+/// - `code`: the SQLSTATE of the next notice
+///
+/// ## Returns
+///
+/// The last warning code.
+pub fn later_warning_code(
+  last: Option(String),
+  code: String,
+) -> Option(String) {
+  case string.starts_with(code, "01") {
+    True -> Some(code)
+    False -> last
   }
 }
 
@@ -129,7 +221,8 @@ fn is_word(part: String) -> Bool {
 }
 
 /// `server.port` is conditionally required: when the port is not the
-/// default (postgresql.md, note 5 on `server.port`).
+/// default (semantic conventions at commit 7c8eb86d04, docs/db/postgresql.md,
+/// note 5 on `server.port`).
 fn port_attributes(port: Int) -> List(#(String, Int)) {
   case port == default_port {
     True -> []
@@ -149,7 +242,14 @@ fn start_client_span(
   name: String,
   strings: List(#(String, String)),
   ints: List(#(String, Int)),
-) -> Span
+) -> SpanContext
+
+@external(erlang, "dream_postgres_trace_ffi", "update_name")
+fn update_name(context: SpanContext, name: String) -> Nil
 
 @external(erlang, "dream_postgres_trace_ffi", "end_span")
-fn end_span(span: Span, strings: List(#(String, String)), failed: Bool) -> Nil
+fn end_span(
+  context: SpanContext,
+  strings: List(#(String, String)),
+  failed: Bool,
+) -> Nil

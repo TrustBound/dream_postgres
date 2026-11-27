@@ -77,6 +77,7 @@ import driver/server_connection.{
   watched_config,
 }
 import driver/servers.{type Server, driver_servers, first_driver_server}
+import fixtures/backoff_strategies.{capped_delay}
 import fixtures/copy_callbacks.{send_nothing}
 import fixtures/driver_tls.{verify_full}
 import gleam/bit_array
@@ -1347,8 +1348,8 @@ fn lost_session_tests() -> ContextNode(ProxiedConnection) {
 
 /// The proxy sends a NoticeResponse, a NotificationResponse and a
 /// ParameterStatus as if the server sent them between requests. The next
-/// outcome carries the notice and the notification, and the parameter has
-/// its new value.
+/// outcome carries the notification and not the notice, which belongs to
+/// no request, and the parameter has its new value.
 fn idle_message_tests() -> ContextNode(ProxiedConnection) {
   let idle_messages =
     bit_array.concat([
@@ -1366,7 +1367,7 @@ fn idle_message_tests() -> ContextNode(ProxiedConnection) {
       "injected",
     )),
     it(
-      "keeps the parameter changes, notices and notifications between requests",
+      "keeps no notice of the idle time for the next outcome",
       fn(proxied: ProxiedConnection) {
         // Act
         let outcomes =
@@ -1377,8 +1378,8 @@ fn idle_message_tests() -> ContextNode(ProxiedConnection) {
         |> should
         |> be_ok
         |> extract_outcome_notices
-        |> be_equal([["an idle notice"]])
-        |> or_fail_with("Expected the notice of the idle time")
+        |> be_equal([[]])
+        |> or_fail_with("Expected no notice of the idle time")
       },
     ),
     it(
@@ -1818,7 +1819,11 @@ fn start_gated_deadline(server: Server) -> Result(GatedDeadline, String) {
   use #(port, gate) <- try(start_cancel_gate(server.port))
   {
     use config <- try(connection_config(port))
-    let gated = ConnectionConfig(..config, reconnect: Backoff(60_000, 60_000))
+    let gated =
+      ConnectionConfig(
+        ..config,
+        reconnect: Backoff(60_000, 60_000, capped_delay),
+      )
     use connection <- try(start_configured(cancel_timeout_config(gated, 5000)))
     {
       let first =
@@ -2104,7 +2109,7 @@ fn start_keyless_connection() -> Result(Connection, String) {
   start_configured(
     ConnectionConfig(
       ..config,
-      reconnect: Backoff(60_000, 60_000),
+      reconnect: Backoff(60_000, 60_000, capped_delay),
       cancel_timeout_milliseconds: 200,
     ),
   )
