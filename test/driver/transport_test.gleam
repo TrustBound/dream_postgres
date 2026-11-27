@@ -13,8 +13,8 @@ import dream_postgres/driver/transport.{
   NoCertificateCheck, NoTls, OtherTlsFailure, PostgresNegotiation, PreferTls,
   ReceiveTimedOut, RequireTls, SendTimedOut, ServerRefusedTls, SocketClosed,
   SystemAuthorities, TlsFailed, TlsRequestAnsweredWithError, TransportConfig,
-  UnexpectedTlsAnswer, UnknownAuthority, Unlisted, address, connect,
-  connect_error, send_error, socket_error, tls_error,
+  UnexpectedTlsAnswer, UnknownAuthority, Unlisted, address, connect_error,
+  send_error, socket_error, tls_error,
 }
 import dream_test/matchers.{
   be_equal, be_error, be_ok, be_true, or_fail_with, should,
@@ -26,6 +26,7 @@ import driver/fake_server.{
 }
 import driver/servers.{type Server, driver_servers, first_driver_server}
 import fixtures/driver_tls.{certificate_authority, verify_full}
+import fixtures/transport_connect.{connect_with_minute_deadline}
 import gleam/erlang/atom.{type Atom}
 import gleam/int.{to_string}
 import gleam/list.{map}
@@ -123,7 +124,7 @@ fn server_tests(server: Server) {
       let config = transport_config("localhost", server.port, NoTls)
 
       // Act
-      let connected = try(config, connect)
+      let connected = try(config, connect_with_minute_deadline)
 
       // Assert
       connected
@@ -138,7 +139,7 @@ fn server_tests(server: Server) {
       let config = transport_config("localhost", server.port, PreferTls)
 
       // Act
-      let connected = try(config, connect)
+      let connected = try(config, connect_with_minute_deadline)
 
       // Assert
       connected
@@ -154,7 +155,7 @@ fn server_tests(server: Server) {
       let config = transport_config("localhost", server.port, tls)
 
       // Act
-      let connected = try(config, connect)
+      let connected = try(config, connect_with_minute_deadline)
 
       // Assert
       connected
@@ -174,7 +175,7 @@ fn server_tests(server: Server) {
       let config = transport_config("127.0.0.1", server.port, tls)
 
       // Act
-      let connected = try(config, connect)
+      let connected = try(config, connect_with_minute_deadline)
 
       // Assert
       connected
@@ -189,7 +190,7 @@ fn server_tests(server: Server) {
       let config = transport_config("localhost", server.port, verify_full())
 
       // Act
-      let connected = try(config, connect)
+      let connected = try(config, connect_with_minute_deadline)
 
       // Assert
       connected
@@ -208,7 +209,7 @@ fn server_tests(server: Server) {
       let config = transport_config("localhost", server.port, tls)
 
       // Act
-      let connected = try(config, connect)
+      let connected = try(config, connect_with_minute_deadline)
 
       // Assert
       connected
@@ -223,7 +224,7 @@ fn server_tests(server: Server) {
       let config = transport_config("127.0.0.1", server.port, verify_full())
 
       // Act
-      let connected = try(config, connect)
+      let connected = try(config, connect_with_minute_deadline)
 
       // Assert
       connected
@@ -243,7 +244,7 @@ fn server_tests(server: Server) {
       let config = transport_config("localhost", server.port, tls)
 
       // Act
-      let connected = try(config, connect)
+      let connected = try(config, connect_with_minute_deadline)
 
       // Assert
       connected
@@ -260,7 +261,7 @@ fn server_tests(server: Server) {
       let config = transport_config("localhost", server.port, verify_full())
 
       // Act
-      let connected = try(config, connect)
+      let connected = try(config, connect_with_minute_deadline)
 
       // Assert
       connected
@@ -290,7 +291,7 @@ fn direct_tls_test(server: Server) {
         let config = transport_config("localhost", server.port, direct_tls())
 
         // Act
-        let connected = try(config, connect)
+        let connected = try(config, connect_with_minute_deadline)
 
         // Assert
         connected
@@ -306,7 +307,7 @@ fn direct_tls_test(server: Server) {
         let config = transport_config("localhost", server.port, direct_tls())
 
         // Act
-        let connected = try(config, connect)
+        let connected = try(config, connect_with_minute_deadline)
 
         // Assert
         connected
@@ -346,7 +347,7 @@ fn refusal_tests() {
           transport_config("localhost", server_without_tls, verify_full())
 
         // Act
-        let connected = try(config, connect)
+        let connected = try(config, connect_with_minute_deadline)
 
         // Assert
         connected
@@ -362,7 +363,7 @@ fn refusal_tests() {
       let config = transport_config("localhost", server_without_tls, PreferTls)
 
       // Act
-      let connected = try(config, connect)
+      let connected = try(config, connect_with_minute_deadline)
 
       // Assert
       connected
@@ -444,7 +445,7 @@ fn fake_error_test(
     let config = transport_config("localhost", port, tls)
 
     // Act
-    let connected = try(config, connect)
+    let connected = try(config, connect_with_minute_deadline)
 
     // Assert
     connected
@@ -462,7 +463,7 @@ fn fake_closed_test(name: String, behavior: FakeBehavior) {
     let config = transport_config("localhost", port, verify_full())
 
     // Act
-    let connected = try(config, connect)
+    let connected = try(config, connect_with_minute_deadline)
 
     // Assert
     connected
@@ -481,7 +482,7 @@ fn prefer_reconnects_test(name: String, behavior: FakeBehavior) {
     let config = transport_config("localhost", port, PreferTls)
 
     // Act
-    let connected = try(config, connect)
+    let connected = try(config, connect_with_minute_deadline)
 
     // Assert
     connected
@@ -502,7 +503,7 @@ fn connect_failure_tests() {
       let config = transport_config("localhost", free_port(), NoTls)
 
       // Act
-      let connected = try(config, connect)
+      let connected = try(config, connect_with_minute_deadline)
 
       // Assert
       connected
@@ -516,7 +517,7 @@ fn connect_failure_tests() {
       let config = transport_config("no-such-host.invalid", 5432, NoTls)
 
       // Act
-      let connected = try(config, connect)
+      let connected = try(config, connect_with_minute_deadline)
 
       // Assert
       connected
@@ -535,7 +536,7 @@ fn connect_failure_tests() {
       let config = transport_config("localhost", first_driver_server.port, tls)
 
       // Act
-      let connected = try(config, connect)
+      let connected = try(config, connect_with_minute_deadline)
 
       // Assert
       connected
@@ -559,7 +560,7 @@ fn connect_failure_tests() {
       let config = transport_config("localhost", first_driver_server.port, tls)
 
       // Act
-      let connected = try(config, connect)
+      let connected = try(config, connect_with_minute_deadline)
 
       // Assert
       connected
@@ -583,7 +584,7 @@ fn socket_tests() {
         transport_config("localhost", first_driver_server.port, NoTls)
 
       // Act
-      let connected = try(config, connect)
+      let connected = try(config, connect_with_minute_deadline)
 
       // Assert
       connected
@@ -600,7 +601,7 @@ fn socket_tests() {
         transport_config("localhost", first_driver_server.port, NoTls)
 
       // Act
-      let connected = try(config, connect)
+      let connected = try(config, connect_with_minute_deadline)
 
       // Assert
       connected
@@ -618,7 +619,7 @@ fn socket_tests() {
         transport_config("localhost", first_driver_server.port, verify_full())
 
       // Act
-      let connected = try(config, connect)
+      let connected = try(config, connect_with_minute_deadline)
 
       // Assert
       connected
@@ -636,7 +637,7 @@ fn socket_tests() {
         transport_config("localhost", first_driver_server.port, verify_full())
 
       // Act
-      let connected = try(config, connect)
+      let connected = try(config, connect_with_minute_deadline)
 
       // Assert
       connected
