@@ -44,10 +44,12 @@
 import dream_postgres/driver/catalog.{type Catalog}
 import dream_postgres/driver/connection.{
   type ConnectError, type Connection, type ConnectionConfig, type ConnectionEnd,
+  type MessageSink, ConnectionConfig, NoticesSink, NotificationsSink,
 }
 import dream_postgres/driver/pool_member.{
-  type Member, type MemberReport, MemberConfig, MemberReady, MemberStarted,
-  SessionBack, SessionLost,
+  type ConnectionSinks, type Member, type MemberReport, ConnectionSinks,
+  EventsSinkDropped, MemberConfig, MemberReady, MemberStarted,
+  MessageSinkDropped, SessionBack, SessionLost,
 }
 import dream_postgres/driver/sink.{
   type Delivery, type Sink, Delivered, MapFailed,
@@ -77,7 +79,14 @@ pub type PoolConfig(attachment) {
     /// The settings of each connection process. The `events` sink of
     /// these settings gets every event of every connection process of the
     /// pool: a connection that replaces another starts with its own
-    /// `Connected`.
+    /// `Connected`. The pool keeps the `events`, `notices` and
+    /// `notifications` sinks of these settings, and gives them to each
+    /// connection process. When the map of one of them crashes in one
+    /// connection, the pool drops that sink for each connection: no
+    /// connection calls the map again, also one that starts later in
+    /// place of another (see `driver/pool_member`). A connection that
+    /// sends a message while the drop reaches it can still call the map
+    /// once.
     connection: ConnectionConfig,
     /// A value of the pool's user, kept by the pool process and read with
     /// `attachment`, also through a handle of the pool's name. The driver
@@ -234,6 +243,9 @@ type Settings(attachment) {
     shutdown_deadline_milliseconds: Int,
     /// The events sink, `None` from the time its map crashed.
     events: Option(Sink(PoolEvent)),
+    /// The sinks of the connections, each one `None` from the time its
+    /// map crashed in one member. Each member that starts gets them.
+    connection_sinks: ConnectionSinks,
     attachment: attachment,
   )
 }
@@ -436,11 +448,23 @@ fn start_manager(
       health_check_interval_milliseconds: config.health_check_interval_milliseconds,
       shutdown_deadline_milliseconds: config.shutdown_deadline_milliseconds,
       events: config.events,
+      connection_sinks: ConnectionSinks(
+        events: config.connection.events,
+        notices: config.connection.notices,
+        notifications: config.connection.notifications,
+      ),
       attachment: config.attachment,
+    )
+  let connection =
+    ConnectionConfig(
+      ..config.connection,
+      events: None,
+      notices: None,
+      notifications: None,
     )
   let member_config =
     MemberConfig(
-      connection: config.connection,
+      connection:,
       health_check_deadline_milliseconds: config.health_check_deadline_milliseconds,
       rollback_deadline_milliseconds: config.rollback_deadline_milliseconds,
     )
@@ -1061,7 +1085,10 @@ fn event_of_report(report: MemberReport) -> Option(PoolEvent) {
     pool_member.MemberConnectFailed(slot:, error:) ->
       Some(MemberConnectFailed(slot, error))
     pool_member.MemberReplacing(slot:) -> Some(MemberReplacing(slot))
-    MemberStarted(..) | MemberReady(..) -> None
+    MemberStarted(..)
+    | MemberReady(..)
+    | EventsSinkDropped(..)
+    | MessageSinkDropped(..) -> None
   }
 }
 
@@ -1083,15 +1110,51 @@ fn state_after_report(
       State(..state, last_connect_error: Some(error))
     pool_member.MemberReplacing(slot:) ->
       update_slot(state, slot, without_connection)
+    EventsSinkDropped(..) -> drop_events_sink(state)
+    MessageSinkDropped(sink:, ..) -> drop_message_sink(state, sink)
   }
 }
 
+/// Drops the connections' `events` sink in the pool's settings, so that
+/// no member that starts later gets it, and in each member.
+fn drop_events_sink(state: State(attachment)) -> State(attachment) {
+  each_member(state, pool_member.drop_events_sink)
+  let connection_sinks =
+    ConnectionSinks(..state.settings.connection_sinks, events: None)
+  State(..state, settings: Settings(..state.settings, connection_sinks:))
+}
+
+/// Drops the connections' `notices` or `notifications` sink in the pool's
+/// settings, so that no member that starts later gets it, and in each
+/// member and its connection.
+fn drop_message_sink(
+  state: State(attachment),
+  sink: MessageSink,
+) -> State(attachment) {
+  each_member(state, pool_member.drop_message_sink(_, sink))
+  let sinks = state.settings.connection_sinks
+  let connection_sinks = case sink {
+    NoticesSink -> ConnectionSinks(..sinks, notices: None)
+    NotificationsSink -> ConnectionSinks(..sinks, notifications: None)
+  }
+  State(..state, settings: Settings(..state.settings, connection_sinks:))
+}
+
+/// Calls `act` on the process of each member that started.
+fn each_member(state: State(attachment), act: fn(Member) -> Nil) -> Nil {
+  dict.values(state.slots)
+  |> each(fn(slot) { act(slot.process.member) })
+}
+
+/// Keeps the new member process with a monitor of it, and gives it the
+/// sinks of the connections, so that it starts its first connection.
 fn member_started(
   state: State(attachment),
   slot_id: Int,
   member: Member,
 ) -> State(attachment) {
   let monitor = process.monitor(pool_member.member_pid(member))
+  pool_member.begin(member, state.settings.connection_sinks)
   let slot =
     Slot(
       process: MemberProcess(member:, monitor:),

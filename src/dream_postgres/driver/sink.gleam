@@ -10,7 +10,10 @@
 //// process, between the driver's own steps. A map that crashes does not
 //// stop the driver: the delivery catches the crash and gives `MapFailed`,
 //// and the owner of the sink drops it. A pool or a connection process
-//// sets that sink to `None` and sends nothing to it again. A listener
+//// sets that sink to `None` and sends nothing to it again. A pool gives
+//// the sinks of its connection settings to each of its connections: when
+//// one connection drops such a sink, the pool drops it for each
+//// connection, also for each one that starts later. A listener
 //// removes the subscription of that sink, the same as when the
 //// subscriber's process stops. The driver has no logger, so the drop is
 //// the only sign: the receiver gets no more messages from that sink.

@@ -156,7 +156,9 @@ pub type ConnectionConfig {
     /// The map of each of these three sinks runs in the connection
     /// process. When it crashes, the process drops that sink: it sets the
     /// field to `None` in its own settings, and sends nothing to it again
-    /// (see `driver/sink`). A notification after a dropped
+    /// (see `driver/sink`). A dropped `notices` or `notifications` sink
+    /// also gives the event `SinkDropped`, so that a pool drops that sink
+    /// for each of its connections. A notification after a dropped
     /// `notifications` sink goes with the next outcome.
     notices: Option(Sink(ServerReport)),
     statements: StatementCaching,
@@ -184,6 +186,7 @@ pub type StatementCaching {
 /// | `Disconnected(error)` | When the connection of a process that logged in is lost. |
 /// | `ReconnectFailed(error)` | After each failed attempt to connect again after a loss. |
 /// | `Reconnected` | When the process logged in again after a loss. |
+/// | `SinkDropped(sink)` | Once, when the map of the `notices` or the `notifications` sink crashed and the process dropped that sink. |
 ///
 /// Each process speaks only for itself: a process that replaces another
 /// starts again with `Connected`.
@@ -200,6 +203,20 @@ pub type ConnectionEvent {
   ReconnectFailed(error: ConnectError)
   /// The process connected and logged in again.
   Reconnected
+  /// The map of `sink` crashed, and the process dropped that sink: it
+  /// calls the map no more. A pool drops the sink for each of its
+  /// connections when it hears this event.
+  SinkDropped(sink: MessageSink)
+}
+
+/// A sink of the settings that gets the server's own messages. A pool
+/// gives the same sinks to each of its connections, and drops one of them
+/// for all of its connections when its map crashed in one.
+pub type MessageSink {
+  /// The `notices` sink.
+  NoticesSink
+  /// The `notifications` sink.
+  NotificationsSink
 }
 
 /// Why the process could not connect and log in.
@@ -558,6 +575,9 @@ type Message {
   /// A supervised process tries to connect and log in for the first time.
   /// A failed attempt sends it again after the reconnect backoff.
   OpenAttempt(attempt: Int, previous_wait_milliseconds: Int)
+  /// Drops the sink, because its map crashed in another connection of the
+  /// same pool.
+  DropSink(sink: MessageSink)
 }
 
 /// What the caller of a COPY tells the process while its COPY runs. No
@@ -1085,6 +1105,23 @@ fn connected_state(state: State, session: Session) -> State {
 /// `Nil`, also when the process is gone already.
 pub fn stop(connection: Connection) -> Nil {
   call(connection, StopRequest, 5000) |> result.unwrap(Nil)
+}
+
+/// Makes the process drop the sink: it sets the field to `None` in its own
+/// settings and sends nothing to the sink again, the same as after a
+/// crash of the sink's map, but with no `SinkDropped` event. A pool uses
+/// it when the map crashed in another of its connections.
+///
+/// ## Parameters
+///
+/// - `connection`: the connection
+/// - `sink`: the sink to drop
+///
+/// ## Returns
+///
+/// `Nil` at once, also when the process is gone already.
+pub fn drop_sink(connection: Connection, sink: MessageSink) -> Nil {
+  process.send(connection.subject, DropSink(sink))
 }
 
 // Requests --------------------------------------------------------------------
@@ -2103,6 +2140,7 @@ fn handle_message(
         attempt,
         previous_wait_milliseconds,
       ))
+    DropSink(sink:) -> actor.continue(without_sink(state, sink))
   }
 }
 
@@ -3185,20 +3223,34 @@ fn send_notice(state: State, report: ServerReport) -> State {
   }
 }
 
-/// A notices sink whose map crashed is dropped.
+/// A notices sink whose map crashed is dropped, and the events sink hears
+/// of the drop.
 fn keep_notices(state: State, delivery: Delivery) -> State {
   case delivery {
     Delivered -> state
     MapFailed ->
-      State(..state, config: ConnectionConfig(..state.config, notices: None))
+      without_sink(state, NoticesSink) |> tell(SinkDropped(NoticesSink))
   }
 }
 
-/// A notifications sink whose map crashed is dropped.
+/// A notifications sink whose map crashed is dropped, and the events sink
+/// hears of the drop.
 fn keep_notifications(state: State, delivery: Delivery) -> State {
   case delivery {
     Delivered -> state
     MapFailed ->
+      without_sink(state, NotificationsSink)
+      |> tell(SinkDropped(NotificationsSink))
+  }
+}
+
+/// The state with the sink set to `None` in the settings: the process
+/// sends nothing to it again.
+fn without_sink(state: State, sink: MessageSink) -> State {
+  case sink {
+    NoticesSink ->
+      State(..state, config: ConnectionConfig(..state.config, notices: None))
+    NotificationsSink ->
       State(
         ..state,
         config: ConnectionConfig(..state.config, notifications: None),

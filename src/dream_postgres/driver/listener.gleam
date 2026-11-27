@@ -69,6 +69,7 @@ import dream_postgres/driver/connection.{
   ConnectionConfig, ConnectionEnded, ConnectionProcessDown, DeadlinePassed,
   Disconnected, ReconnectFailed, Reconnected, ScriptCopyRefused, ScriptFailed,
   ScriptNotConnected, ScriptRefused, ScriptRequestFailed, ScriptUnencodable,
+  SinkDropped,
 }
 import dream_postgres/driver/sink.{
   type Delivery, type Sink, Delivered, MapFailed,
@@ -1109,13 +1110,15 @@ fn handle_session_message(
 
 /// Tells the registry what changed. A failed reconnect needs nothing: the
 /// connection process tries again by itself, and the registry told each
-/// subscriber at the loss.
+/// subscriber at the loss. A dropped sink needs nothing: the map of the
+/// session's notifications sink is `identity`, which never crashes, and
+/// the session has no notices sink.
 fn report(state: SessionState, event: ConnectionEvent) -> Nil {
   case event {
     Connected | Reconnected -> send_to_registry(state.registry, SessionUp)
     connection.ConnectFailed(error) ->
       send_to_registry(state.registry, SessionConnectFailed(error))
-    ReconnectFailed(_error) -> Nil
+    ReconnectFailed(_error) | SinkDropped(_sink) -> Nil
     Disconnected(_error) -> send_to_registry(state.registry, SessionLost)
   }
 }

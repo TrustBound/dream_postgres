@@ -11,6 +11,14 @@
 //// connection and starts a new one, so a broken connection is replaced and
 //// never handed out again.
 ////
+//// The member connects first when its pool gives it the sinks of the
+//// connections (`begin`), and the pool keeps those sinks. When the map of
+//// a sink crashes in one member, the member drops the sink and reports
+//// the drop, and the pool drops the sink in each member (`drop_events_sink`,
+//// `drop_message_sink`). So a sink whose map crashed is called no more in
+//// the pool: not by a connection that replaces another, and not by a
+//// member that the supervisor starts again.
+////
 //// The member traps exits. The exit of its supervisor stops the
 //// connection with a Terminate, then the member. The abnormal exit of its
 //// connection process makes the member start a new one. A normal exit is
@@ -21,12 +29,15 @@
 
 import dream_postgres/driver/connection.{
   type ConnectError, type Connection, type ConnectionConfig, type ConnectionEnd,
-  type ConnectionEvent, ConnectFailed, Connected, ConnectionConfig, Disconnected,
-  ReconnectFailed, Reconnected,
+  type ConnectionEvent, type MessageSink, type Notification, ConnectFailed,
+  Connected, ConnectionConfig, Disconnected, NoticesSink, NotificationsSink,
+  ReconnectFailed, Reconnected, SinkDropped,
 }
 import dream_postgres/driver/housekeeping_sql.{health_check, rollback}
-import dream_postgres/driver/sink.{type Delivery, Delivered, MapFailed}
-import dream_postgres/internal/cell.{Idle}
+import dream_postgres/driver/sink.{
+  type Delivery, type Sink, Delivered, MapFailed,
+}
+import dream_postgres/internal/cell.{type ServerReport, Idle}
 import gleam/erlang/process.{
   type ExitMessage, type Pid, type Subject, ExitMessage, Normal,
 }
@@ -40,16 +51,31 @@ import gleam/otp/supervision.{type ChildSpecification, Transient}
 /// What a member needs, the same for each member of a pool.
 pub type MemberConfig {
   MemberConfig(
-    /// The settings of the connection process. Its `events` sink gets
-    /// every event of each connection process of the member: a replacement
-    /// starts with its own `Connected`. The member sends each event to it,
-    /// and drops it when its map crashes.
+    /// The settings of the connection process. The member does not use
+    /// their `events`, `notices` and `notifications` sinks: it uses the
+    /// sinks that the pool gives it with `begin`.
     connection: ConnectionConfig,
     /// The longest time that the query of a health check may take.
     health_check_deadline_milliseconds: Int,
     /// The longest time that the reset of a returned connection may take:
     /// the wait for its last request, then again for its rollback.
     rollback_deadline_milliseconds: Int,
+  )
+}
+
+/// The sinks that a pool gives to the connections of its members. The
+/// pool keeps them, and drops one in each member when its map crashed in
+/// one member.
+pub type ConnectionSinks {
+  ConnectionSinks(
+    /// Gets every event of each connection process of the member: a
+    /// replacement starts with its own `Connected`. The member's process
+    /// sends each event to it.
+    events: Option(Sink(ConnectionEvent)),
+    /// The `notices` sink of each connection process of the member.
+    notices: Option(Sink(ServerReport)),
+    /// The `notifications` sink of each connection process of the member.
+    notifications: Option(Sink(Notification)),
   )
 }
 
@@ -75,6 +101,13 @@ pub type MemberReport {
   /// The member stopped its connection process, or the process exited.
   /// The member starts a new one.
   MemberReplacing(slot: Int)
+  /// The map of the `events` sink crashed in the member, which dropped
+  /// the sink. The pool drops it in each member.
+  EventsSinkDropped(slot: Int)
+  /// The map of the `notices` or the `notifications` sink crashed in the
+  /// member's connection, which dropped the sink. The member dropped it
+  /// too, and the pool drops it in each member.
+  MessageSinkDropped(slot: Int, sink: MessageSink)
 }
 
 /// A member process.
@@ -83,6 +116,12 @@ pub opaque type Member {
 }
 
 type Message {
+  /// The pool's sinks, for the first connect of the member.
+  Begin(sinks: ConnectionSinks)
+  /// The pool dropped the `events` sink.
+  DropEventsSink
+  /// The pool dropped the `notices` or the `notifications` sink.
+  DropMessageSink(sink: MessageSink)
   Connect(attempt: Int, previous_wait_milliseconds: Int)
   Reset(connection: Connection)
   CheckHealth(connection: Connection)
@@ -102,6 +141,9 @@ type State {
     parent: Pid,
     /// The connection process, while the member has one.
     connection: Option(Connection),
+    /// The sinks that the pool gave, without each one that the pool or
+    /// the member dropped. Each new connection process gets them.
+    sinks: ConnectionSinks,
   )
 }
 
@@ -142,8 +184,10 @@ fn start(
   |> actor.start
 }
 
-/// Sets the member up without waiting for the server: the first connect
-/// is the member's first message.
+/// Sets the member up without waiting for the server or the pool. The
+/// first connect waits for the pool's sinks (`begin`), so that a member
+/// that the supervisor starts again never gets a sink that the pool
+/// dropped.
 fn initialise(
   subject: Subject(Message),
   slot: Int,
@@ -155,13 +199,22 @@ fn initialise(
   let events = process.new_subject()
   let member = Member(subject:, pid: process.self())
   process.send(reports, MemberStarted(slot, member))
-  process.send(subject, Connect(0, 0))
   let selector =
     process.new_selector()
     |> process.select(subject)
     |> process.select_map(events, EventReceived)
     |> process.select_trapped_exits(ExitReceived)
-  State(slot:, config:, reports:, subject:, events:, parent:, connection: None)
+  let sinks = ConnectionSinks(events: None, notices: None, notifications: None)
+  State(
+    slot:,
+    config:,
+    reports:,
+    subject:,
+    events:,
+    parent:,
+    connection: None,
+    sinks:,
+  )
   |> actor.initialised
   |> actor.selecting(selector)
   |> actor.returning(member)
@@ -181,6 +234,52 @@ fn initialise(
 /// The member's process ID.
 pub fn member_pid(member: Member) -> Pid {
   member.pid
+}
+
+/// Gives the member the sinks of its connections, and makes it start its
+/// first connection process. The pool calls it once for each member
+/// process, when the member reports `MemberStarted`.
+///
+/// ## Parameters
+///
+/// - `member`: the member
+/// - `sinks`: the pool's sinks now, without each one that it dropped
+///
+/// ## Returns
+///
+/// `Nil` at once. The member connects in its own process.
+pub fn begin(member: Member, sinks: ConnectionSinks) -> Nil {
+  process.send(member.subject, Begin(sinks))
+}
+
+/// Makes the member drop the `events` sink: it sends no event to it
+/// again.
+///
+/// ## Parameters
+///
+/// - `member`: the member
+///
+/// ## Returns
+///
+/// `Nil` at once.
+pub fn drop_events_sink(member: Member) -> Nil {
+  process.send(member.subject, DropEventsSink)
+}
+
+/// Makes the member drop the `notices` or the `notifications` sink: its
+/// connection process now drops it, and no later connection process of
+/// the member gets it.
+///
+/// ## Parameters
+///
+/// - `member`: the member
+/// - `sink`: the sink to drop
+///
+/// ## Returns
+///
+/// `Nil` at once.
+pub fn drop_message_sink(member: Member, sink: MessageSink) -> Nil {
+  process.send(member.subject, DropMessageSink(sink))
 }
 
 /// Asks the member to make a returned connection ready for reuse: a
@@ -222,6 +321,15 @@ fn handle_message(
   message: Message,
 ) -> actor.Next(State, Message) {
   case message {
+    Begin(sinks:) -> {
+      process.send(state.subject, Connect(0, 0))
+      actor.continue(State(..state, sinks:))
+    }
+    DropEventsSink -> actor.continue(without_events_sink(state))
+    DropMessageSink(sink:) -> {
+      option.map(state.connection, connection.drop_sink(_, sink))
+      actor.continue(without_message_sink(state, sink))
+    }
     Connect(attempt:, previous_wait_milliseconds:) ->
       actor.continue(connect(state, attempt, previous_wait_milliseconds))
     Reset(connection:) -> actor.continue(reset_connection(state, connection))
@@ -229,7 +337,7 @@ fn handle_message(
       actor.continue(check_connection(state, connection))
     EventReceived(event:) -> {
       option.map(report_of_event(state.slot, event), report(state, _))
-      actor.continue(tell(state, event))
+      heed_sink_drop(state, event) |> tell(event) |> actor.continue
     }
     ExitReceived(exit:) -> exit_received(state, exit)
   }
@@ -246,6 +354,8 @@ fn connect(
     ConnectionConfig(
       ..state.config.connection,
       events: Some(sink.to(state.events, identity)),
+      notices: state.sinks.notices,
+      notifications: state.sinks.notifications,
     )
   case connection.start(settings) {
     Ok(started) -> {
@@ -314,23 +424,44 @@ fn replace(state: State, broken: Connection) -> State {
 /// of the mailbox, so that none of them is taken for an event of the next
 /// connection. The stop waits for the process's answer, and the process
 /// sent each of its events before that answer, so they are all here. The
-/// subscriber still gets each of them.
+/// subscriber still gets each of them, and a dropped sink is still
+/// dropped.
 fn drop_stale_events(state: State) -> State {
   case process.receive(state.events, 0) {
-    Ok(event) -> tell(state, event) |> drop_stale_events
+    Ok(event) ->
+      heed_sink_drop(state, event) |> tell(event) |> drop_stale_events
     Error(Nil) -> state
   }
 }
 
 /// The report of a connection event. The member reports a new connection
 /// itself, as `MemberConnected`, once its start worked, and a member's
-/// connection starts with `start`, which never sends `ConnectFailed`.
+/// connection starts with `start`, which never sends `ConnectFailed`. The
+/// member reports a dropped sink in `heed_sink_drop`, also for a
+/// connection that it stopped.
 fn report_of_event(slot: Int, event: ConnectionEvent) -> Option(MemberReport) {
   case event {
     Disconnected(error:) -> Some(SessionLost(slot, error))
     ReconnectFailed(error:) -> Some(MemberConnectFailed(slot, error))
     Reconnected -> Some(SessionBack(slot))
-    Connected | ConnectFailed(_error) -> None
+    Connected | ConnectFailed(_error) | SinkDropped(_sink) -> None
+  }
+}
+
+/// A connection that dropped a sink makes the member drop it too, before
+/// any new connection process can get it, and report the drop to the
+/// pool, which drops it in each member.
+fn heed_sink_drop(state: State, event: ConnectionEvent) -> State {
+  case event {
+    SinkDropped(sink:) -> {
+      report(state, MessageSinkDropped(state.slot, sink))
+      without_message_sink(state, sink)
+    }
+    Connected
+    | ConnectFailed(_error)
+    | Disconnected(_error)
+    | ReconnectFailed(_error)
+    | Reconnected -> state
   }
 }
 
@@ -360,23 +491,39 @@ fn report(state: State, member_report: MemberReport) -> Nil {
   process.send(state.reports, member_report)
 }
 
-/// Sends the event of the connection through the events sink of the
-/// connection settings, if they have one.
+/// Sends the event of the connection through the events sink, if the
+/// member has one.
 fn tell(state: State, event: ConnectionEvent) -> State {
-  case state.config.connection.events {
+  case state.sinks.events {
     Some(events) -> sink.deliver(events, event) |> keep_events(state, _)
     None -> state
   }
 }
 
 /// An events sink whose map crashed is dropped: the member sends nothing
-/// to it again.
+/// to it again, and reports the drop, so that the pool drops it in each
+/// member.
 fn keep_events(state: State, delivery: Delivery) -> State {
   case delivery {
     Delivered -> state
     MapFailed -> {
-      let connection = ConnectionConfig(..state.config.connection, events: None)
-      State(..state, config: MemberConfig(..state.config, connection:))
+      report(state, EventsSinkDropped(state.slot))
+      without_events_sink(state)
     }
+  }
+}
+
+fn without_events_sink(state: State) -> State {
+  State(..state, sinks: ConnectionSinks(..state.sinks, events: None))
+}
+
+/// The member's sinks without `sink`: no later connection process gets
+/// it.
+fn without_message_sink(state: State, sink: MessageSink) -> State {
+  case sink {
+    NoticesSink ->
+      State(..state, sinks: ConnectionSinks(..state.sinks, notices: None))
+    NotificationsSink ->
+      State(..state, sinks: ConnectionSinks(..state.sinks, notifications: None))
   }
 }
