@@ -13,8 +13,8 @@
 //// back.
 
 import bench/histogram.{
-  type Histogram, FractionOutOfRange, HistogramEmpty, new as new_histogram,
-  percentile, record,
+  type Histogram, FractionOutOfRange, HistogramEmpty, merge as merge_histograms,
+  new as new_histogram, percentile, record,
 }
 import bench/new_stack.{script_error_label}
 import bench/old_stack.{query_error_label, start_old_pool, stop_old_pool}
@@ -252,21 +252,67 @@ fn time_old_select_one(server: ServerSettings) -> Result(CallTiming, String) {
     )
     |> map_error(start_error_text),
   )
+  let timing =
+    old_chunks(
+      pool.connection,
+      call_count / old_chunk_calls,
+      CallTiming(
+        calls: 0,
+        failures: 0,
+        total_nanoseconds: 0,
+        latency_nanoseconds: new_histogram(),
+      ),
+    )
+  stop_old_pool(pool)
+  timing
+}
+
+/// The calls of one transaction of the old stack. One transaction of all
+/// the calls ended in pog's QueryTimeout, so the old stack runs them in
+/// transactions of this many calls, with one checkout each.
+const old_chunk_calls = 10_000
+
+fn old_chunks(
+  pool: pog.Connection,
+  remaining: Int,
+  timing: CallTiming,
+) -> Result(CallTiming, String) {
+  case remaining < 1 {
+    True -> Ok(timing)
+    False -> {
+      use chunk <- try(old_chunk(pool))
+      old_chunks(pool, remaining - 1, add_timing(timing, chunk))
+    }
+  }
+}
+
+fn old_chunk(pool: pog.Connection) -> Result(CallTiming, String) {
   let transaction =
-    pog.transaction(pool.connection, fn(held) {
+    pog.transaction(pool, fn(held) {
       Error(
-        time_calls(call_count, fn() {
+        time_calls(old_chunk_calls, fn() {
           pog.query("SELECT 1") |> pog.execute(on: held)
         }),
       )
     })
-  stop_old_pool(pool)
   case transaction {
     Error(TransactionRolledBack(timing)) -> Ok(timing)
     Ok(timing) -> Ok(timing)
     Error(TransactionQueryError(error)) ->
       Error("transaction: " <> query_error_label(error))
   }
+}
+
+fn add_timing(sum: CallTiming, chunk: CallTiming) -> CallTiming {
+  CallTiming(
+    calls: sum.calls + chunk.calls,
+    failures: sum.failures + chunk.failures,
+    total_nanoseconds: sum.total_nanoseconds + chunk.total_nanoseconds,
+    latency_nanoseconds: merge_histograms(
+      sum.latency_nanoseconds,
+      chunk.latency_nanoseconds,
+    ),
+  )
 }
 
 fn start_error_text(error: StartError) -> String {
