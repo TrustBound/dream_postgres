@@ -12,7 +12,7 @@
 //// The cache is a pure value: the connection process keeps it in its
 //// state, and a new session starts with an empty one.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/driver/cell.{type StatementDescription}
 import gleam/dict.{type Dict}

@@ -33,7 +33,7 @@
 //// an earlier pool. The catalog does not depend on one connection: any
 //// connection of the pool can load it.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/driver/catalog_table.{
   type CatalogTable, type RowError, find, find_underlying,

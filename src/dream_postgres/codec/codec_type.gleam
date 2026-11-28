@@ -1,4 +1,4 @@
-//// The codec type and its helpers, for the modules of dream_postgres that
+//// The codec type and its helpers, for the modules of Dream Postgres that
 //// define codecs. An app uses `dream_postgres/codec` and never this module.
 
 import dream_postgres/driver/cell.{
@@ -10,7 +10,7 @@ import gleam/int
 import gleam/list
 import gleam/result
 
-/// Finds what a type OID is. dream_postgres gives each codec a lookup on
+/// Finds what a type OID is. Dream Postgres gives each codec a lookup on
 /// the type catalog of the connection, so a codec of an array, a range or a
 /// composite can find the types of its parts.
 pub type TypeLookup =

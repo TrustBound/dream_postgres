@@ -1,7 +1,7 @@
 //// The codec of `bit` and `varbit`, in PostgreSQL's binary format: the
 //// number of bits (32 bits), then the bits, padded with zeros to whole bytes.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/codec/codec_type.{
   type DecodeIssue, type TypeLookup, Codec, Malformed, binary_bytes, is_base,

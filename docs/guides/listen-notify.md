@@ -1,6 +1,6 @@
 # Listen for notifications
 
-PostgreSQL sends a notification to each session that listens on its channel, when a statement runs `NOTIFY channel, 'payload'` or `pg_notify`. This guide shows how to listen with dream_postgres, which messages a subscriber gets and in which order, and how to run a listener under a supervisor. Each code block is a file that the tests of this package run against PostgreSQL.
+PostgreSQL sends a notification to each session that listens on its channel, when a statement runs `NOTIFY channel, 'payload'` or `pg_notify`. This guide shows how to listen with Dream Postgres, which messages a subscriber gets and in which order, and how to run a listener under a supervisor. Each code block is a file that the tests of this package run against PostgreSQL.
 
 ## Table of Contents
 

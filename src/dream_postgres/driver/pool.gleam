@@ -43,7 +43,7 @@
 //// `pool/`: the holds of a caller, the checkouts and check ins of the
 //// manager, the members, and the closing of the pool.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/driver/catalog.{type Catalog}
 import dream_postgres/driver/pool/holds.{ask}

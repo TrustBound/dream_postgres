@@ -2,7 +2,7 @@
 //// decides when a channel needs `LISTEN` or `UNLISTEN`. It does no I/O (see
 //// `driver/listener`).
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/driver/connection/event.{type ConnectError}
 import dream_postgres/driver/connection/outcome.{type Notification}

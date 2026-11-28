@@ -1,4 +1,4 @@
-# Getting started with dream_postgres
+# Getting started with Dream Postgres
 
 This guide takes you from an empty project to a program that starts a pool, makes its tables, stores a user and reads users back. Each code block is a file that the tests of this package run against PostgreSQL.
 
@@ -22,7 +22,7 @@ Add the package, and `dream_errors` for its error type:
 gleam add dream_postgres dream_errors
 ```
 
-dream_postgres runs on the Erlang target. It has no dependency on Dream or on a web framework, so it works in any Gleam project.
+Dream Postgres runs on the Erlang target. It has no dependency on Dream or on a web framework, so it works in any Gleam project.
 
 You also need a PostgreSQL server. The tests of this package run against PostgreSQL 16, 17, 18 and 19.
 
@@ -147,7 +147,7 @@ pub fn create_user(
 }
 ```
 
-The server prepares each statement and describes its parameters and columns. Before each run, dream_postgres checks the codec of each parameter against the type of the parameter, and the reader against the number and the types of the columns. A mismatch is an error that names the parameter or the column, and the query does not run.
+The server prepares each statement and describes its parameters and columns. Before each run, Dream Postgres checks the codec of each parameter against the type of the parameter, and the reader against the number and the types of the columns. A mismatch is an error that names the parameter or the column, and the query does not run.
 
 ## Step 5: Read users back
 

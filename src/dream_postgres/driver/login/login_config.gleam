@@ -7,7 +7,7 @@
 //// `string.inspect`, the status of a process and a crash report cannot
 //// show it.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/driver/encode.{length_field}
 import dream_postgres/driver/message.{type ProtocolVersion}

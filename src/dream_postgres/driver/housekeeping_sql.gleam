@@ -14,7 +14,7 @@
 //// A listener's LISTEN and UNLISTEN are not in the set: each holds the
 //// caller's channel, so its encoding stays checked.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import gleam/bit_array.{byte_size}
 

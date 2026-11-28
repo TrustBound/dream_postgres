@@ -1,6 +1,6 @@
 # Upgrading to 3.0
 
-dream_postgres 3.0 is a new client. Version 2.x wrapped `dream_postgres_client`, a fork of Pog. Version 3.0 has its own driver, and one module for each task: `dream_postgres/config`, `dream_postgres/pool`, `dream_postgres/query`, `dream_postgres/row`, `dream_postgres/transaction` and more. This guide puts each 2.x function next to its 3.0 form. The 2.x code blocks are the files at the release tag 2.0.0. The 3.0 code blocks are files that the tests of this package run against PostgreSQL.
+Dream Postgres 3.0 is a new client. Version 2.x wrapped `dream_postgres_client`, a fork of Pog. Version 3.0 has its own driver, and one module for each task: `dream_postgres/config`, `dream_postgres/pool`, `dream_postgres/query`, `dream_postgres/row`, `dream_postgres/transaction` and more. This guide puts each 2.x function next to its 3.0 form. The 2.x code blocks are the files at the release tag 2.0.0. The 3.0 code blocks are files that the tests of this package run against PostgreSQL.
 
 ## Table of Contents
 

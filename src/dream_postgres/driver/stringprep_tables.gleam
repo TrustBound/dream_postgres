@@ -7,7 +7,7 @@
 //// `src/common/saslprep.c`, so `driver/saslprep` gives the result that the
 //// server gives.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 /// Table C.1.2: the non-ASCII space characters, which SASLprep maps to
 /// SPACE (U+0020).

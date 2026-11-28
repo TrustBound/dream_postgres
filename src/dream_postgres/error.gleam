@@ -1,4 +1,4 @@
-//// The errors of dream_postgres.
+//// The errors of Dream Postgres.
 ////
 //// Every function that runs a query returns
 //// `Result(a, dream_errors.Error(PostgresError))`. The dream_errors variant
@@ -69,7 +69,7 @@ import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/string
 
-/// Everything that is known about a failure of dream_postgres.
+/// Everything that is known about a failure of Dream Postgres.
 pub type PostgresError {
   PostgresError(
     /// The name that `named` gave the query, if any.
@@ -351,16 +351,16 @@ pub type UrlFault {
   /// The scheme is not `postgres` or `postgresql`.
   UnsupportedScheme(scheme: String)
   /// The URL names more than one host, as libpq takes for a fallback
-  /// list. dream_postgres connects to one host.
+  /// list. Dream Postgres connects to one host.
   MultipleHosts
   /// A host in square brackets has no closing bracket, or has text after
   /// the bracket that is not `:` and a port.
   MalformedBracketedHost
   /// The host is an absolute path: libpq takes it as the directory of a
-  /// Unix socket. dream_postgres connects only over TCP.
+  /// Unix socket. Dream Postgres connects only over TCP.
   UnixSocketHost(path: String)
   /// The URL has no host: libpq takes it as the default Unix socket.
-  /// dream_postgres connects only over TCP.
+  /// Dream Postgres connects only over TCP.
   UnixSocketNotSupported
   /// The port is not a number in 1 to 65535.
   InvalidUrlPort(port: String)
@@ -628,7 +628,7 @@ pub type ConnectFailure {
   TlsFailed(reason: TlsFailure)
   /// The server refused the login or the session, with its error.
   LoginRefused(ServerError)
-  /// The server asked for a login method that dream_postgres does not have.
+  /// The server asked for a login method that Dream Postgres does not have.
   UnsupportedLoginMethod(name: String)
   /// The operating system refused the connection.
   OsRefused(error: Posix)

@@ -29,7 +29,7 @@
 //// machine of `machine`, which reads each message of the server with
 //// `receive`.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/driver/cell.{
   type ColumnDescription, type CommandResult, type ServerReport,

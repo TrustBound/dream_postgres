@@ -2,7 +2,7 @@
 //// (`array_send` and `array_recv` in PostgreSQL's source) and the text form
 //// `{a,"b c",NULL}`. `dream_postgres/codec.array` gives it to a program.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/codec/codec_type.{
   type Codec, type DecodeIssue, type TypeLookup, Codec, Malformed, NullValue,

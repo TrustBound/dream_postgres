@@ -17,7 +17,7 @@
 //// no span wraps. They have no caller span to nest under, and would be a
 //// root span for each idle connection at each health check.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import gleam/int
 import gleam/list

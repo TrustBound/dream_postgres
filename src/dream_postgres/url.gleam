@@ -26,7 +26,7 @@ import gleam/result
 /// host goes in square brackets. A part that the URL does not give keeps
 /// the value of `default_config`, except the database: with no database,
 /// the database is the user, as in libpq. The URL must name a host: with
-/// no host, libpq uses a Unix socket, which dream_postgres does not have.
+/// no host, libpq uses a Unix socket, which Dream Postgres does not have.
 /// With no `sslmode`, the TLS is
 /// the TLS of `default_config`, which is `verify-full`.
 ///

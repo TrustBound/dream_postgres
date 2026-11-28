@@ -18,7 +18,7 @@
 
 <br />
 
-# dream_postgres
+## What is Dream Postgres?
 
 Dream Postgres is a PostgreSQL client for Gleam apps that have to stay up. Write plain SQL, give each query its types, and get typed rows back. Ship a migration that renames a column, and your app names every query it broke the moment it boots, before a single request reaches them.
 
@@ -38,7 +38,7 @@ gleam add dream_postgres dream_errors
 
 Start a pool. The local test server has no certificate, so this example turns TLS off. In production, keep the default, which requires TLS:
 
-### Start a pool <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/connect.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a> <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/getting-started.md#start-a-pool-"><img align="right" alt="Guide: Getting started with dream_postgres" title="Guide: Getting started with dream_postgres" src="https://img.shields.io/badge/%F0%9F%93%96_read-guide-blue.svg?style=flat-square"></a>
+### Start a pool <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/connect.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a> <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/getting-started.md#start-a-pool-"><img align="right" alt="Guide: Getting started with Dream Postgres" title="Guide: Getting started with Dream Postgres" src="https://img.shields.io/badge/%F0%9F%93%96_read-guide-blue.svg?style=flat-square"></a>
 
 ```gleam
 import dream_errors.{type Error}
@@ -276,13 +276,13 @@ The full API reference is on [HexDocs](https://hexdocs.pm/dream_postgres). The g
 
 ## Design Principles
 
-dream_postgres follows Dream's [design principles](https://github.com/TrustBound/dream/blob/release/3.0.0/docs/reference/design-principles.md) and [contributing guide](https://github.com/TrustBound/dream/blob/release/3.0.0/docs/contributing/contributing.md).
+Dream Postgres follows Dream's [design principles](https://github.com/TrustBound/dream/blob/release/3.0.0/docs/reference/design-principles.md) and [contributing guide](https://github.com/TrustBound/dream/blob/release/3.0.0/docs/contributing/contributing.md).
 
 ## About Dream
 
 [Dream](https://github.com/TrustBound/dream) is a collection of Gleam packages for building production web applications. Each package implements its standards completely, shares the same naming and style as the others, and is fully tested. TrustBound builds Dream for its own production systems and shares it in the hope that it helps yours.
 
-dream_postgres works on its own. You don't need the rest of Dream to use it.
+Dream Postgres works on its own. You don't need the rest of Dream to use it.
 
 ## Contributing
 

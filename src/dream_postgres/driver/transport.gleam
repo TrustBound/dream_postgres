@@ -27,7 +27,7 @@
 //// open connection fails with a typed `SendError`, `ReceiveError` or
 //// `SocketError`.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/driver/deadline.{type Deadline, bounded_wait}
 import dream_postgres/driver/decode.{decode_ssl_answer}

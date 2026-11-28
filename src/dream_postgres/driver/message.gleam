@@ -15,7 +15,7 @@
 //// The driver never reads a value: a parameter and a result cell are bytes
 //// or NULL, and the format of each is the one the caller gave.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/driver/cell.{
   type Cell, type ColumnDescription, type Format, type ParameterDescription,

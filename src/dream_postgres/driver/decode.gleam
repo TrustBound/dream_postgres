@@ -16,7 +16,7 @@
 //// as a 16-bit major and a 16-bit minor version. Do not change it to match
 //// the docs.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/driver/cell.{
   type Format, type ParameterDescription, type ServerReport,

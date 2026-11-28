@@ -4,7 +4,7 @@
 //// the process: the recording of a recorder, the SQL of a `PostgresError`,
 //// and the text of the trace span of each statement.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/codec.{type Codec}
 import dream_postgres/codec/codec_type.{type TypeLookup}

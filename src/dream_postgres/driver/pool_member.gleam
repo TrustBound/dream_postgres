@@ -17,7 +17,7 @@
 //// one that the member or a caller asked for, and changes nothing by
 //// itself.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/driver/cell.{Idle}
 import dream_postgres/driver/connection

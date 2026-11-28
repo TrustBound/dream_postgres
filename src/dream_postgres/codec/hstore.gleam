@@ -2,7 +2,7 @@
 //// number of pairs (32 bits), then each key and value as a length
 //// (32 bits, -1 for a NULL value) and its bytes.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/codec/codec_type.{
   type DecodeIssue, type TypeLookup, Codec, Malformed, binary_bytes, is_base,

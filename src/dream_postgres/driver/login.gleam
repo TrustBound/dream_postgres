@@ -18,7 +18,7 @@
 //// No value of this module holds the password as a string (see
 //// `driver/login/login_config`).
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/driver/cell.{type ServerReport, type TransactionStatus}
 import dream_postgres/driver/channel_binding.{

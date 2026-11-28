@@ -13,7 +13,7 @@
 //// No value of this module holds the password: `client_final` takes it and
 //// keeps only the server signature that it expects.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/driver/crypto.{
   Sha256, equal_in_constant_time, exclusive_or, hash, hmac, pbkdf2_hmac,

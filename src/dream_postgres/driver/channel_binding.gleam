@@ -8,7 +8,7 @@
 //// Ed25519, has no `tls-server-end-point` data. PostgreSQL does the same
 //// (`pgtls_get_peer_certificate_hash` in libpq's `fe-secure-openssl.c`).
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/driver/crypto.{
   type HashAlgorithm, Sha224, Sha256, Sha384, Sha512, hash,

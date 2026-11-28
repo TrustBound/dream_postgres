@@ -16,7 +16,7 @@
 //// `pg_type`, so a type has the same description whether its schema is in
 //// the `search_path` or not.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/driver/cell.{
   type Cell, type TypeDescription, type TypeKind, Array, Base, Composite, Domain,

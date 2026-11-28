@@ -18,7 +18,7 @@
 //// the subscriber's process stops. The driver has no logger, so the drop
 //// is the only sign: the receiver gets no more messages from that sink.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import gleam/erlang/process.{type Pid, type Subject}
 

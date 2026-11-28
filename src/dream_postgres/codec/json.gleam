@@ -1,7 +1,7 @@
 //// The codecs of `json` and `jsonb`. The binary form of `jsonb` is a version
 //// byte, 1, then the text.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/codec/codec_type.{
   type DecodeIssue, type TypeLookup, Codec, Malformed, binary_bytes, is_base,

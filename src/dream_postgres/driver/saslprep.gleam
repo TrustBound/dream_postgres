@@ -17,7 +17,7 @@
 //// the normalized text, but a key that differs from the server's key would
 //// make the login fail.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/driver/stringprep_tables.{
   left_to_right, mapped_to_nothing, non_ascii_spaces, prohibited, right_to_left,

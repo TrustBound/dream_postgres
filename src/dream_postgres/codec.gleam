@@ -24,7 +24,7 @@
 //// }
 //// ```
 ////
-//// Before a query runs, dream_postgres compares each codec with the type
+//// Before a query runs, Dream Postgres compares each codec with the type
 //// that PostgreSQL gives the parameter or the column. A codec that does not
 //// take that type stops the query before anything runs.
 
@@ -234,7 +234,7 @@ fn decode_enum_label(
   }
 }
 
-/// A codec of a type that dream_postgres has no codec for, such as an
+/// A codec of a type that Dream Postgres has no codec for, such as an
 /// extension's type. It reads and writes the type's text form.
 ///
 /// ### A codec of the ltree extension <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/ltree_codec.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>

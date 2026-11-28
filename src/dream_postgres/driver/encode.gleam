@@ -8,7 +8,7 @@
 //// The messages of the login are not here: `login.encode_login_message`
 //// writes them, and it cannot fail.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/driver/cell.{
   type Cell, type Format, Binary, BinaryFormat, Null, Text, TextFormat,

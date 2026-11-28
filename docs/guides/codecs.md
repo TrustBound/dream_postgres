@@ -16,7 +16,7 @@ A codec connects a Gleam type and a PostgreSQL type. It writes a Gleam value as 
 
 ## The checks of a codec
 
-Each codec knows the PostgreSQL types that it takes. Before each run, dream_postgres checks the codec of each parameter and of each column against the type that the server gave. A codec that does not take the type is a `Failed` error, and the query does not run. So `codec.int` cannot read a `text` column by mistake.
+Each codec knows the PostgreSQL types that it takes. Before each run, Dream Postgres checks the codec of each parameter and of each column against the type that the server gave. A codec that does not take the type is a `Failed` error, and the query does not run. So `codec.int` cannot read a `text` column by mistake.
 
 A value that does not fit is refused before the query goes to the server. For example, `codec.int` refuses 40000 for an `int2` parameter.
 
@@ -200,7 +200,7 @@ fn theme_decoder() -> decode.Decoder(Theme) {
 
 ## A type with no codec
 
-`codec.custom` makes a codec for a type that dream_postgres has no codec for, such as the type of an extension. It reads and writes the text form of the type. The `from_text` function gives an error for a text that it cannot read:
+`codec.custom` makes a codec for a type that Dream Postgres has no codec for, such as the type of an extension. It reads and writes the text form of the type. The `from_text` function gives an error for a text that it cannot read:
 
 ### A codec for ltree <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/category_path_codec.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 

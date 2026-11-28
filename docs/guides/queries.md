@@ -247,7 +247,7 @@ The connection can be a pool, the connection of a transaction, or the connection
 
 ## The checks before each run
 
-The server prepares each statement and describes its parameters and its columns. Before each run, dream_postgres checks the query against that description:
+The server prepares each statement and describes its parameters and its columns. Before each run, Dream Postgres checks the query against that description:
 
 - The number of parameters must be the number that the SQL uses.
 - The codec of each parameter must take the type of the parameter.

@@ -1,4 +1,4 @@
-//// The values that pass between the driver and the rest of dream_postgres.
+//// The values that pass between the driver and the rest of Dream Postgres.
 ////
 //// The driver moves bytes. It never decodes a value: a parameter goes to
 //// the server as the bytes that a codec wrote, and a cell of a row comes

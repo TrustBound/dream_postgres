@@ -2,7 +2,7 @@
 //// the settings, the messages of the two actors, what a subscriber gets,
 //// and the calls from one process to the other.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/driver/cell.{type ServerReport, type TransactionStatus}
 import dream_postgres/driver/connection/event.{

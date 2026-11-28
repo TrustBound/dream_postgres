@@ -87,7 +87,7 @@ A wrong config, such as an empty host or a pool size below 1, is an `Invalid` er
 - The user, the password, the host and the database are percent-decoded. Write `%40` for an `@` in the password.
 - An IPv6 host goes in square brackets: `postgres://[2001:db8::1234]:5432/app`.
 - A part that the URL does not give keeps the value of `default_config`. The database is the exception: with no database, the database is the user, as in libpq.
-- The URL must name a host. With no host, libpq uses a Unix socket, and dream_postgres has no Unix socket connection.
+- The URL must name a host. With no host, libpq uses a Unix socket, and Dream Postgres has no Unix socket connection.
 - With no `sslmode`, the TLS is the TLS of `default_config`, which is the same as `verify-full`. libpq starts with `prefer`, which checks no certificate.
 
 The other settings of the config keep their defaults. Change them with the setting functions after `parse_database_url`:
@@ -174,7 +174,7 @@ With `direct: True`, the connection starts TLS at once and does not ask the serv
 
 These settings follow the `sslmode` and `sslnegotiation` settings of libpq:
 
-| libpq | dream_postgres |
+| libpq | Dream Postgres |
 |---|---|
 | `sslmode=disable` | `TlsOff` |
 | `sslmode=prefer` | `TlsPreferred` |
@@ -295,7 +295,7 @@ pub fn start_app_supervisor(
 When a connection loses its session, it connects again. Before each attempt it waits. The wait comes from the reconnect delays and the reconnect strategy:
 
 - `reconnect_delays` sets the first delay and the longest delay. The delay doubles after each failed attempt, up to the longest delay. The default is 100 ms, up to 10 seconds.
-- `reconnect_strategy` sets a function that gets a `ReconnectStep` and gives the wait in milliseconds. dream_postgres keeps the wait between 0 and the longest delay.
+- `reconnect_strategy` sets a function that gets a `ReconnectStep` and gives the wait in milliseconds. Dream Postgres keeps the wait between 0 and the longest delay.
 
 A `ReconnectStep` has three fields:
 

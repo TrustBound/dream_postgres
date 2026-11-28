@@ -7,7 +7,7 @@
 //// stays until the transaction ends: a status that is not
 //// `InFailedTransaction` clears it.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/driver/cell.{
   type ServerReport, type TransactionStatus, Idle, InFailedTransaction,

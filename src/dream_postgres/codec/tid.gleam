@@ -1,7 +1,7 @@
 //// The codec of `tid`, in PostgreSQL's binary format: the block number
 //// (32 bits), then the offset (16 bits).
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/codec/codec_type.{
   type DecodeIssue, type TypeLookup, Codec, binary_bytes, is_base, wrong_size,

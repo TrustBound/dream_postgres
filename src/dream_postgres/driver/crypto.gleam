@@ -5,7 +5,7 @@
 //// input. The application must start `crypto`, so `gleam.toml` names it in
 //// `extra_applications`.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 /// A hash function of the Erlang `crypto` application. Each name is the
 /// atom that `crypto` uses for it.

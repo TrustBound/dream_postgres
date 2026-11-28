@@ -1,6 +1,6 @@
 # Trace queries with OpenTelemetry
 
-dream_postgres makes an OpenTelemetry span for each call that your app makes to the database. This guide shows the name and the attributes of each span, what a span never holds, and what your app adds to export the spans. The code blocks are files that the tests of this package run against PostgreSQL, with a test tracer that records the spans.
+Dream Postgres makes an OpenTelemetry span for each call that your app makes to the database. This guide shows the name and the attributes of each span, what a span never holds, and what your app adds to export the spans. The code blocks are files that the tests of this package run against PostgreSQL, with a test tracer that records the spans.
 
 ## Table of Contents
 
@@ -14,7 +14,7 @@ dream_postgres makes an OpenTelemetry span for each call that your app makes to 
 
 ## What makes a span
 
-dream_postgres depends on `opentelemetry_api` only. The driver starts a span of kind `CLIENT` for each statement that the app sends: the prepare and the run of a query, a `run_sql` call, the commands of a transaction, a `copy_from` and a `copy_to`. The span starts and ends in the process that made the call, so it is a child of the current span of that process, for example the span of an HTTP request.
+Dream Postgres depends on `opentelemetry_api` only. The driver starts a span of kind `CLIENT` for each statement that the app sends: the prepare and the run of a query, a `run_sql` call, the commands of a transaction, a `copy_from` and a `copy_to`. The span starts and ends in the process that made the call, so it is a child of the current span of that process, for example the span of an HTTP request.
 
 With no OpenTelemetry SDK running, each span call is a no-op of the API.
 
@@ -119,7 +119,7 @@ A hold of a pool connection makes no span of its own either. Each statement on t
 
 To export the spans, the app runs the OpenTelemetry Erlang SDK and an exporter. The SDK is the Hex package `opentelemetry`, and its OTLP exporter is the Hex package `opentelemetry_exporter`. Their setup and their settings are in the [OpenTelemetry Erlang documentation](https://opentelemetry.io/docs/languages/erlang/).
 
-The tests of dream_postgres do not run the SDK or an exporter. They install a test tracer through the API, and they check the spans that it records. So this guide shows no tested code for the setup of the SDK.
+The tests of Dream Postgres do not run the SDK or an exporter. They install a test tracer through the API, and they check the spans that it records. So this guide shows no tested code for the setup of the SDK.
 
 ## Where to go next
 

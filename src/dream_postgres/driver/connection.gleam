@@ -34,7 +34,7 @@
 //// as `startup`, `simple_query`, `extended_query`, `copy_caller`, `cancel`
 //// and `reconnection`.
 ////
-//// This module is internal to dream_postgres.
+//// This module is internal to Dream Postgres.
 
 import dream_postgres/driver/connection/call.{
   type Connection, Connection, call, send_request,
