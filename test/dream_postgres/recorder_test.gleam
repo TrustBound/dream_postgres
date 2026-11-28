@@ -932,7 +932,7 @@ pub fn tests() -> TestSuite {
             use pool_child <- result.try(
               server_pools.config(recorded_scenarios.server_port)
               |> config.record(test_recorder)
-              |> pool.supervised(name: pool_name)
+              |> pool.supervised_pool(name: pool_name)
               |> result.map_error(string.inspect),
             )
             static_supervisor.new(static_supervisor.OneForOne)

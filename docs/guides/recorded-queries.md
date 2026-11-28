@@ -213,14 +213,14 @@ The test of this guide plays back `test/recordings/api_key_create.json` with the
 
 To play back in CI, commit the recording file with the test. To record again, for example after a query changed, run the test one time in `Record` mode against a database.
 
-`pool.supervised` takes a recorder in each mode. In `Playback` mode the pool under the name has no database: it starts no connection and dials nothing, and `named_connection` answers from the recording. After the supervisor starts the pool again, the same name answers the next recorded request:
+`supervised_pool` takes a recorder in each mode. In `Playback` mode the pool under the name has no database: it starts no connection and dials nothing, and `named_connection` answers from the recording. After the supervisor starts the pool again, the same name answers the next recorded request:
 
 ### Play back under a supervisor <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_app_supervisor.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_postgres/config.{type Config, record}
 import dream_postgres/error.{describe_error}
-import dream_postgres/pool.{type PoolName, supervised}
+import dream_postgres/pool.{type PoolName, supervised_pool}
 import dream_postgres/recorder.{type Recorder}
 import gleam/otp/actor
 import gleam/otp/static_supervisor.{type Supervisor}
@@ -238,7 +238,7 @@ pub fn start_app_supervisor(
   use pool_child <- result.try(
     app_config(config)
     |> record(test_recorder)
-    |> supervised(name: pool_name)
+    |> supervised_pool(name: pool_name)
     |> result.map_error(describe_error),
   )
   static_supervisor.new(static_supervisor.OneForOne)

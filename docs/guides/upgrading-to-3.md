@@ -25,12 +25,12 @@ Dream Postgres 3.0 is a new client. Version 2.x wrapped `dream_postgres_client`,
 
 | 2.x | 3.0 |
 |---|---|
-| `client.new(pool_name)` | `default_config()`. A pool needs a name only under a supervisor: `supervised(config, name:)`. |
+| `client.new(pool_name)` | `default_config()`. A pool needs a name only under a supervisor: `supervised_pool(config, name:)`. |
 | `client.host`, `port`, `database`, `user`, `password`, `pool_size` | the same names in `dream_postgres/config` |
 | `client.connect(config)` | `start_pool(config)` |
-| `dream_postgres_client.supervised(config)` | `supervised(config, name:)` |
+| `dream_postgres_client.supervised(config)` | `supervised_pool(config, name:)` |
 | `dream_postgres_client.named_connection(name)` | `named_connection(name)` |
-| `client.from_url(url)`, `client.parse_config(name, url)` | none: see [What 3.0 does not have](#what-30-does-not-have) |
+| `client.from_url(url)`, `client.parse_config(name, url)` | `parse_database_url(url)` in `dream_postgres/url`, which reads the URL as libpq does |
 | `client.check(connection)` | none. To check the queries against the schema at boot, use `verify_queries`. |
 | `dream_postgres_client.query(sql)` | `query(sql)` |
 | `dream_postgres_client.parameter(dream_postgres_client.int(x))` | `parameter(codec.int, x)` |
@@ -306,7 +306,7 @@ import dream_errors.{type Error}
 import dream_postgres/codec.{text}
 import dream_postgres/config.{type Config}
 import dream_postgres/error.{type PostgresError, describe_error}
-import dream_postgres/pool.{type PoolName, named_connection, supervised}
+import dream_postgres/pool.{type PoolName, named_connection, supervised_pool}
 import dream_postgres/query.{one, query}
 import dream_postgres/row.{single}
 import gleam/otp/actor
@@ -320,7 +320,7 @@ pub fn start_supervisor(
   pool_name: PoolName,
 ) -> Result(actor.Started(Supervisor), String) {
   use pool_child <- result.try(
-    supervised(config, name: pool_name)
+    supervised_pool(config, name: pool_name)
     |> result.map_error(describe_error),
   )
   static_supervisor.new(static_supervisor.OneForOne)
@@ -403,7 +403,6 @@ pub fn start_api_key_recorder(
 
 These 2.x functions have no 3.0 form:
 
-- `client.from_url` and `client.parse_config`: 3.0 reads no `DATABASE_URL`. Set each part of the config with its own function.
 - `client.check`: 3.0 has no call that only checks that the database answers. `verify_queries` checks the queries against the schema at boot.
 - `recorder.parse_mode`: the test reads the mode from its own config, and gives the `recorder.Mode` value to `recorder.mode`.
 

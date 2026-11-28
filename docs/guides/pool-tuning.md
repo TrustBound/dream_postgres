@@ -84,7 +84,7 @@ Five more settings change the times of the pool. Each time is in milliseconds:
 | `health_check_interval` | Interval between health checks | 30_000 |
 | `return_rollback_timeout` | Longest time of the rollback when a call gives back a connection | 5000 |
 
-A value below 1 is an `InvalidConfig` error at `start_pool` and at `supervised`, with the fault `InvalidConnectTimeout`, `InvalidSetupTimeout`, `InvalidCancelTimeout`, `InvalidHealthCheckInterval` or `InvalidReturnRollbackTimeout`. Nothing starts.
+A value below 1 is an `InvalidConfig` error at `start_pool` and at `supervised_pool`, with the fault `InvalidConnectTimeout`, `InvalidSetupTimeout`, `InvalidCancelTimeout`, `InvalidHealthCheckInterval` or `InvalidReturnRollbackTimeout`. Nothing starts.
 
 ### A pool on a distant server <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/distant_server.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 

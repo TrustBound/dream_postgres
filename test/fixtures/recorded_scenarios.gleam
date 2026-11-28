@@ -197,7 +197,7 @@ pub fn start_supervised_playback(
     server_pools.config(closed_port)
     |> settings.app_settings
     |> config.record(test_recorder)
-    |> pool.supervised(name: pool_name)
+    |> pool.supervised_pool(name: pool_name)
     |> result.map_error(string.inspect),
   )
   static_supervisor.new(static_supervisor.OneForOne)

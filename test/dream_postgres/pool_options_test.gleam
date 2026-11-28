@@ -17,7 +17,7 @@ import dream_postgres/driver/pool/pool_failure
 import dream_postgres/driver/transport
 import dream_postgres/error
 import dream_postgres/pool.{
-  named_connection, start_pool, supervised, with_connection,
+  named_connection, start_pool, supervised_pool, with_connection,
 } as postgres_pool
 import dream_postgres/query.{all, one, query, run_sql}
 import dream_postgres/row.{single}
@@ -165,17 +165,20 @@ fn time_setting_tests() {
             |> be_equal(error.InvalidConfig(fault))
             |> or_fail_with("Expected InvalidConfig at start")
           }),
-          it(setter_name <> " below 1 is InvalidConfig at supervised", fn() {
-            // Act and assert
-            config
-            |> supervised(name: process.new_name("refused_time_setting"))
-            |> should
-            |> be_error()
-            |> have_cause()
-            |> have_reason()
-            |> be_equal(error.InvalidConfig(fault))
-            |> or_fail_with("Expected InvalidConfig at supervised")
-          }),
+          it(
+            setter_name <> " below 1 is InvalidConfig at supervised_pool",
+            fn() {
+              // Act and assert
+              config
+              |> supervised_pool(name: process.new_name("refused_time_setting"))
+              |> should
+              |> be_error()
+              |> have_cause()
+              |> have_reason()
+              |> be_equal(error.InvalidConfig(fault))
+              |> or_fail_with("Expected InvalidConfig at supervised_pool")
+            },
+          ),
         ]
       },
     )

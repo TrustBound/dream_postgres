@@ -28,7 +28,7 @@ pub type Connection =
 /// Checks the config and starts the pool, linked to the calling process.
 /// The connections connect in the background: a server that does not
 /// answer shows as an error of the first query. For a pool under a
-/// supervisor, use `supervised`.
+/// supervisor, use `supervised_pool`.
 pub fn start_pool(config: Config) -> Result(Connection, Error(PostgresError)) {
   use _checked <- result.try(check_times(config))
   let settings = pool_settings(config, [], None)
@@ -71,7 +71,7 @@ pub type PoolName =
 /// import dream_postgres/codec.{text}
 /// import dream_postgres/config.{type Config}
 /// import dream_postgres/error.{type PostgresError, describe_error}
-/// import dream_postgres/pool.{type PoolName, named_connection, supervised}
+/// import dream_postgres/pool.{type PoolName, named_connection, supervised_pool}
 /// import dream_postgres/query.{one, query}
 /// import dream_postgres/row.{single}
 /// import gleam/otp/actor
@@ -85,7 +85,7 @@ pub type PoolName =
 ///   pool_name: PoolName,
 /// ) -> Result(actor.Started(Supervisor), String) {
 ///   use pool_child <- result.try(
-///     supervised(config, name: pool_name)
+///     supervised_pool(config, name: pool_name)
 ///     |> result.map_error(describe_error),
 ///   )
 ///   static_supervisor.new(static_supervisor.OneForOne)
@@ -103,7 +103,7 @@ pub type PoolName =
 ///   |> one(single(text), named_connection(pool_name))
 /// }
 /// ```
-pub fn supervised(
+pub fn supervised_pool(
   config: Config,
   name name: PoolName,
 ) -> Result(ChildSpecification(Connection), Error(PostgresError)) {

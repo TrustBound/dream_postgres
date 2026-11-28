@@ -45,7 +45,7 @@ pub fn run_on_supervised_pool(
 
 fn start_supervisor(config: Config, name: PoolName) -> Result(Pid, String) {
   use child <- result.try(
-    pool.supervised(config, name:)
+    pool.supervised_pool(config, name:)
     |> result.map_error(string.inspect),
   )
   static_supervisor.new(static_supervisor.OneForOne)

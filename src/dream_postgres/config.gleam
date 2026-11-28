@@ -2,7 +2,7 @@
 //// pool, TLS, the statement cache, the interceptors, the secrets, a
 //// recorder, and the subjects for notices and pool events. Build one with
 //// `default_config` and the functions that set one field each, then give it
-//// to `pool.start_pool` or `pool.supervised`.
+//// to `pool.start_pool` or `pool.supervised_pool`.
 
 import dream_errors.{type Error}
 import dream_postgres/codec.{type Codec}
@@ -184,7 +184,7 @@ pub fn checkout_timeout(config: Config, milliseconds: Int) -> Config {
 
 /// Sets the longest time in milliseconds of each TCP connect, TLS answer
 /// and TLS handshake of a new connection. The default is 5000. A value
-/// below 1 is `InvalidConfig` at `start_pool` and at `supervised`.
+/// below 1 is `InvalidConfig` at `start_pool` and at `supervised_pool`.
 pub fn connect_timeout(config: Config, milliseconds: Int) -> Config {
   Config(..config, connect_timeout_milliseconds: milliseconds)
 }
@@ -192,7 +192,7 @@ pub fn connect_timeout(config: Config, milliseconds: Int) -> Config {
 /// Sets the longest time in milliseconds of one setup of a new
 /// connection: the TCP connect, TLS and the login together. The default
 /// is 10_000. A value below 1 is `InvalidConfig` at `start_pool` and at
-/// `supervised`.
+/// `supervised_pool`.
 pub fn setup_timeout(config: Config, milliseconds: Int) -> Config {
   Config(..config, setup_timeout_milliseconds: milliseconds)
 }
@@ -200,7 +200,7 @@ pub fn setup_timeout(config: Config, milliseconds: Int) -> Config {
 /// Sets the longest time in milliseconds of the cancel after a query
 /// timeout. When the cancel takes longer, the pool closes and replaces
 /// the connection. The default is 2000. A value below 1 is
-/// `InvalidConfig` at `start_pool` and at `supervised`.
+/// `InvalidConfig` at `start_pool` and at `supervised_pool`.
 pub fn cancel_timeout(config: Config, milliseconds: Int) -> Config {
   Config(..config, cancel_timeout_milliseconds: milliseconds)
 }
@@ -208,7 +208,7 @@ pub fn cancel_timeout(config: Config, milliseconds: Int) -> Config {
 /// Sets the time in milliseconds between two health checks of a
 /// connection that was free and unused for the whole interval. The
 /// default is 30_000. A value below 1 is `InvalidConfig` at `start_pool` and
-/// at `supervised`.
+/// at `supervised_pool`.
 pub fn health_check_interval(config: Config, milliseconds: Int) -> Config {
   Config(..config, health_check_interval_milliseconds: milliseconds)
 }
@@ -217,7 +217,7 @@ pub fn health_check_interval(config: Config, milliseconds: Int) -> Config {
 /// sends when a call gives back a connection with a transaction open.
 /// When the rollback takes longer, the pool replaces the connection. The
 /// default is 5000. A value below 1 is `InvalidConfig` at `start_pool` and at
-/// `supervised`.
+/// `supervised_pool`.
 pub fn return_rollback_timeout(config: Config, milliseconds: Int) -> Config {
   Config(..config, return_rollback_timeout_milliseconds: milliseconds)
 }
@@ -338,11 +338,11 @@ pub fn secret_column(
   )
 }
 
-/// Attaches a started recorder: `start_pool` and `supervised` then make the
+/// Attaches a started recorder: `start_pool` and `supervised_pool` then make the
 /// connection of the recorder's mode. In `Record` mode it is a pool with
 /// the recorder after all other interceptors. In `Playback` mode it has no
 /// database: `start_pool` gives a connection that the recording answers, and
-/// `supervised` gives a pool under the name that starts no connection and
+/// `supervised_pool` gives a pool under the name that starts no connection and
 /// answers from the recording. In `Passthrough` mode it is a pool, and
 /// nothing is saved. `stop_pool` of the connection stops the recorder.
 ///

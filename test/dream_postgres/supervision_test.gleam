@@ -59,7 +59,7 @@ pub fn tests() -> TestSuite {
     it("refuses a config that cannot start, before any supervisor", fn() {
       // Act and assert
       server_pools.config(70_000)
-      |> pool.supervised(name: process.new_name("supervised_bad_port"))
+      |> pool.supervised_pool(name: process.new_name("supervised_bad_port"))
       |> should
       |> be_error()
       |> have_cause()

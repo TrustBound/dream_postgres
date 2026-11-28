@@ -209,7 +209,7 @@ The test of this example connects to a test server with a certificate from a tes
 
 ## Run the pool under a supervisor
 
-A pool that runs for the whole life of an app goes under the app's supervisor. `supervised` gives the child specification of the pool, under a name. `named_connection` gives a connection that holds only that name:
+A pool that runs for the whole life of an app goes under the app's supervisor. `supervised_pool` gives the child specification of the pool, under a name. `named_connection` gives a connection that holds only that name:
 
 ### Start the pool under a supervisor <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/supervised_pool.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -218,7 +218,7 @@ import dream_errors.{type Error}
 import dream_postgres/codec.{text}
 import dream_postgres/config.{type Config}
 import dream_postgres/error.{type PostgresError, describe_error}
-import dream_postgres/pool.{type PoolName, named_connection, supervised}
+import dream_postgres/pool.{type PoolName, named_connection, supervised_pool}
 import dream_postgres/query.{one, query}
 import dream_postgres/row.{single}
 import gleam/otp/actor
@@ -232,7 +232,7 @@ pub fn start_supervisor(
   pool_name: PoolName,
 ) -> Result(actor.Started(Supervisor), String) {
   use pool_child <- result.try(
-    supervised(config, name: pool_name)
+    supervised_pool(config, name: pool_name)
     |> result.map_error(describe_error),
   )
   static_supervisor.new(static_supervisor.OneForOne)
@@ -253,16 +253,16 @@ pub fn current_database(
 
 Make the name one time when the program starts, with `process.new_name("database")`. Each name is an atom, and the Erlang VM never frees an atom.
 
-`supervised` checks the config, so a wrong config is an error before the supervisor starts. After a restart, the new pool runs under the same name, so a connection from `named_connection` keeps working. While no pool runs under the name, each call fails with `PoolStopped`, an `Unavailable` error.
+`supervised_pool` checks the config, so a wrong config is an error before the supervisor starts. After a restart, the new pool runs under the same name, so a connection from `named_connection` keeps working. While no pool runs under the name, each call fails with `PoolStopped`, an `Unavailable` error.
 
-A config with a recorder in `Playback` mode also works with `supervised`. The pool under the name then has no database: it starts no connection, and `named_connection` answers from the recording. The [recorded queries guide](recorded-queries.md#record-then-play-back) shows the recorder.
+A config with a recorder in `Playback` mode also works with `supervised_pool`. The pool under the name then has no database: it starts no connection, and `named_connection` answers from the recording. The [recorded queries guide](recorded-queries.md#record-then-play-back) shows the recorder.
 
 ### Play back under a supervisor <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_app_supervisor.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_postgres/config.{type Config, record}
 import dream_postgres/error.{describe_error}
-import dream_postgres/pool.{type PoolName, supervised}
+import dream_postgres/pool.{type PoolName, supervised_pool}
 import dream_postgres/recorder.{type Recorder}
 import gleam/otp/actor
 import gleam/otp/static_supervisor.{type Supervisor}
@@ -280,7 +280,7 @@ pub fn start_app_supervisor(
   use pool_child <- result.try(
     app_config(config)
     |> record(test_recorder)
-    |> supervised(name: pool_name)
+    |> supervised_pool(name: pool_name)
     |> result.map_error(describe_error),
   )
   static_supervisor.new(static_supervisor.OneForOne)

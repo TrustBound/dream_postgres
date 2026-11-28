@@ -2,7 +2,7 @@ import dream_errors.{type Error}
 import dream_postgres/codec.{text}
 import dream_postgres/config.{type Config}
 import dream_postgres/error.{type PostgresError, describe_error}
-import dream_postgres/pool.{type PoolName, named_connection, supervised}
+import dream_postgres/pool.{type PoolName, named_connection, supervised_pool}
 import dream_postgres/query.{one, query}
 import dream_postgres/row.{single}
 import gleam/otp/actor
@@ -16,7 +16,7 @@ pub fn start_supervisor(
   pool_name: PoolName,
 ) -> Result(actor.Started(Supervisor), String) {
   use pool_child <- result.try(
-    supervised(config, name: pool_name)
+    supervised_pool(config, name: pool_name)
     |> result.map_error(describe_error),
   )
   static_supervisor.new(static_supervisor.OneForOne)
