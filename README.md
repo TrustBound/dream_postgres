@@ -20,7 +20,7 @@
 
 ## What is Dream Postgres?
 
-Dream Postgres is a PostgreSQL client for Gleam apps that have to stay up. Write plain SQL, give each query its types, and get typed rows back. Ship a migration that renames a column, and your app names every query it broke the moment it boots, before a single request reaches them.
+Dream Postgres connects your Gleam app to PostgreSQL and keeps it honest. Write the SQL you already know and get typed results back. When a change to your schema breaks a query, your app tells you the moment it starts, not when a customer finds it. It's secure by default, it keeps your connections healthy, and your tests can run without a database at all.
 
 ## Features
 
