@@ -50,7 +50,7 @@ dream_errors = ">= 1.0.0 and < 2.0.0"
 # Not on Hex yet. A path dependency for development only: the release
 # needs it on Hex first, and no published package may have a path or git
 # dependency.
-dream_uuid = { path = "../dream_uuid" }
+dream_uuid = ">= 1.0.0 and < 2.0.0"
 
 [dev-dependencies]
 dream_test = ">= 3.0.0 and < 4.0.0"
