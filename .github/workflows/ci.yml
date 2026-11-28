@@ -26,6 +26,10 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          # The upgrade guide compares its 2.x code blocks with the files at
+          # tag 2.0.0, so the snippet check needs the tags.
+          fetch-depth: 0
 
       # Keep downloaded packages between runs, so gleam does not ask the Hex
       # API to resolve versions on every run. The key is unique per run; the
