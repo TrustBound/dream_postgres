@@ -1,6 +1,6 @@
 name = "dream_postgres"
 version = "3.0.0"
-description = "A PostgreSQL client for Gleam, with queries that are checked against the database before they run"
+description = "Type-safe PostgreSQL for Gleam. Checked before it runs."
 licences = ["MIT"]
 repository = { type = "github", user = "TrustBound", repo = "dream_postgres" }
 # The modules that are not part of the public API. Each sits in the folder

@@ -1,7 +1,7 @@
 <div align="center">
   <img src="https://raw.githubusercontent.com/TrustBound/dream/main/ricky_and_lucy.png" alt="Ricky Moony and Lucy, a moon shaped mascot for Dream with the star shaped mascot for Gleam, each with cute cartoon eyes and a smile" width="200">
 
-<b>A PostgreSQL client for Gleam, with queries that are checked against the database before they run</b>
+<b>Type-safe PostgreSQL for Gleam. Checked before it runs.</b>
 
 </div>
 
@@ -20,20 +20,13 @@
 
 # dream_postgres
 
-dream_postgres is a PostgreSQL client for Gleam on the Erlang target. It keeps a pool of connections, checks the codecs of each query against the types of the database before the query runs, and runs transactions as a pipe of steps. Every failure is a `dream_errors.Error`, so your app handles it the same way as the errors of the other [Dream](https://github.com/TrustBound/dream) packages.
+Dream Postgres is a PostgreSQL client for Gleam apps that have to stay up. Write plain SQL, give each query its types, and get typed rows back. Ship a migration that renames a column, and your app names every query it broke the moment it boots, before a single request reaches them.
 
-dream_postgres has its own implementation of the PostgreSQL protocol. It has no dependency on another PostgreSQL client.
-
-## Features
-
-- ✅ A pool of connections, alone or under your supervisor, with reconnects and health checks
-- ✅ TLS on by default, with the certificate and the host checked, and the `sslmode` settings of libpq
-- ✅ Login with SCRAM-SHA-256 and channel binding, MD5, or a cleartext password
-- ✅ Queries with typed parameters and row readers, checked against the server before each run
-- ✅ Codecs for the built-in types, for `hstore`, `citext` and pgvector, and for your own enums, composite types and extension types
-- ✅ Transactions as a pipe of steps and checks, with isolation levels and savepoints
-- ✅ Errors with a kind from `dream_errors` and every field that PostgreSQL sent
-- ✅ Binary `COPY`, `LISTEN` and `NOTIFY`, interceptors, OpenTelemetry traces, recorded queries for tests, and a boot check of every query
+- **Tests without a database.** Record real queries once and replay them in CI. Passwords and tokens never reach the recording.
+- **Transactions you can read.** A transaction is a pipe of steps and checks, with savepoints and isolation levels.
+- **Secure by default.** TLS checks the certificate and the host, and logins use SCRAM-SHA-256 with channel binding.
+- **The types you actually use.** JSON, arrays, ranges, hstore, citext, pgvector, and your own enums and composite types.
+- **All of PostgreSQL.** Binary COPY, LISTEN and NOTIFY, a supervised pool, OpenTelemetry traces, and errors that carry every field PostgreSQL sends.
 
 ## Installation
 
