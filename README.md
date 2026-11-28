@@ -287,7 +287,9 @@ dream_postgres follows Dream's [design principles](https://github.com/TrustBound
 
 ## About Dream
 
-This package was first built for the [Dream](https://github.com/TrustBound/dream) web toolkit. It is standalone, and you can use it in any Gleam project. It follows Dream's design principles and is maintained as part of the Dream ecosystem.
+[Dream](https://github.com/TrustBound/dream) is a collection of Gleam packages for building production web applications. Each package implements its standards completely, shares the same naming and style as the others, and is fully tested. TrustBound builds Dream for its own production systems and shares it in the hope that it helps yours.
+
+dream_postgres works on its own. You don't need the rest of Dream to use it.
 
 ## Contributing
 
