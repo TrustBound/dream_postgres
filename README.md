@@ -22,48 +22,75 @@
 
 Dream Postgres is a PostgreSQL client for Gleam apps that have to stay up. Write plain SQL, give each query its types, and get typed rows back. Ship a migration that renames a column, and your app names every query it broke the moment it boots, before a single request reaches them.
 
-- **Tests without a database.** Record real queries once and replay them in CI. Passwords and tokens never reach the recording.
-- **Transactions you can read.** A transaction is a pipe of steps and checks, with savepoints and isolation levels.
-- **Secure by default.** TLS checks the certificate and the host, and logins use SCRAM-SHA-256 with channel binding.
-- **The types you actually use.** JSON, arrays, ranges, hstore, citext, pgvector, and your own enums and composite types.
-- **All of PostgreSQL.** Binary COPY, LISTEN and NOTIFY, a supervised pool, OpenTelemetry traces, and errors that carry every field PostgreSQL sends.
+## Features
 
-## Installation
+### Queries checked before they run
 
-```sh
-gleam add dream_postgres dream_errors
-```
+Plain SQL with typed parameters and rows, checked against your real database. [Read more](https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/boot-check.md).
 
-## Quick Start
+| Feature                    | What you get                                                                   |
+| -------------------------- | ------------------------------------------------------------------------------ |
+| ✍️ **Plain SQL**           | Write the SQL you already know, with typed parameters and typed rows           |
+| 🚦 **Boot check**          | Every query is checked against the live database when your app starts          |
+| 🔎 **Checked on each run** | Each parameter and column is checked against the server's types before it runs |
+| 🏷️ **Named queries**       | An error or a trace span names the query it came from                          |
 
-Start a pool. The local test server has no certificate, so this example turns TLS off. In production, keep the default, which requires TLS:
+### Tests without a database
 
-### Start a pool <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/connect.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a> <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/getting-started.md#start-a-pool-"><img align="right" alt="Guide: Getting started with Dream Postgres" title="Guide: Getting started with Dream Postgres" src="https://img.shields.io/badge/%F0%9F%93%96_read-guide-blue.svg?style=flat-square"></a>
+Record a test's queries once, then play them back in every run. [Read more](https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/recorded-queries.md).
 
-```gleam
-import dream_errors.{type Error}
-import dream_postgres/config.{
-  TlsOff, database, default_config, host, password, pool_size, port, tls, user,
-}
-import dream_postgres/error.{type PostgresError}
-import dream_postgres/pool.{type Connection, start_pool}
+| Feature                  | What you get                                                                     |
+| ------------------------ | -------------------------------------------------------------------------------- |
+| 🎙️ **Recorded queries**  | Tests of database code that run with no PostgreSQL                               |
+| 🔐 **Secrets stay out**  | Passwords and tokens are replaced before they reach a recording, error or span   |
+| 🧰 **Interceptors**      | Change, log, answer or refuse any query, in tests or in production               |
 
-/// Starts a pool of 4 connections to the database `dream_test` on this
-/// machine. The local test server has no certificate, so TLS is off.
-pub fn connect(port_number: Int) -> Result(Connection, Error(PostgresError)) {
-  default_config()
-  |> host("localhost")
-  |> port(port_number)
-  |> database("dream_test")
-  |> user("dream")
-  |> password("dream")
-  |> pool_size(4)
-  |> tls(TlsOff)
-  |> start_pool
-}
-```
+### Transactions
 
-Read each row into a value with a row reader:
+Transactions you can read, with the PostgreSQL features you reach for. [Read more](https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/transactions.md).
+
+| Feature                     | What you get                                                          |
+| --------------------------- | --------------------------------------------------------------------- |
+| 🔗 **Steps and checks**     | A transaction is a pipe of steps and checks                           |
+| 🪜 **Savepoints**           | Roll back part of a transaction and keep going                        |
+| 🧱 **Isolation levels**     | Serializable, repeatable read or read committed, per transaction      |
+| 🔁 **Safe to run again**    | A deadlock or a serialization failure is a `Retry` error              |
+
+### Types
+
+The PostgreSQL types your schema uses, and your own. [Read more](https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/codecs.md).
+
+| Feature                  | What you get                                                                 |
+| ------------------------ | ---------------------------------------------------------------------------- |
+| 📦 **Built-in types**    | JSON, arrays, ranges, dates and times, network addresses, geometry and more  |
+| 🧩 **Extensions**        | hstore, citext and pgvector                                                  |
+| 🏗️ **Your own types**    | Enums, composite types and custom codecs                                     |
+
+### Connections
+
+Secure by default, and built to keep running. [Read more](https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/connecting.md).
+
+| Feature                  | What you get                                                                 |
+| ------------------------ | ---------------------------------------------------------------------------- |
+| 🔒 **TLS by default**    | The certificate and the host are checked, with libpq's `sslmode` settings    |
+| 🔑 **SCRAM logins**      | SCRAM-SHA-256 with channel binding, MD5 or a cleartext password              |
+| 🏊 **Supervised pool**   | Alone or under your supervisor, with reconnects and health checks            |
+| ⏱️ **Deadlines**         | A query that runs too long is cancelled, and its connection stays usable     |
+
+### Beyond queries
+
+The rest of PostgreSQL, in the same style. [Read more](https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/copy.md).
+
+| Feature                   | What you get                                                        |
+| ------------------------- | ------------------------------------------------------------------- |
+| 🚚 **Binary COPY**        | Load and read many rows at once                                     |
+| 📣 **LISTEN and NOTIFY**  | Get the notifications of a channel                                  |
+| 📈 **OpenTelemetry**      | A span for each query                                               |
+| 🧾 **Full errors**        | Every field PostgreSQL sends, with a kind from Dream Errors         |
+
+## A Quick Example
+
+Read each row into a value with a row reader, then run a query with a parameter.
 
 ### A row reader for users <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/user_row.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a> <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/queries.md#a-row-reader-for-users-"><img align="right" alt="Guide: Queries" title="Guide: Queries" src="https://img.shields.io/badge/%F0%9F%93%96_read-guide-blue.svg?style=flat-square"></a>
 
@@ -81,33 +108,6 @@ pub fn user_row() -> Row(User) {
   use email <- column(text)
   use name <- column(text)
   row(User(id:, email:, name:))
-}
-```
-
-Run a query with parameters:
-
-### Store a user <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/create_user.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a> <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/queries.md#store-a-user-"><img align="right" alt="Guide: Queries" title="Guide: Queries" src="https://img.shields.io/badge/%F0%9F%93%96_read-guide-blue.svg?style=flat-square"></a>
-
-```gleam
-import dream_errors.{type Error}
-import dream_postgres/codec.{text}
-import dream_postgres/error.{type PostgresError}
-import dream_postgres/pool.{type Connection}
-import dream_postgres/query.{one, parameter, query}
-import snippets/user_row.{type User, user_row}
-
-/// Stores a new user, and gives the user with the id that the database
-/// gave it.
-pub fn create_user(
-  connection: Connection,
-  email: String,
-  name: String,
-) -> Result(User, Error(PostgresError)) {
-  "INSERT INTO users (email, name) VALUES ($1, $2) RETURNING id, email, name"
-  |> query
-  |> parameter(text, email)
-  |> parameter(text, name)
-  |> one(user_row(), connection)
 }
 ```
 
@@ -135,123 +135,12 @@ pub fn find_user(
 }
 ```
 
-Run several statements as one transaction:
+**Run this:** `find_user(connection, "ada@example.com")` → `Ok(Some(User(id: 1, email: "ada@example.com", name: "Ada")))`, or `Ok(None)` when no user has that email.
 
-### Move money between accounts <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/move_money.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a> <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/transactions.md#move-money-between-accounts-"><img align="right" alt="Guide: Transactions" title="Guide: Transactions" src="https://img.shields.io/badge/%F0%9F%93%96_read-guide-blue.svg?style=flat-square"></a>
+## Installation
 
-```gleam
-import dream_errors.{type Error, Invalid}
-import dream_postgres/codec.{int}
-import dream_postgres/error.{type PostgresError}
-import dream_postgres/pool.{type Connection}
-import dream_postgres/query.{affected, one, parameter, query}
-import dream_postgres/row.{single}
-import dream_postgres/transaction.{check, commit, step, transaction}
-import gleam/result
-
-/// Why a move of money failed.
-pub type MoveMoneyCause {
-  /// The first account has less money than the move takes.
-  NotEnoughFunds(balance: Int, wanted: Int)
-  /// A statement of the move failed.
-  Database(PostgresError)
-  /// A step failed, and the rollback after it failed too.
-  RollbackAlsoFailed(
-    step_error: Error(MoveMoneyCause),
-    rollback_error: PostgresError,
-  )
-}
-
-/// Moves money from one account to another in one transaction. Nothing
-/// changes when the first account has too little money.
-pub fn move_money(
-  connection: Connection,
-  from: Int,
-  to: Int,
-  cents: Int,
-) -> Result(Nil, Error(MoveMoneyCause)) {
-  transaction(
-    connection,
-    database: Database,
-    rollback_also_failed: RollbackAlsoFailed,
-  )
-  |> step(debit(_, from, cents))
-  |> check(require_funds(_, cents))
-  |> step(credit(_, to, cents))
-  |> commit
-}
-
-/// Takes the cents from the account, and gives the new balance.
-fn debit(
-  connection: Connection,
-  account_id: Int,
-  cents: Int,
-) -> Result(Int, Error(PostgresError)) {
-  "UPDATE accounts SET balance = balance - $1 WHERE id = $2 RETURNING balance"
-  |> query
-  |> parameter(int, cents)
-  |> parameter(int, account_id)
-  |> one(single(int), connection)
-}
-
-/// Refuses a balance below 0 after the debit.
-fn require_funds(
-  balance_after: Int,
-  wanted: Int,
-) -> Result(Nil, Error(MoveMoneyCause)) {
-  case balance_after >= 0 {
-    True -> Ok(Nil)
-    False ->
-      Error(Invalid(
-        "not enough funds",
-        NotEnoughFunds(balance: balance_after + wanted, wanted:),
-      ))
-  }
-}
-
-/// Adds the cents to the account.
-fn credit(
-  connection: Connection,
-  account_id: Int,
-  cents: Int,
-) -> Result(Nil, Error(PostgresError)) {
-  "UPDATE accounts SET balance = balance + $1 WHERE id = $2"
-  |> query
-  |> parameter(int, cents)
-  |> parameter(int, account_id)
-  |> affected(connection)
-  |> result.replace(Nil)
-}
-```
-
-Match on the kind of a failure, and show your own text:
-
-### Answer a sign-up <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/signup_answer.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a> <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/queries.md#answer-a-sign-up-"><img align="right" alt="Guide: Queries" title="Guide: Queries" src="https://img.shields.io/badge/%F0%9F%93%96_read-guide-blue.svg?style=flat-square"></a>
-
-```gleam
-import dream_errors.{
-  type Error, Conflict, Failed, Invalid, NotFound, Retry, Timeout, Unavailable,
-}
-import dream_postgres/error.{type PostgresError}
-import snippets/user_row.{type User}
-
-/// The status code and the text that a sign-up page shows for the result
-/// of `create_user`. The text is the app's own text, never the message of
-/// the error.
-pub fn signup_answer(
-  created: Result(User, Error(PostgresError)),
-) -> #(Int, String) {
-  case created {
-    Ok(_user) -> #(201, "Welcome.")
-    Error(Conflict(..)) -> #(409, "That email has an account already.")
-    Error(Invalid(..)) -> #(400, "Please check your input.")
-    Error(Retry(..)) | Error(Unavailable(..)) | Error(Timeout(..)) -> #(
-      503,
-      "Please try again soon.",
-    )
-    Error(NotFound(..)) | Error(Failed(..)) -> #(500, "Something went wrong.")
-  }
-}
+```sh
+gleam add dream_postgres dream_errors
 ```
 
 ## Guides
@@ -269,14 +158,13 @@ pub fn signup_answer(
 - [Recorded queries](https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/recorded-queries.md): record the queries of a test once, and play them back with no database
 - [Boot check](https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/boot-check.md): check every query against the database when the app starts
 - [Upgrading to 3.0.0](https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/upgrading-to-3.md): move from the Pog-based 2.x to the new client
+- [API reference](https://hexdocs.pm/dream_postgres): every module and function on HexDocs
 
-## API Reference
+## Requirements
 
-The full API reference is on [HexDocs](https://hexdocs.pm/dream_postgres). The guides show each function where a task needs it.
-
-## Design Principles
-
-Dream Postgres follows Dream's [design principles](https://github.com/TrustBound/dream/blob/release/3.0.0/docs/reference/design-principles.md) and [contributing guide](https://github.com/TrustBound/dream/blob/release/3.0.0/docs/contributing/contributing.md).
+- Gleam 1.19.2 or newer, on the Erlang target.
+- Erlang/OTP 28.
+- PostgreSQL 16, 17, 18 or 19.
 
 ## About Dream
 
