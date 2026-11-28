@@ -48,6 +48,7 @@ import driver/proxy.{type Proxy, inject, start_proxy, stop_proxy}
 import driver/servers.{type Server}
 import fixtures/backoff_strategies.{capped_delay}
 import fixtures/identity_sink.{identity_sink}
+import fixtures/now_milliseconds.{now_milliseconds}
 import gleam/bit_array
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int.{to_string}
@@ -1151,19 +1152,28 @@ pub fn wait_for_idle_backend(
   pid: String,
 ) -> Result(Nil, String) {
   let sql = "SELECT state FROM pg_stat_activity WHERE pid = " <> pid
-  wait_for_text(control, sql, "idle", 1_000_000)
+  wait_for_text(control, sql, "idle", now_milliseconds() + 30_000)
 }
 
 fn wait_for_text(
   control: Connection,
   sql: String,
   text: String,
-  attempts: Int,
+  deadline: Int,
 ) -> Result(Nil, String) {
-  case query_text(control, sql), attempts {
-    Ok(answer), _ if answer == text -> Ok(Nil)
-    _other, 0 -> Error("the answer to " <> sql <> " did not become " <> text)
-    _other, _ -> wait_for_text(control, sql, text, attempts - 1)
+  let reached = query_text(control, sql) == Ok(text)
+  let expired = now_milliseconds() > deadline
+  case reached, expired {
+    True, _ -> Ok(Nil)
+    False, True ->
+      Error(
+        "the answer to "
+        <> sql
+        <> " did not become "
+        <> text
+        <> " within 30 seconds",
+      )
+    False, False -> wait_for_text(control, sql, text, deadline)
   }
 }
 
@@ -1173,7 +1183,11 @@ pub fn wait_for_lock_waiter(
   control: Connection,
   key: Int,
 ) -> Result(Nil, String) {
-  wait_for_one(control, lock_waiters(key, "count(*)::text"), 5000)
+  wait_for_one(
+    control,
+    lock_waiters(key, "count(*)::text"),
+    now_milliseconds() + 5000,
+  )
 }
 
 /// Waits until one session of the server waits for a lock on `table`.
@@ -1185,7 +1199,7 @@ pub fn wait_for_table_waiter(
     "SELECT count(*)::text FROM pg_locks WHERE locktype = 'relation' AND NOT granted AND relation = '"
     <> table
     <> "'::regclass"
-  wait_for_one(control, sql, 5000)
+  wait_for_one(control, sql, now_milliseconds() + 5000)
 }
 
 fn lock_waiters(key: Int, column: String) -> String {
@@ -1198,17 +1212,17 @@ fn lock_waiters(key: Int, column: String) -> String {
 fn wait_for_one(
   control: Connection,
   sql: String,
-  attempts: Int,
+  deadline: Int,
 ) -> Result(Nil, String) {
-  case
-    run_simple_query(control, connection_statement.statement(sql), 5000),
-    attempts
-  {
+  let answer =
+    run_simple_query(control, connection_statement.statement(sql), 5000)
+  let expired = now_milliseconds() > deadline
+  case answer, expired {
     Ok([Outcome(result: CommandResult(rows: [[Text(<<"1">>)]], ..), ..)]), _ ->
       Ok(Nil)
     Error(error), _ -> Error("could not ask for waiters: " <> inspect(error))
-    _, 0 -> Error("no session waited: " <> sql)
-    _, _ -> wait_for_one(control, sql, attempts - 1)
+    _, True -> Error("no session waited within 5 seconds: " <> sql)
+    _, False -> wait_for_one(control, sql, deadline)
   }
 }
 
@@ -1220,19 +1234,28 @@ pub fn wait_for_parameter(
   name: String,
   value: String,
 ) -> Result(Nil, String) {
-  wait_for_value(connection, name, value, 5000)
+  wait_for_value(connection, name, value, now_milliseconds() + 5000)
 }
 
 fn wait_for_value(
   connection: Connection,
   name: String,
   value: String,
-  attempts: Int,
+  deadline: Int,
 ) -> Result(Nil, String) {
-  case server_parameter(connection, name) == Ok(Some(value)), attempts {
+  let reached = server_parameter(connection, name) == Ok(Some(value))
+  let expired = now_milliseconds() > deadline
+  case reached, expired {
     True, _ -> Ok(Nil)
-    False, 0 -> Error("the parameter " <> name <> " did not become " <> value)
-    False, _ -> wait_for_value(connection, name, value, attempts - 1)
+    False, True ->
+      Error(
+        "the parameter "
+        <> name
+        <> " did not become "
+        <> value
+        <> " within 5 seconds",
+      )
+    False, False -> wait_for_value(connection, name, value, deadline)
   }
 }
 

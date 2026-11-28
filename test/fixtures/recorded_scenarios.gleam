@@ -22,6 +22,7 @@ import dream_postgres/transaction.{
 import dream_uuid
 import fixtures/copy_users
 import fixtures/interceptors
+import fixtures/now_milliseconds.{now_milliseconds}
 import fixtures/recording_paths
 import fixtures/server_pools
 import gleam/erlang/process
@@ -229,28 +230,33 @@ pub fn start_in_ended_process(path: String) -> Nil {
 }
 
 /// Starts a recorder on the path in `Passthrough` mode, and tries again
-/// every 10 milliseconds, up to `attempts` times, while another recorder
+/// every 10 milliseconds, for up to 5 seconds, while another recorder
 /// holds the path.
 ///
 /// ## Example
 ///
 /// ```gleam
-/// recorded_scenarios.start_when_free(path, attempts: 100)
+/// recorded_scenarios.start_when_free(path)
 /// ```
-pub fn start_when_free(
+pub fn start_when_free(path: String) -> Result(Recorder, Error(PostgresError)) {
+  start_when_free_until(path, now_milliseconds() + 5000)
+}
+
+fn start_when_free_until(
   path: String,
-  attempts attempts: Int,
+  deadline: Int,
 ) -> Result(Recorder, Error(PostgresError)) {
   let started =
     recorder.recorder(file: path)
     |> recorder.mode(recorder.Passthrough)
     |> recorder.start_recorder
-  case started, attempts > 1 {
+  let expired = now_milliseconds() > deadline
+  case started, expired {
     Ok(test_recorder), _ -> Ok(test_recorder)
-    Error(failure), False -> Error(failure)
-    Error(_held), True -> {
+    Error(failure), True -> Error(failure)
+    Error(_held), False -> {
       process.sleep(10)
-      start_when_free(path, attempts: attempts - 1)
+      start_when_free_until(path, deadline)
     }
   }
 }

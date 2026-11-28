@@ -559,7 +559,7 @@ fn health_check_tests() -> ContextNode(PoolSession) {
         // Act
         let last_query = {
           use pid <- try(held_backend_pid(session.pool))
-          wait_for_last_query(session.control, pid, "SELECT 1", 2000)
+          wait_for_last_query(session.control, pid, "SELECT 1")
         }
 
         // Assert
@@ -590,7 +590,6 @@ fn health_check_tests() -> ContextNode(PoolSession) {
               session.control,
               pid,
               "SELECT 1",
-              100_000,
             ))
             query_text(
               session.control,

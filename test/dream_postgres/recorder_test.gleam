@@ -791,7 +791,7 @@ pub fn tests() -> TestSuite {
           recorded_scenarios.start_in_ended_process(path)
 
           // Act and assert
-          recorded_scenarios.start_when_free(path, attempts: 100)
+          recorded_scenarios.start_when_free(path)
           |> should
           |> be_ok()
           |> or_fail_with("Expected the path free after its owner ended")

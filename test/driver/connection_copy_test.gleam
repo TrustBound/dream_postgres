@@ -1247,7 +1247,7 @@ fn loss_tests() -> List(ContextNode(ProxiedConnection)) {
             proxied.connection,
             connection_statement.statement("COPY t FROM STDIN"),
             5000,
-            send_until_error(_, chunk, 1_000_000),
+            send_until_error(_, chunk),
           )
 
         // Assert
@@ -1405,7 +1405,7 @@ fn copy_past_deadline(
       connection,
       connection_statement.statement("COPY late FROM STDIN"),
       300,
-      send_until_error(_, chunk, 1_000_000),
+      send_until_error(_, chunk),
     )
   let next =
     run_simple_query(

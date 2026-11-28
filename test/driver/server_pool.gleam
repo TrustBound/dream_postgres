@@ -41,6 +41,7 @@ import driver/server_connection.{
 import driver/servers.{type Server}
 import fixtures/backoff_strategies.{capped_delay}
 import fixtures/identity_sink.{identity_sink}
+import fixtures/now_milliseconds.{now_milliseconds}
 import gleam/bool
 import gleam/erlang/process.{
   type Down, type ExitMessage, type ExitReason, type Name, type Pid,
@@ -1060,20 +1061,30 @@ fn wait_for_event(
 }
 
 /// Waits until the last query of the backend `pid` is `wanted`, and gives
-/// it. It asks the control connection again each time, at most `attempts`
-/// times: no sleep.
+/// it. It asks the control connection again each time, until 5 seconds
+/// passed: no sleep.
 pub fn wait_for_last_query(
   control: Connection,
   pid: String,
   wanted: String,
-  attempts: Int,
+) -> Result(String, String) {
+  wait_for_last_query_until(control, pid, wanted, now_milliseconds() + 5000)
+}
+
+fn wait_for_last_query_until(
+  control: Connection,
+  pid: String,
+  wanted: String,
+  deadline: Int,
 ) -> Result(String, String) {
   let sql = "SELECT query FROM pg_stat_activity WHERE pid = " <> pid
-  case query_text(control, sql), attempts {
+  let expired = now_milliseconds() > deadline
+  case query_text(control, sql), expired {
     Ok(query), _ if query == wanted -> Ok(query)
     Error(error), _ -> Error(error)
-    Ok(query), 0 -> Error("last query " <> query)
-    _query, _ -> wait_for_last_query(control, pid, wanted, attempts - 1)
+    Ok(query), True -> Error("last query " <> query <> " within 5 seconds")
+    Ok(_query), False ->
+      wait_for_last_query_until(control, pid, wanted, deadline)
   }
 }
 

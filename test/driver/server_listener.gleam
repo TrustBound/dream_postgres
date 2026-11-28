@@ -32,6 +32,7 @@ import driver/server_connection.{
 import driver/servers.{type Server}
 import fixtures/backoff_strategies.{capped_delay}
 import fixtures/identity_sink.{identity_sink}
+import fixtures/now_milliseconds.{now_milliseconds}
 import gleam/bit_array
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int.{parse, to_string}
@@ -654,26 +655,28 @@ pub fn wait_for_statement(
   application_name: String,
   expected: String,
 ) -> Result(String, String) {
-  wait_for_expected_statement(control, application_name, expected, 1000)
+  wait_for_expected_statement(
+    control,
+    application_name,
+    expected,
+    now_milliseconds() + 5000,
+  )
 }
 
 fn wait_for_expected_statement(
   control: Connection,
   application_name: String,
   expected: String,
-  attempts: Int,
+  deadline: Int,
 ) -> Result(String, String) {
   let statement = listener_statement(control, application_name)
-  case statement == Ok(expected), attempts {
+  let reached = statement == Ok(expected)
+  let expired = now_milliseconds() > deadline
+  case reached, expired {
     True, _ -> statement
-    False, 0 -> statement
-    False, _ ->
-      wait_for_expected_statement(
-        control,
-        application_name,
-        expected,
-        attempts - 1,
-      )
+    False, True -> statement
+    False, False ->
+      wait_for_expected_statement(control, application_name, expected, deadline)
   }
 }
 
@@ -689,13 +692,13 @@ pub fn end_listener_backend(
       <> " WHERE application_name = "
       <> literal(application_name),
   ))
-  wait_for_no_backend(control, application_name, 1000)
+  wait_for_no_backend(control, application_name, now_milliseconds() + 5000)
 }
 
 fn wait_for_no_backend(
   control: Connection,
   application_name: String,
-  attempts: Int,
+  deadline: Int,
 ) -> Result(Nil, String) {
   let count =
     query_text(
@@ -703,11 +706,12 @@ fn wait_for_no_backend(
       "SELECT count(*)::text FROM pg_stat_activity WHERE application_name = "
         <> literal(application_name),
     )
-  case count, attempts {
+  let expired = now_milliseconds() > deadline
+  case count, expired {
     Ok("0"), _ -> Ok(Nil)
     Error(error), _ -> Error(error)
-    _, 0 -> Error("the backend of the listener did not end")
-    _, _ -> wait_for_no_backend(control, application_name, attempts - 1)
+    _, True -> Error("the backend of the listener did not end within 5 seconds")
+    _, False -> wait_for_no_backend(control, application_name, deadline)
   }
 }
 

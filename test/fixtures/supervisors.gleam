@@ -1,5 +1,6 @@
 //// The supervisor calls of the supervision tests.
 
+import fixtures/now_milliseconds.{now_milliseconds}
 import gleam/erlang/process.{type Name, type Pid}
 
 /// Wait until the supervisor has restarted the children that ended before
@@ -12,7 +13,7 @@ pub fn wait_for_restarts(supervisor: Pid) -> Nil
 pub fn stop_supervisor(supervisor: Pid) -> Nil
 
 /// Kills the pool under the name, so its supervisor starts it again, and
-/// waits up to one second until a new pool runs under the name.
+/// waits up to 5 seconds until a new pool runs under the name.
 ///
 /// ## Example
 ///
@@ -23,7 +24,7 @@ pub fn restart_named_pool(pool_name: Name(message)) -> Result(Nil, String) {
   case process.named(pool_name) {
     Ok(pool_pid) -> {
       process.kill(pool_pid)
-      wait_for_new_pool(pool_name, pool_pid, 100)
+      wait_for_new_pool(pool_name, pool_pid, now_milliseconds() + 5000)
     }
     Error(Nil) -> Error("no pool runs under the name")
   }
@@ -32,14 +33,15 @@ pub fn restart_named_pool(pool_name: Name(message)) -> Result(Nil, String) {
 fn wait_for_new_pool(
   pool_name: Name(message),
   old_pid: Pid,
-  attempts: Int,
+  deadline: Int,
 ) -> Result(Nil, String) {
-  case process.named(pool_name), attempts > 0 {
+  let expired = now_milliseconds() > deadline
+  case process.named(pool_name), expired {
     Ok(pool_pid), _ if pool_pid != old_pid -> Ok(Nil)
-    _, True -> {
+    _, False -> {
       process.sleep(10)
-      wait_for_new_pool(pool_name, old_pid, attempts - 1)
+      wait_for_new_pool(pool_name, old_pid, deadline)
     }
-    _, False -> Error("no new pool ran under the name")
+    _, True -> Error("no new pool ran under the name within 5 seconds")
   }
 }

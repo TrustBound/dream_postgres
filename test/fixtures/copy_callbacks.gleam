@@ -22,6 +22,7 @@ import driver/server_connection.{
   memory_of, require_failure, setup_step, suspend_connection,
   wait_for_idle_backend,
 }
+import fixtures/now_milliseconds.{now_milliseconds}
 import gleam/bit_array
 import gleam/bool
 import gleam/erlang/process.{type Pid, type Subject}
@@ -79,19 +80,27 @@ pub fn send_bad_row(sender: CopySender) -> Result(Nil, ChunkError) {
 /// error comes back.
 pub fn send_until_refused(sender: CopySender) -> Result(Nil, ChunkError) {
   use Nil <- try(send_bad_row(sender))
-  send_until_error(sender, <<"2\ttwo\n":utf8>>, 1_000_000)
+  send_until_error(sender, <<"2\ttwo\n":utf8>>)
 }
 
 /// Sends the chunk again and again until a send fails, and gives that
-/// failure.
+/// failure. It gives `Ok(Nil)` when no send failed within 30 seconds.
 pub fn send_until_error(
   sender: CopySender,
   chunk: BitArray,
-  attempts: Int,
 ) -> Result(Nil, ChunkError) {
-  case send_chunk(sender, chunk), attempts {
-    Ok(Nil), 0 -> Ok(Nil)
-    Ok(Nil), _ -> send_until_error(sender, chunk, attempts - 1)
+  send_until_error_before(sender, chunk, now_milliseconds() + 30_000)
+}
+
+fn send_until_error_before(
+  sender: CopySender,
+  chunk: BitArray,
+  deadline: Int,
+) -> Result(Nil, ChunkError) {
+  let expired = now_milliseconds() > deadline
+  case send_chunk(sender, chunk), expired {
+    Ok(Nil), True -> Ok(Nil)
+    Ok(Nil), False -> send_until_error_before(sender, chunk, deadline)
     Error(error), _ -> Error(error)
   }
 }
@@ -140,7 +149,7 @@ pub fn send_across_close(
 ) -> Result(Nil, ChunkError) {
   use Nil <- try(send_chunk(sender, <<"1\tone\n":utf8>>))
   close_client(proxy)
-  send_until_error(sender, <<"2\ttwo\n":utf8>>, 1_000_000)
+  send_until_error(sender, <<"2\ttwo\n":utf8>>)
 }
 
 /// Sends a row, has the proxy send a BindComplete, then sends rows until
@@ -151,7 +160,7 @@ pub fn send_across_violation(
 ) -> Result(Nil, ChunkError) {
   use Nil <- try(send_chunk(sender, <<"1\tone\n":utf8>>))
   inject(proxy, <<"2", 4:32>>)
-  send_until_error(sender, <<"2\ttwo\n":utf8>>, 1_000_000)
+  send_until_error(sender, <<"2\ttwo\n":utf8>>)
 }
 
 /// Sends a row that a CHECK constraint keeps, then rows that it refuses
@@ -164,7 +173,7 @@ pub fn send_twice_after_error(
     send_chunk(sender, <<"1\tone\n":utf8>>)
     |> result.map_error(with_no_next),
   )
-  send_until_error(sender, <<"2\ttwo\n":utf8>>, 1_000_000)
+  send_until_error(sender, <<"2\ttwo\n":utf8>>)
   |> result.map_error(with_next_send(_, sender))
 }
 
