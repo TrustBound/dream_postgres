@@ -11,9 +11,9 @@
 //// the text format: `empty`, or `[lower,upper)` with each bound quoted, and
 //// a multirange is `{[1,3),[5,7)}`.
 
-import dream_postgres/codec/codec_type.{
-  type Codec, type DecodeIssue, type TypeLookup, Codec, Malformed, NullValue,
-  accepts, decode, encode, utf8_bytes,
+import dream_postgres/codec/codec_type.{type Codec, accepts, decode, encode, new}
+import dream_postgres/codec/value_reading.{
+  type DecodeIssue, type TypeLookup, Malformed, NullValue, utf8_bytes,
 }
 import dream_postgres/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/range.{
@@ -41,10 +41,10 @@ const no_upper_flag = 16
 
 /// A codec of a range of the element codec's type.
 pub fn range(element: Codec(a)) -> Codec(Range(a)) {
-  Codec(
-    name: "range of " <> element.name,
-    gleam_type: "Range(" <> element.gleam_type <> ")",
-    format: element.format,
+  new(
+    name: "range of " <> codec_type.name(element),
+    gleam_type: "Range(" <> codec_type.gleam_type(element) <> ")",
+    format: codec_type.format(element),
     accepts: fn(description, lookup) {
       range_element_type(description, lookup)
       |> result.map(accepts(element, _, lookup))
@@ -52,7 +52,7 @@ pub fn range(element: Codec(a)) -> Codec(Range(a)) {
     },
     encode: fn(value, description, lookup) {
       use element_type <- result.try(range_element_type(description, lookup))
-      case element.format {
+      case codec_type.format(element) {
         BinaryFormat ->
           encode_binary_range(element, value, element_type, lookup)
           |> result.map(Binary)
@@ -129,10 +129,10 @@ fn encode_text_multirange(
 /// A codec of a multirange of the element codec's type, as a list of
 /// ranges.
 pub fn multirange(element: Codec(a)) -> Codec(List(Range(a))) {
-  Codec(
-    name: "multirange of " <> element.name,
-    gleam_type: "List(Range(" <> element.gleam_type <> "))",
-    format: element.format,
+  new(
+    name: "multirange of " <> codec_type.name(element),
+    gleam_type: "List(Range(" <> codec_type.gleam_type(element) <> "))",
+    format: codec_type.format(element),
     accepts: fn(description, lookup) {
       multirange_element_type(description, lookup)
       |> result.map(accepts(element, _, lookup))
@@ -143,7 +143,7 @@ pub fn multirange(element: Codec(a)) -> Codec(List(Range(a))) {
         description,
         lookup,
       ))
-      case element.format {
+      case codec_type.format(element) {
         BinaryFormat ->
           encode_binary_multirange(element, values, element_type, lookup)
         TextFormat ->

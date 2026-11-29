@@ -3,7 +3,8 @@
 //// the driver.
 
 import dream_postgres/codec
-import dream_postgres/codec/codec_type.{Malformed, NullValue, OutOfRange}
+import dream_postgres/codec/codec_type
+import dream_postgres/codec/value_reading.{Malformed, NullValue, OutOfRange}
 import dream_postgres/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/json
 import dream_postgres/raw.{

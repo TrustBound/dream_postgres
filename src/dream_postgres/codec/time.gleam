@@ -11,11 +11,10 @@
 //// The largest and the smallest value of the integer are `infinity` and
 //// `-infinity` for `date`, `timestamp` and `timestamptz`.
 
-import dream_postgres/codec/codec_type.{
-  type DecodeIssue, type TypeLookup, Codec, OutOfRange, binary_bytes, is_base,
+import dream_postgres/codec/value_reading.{
+  type DecodeIssue, type TypeLookup, OutOfRange, binary_bytes, is_base,
   wrong_size,
 }
-import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
 import dream_postgres/time.{
   type Interval, type MaybeInfinite, type TimeWithOffset, Finite, Interval,
@@ -23,7 +22,7 @@ import dream_postgres/time.{
 }
 import gleam/int
 import gleam/result
-import gleam/time/calendar.{type Date, type TimeOfDay, Date, TimeOfDay}
+import gleam/time/calendar.{type Date, type TimeOfDay, TimeOfDay}
 import gleam/time/timestamp.{type Timestamp}
 
 // Seconds from 1970-01-01 to 2000-01-01, the epoch of PostgreSQL.
@@ -45,33 +44,11 @@ const int64_smallest = -9_223_372_036_854_775_808
 
 // --- date ---------------------------------------------------------------------
 
-pub const date =
-  Codec(
-    name: "date",
-    gleam_type: "Date",
-    format: BinaryFormat,
-    accepts: accepts_date,
-    encode: encode_date,
-    decode: decode_date,
-    placeholder: Date(2000, calendar.January, 1),
-  )
-
-pub const date_or_infinite =
-  Codec(
-    name: "date or infinite",
-    gleam_type: "MaybeInfinite(Date)",
-    format: BinaryFormat,
-    accepts: accepts_date,
-    encode: encode_infinite_date,
-    decode: decode_infinite_date,
-    placeholder: PositiveInfinity,
-  )
-
-fn accepts_date(description: TypeDescription, _lookup: TypeLookup) -> Bool {
+pub fn accepts_date(description: TypeDescription, _lookup: TypeLookup) -> Bool {
   is_base(description, ["date"])
 }
 
-fn encode_date(
+pub fn encode_date(
   value: Date,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -80,7 +57,7 @@ fn encode_date(
   Ok(Binary(<<days:size(32)>>))
 }
 
-fn encode_infinite_date(
+pub fn encode_infinite_date(
   value: MaybeInfinite(Date),
   description: TypeDescription,
   lookup: TypeLookup,
@@ -114,7 +91,7 @@ fn days_in_range(value: Date) -> Result(Int, String) {
   }
 }
 
-fn decode_date(
+pub fn decode_date(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,
@@ -127,7 +104,7 @@ fn decode_date(
   }
 }
 
-fn decode_infinite_date(
+pub fn decode_infinite_date(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,
@@ -159,22 +136,11 @@ fn date_text(value: Date) -> String {
 
 // --- time ---------------------------------------------------------------------
 
-pub const time =
-  Codec(
-    name: "time",
-    gleam_type: "TimeOfDay",
-    format: BinaryFormat,
-    accepts: accepts_time,
-    encode: encode_time,
-    decode: decode_time,
-    placeholder: TimeOfDay(0, 0, 0, 0),
-  )
-
-fn accepts_time(description: TypeDescription, _lookup: TypeLookup) -> Bool {
+pub fn accepts_time(description: TypeDescription, _lookup: TypeLookup) -> Bool {
   is_base(description, ["time"])
 }
 
-fn encode_time(
+pub fn encode_time(
   value: TimeOfDay,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -203,7 +169,7 @@ fn microseconds_of_time(value: TimeOfDay) -> Result(Int, String) {
   }
 }
 
-fn decode_time(
+pub fn decode_time(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,
@@ -234,25 +200,14 @@ fn time_text(value: TimeOfDay) -> String {
 
 // --- timetz -------------------------------------------------------------------
 
-pub const time_with_offset =
-  Codec(
-    name: "time with offset",
-    gleam_type: "TimeWithOffset",
-    format: BinaryFormat,
-    accepts: accepts_time_with_offset,
-    encode: encode_time_with_offset,
-    decode: decode_time_with_offset,
-    placeholder: TimeWithOffset(TimeOfDay(0, 0, 0, 0), 0),
-  )
-
-fn accepts_time_with_offset(
+pub fn accepts_time_with_offset(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Bool {
   is_base(description, ["timetz"])
 }
 
-fn encode_time_with_offset(
+pub fn encode_time_with_offset(
   value: TimeWithOffset,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -273,7 +228,7 @@ fn encode_time_with_offset(
   }
 }
 
-fn decode_time_with_offset(
+pub fn decode_time_with_offset(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,
@@ -288,58 +243,14 @@ fn decode_time_with_offset(
 
 // --- timestamp and timestamptz ------------------------------------------------
 
-pub const timestamp_codec =
-  Codec(
-    name: "timestamp",
-    gleam_type: "Timestamp",
-    format: BinaryFormat,
-    accepts: accepts_timestamp,
-    encode: encode_timestamp,
-    decode: decode_timestamp,
-    placeholder: timestamp.unix_epoch,
-  )
-
-pub const timestamp_or_infinite =
-  Codec(
-    name: "timestamp or infinite",
-    gleam_type: "MaybeInfinite(Timestamp)",
-    format: BinaryFormat,
-    accepts: accepts_timestamp,
-    encode: encode_infinite_timestamp,
-    decode: decode_infinite_timestamp,
-    placeholder: PositiveInfinity,
-  )
-
-pub const timestamp_with_time_zone =
-  Codec(
-    name: "timestamp with time zone",
-    gleam_type: "Timestamp",
-    format: BinaryFormat,
-    accepts: accepts_timestamp_with_time_zone,
-    encode: encode_timestamp,
-    decode: decode_timestamp,
-    placeholder: timestamp.unix_epoch,
-  )
-
-pub const timestamp_with_time_zone_or_infinite =
-  Codec(
-    name: "timestamp with time zone or infinite",
-    gleam_type: "MaybeInfinite(Timestamp)",
-    format: BinaryFormat,
-    accepts: accepts_timestamp_with_time_zone,
-    encode: encode_infinite_timestamp,
-    decode: decode_infinite_timestamp,
-    placeholder: PositiveInfinity,
-  )
-
-fn accepts_timestamp(
+pub fn accepts_timestamp(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Bool {
   is_base(description, ["timestamp"])
 }
 
-fn accepts_timestamp_with_time_zone(
+pub fn accepts_timestamp_with_time_zone(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Bool {
@@ -348,7 +259,7 @@ fn accepts_timestamp_with_time_zone(
 
 // A timestamp as microseconds since the epoch of PostgreSQL, rounded to the
 // nearest microsecond. The two largest and smallest values mean infinity.
-fn encode_timestamp(
+pub fn encode_timestamp(
   value: Timestamp,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -364,7 +275,7 @@ fn encode_timestamp(
   }
 }
 
-fn encode_infinite_timestamp(
+pub fn encode_infinite_timestamp(
   value: MaybeInfinite(Timestamp),
   description: TypeDescription,
   lookup: TypeLookup,
@@ -376,7 +287,7 @@ fn encode_infinite_timestamp(
   }
 }
 
-fn decode_timestamp(
+pub fn decode_timestamp(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,
@@ -389,7 +300,7 @@ fn decode_timestamp(
   }
 }
 
-fn decode_infinite_timestamp(
+pub fn decode_infinite_timestamp(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,
@@ -419,33 +330,14 @@ fn timestamp_of_microseconds(microseconds: Int) -> Timestamp {
 
 // --- interval -----------------------------------------------------------------
 
-pub const interval =
-  Codec(
-    name: "interval",
-    gleam_type: "Interval",
-    format: BinaryFormat,
-    accepts: accepts_interval,
-    encode: encode_interval,
-    decode: decode_interval,
-    placeholder: Interval(0, 0, 0),
-  )
-
-pub const interval_or_infinite =
-  Codec(
-    name: "interval or infinite",
-    gleam_type: "MaybeInfinite(Interval)",
-    format: BinaryFormat,
-    accepts: accepts_interval,
-    encode: encode_infinite_interval,
-    decode: decode_infinite_interval,
-    placeholder: PositiveInfinity,
-  )
-
-fn accepts_interval(description: TypeDescription, _lookup: TypeLookup) -> Bool {
+pub fn accepts_interval(
+  description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Bool {
   is_base(description, ["interval"])
 }
 
-fn encode_interval(
+pub fn encode_interval(
   value: Interval,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -491,7 +383,7 @@ fn encode_finite_interval(
   }
 }
 
-fn decode_interval(
+pub fn decode_interval(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,
@@ -534,7 +426,7 @@ fn finite_interval(
 
 // PostgreSQL 16 has no infinite interval: it reads these values as the
 // largest and the smallest finite intervals.
-fn encode_infinite_interval(
+pub fn encode_infinite_interval(
   value: MaybeInfinite(Interval),
   description: TypeDescription,
   lookup: TypeLookup,
@@ -560,7 +452,7 @@ fn encode_infinite_interval(
   }
 }
 
-fn decode_infinite_interval(
+pub fn decode_infinite_interval(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,

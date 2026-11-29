@@ -7,68 +7,31 @@
 ////   bits (32 bits each), then the 0-based index of each element (32 bits
 ////   each), then a float4 for each element.
 
-import dream_postgres/codec/codec_type.{
-  type DecodeIssue, type TypeLookup, Codec, Malformed, binary_bytes, is_base,
+import dream_postgres/codec/value_reading.{
+  type DecodeIssue, type TypeLookup, Malformed, binary_bytes, is_base,
 }
-import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
 import dream_postgres/vector.{type HalfVector, type SparseVector, type Vector}
 import gleam/bit_array
 import gleam/result
 
-pub const vector =
-  Codec(
-    name: "vector",
-    gleam_type: "Vector",
-    format: BinaryFormat,
-    accepts: accepts_vector,
-    encode: encode_vector,
-    decode: decode_vector,
-    placeholder: placeholder_vector,
-  )
-
-const placeholder_vector = vector.placeholder_vector
-
-pub const half_vector =
-  Codec(
-    name: "half vector",
-    gleam_type: "HalfVector",
-    format: BinaryFormat,
-    accepts: accepts_half_vector,
-    encode: encode_half_vector,
-    decode: decode_half_vector,
-    placeholder: placeholder_half_vector,
-  )
-
-const placeholder_half_vector = vector.placeholder_half_vector
-
-pub const sparse_vector =
-  Codec(
-    name: "sparse vector",
-    gleam_type: "SparseVector",
-    format: BinaryFormat,
-    accepts: accepts_sparse_vector,
-    encode: encode_sparse_vector,
-    decode: decode_sparse_vector,
-    placeholder: placeholder_sparse_vector,
-  )
-
-const placeholder_sparse_vector = vector.placeholder_sparse_vector
-
 // --- accepts -------------------------------------------------------------------
 
-fn accepts_vector(description: TypeDescription, _lookup: TypeLookup) -> Bool {
+pub fn accepts_vector(
+  description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Bool {
   is_base(description, ["vector"])
 }
 
-fn accepts_half_vector(
+pub fn accepts_half_vector(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Bool {
   is_base(description, ["halfvec"])
 }
 
-fn accepts_sparse_vector(
+pub fn accepts_sparse_vector(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Bool {
@@ -79,7 +42,7 @@ fn accepts_sparse_vector(
 
 // The value types hold only what pgvector takes, so an encode never fails.
 
-fn encode_vector(
+pub fn encode_vector(
   value: Vector,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -94,7 +57,7 @@ fn encode_vector(
   )
 }
 
-fn encode_half_vector(
+pub fn encode_half_vector(
   value: HalfVector,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -109,7 +72,7 @@ fn encode_half_vector(
   )
 }
 
-fn encode_sparse_vector(
+pub fn encode_sparse_vector(
   value: SparseVector,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -128,7 +91,7 @@ fn encode_sparse_vector(
 
 // --- decode --------------------------------------------------------------------
 
-fn decode_vector(
+pub fn decode_vector(
   value: Cell,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -146,7 +109,7 @@ fn decode_vector(
   }
 }
 
-fn decode_half_vector(
+pub fn decode_half_vector(
   value: Cell,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -165,7 +128,7 @@ fn decode_half_vector(
   }
 }
 
-fn decode_sparse_vector(
+pub fn decode_sparse_vector(
   value: Cell,
   _description: TypeDescription,
   _lookup: TypeLookup,

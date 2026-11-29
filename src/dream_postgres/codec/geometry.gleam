@@ -7,11 +7,10 @@
 ////   then the points. `polygon`: the number of points, then the points.
 //// - `circle`: the center, then the radius.
 
-import dream_postgres/codec/codec_type.{
-  type DecodeIssue, type TypeLookup, Codec, Malformed, binary_bytes, is_base,
+import dream_postgres/codec/value_reading.{
+  type DecodeIssue, type TypeLookup, Malformed, binary_bytes, is_base,
   read_float8,
 }
-import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/geometry.{
   type Box, type Circle, type Line, type LineSegment, type Path, type Point,
   type Polygon, Box, Circle, Line, LineSegment, Path, Point, Polygon,
@@ -20,113 +19,45 @@ import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
 import gleam/list
 import gleam/result
 
-pub const point =
-  Codec(
-    name: "point",
-    gleam_type: "Point",
-    format: BinaryFormat,
-    accepts: accepts_point,
-    encode: encode_point,
-    decode: decode_point,
-    placeholder: Point(0.0, 0.0),
-  )
-
-pub const line =
-  Codec(
-    name: "line",
-    gleam_type: "Line",
-    format: BinaryFormat,
-    accepts: accepts_line,
-    encode: encode_line,
-    decode: decode_line,
-    placeholder: Line(0.0, 1.0, 0.0),
-  )
-
-pub const line_segment =
-  Codec(
-    name: "line segment",
-    gleam_type: "LineSegment",
-    format: BinaryFormat,
-    accepts: accepts_line_segment,
-    encode: encode_line_segment,
-    decode: decode_line_segment,
-    placeholder: LineSegment(Point(0.0, 0.0), Point(0.0, 0.0)),
-  )
-
-pub const box =
-  Codec(
-    name: "box",
-    gleam_type: "Box",
-    format: BinaryFormat,
-    accepts: accepts_box,
-    encode: encode_box,
-    decode: decode_box,
-    placeholder: Box(Point(0.0, 0.0), Point(0.0, 0.0)),
-  )
-
-pub const path =
-  Codec(
-    name: "path",
-    gleam_type: "Path",
-    format: BinaryFormat,
-    accepts: accepts_path,
-    encode: encode_path,
-    decode: decode_path,
-    placeholder: Path(True, []),
-  )
-
-pub const polygon =
-  Codec(
-    name: "polygon",
-    gleam_type: "Polygon",
-    format: BinaryFormat,
-    accepts: accepts_polygon,
-    encode: encode_polygon,
-    decode: decode_polygon,
-    placeholder: Polygon([]),
-  )
-
-pub const circle =
-  Codec(
-    name: "circle",
-    gleam_type: "Circle",
-    format: BinaryFormat,
-    accepts: accepts_circle,
-    encode: encode_circle,
-    decode: decode_circle,
-    placeholder: Circle(Point(0.0, 0.0), 0.0),
-  )
-
 // --- accepts -------------------------------------------------------------------
 
-fn accepts_point(description: TypeDescription, _lookup: TypeLookup) -> Bool {
+pub fn accepts_point(
+  description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Bool {
   is_base(description, ["point"])
 }
 
-fn accepts_line(description: TypeDescription, _lookup: TypeLookup) -> Bool {
+pub fn accepts_line(description: TypeDescription, _lookup: TypeLookup) -> Bool {
   is_base(description, ["line"])
 }
 
-fn accepts_line_segment(
+pub fn accepts_line_segment(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Bool {
   is_base(description, ["lseg"])
 }
 
-fn accepts_box(description: TypeDescription, _lookup: TypeLookup) -> Bool {
+pub fn accepts_box(description: TypeDescription, _lookup: TypeLookup) -> Bool {
   is_base(description, ["box"])
 }
 
-fn accepts_path(description: TypeDescription, _lookup: TypeLookup) -> Bool {
+pub fn accepts_path(description: TypeDescription, _lookup: TypeLookup) -> Bool {
   is_base(description, ["path"])
 }
 
-fn accepts_polygon(description: TypeDescription, _lookup: TypeLookup) -> Bool {
+pub fn accepts_polygon(
+  description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Bool {
   is_base(description, ["polygon"])
 }
 
-fn accepts_circle(description: TypeDescription, _lookup: TypeLookup) -> Bool {
+pub fn accepts_circle(
+  description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Bool {
   is_base(description, ["circle"])
 }
 
@@ -142,7 +73,7 @@ fn points_bytes(points: List(Point)) -> BitArray {
   })
 }
 
-fn encode_point(
+pub fn encode_point(
   value: Point,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -150,7 +81,7 @@ fn encode_point(
   Ok(Binary(point_bytes(value)))
 }
 
-fn encode_line(
+pub fn encode_line(
   value: Line,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -168,7 +99,7 @@ fn encode_line(
   }
 }
 
-fn encode_line_segment(
+pub fn encode_line_segment(
   value: LineSegment,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -176,7 +107,7 @@ fn encode_line_segment(
   Ok(Binary(<<point_bytes(value.start):bits, point_bytes(value.end):bits>>))
 }
 
-fn encode_box(
+pub fn encode_box(
   value: Box,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -189,7 +120,7 @@ fn encode_box(
   )
 }
 
-fn encode_path(
+pub fn encode_path(
   value: Path,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -211,7 +142,7 @@ fn encode_path(
   }
 }
 
-fn encode_polygon(
+pub fn encode_polygon(
   value: Polygon,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -228,7 +159,7 @@ fn encode_polygon(
   }
 }
 
-fn encode_circle(
+pub fn encode_circle(
   value: Circle,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -271,7 +202,7 @@ fn finish(value: a, rest: BitArray) -> Result(a, DecodeIssue) {
   }
 }
 
-fn decode_point(
+pub fn decode_point(
   value: Cell,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -281,7 +212,7 @@ fn decode_point(
   finish(found, rest)
 }
 
-fn decode_line(
+pub fn decode_line(
   value: Cell,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -293,7 +224,7 @@ fn decode_line(
   finish(Line(a, b, c), rest)
 }
 
-fn decode_line_segment(
+pub fn decode_line_segment(
   value: Cell,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -304,7 +235,7 @@ fn decode_line_segment(
   finish(LineSegment(start, end), rest)
 }
 
-fn decode_box(
+pub fn decode_box(
   value: Cell,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -315,7 +246,7 @@ fn decode_box(
   finish(Box(upper_right, lower_left), rest)
 }
 
-fn decode_path(
+pub fn decode_path(
   value: Cell,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -330,7 +261,7 @@ fn decode_path(
   }
 }
 
-fn decode_polygon(
+pub fn decode_polygon(
   value: Cell,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -345,7 +276,7 @@ fn decode_polygon(
   }
 }
 
-fn decode_circle(
+pub fn decode_circle(
   value: Cell,
   _description: TypeDescription,
   _lookup: TypeLookup,

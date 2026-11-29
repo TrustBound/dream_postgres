@@ -3,31 +3,19 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/codec/codec_type.{
-  type DecodeIssue, type TypeLookup, Codec, binary_bytes, is_base, wrong_size,
+import dream_postgres/codec/value_reading.{
+  type DecodeIssue, type TypeLookup, binary_bytes, is_base, wrong_size,
 }
-import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
 import dream_postgres/tid.{type Tid, Tid}
 import gleam/int
 import gleam/result
 
-pub const tid_codec =
-  Codec(
-    name: "tid",
-    gleam_type: "Tid",
-    format: BinaryFormat,
-    accepts: accepts_tid,
-    encode: encode_tid,
-    decode: decode_tid,
-    placeholder: Tid(0, 0),
-  )
-
-fn accepts_tid(description: TypeDescription, _lookup: TypeLookup) -> Bool {
+pub fn accepts_tid(description: TypeDescription, _lookup: TypeLookup) -> Bool {
   is_base(description, ["tid"])
 }
 
-fn encode_tid(
+pub fn encode_tid(
   value: Tid,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -46,7 +34,7 @@ fn encode_tid(
   }
 }
 
-fn decode_tid(
+pub fn decode_tid(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,
