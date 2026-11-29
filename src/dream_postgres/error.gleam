@@ -316,6 +316,8 @@ pub type ConfigFault {
   InvalidPoolSize(size: Int)
   /// The health check interval is below 1 millisecond.
   InvalidHealthCheckInterval(milliseconds: Int)
+  /// The checkout timeout is below 1 millisecond.
+  InvalidCheckoutTimeout(milliseconds: Int)
   /// The connect timeout is below 1 millisecond.
   InvalidConnectTimeout(milliseconds: Int)
   /// The setup timeout is below 1 millisecond.
@@ -1149,6 +1151,10 @@ fn config_fault_message(fault: ConfigFault) -> String {
       "the pool size " <> int.to_string(size) <> " is below 1"
     InvalidHealthCheckInterval(milliseconds:) ->
       "the health check interval of "
+      <> int.to_string(milliseconds)
+      <> " milliseconds is below 1"
+    InvalidCheckoutTimeout(milliseconds:) ->
+      "the checkout timeout of "
       <> int.to_string(milliseconds)
       <> " milliseconds is below 1"
     InvalidConnectTimeout(milliseconds:) ->
