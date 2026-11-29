@@ -3585,6 +3585,30 @@ pub fn tests() -> TestSuite {
           )
         },
       ),
+      it(
+        "the config is not valid: the reconnect delays are not valid: first 0 milliseconds, longest 10000 milliseconds",
+        fn() {
+          // Arrange
+          let failure =
+            postgres_failure.with_reason(
+              error.InvalidConfig(error.InvalidReconnectDelays(0, 10_000)),
+            )
+
+          // Act
+          let found = error.postgres_error_to_dream_error(failure)
+
+          // Assert
+          found
+          |> should
+          |> be_equal(Invalid(
+            "the config is not valid: the reconnect delays are not valid: first 0 milliseconds, longest 10000 milliseconds",
+            failure,
+          ))
+          |> or_fail_with(
+            "Expected Invalid with the message: the config is not valid: the reconnect delays are not valid: first 0 milliseconds, longest 10000 milliseconds",
+          )
+        },
+      ),
       it("the config is not valid: the user is empty", fn() {
         // Arrange
         let failure =
