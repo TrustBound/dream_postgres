@@ -5,7 +5,7 @@
 
 import dream_errors.{Failed, Invalid, NotFound, Retry, Timeout, Unavailable}
 import dream_postgres/codec
-import dream_postgres/config
+import dream_postgres/config.{TimeoutAfter, query_timeout}
 import dream_postgres/error
 import dream_postgres/query.{one, parameter, query, run_sql}
 import dream_postgres/reconnect.{ReconnectStep}
@@ -49,6 +49,7 @@ import snippets/find_user.{find_user}
 import snippets/find_users.{find_users}
 import snippets/import_users.{import_users}
 import snippets/list_users.{list_users}
+import snippets/migration_config.{migration_config}
 import snippets/mood_codec.{Sad, mood_codec}
 import snippets/move_balance.{move_balance}
 import snippets/move_money.{NotEnoughFunds, move_money}
@@ -194,6 +195,20 @@ fn connecting_tests() {
       |> be_ok()
       |> be_equal(1)
       |> or_fail_with("Expected the pool to answer 1")
+    }),
+    it("migration_config.gleam lets a query run past the old limit", fn(_pools) {
+      // Act and assert
+      server_pools.config(first_driver_server.port)
+      |> query_timeout(TimeoutAfter(milliseconds: 200))
+      |> migration_config
+      |> should
+      |> run_on_started_pool(fn(connection) {
+        query("SELECT 1 FROM pg_sleep(0.5)")
+        |> one(single(codec.int), connection)
+      })
+      |> be_ok()
+      |> be_equal(1)
+      |> or_fail_with("Expected the query to run for 500 ms")
     }),
     it("distant_server.gleam gives the driver each of its times", fn(_pools) {
       // Act and assert

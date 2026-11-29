@@ -26,7 +26,7 @@ This guide shows each setting of a pool: the server and the login, TLS, a pool u
 | User | `user` | `postgres` |
 | Password | `password` | no password |
 | Number of connections | `pool_size` | 10 |
-| Longest time of one query | `query_timeout` | 5000 ms |
+| Longest time of one query: `TimeoutAfter(milliseconds:)`, or `NoTimeout` | `query_timeout` | `TimeoutAfter(milliseconds: 5000)` |
 | Longest wait for a free connection | `checkout_timeout` | 5000 ms |
 | Longest time of each TCP connect, TLS answer and TLS handshake | `connect_timeout` | 5000 ms |
 | Longest time of one setup: the TCP connect, TLS and the login together | `setup_timeout` | 10_000 ms |

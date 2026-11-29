@@ -34,6 +34,7 @@ Dream Postgres 3.0 is a new client. Version 2.x wrapped `dream_postgres_client`,
 | `client.check(connection)` | none. To check the queries against the schema at boot, use `verify_queries`. |
 | `dream_postgres_client.query(sql)` | `query(sql)` |
 | `dream_postgres_client.parameter(dream_postgres_client.int(x))` | `parameter(codec.int, x)` |
+| `dream_postgres_client.timeout(query, milliseconds)`, 5000 ms by default | `query_timeout(TimeoutAfter(milliseconds:))` on the config, for every query of the pool, or `query_timeout(NoTimeout)` for no client deadline. The default is still 5000 ms. |
 | `dream_postgres_client.returning(decoder)` | a row reader: `column`, `column_at`, `column_named`, `row`, `single` |
 | `dream_postgres_client.execute(connection)` and `query.first_row` | `one(reader, connection)`, or `maybe_one` for zero or one row |
 | `dream_postgres_client.execute(connection)` and `query.all_rows` | `all(reader, connection)` |

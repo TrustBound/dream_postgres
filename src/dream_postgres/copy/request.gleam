@@ -11,6 +11,7 @@ import dream_postgres/driver/cell.{type Cell}
 import dream_postgres/driver/connection/call.{type Connection}
 import dream_postgres/error.{type Reason}
 import dream_postgres/query/definition.{type Value}
+import dream_postgres/query/query_end.{type QueryEnd}
 import dream_postgres/secrets.{type Secrets}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -102,14 +103,14 @@ pub type CopyRows {
 /// Where the rows of a `copy_to` come from.
 pub type RowSource {
   /// A binary `COPY (sql) TO STDOUT` on the connection, which starts when
-  /// the reader of the COPY is checked. It must end before `deadline_at`,
-  /// in the monotonic milliseconds of the driver. `host` and `port` name
-  /// the server in errors.
+  /// the reader of the COPY is checked. It must end by `query_end`, the
+  /// end of the `copy_to` that started when its query was prepared.
+  /// `host` and `port` name the server in errors.
   DatabaseRows(
     connection: Connection(String),
     sql: String,
     name: Option(String),
-    deadline_at: Int,
+    query_end: QueryEnd,
     host: String,
     port: Int,
     /// The secrets of the config, for the text of the span of the COPY.

@@ -268,7 +268,7 @@ Every function that runs a query returns `Result(a, dream_errors.Error(PostgresE
 | `Invalid` | Any other integrity violation of class `23`, such as not null or a foreign key, a data exception of class `22`, a value that a codec cannot write, a wrong config |
 | `Retry` | A serialization failure (`40001`), a deadlock (`40P01`), a statement whose tables or types changed during the run |
 | `Unavailable` | A failed connect, a lost connection, no free connection in time, a stopped pool, the classes `08`, `28`, `53`, `58` and `F0`, and the codes of class `57` other than `57014` |
-| `Timeout` | The query timeout, a query that the server cancelled (`57014`), a lock that was not free in time (`55P03`) |
+| `Timeout` | The query timeout of the config (the reason `QueryTimeout`), a query that the server cancelled (`57014`), a lock that was not free in time (`55P03`) |
 | `Failed` | Anything else, such as a syntax error, a failed check before the run, or more rows than `one` or `maybe_one` take |
 
 ### Answer with your own text
