@@ -3,13 +3,12 @@
 //// Flow", "COPY Operations") and with what the app does, one at a time,
 //// with no server.
 
-import dream_postgres/driver/cell.{
-  CommandResult, Idle, InFailedTransaction, Text, TextFormat,
-}
+import dream_postgres/driver/cell.{CommandResult, Text}
 import dream_postgres/driver/message.{
   Bind, BindComplete, CommandComplete, CopyBothResponse, CopyDataFromServer,
-  CopyDoneFromServer, CopyInResponse, DataRow, ErrorResponse, Execute,
-  NoticeResponse, Parse, ParseComplete, ReadyForQuery, Sync,
+  CopyDoneFromServer, CopyInResponse, DataRow, ErrorResponse, Execute, Idle,
+  InFailedTransaction, NoticeResponse, Parse, ParseComplete, ReadyForQuery, Sync,
+  TextFormat,
 }
 import dream_postgres/driver/query/copy_step as query_copy_step
 import dream_postgres/driver/query/step.{

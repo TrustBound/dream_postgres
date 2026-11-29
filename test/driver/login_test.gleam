@@ -8,7 +8,6 @@
 //// 17 and the server nonce suffix `server-nonce`. The MD5 value is
 //// `"md5" + md5(md5("pencil" + "ada").hexdigest() + "\x01\x02\x03\x04")`.
 
-import dream_postgres/driver/cell.{Idle, ServerReport}
 import dream_postgres/driver/channel_binding.{UnsupportedSignatureAlgorithm}
 import dream_postgres/driver/login.{
   type LoginError, type LoginOutcome, type LoginStartError, CancelKey,
@@ -32,8 +31,8 @@ import dream_postgres/driver/message.{
   AuthenticationGss, AuthenticationKerberosV5, AuthenticationMd5Password,
   AuthenticationOk, AuthenticationSasl, AuthenticationSaslContinue,
   AuthenticationSaslFinal, AuthenticationSspi, BackendKeyData, ErrorResponse,
-  NegotiateProtocolVersion, NoticeResponse, ParameterStatus, Protocol30,
-  Protocol32, ReadyForQuery,
+  Idle, NegotiateProtocolVersion, NoticeResponse, ParameterStatus, Protocol30,
+  Protocol32, ReadyForQuery, ServerReport,
 }
 import dream_postgres/driver/scram.{
   InvalidServerFirstMessage, ServerNonceTooLong, ServerSignatureMismatch,

@@ -8,7 +8,6 @@
 //// test sleeps. Setup hooks start each listener and stop it after the
 //// test.
 
-import dream_postgres/driver/cell.{Idle}
 import dream_postgres/driver/connection/backoff.{Backoff}
 import dream_postgres/driver/connection/event.{TransportRefused}
 import dream_postgres/driver/connection/outcome.{Notification}
@@ -22,6 +21,7 @@ import dream_postgres/driver/listener/process_message.{
   ListenerConnectionDown, ListenerProcessDown, Listening, NotListening,
   NotificationArrived, SubscribeFailed, SubscriberHasNoProcess,
 }
+import dream_postgres/driver/message.{Idle}
 import dream_postgres/driver/transport.{ConnectRefused}
 import dream_test/context
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}

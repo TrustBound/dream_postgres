@@ -12,7 +12,6 @@
 //// connections open on the shared servers until it stops, so every start
 //// has a stop.
 
-import dream_postgres/driver/cell.{type TransactionStatus}
 import dream_postgres/driver/connection.{stop}
 import dream_postgres/driver/connection/backoff.{Backoff}
 import dream_postgres/driver/connection/call.{type Connection}
@@ -26,6 +25,7 @@ import dream_postgres/driver/connection/simple_query.{run_simple_query}
 import dream_postgres/driver/connection/statement as connection_statement
 import dream_postgres/driver/connection/status.{transaction_status}
 import dream_postgres/driver/deadline.{Within}
+import dream_postgres/driver/message.{type TransactionStatus}
 import dream_postgres/driver/pool
 import dream_postgres/driver/pool/holds as pool_holds
 import dream_postgres/driver/pool/pool_event.{type PoolEvent, MemberFree}

@@ -11,7 +11,6 @@
 //// and proxy.
 
 import dream_postgres/driver/catalog.{CatalogProcessDown}
-import dream_postgres/driver/cell.{type TransactionStatus, Idle, InTransaction}
 import dream_postgres/driver/connection/event.{
   type ConnectionEvent, Connected, ConnectionLost, Disconnected, SocketFailed,
   TransportRefused,
@@ -21,6 +20,9 @@ import dream_postgres/driver/connection/request_failure.{
   type SimpleQueryError, ConnectionProcessDown, SimpleQueryRequestFailed,
 }
 import dream_postgres/driver/deadline.{Within}
+import dream_postgres/driver/message.{
+  type TransactionStatus, Idle, InTransaction,
+}
 import dream_postgres/driver/pool
 import dream_postgres/driver/pool/holds as pool_holds
 import dream_postgres/driver/pool/pool_event.{

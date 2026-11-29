@@ -19,6 +19,7 @@ import dream_postgres/codec/codec_type.{
   type DecodeIssue, type TypeLookup, Codec, Malformed, binary_bytes, is_base,
 }
 import dream_postgres/driver/cell.{type Cell, type TypeDescription, Binary}
+import dream_postgres/driver/message.{BinaryFormat}
 import gleam/bit_array
 import gleam/int
 import gleam/list
@@ -30,7 +31,7 @@ pub const numeric =
   Codec(
     name: "numeric",
     gleam_type: "String",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_numeric,
     encode: encode_numeric,
     decode: decode_numeric,

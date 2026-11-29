@@ -4,13 +4,13 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/driver/cell.{type ServerReport, type TransactionStatus}
 import dream_postgres/driver/connection/event.{
   type ConnectError, type ConnectionEvent,
 }
 import dream_postgres/driver/connection/outcome.{type Notification}
 import dream_postgres/driver/connection/settings.{type ConnectionConfig}
 import dream_postgres/driver/deadline.{type RequestDeadline}
+import dream_postgres/driver/message.{type ServerReport, type TransactionStatus}
 import dream_postgres/driver/sink.{type Sink}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}

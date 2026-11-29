@@ -34,7 +34,8 @@
 import dream_errors.{
   type Error, Conflict, Failed, Invalid, NotFound, Retry, Timeout, Unavailable,
 }
-import dream_postgres/driver/cell.{type Cell, type ServerReport, ServerReport}
+import dream_postgres/driver/cell.{type Cell}
+import dream_postgres/driver/message.{type ServerReport, ServerReport}
 import dream_postgres/error/messages.{
   column_text, statement_ran_text, statements_run_text, timeout_message,
 }
@@ -1690,6 +1691,7 @@ fn lost_reason_message(lost: LostReason) -> String {
 }
 
 /// The server error of a server report.
+@internal
 pub fn report_to_server_error(report: ServerReport(String)) -> ServerError {
   let ServerReport(
     severity:,

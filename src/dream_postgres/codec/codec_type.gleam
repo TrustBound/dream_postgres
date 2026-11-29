@@ -2,9 +2,10 @@
 //// define codecs. An app uses `dream_postgres/codec` and never this module.
 
 import dream_postgres/driver/cell.{
-  type Cell, type Format, type TypeDescription, Array, Base, Binary, Composite,
-  Domain, Enum, Multirange, Null, Pseudo, Range, Text,
+  type Cell, type TypeDescription, Array, Base, Binary, Composite, Domain, Enum,
+  Multirange, Null, Pseudo, Range, Text,
 }
+import dream_postgres/driver/message.{type Format}
 import gleam/bit_array
 import gleam/int
 import gleam/list

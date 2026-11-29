@@ -12,6 +12,7 @@ import dream_postgres/codec/codec_type.{
   read_float8,
 }
 import dream_postgres/driver/cell.{type Cell, type TypeDescription, Binary}
+import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/geometry.{
   type Box, type Circle, type Line, type LineSegment, type Path, type Point,
   type Polygon, Box, Circle, Line, LineSegment, Path, Point, Polygon,
@@ -23,7 +24,7 @@ pub const point =
   Codec(
     name: "point",
     gleam_type: "Point",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_point,
     encode: encode_point,
     decode: decode_point,
@@ -34,7 +35,7 @@ pub const line =
   Codec(
     name: "line",
     gleam_type: "Line",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_line,
     encode: encode_line,
     decode: decode_line,
@@ -45,7 +46,7 @@ pub const line_segment =
   Codec(
     name: "line segment",
     gleam_type: "LineSegment",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_line_segment,
     encode: encode_line_segment,
     decode: decode_line_segment,
@@ -56,7 +57,7 @@ pub const box =
   Codec(
     name: "box",
     gleam_type: "Box",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_box,
     encode: encode_box,
     decode: decode_box,
@@ -67,7 +68,7 @@ pub const path =
   Codec(
     name: "path",
     gleam_type: "Path",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_path,
     encode: encode_path,
     decode: decode_path,
@@ -78,7 +79,7 @@ pub const polygon =
   Codec(
     name: "polygon",
     gleam_type: "Polygon",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_polygon,
     encode: encode_polygon,
     decode: decode_polygon,
@@ -89,7 +90,7 @@ pub const circle =
   Codec(
     name: "circle",
     gleam_type: "Circle",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_circle,
     encode: encode_circle,
     decode: decode_circle,

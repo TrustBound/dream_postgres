@@ -1,12 +1,12 @@
 //// The notices and the notifications that the server sends: kept, and given to
 //// the caller with the outcome of the next request.
 
-import dream_postgres/driver/cell.{type ServerReport, type TransactionStatus}
 import dream_postgres/driver/connection/outcome.{
   type Notification, type Outcome, Notification, Outcome,
 }
 import dream_postgres/driver/connection/settings.{ConnectionConfig}
 import dream_postgres/driver/connection/state.{type State, State}
+import dream_postgres/driver/message.{type ServerReport, type TransactionStatus}
 import dream_postgres/driver/query/step.{
   type AsynchronousMessage, type StatementResult, Notice, ParameterChanged,
 } as query_step
