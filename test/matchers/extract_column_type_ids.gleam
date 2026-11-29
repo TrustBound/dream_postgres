@@ -16,7 +16,7 @@ import gleam/list.{map}
 /// |> or_fail_with("Expected int4 and text")
 /// ```
 pub fn extract_column_type_ids(
-  result: MatchResult(List(ColumnDescription)),
+  result: MatchResult(List(ColumnDescription(String))),
 ) -> MatchResult(List(Int)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -24,6 +24,6 @@ pub fn extract_column_type_ids(
   }
 }
 
-fn column_type_id(column: ColumnDescription) -> Int {
+fn column_type_id(column: ColumnDescription(String)) -> Int {
   column.type_id
 }

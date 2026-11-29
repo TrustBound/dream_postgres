@@ -15,7 +15,7 @@ pub type Wrapped(event) {
 }
 
 /// Converts a notice to its SQLSTATE code.
-pub fn report_code(report: ServerReport) -> String {
+pub fn report_code(report: ServerReport(String)) -> String {
   report.code
 }
 

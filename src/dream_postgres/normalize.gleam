@@ -234,7 +234,7 @@ fn changed_answer(
 
 // The type of each column of the answer.
 fn column_types(
-  description: StatementDescription,
+  description: StatementDescription(String),
   types: List(TypeDescription),
 ) -> List(Option(TypeDescription)) {
   list.map(description.columns, fn(answer_column) {

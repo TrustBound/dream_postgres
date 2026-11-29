@@ -16,7 +16,7 @@ import gleam/list.{filter_map}
 /// |> or_fail_with("Expected one 32-byte key")
 /// ```
 pub fn extract_secret_key_lengths(
-  result: MatchResult(List(BackendMessage)),
+  result: MatchResult(List(BackendMessage(String))),
 ) -> MatchResult(List(Int)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -24,7 +24,7 @@ pub fn extract_secret_key_lengths(
   }
 }
 
-fn secret_key_length(message: BackendMessage) -> Result(Int, Nil) {
+fn secret_key_length(message: BackendMessage(String)) -> Result(Int, Nil) {
   case message {
     BackendKeyData(secret_key:, ..) -> Ok(byte_size(secret_key))
     _other -> Error(Nil)

@@ -16,7 +16,7 @@ import gleam/option.{type Option}
 /// |> or_fail_with("Expected ada and NULL")
 /// ```
 pub fn extract_data_rows(
-  result: MatchResult(List(BackendMessage)),
+  result: MatchResult(List(BackendMessage(String))),
   columns count: Int,
 ) -> MatchResult(List(List(Option(BitArray)))) {
   case result {
@@ -26,7 +26,7 @@ pub fn extract_data_rows(
 }
 
 fn values_of(
-  message: BackendMessage,
+  message: BackendMessage(String),
   count: Int,
 ) -> Result(List(Option(BitArray)), Nil) {
   case message {

@@ -20,7 +20,7 @@ import gleam/option.{None}
 
 /// What happens next: a message of the server, or a call of the app.
 pub type Input {
-  FromServer(message: BackendMessage)
+  FromServer(message: BackendMessage(String))
   AppFinishes
   AppAbandons
   DeadlinePasses
@@ -33,12 +33,16 @@ pub type Seen {
   Sent(bytes: BitArray)
   Waited
   Finished(outcome: Outcome(CopyResult, Failure))
-  ConnectionEnded(report: ServerReport)
+  ConnectionEnded(report: ServerReport(String))
   Unexpected(phase: Phase)
 }
 
 /// A server report with only a severity, a code and a message.
-pub fn report(severity: String, code: String, text: String) -> ServerReport {
+pub fn report(
+  severity: String,
+  code: String,
+  text: String,
+) -> ServerReport(String) {
   ServerReport(
     severity:,
     localized_severity: severity,
@@ -63,12 +67,12 @@ pub fn report(severity: String, code: String, text: String) -> ServerReport {
 }
 
 /// The server's error for a row that is not valid.
-pub fn invalid_row() -> ServerReport {
+pub fn invalid_row() -> ServerReport(String) {
   report("ERROR", "22P02", "invalid input syntax for type integer: \"x\"")
 }
 
 /// The server's error for a COPY that the client abandoned.
-pub fn abandoned_report() -> ServerReport {
+pub fn abandoned_report() -> ServerReport(String) {
   report(
     "ERROR",
     "57014",

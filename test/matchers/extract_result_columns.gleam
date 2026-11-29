@@ -16,7 +16,7 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 /// ```
 pub fn extract_result_columns(
   result: MatchResult(Outcome),
-) -> MatchResult(List(ColumnDescription)) {
+) -> MatchResult(List(ColumnDescription(String))) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(outcome) -> MatchOk(outcome.columns)

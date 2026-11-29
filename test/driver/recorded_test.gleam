@@ -170,7 +170,7 @@ fn column(
   table_id: Int,
   column_number: Int,
   type_size: Int,
-) -> ResultColumn {
+) -> ResultColumn(String) {
   ResultColumn(
     column: ColumnDescription(
       name:,

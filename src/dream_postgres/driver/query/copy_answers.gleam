@@ -27,7 +27,7 @@ import gleam/result
 /// copy, so in the extended protocol a new Sync follows.
 pub fn copy_answer(
   machine: Machine,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(Transition, UnexpectedMessage) {
   case message {
     CopyInResponse(..) -> Ok(copy_in_started(machine))
@@ -90,7 +90,7 @@ fn refuse_copy_out(machine: Machine) -> Transition {
 
 pub fn copy_out_answer(
   machine: Machine,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(Transition, UnexpectedMessage) {
   case message {
     CopyDataFromServer(data:) -> Ok(wait_with(copied_row(machine, data)))
@@ -113,7 +113,7 @@ fn copied_row(machine: Machine, row: BitArray) -> Machine {
 /// The CommandComplete that ends a COPY, with the row count of its tag.
 pub fn copy_end_answer(
   machine: Machine,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(Transition, UnexpectedMessage) {
   let phase = case machine.protocol {
     ExtendedProtocol -> AwaitingReadyForQuery

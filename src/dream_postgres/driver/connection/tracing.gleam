@@ -117,7 +117,10 @@ pub fn copy_ending(
 /// docs/db/database-spans.md note 9: `error.type` "SHOULD match the
 /// `db.response.status_code` returned by the database or the client
 /// library, or the canonical name of exception that occurred").
-fn failed_ending(name: String, report: Option(ServerReport)) -> SpanEnd {
+fn failed_ending(
+  name: String,
+  report: Option(ServerReport(String)),
+) -> SpanEnd {
   case report {
     Some(report) ->
       Failed(error_type: report.code, status_code: Some(report.code))
@@ -137,7 +140,7 @@ fn failure_name(failure: RequestFailure) -> String {
   }
 }
 
-fn failure_report(failure: RequestFailure) -> Option(ServerReport) {
+fn failure_report(failure: RequestFailure) -> Option(ServerReport(String)) {
   case failure {
     ConnectionEnded(ServerEndedConnection(report:)) -> Some(report)
     ConnectionProcessDown
@@ -158,7 +161,7 @@ fn prepare_error_name(error: PrepareError) -> String {
   }
 }
 
-fn prepare_report(error: PrepareError) -> Option(ServerReport) {
+fn prepare_report(error: PrepareError) -> Option(ServerReport(String)) {
   case error {
     PrepareFailed(failure) -> failure_report(failure)
     PrepareRefused(report:, ..) -> Some(report)
@@ -179,7 +182,7 @@ fn run_error_name(error: RunError) -> String {
   }
 }
 
-fn run_report(error: RunError) -> Option(ServerReport) {
+fn run_report(error: RunError) -> Option(ServerReport(String)) {
   case error {
     RunFailed(failure) -> failure_report(failure)
     RunRefused(report:, ..) -> Some(report)
@@ -203,7 +206,9 @@ fn simple_query_error_name(error: SimpleQueryError) -> String {
   }
 }
 
-fn simple_query_report(error: SimpleQueryError) -> Option(ServerReport) {
+fn simple_query_report(
+  error: SimpleQueryError,
+) -> Option(ServerReport(String)) {
   case error {
     SimpleQueryRequestFailed(failure) -> failure_report(failure)
     SimpleQueryRefused(report:, ..) | SimpleQueryFailed(report:, ..) ->
@@ -227,7 +232,7 @@ fn copy_error_name(error: CopyError(reason)) -> String {
   }
 }
 
-fn copy_report(error: CopyError(reason)) -> Option(ServerReport) {
+fn copy_report(error: CopyError(reason)) -> Option(ServerReport(String)) {
   case error {
     CopyFailed(failure) -> failure_report(failure)
     CopyRefused(report:, ..) -> Some(report)

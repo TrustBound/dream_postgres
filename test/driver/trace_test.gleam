@@ -15,6 +15,7 @@ import dream_postgres/driver/listener.{type Listener}
 import dream_postgres/driver/login/login_config.{PreferChannelBinding}
 import dream_postgres/driver/message.{Protocol30}
 import dream_postgres/driver/pool/holds as pool_holds
+import dream_postgres/driver/session_text.{utf8_text}
 import dream_postgres/driver/trace.{SpanQuery, SpanTarget, Worked}
 import dream_test/context
 import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
@@ -806,6 +807,7 @@ fn span_tests() -> TestSuite {
         parameters: [],
         channel_binding: PreferChannelBinding,
         protocol_version: Protocol30,
+        text: utf8_text(),
       )
       |> result.map(login_config.database)
       |> should

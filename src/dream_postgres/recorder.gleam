@@ -606,7 +606,7 @@ fn stream_watcher(
   active_recorder: Recorder,
   secrets: Secrets,
   copy: Request,
-  description: StatementDescription,
+  description: StatementDescription(String),
   types: List(TypeDescription),
   rows: List(List(Cell)),
 ) -> RowWatcher {

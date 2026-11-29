@@ -24,7 +24,7 @@ import gleam/option.{type Option, None, or}
 pub opaque type TransactionTracker {
   TransactionTracker(
     status: TransactionStatus,
-    aborting_error: Option(ServerReport),
+    aborting_error: Option(ServerReport(String)),
   )
 }
 
@@ -54,7 +54,7 @@ pub fn new_tracker() -> TransactionTracker {
 pub fn track(
   tracker: TransactionTracker,
   status: TransactionStatus,
-  error: Option(ServerReport),
+  error: Option(ServerReport(String)),
 ) -> TransactionTracker {
   case status {
     InFailedTransaction ->
@@ -124,11 +124,15 @@ pub fn transaction_status(tracker: TransactionTracker) -> TransactionStatus {
 /// - `Some(report)`: the transaction is failed, and this error aborted it
 /// - `None`: the transaction is not failed, or no tracked step saw the
 ///   error that aborted it
-pub fn aborting_error(tracker: TransactionTracker) -> Option(ServerReport) {
+pub fn aborting_error(
+  tracker: TransactionTracker,
+) -> Option(ServerReport(String)) {
   tracker.aborting_error
 }
 
-fn step_error(step_result: Result(value, Failure)) -> Option(ServerReport) {
+fn step_error(
+  step_result: Result(value, Failure),
+) -> Option(ServerReport(String)) {
   case step_result {
     Ok(_) -> None
     Error(failure) -> failure_report(failure)
@@ -137,7 +141,7 @@ fn step_error(step_result: Result(value, Failure)) -> Option(ServerReport) {
 
 fn simple_query_error(
   simple_query_result: Result(value, SimpleQueryFailure),
-) -> Option(ServerReport) {
+) -> Option(ServerReport(String)) {
   case simple_query_result {
     Ok(_) -> None
     Error(SimpleQueryFailure(failure:, ..)) -> failure_report(failure)

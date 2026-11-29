@@ -11,6 +11,7 @@
 
 import dream_postgres/driver/encode.{length_field}
 import dream_postgres/driver/message.{type ProtocolVersion}
+import dream_postgres/driver/session_text.{type SessionText, client_encoding}
 import gleam/bool.{guard}
 import gleam/list.{append, filter, fold, try_each, try_fold}
 import gleam/option.{type Option, None, Some}
@@ -189,7 +190,8 @@ pub fn password_text(given_password: Password) -> Option(String) {
 ///
 /// The StartupMessage gets `database`, then each parameter of the caller
 /// (for example `options`), then `application_name` (the caller's, or
-/// `default_application_name`), then `client_encoding` with `UTF8`.
+/// `default_application_name`), then the `client_encoding` of the session's
+/// text (`UTF8` for `utf8_text`).
 ///
 /// ## Parameters
 ///
@@ -201,6 +203,8 @@ pub fn password_text(given_password: Password) -> Option(String) {
 ///   example `UTF8`, `utf-8` or `unicode`).
 /// - `channel_binding`: when to bind SCRAM to the TLS connection
 /// - `protocol_version`: the protocol version to ask for
+/// - `text`: how the session reads and writes its texts. The
+///   StartupMessage gives the server its `client_encoding`.
 ///
 /// ## Returns
 ///
@@ -215,6 +219,7 @@ pub fn new(
   parameters caller_parameters: List(#(String, String)),
   channel_binding binding_setting: ChannelBindingSetting,
   protocol_version requested_version: ProtocolVersion,
+  text session_text: SessionText(text),
 ) -> Result(LoginConfig, ConfigError) {
   use <- guard(user_name == "", Error(EmptyUser))
   use _ <- try(check_password(given_password))
@@ -226,7 +231,8 @@ pub fn new(
   use _ <- try(try_each(given, check_parameter))
   use _ <- try(try_fold(given, set.new(), check_unique_name))
   use _ <- try(try_each(caller_parameters, check_client_encoding))
-  let startup = startup_parameters(database_name, caller_parameters)
+  let startup =
+    startup_parameters(database_name, caller_parameters, session_text)
   use _ <- try(check_startup_length(user_name, startup))
   Ok(LoginConfig(
     user: user_name,
@@ -332,6 +338,7 @@ fn is_letter_or_digit(grapheme: String) -> Bool {
 fn startup_parameters(
   database_name: String,
   caller_parameters: List(#(String, String)),
+  session_text: SessionText(text),
 ) -> List(#(String, String)) {
   let application_name =
     find_parameter(caller_parameters, "application_name")
@@ -340,7 +347,10 @@ fn startup_parameters(
     #("database", database_name),
     ..filter(caller_parameters, is_caller_parameter)
   ]
-  |> append([application_name, #("client_encoding", "UTF8")])
+  |> append([
+    application_name,
+    #("client_encoding", client_encoding(session_text)),
+  ])
 }
 
 fn is_caller_parameter(parameter: #(String, String)) -> Bool {

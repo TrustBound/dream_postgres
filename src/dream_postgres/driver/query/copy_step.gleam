@@ -47,7 +47,7 @@ pub type CopyStep {
   /// The server sent an ErrorResponse with the severity `FATAL` or `PANIC`
   /// and closes the connection.
   CopyConnectionEnded(
-    report: ServerReport,
+    report: ServerReport(String),
     asynchronous_messages: List(AsynchronousMessage),
   )
 }
@@ -107,7 +107,7 @@ pub fn start_copy(query: String, direction: CopyDirection) -> Start(CopyState) {
 ///   here
 pub fn step_copy(
   state: CopyState,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(CopyStep, UnexpectedMessage) {
   receive(state.machine, message)
   |> result.map(to_copy_step)

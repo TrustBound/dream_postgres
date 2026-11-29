@@ -28,6 +28,6 @@ pub fn extract_tracked_state(
   }
 }
 
-fn code(report: ServerReport) -> String {
+fn code(report: ServerReport(String)) -> String {
   report.code
 }

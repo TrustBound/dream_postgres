@@ -47,7 +47,7 @@ pub type ConnectionConfig {
     /// field to `None` in its own settings, and sends nothing to it again
     /// (see `driver/sink`). A notification after a dropped
     /// `notifications` sink goes with the next outcome.
-    notices: Option(Sink(ServerReport)),
+    notices: Option(Sink(ServerReport(String))),
     statements: StatementCaching,
   )
 }

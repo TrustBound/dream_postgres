@@ -23,14 +23,14 @@ import gleam/string.{inspect}
 /// ```
 pub fn extract_login_refusal_report(
   result: MatchResult(ConnectError),
-) -> MatchResult(ServerReport) {
+) -> MatchResult(ServerReport(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(error) -> report_of(error)
   }
 }
 
-fn report_of(error: ConnectError) -> MatchResult(ServerReport) {
+fn report_of(error: ConnectError) -> MatchResult(ServerReport(String)) {
   case error {
     LoginRefused(ServerRejectedLogin(report)) -> MatchOk(report)
     _other ->

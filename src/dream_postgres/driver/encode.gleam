@@ -20,12 +20,12 @@ import dream_postgres/driver/message.{
   Portal, Query, SecretKeyLengthOutOfRange, SslRequest, Statement, Sync,
   Terminate, TooManyItems, ZeroByteInString,
 }
+import dream_postgres/driver/session_text.{type SessionText, write}
 import gleam/bit_array.{byte_size}
 import gleam/bool.{guard}
 import gleam/list.{length, try_map}
 import gleam/option.{type Option, None, Some}
 import gleam/result.{map, map_error, try}
-import gleam/string.{contains}
 
 /// The largest count that a 16-bit count field holds.
 const largest_count = 65_535
@@ -50,13 +50,17 @@ const cancel_request_code = 80_877_102
 /// ## Parameters
 ///
 /// - `message`: the message to write
+/// - `session_text`: how the session writes the SQL texts of the message
 ///
 /// ## Returns
 ///
 /// - `Ok(bytes)`: the whole message, with its type byte and its length
 /// - `Error(EncodeError)`: a field holds a value that its wire layout cannot
 ///   hold
-pub fn encode(message: FrontendMessage) -> Result(BitArray, EncodeError) {
+pub fn encode(
+  message: FrontendMessage(text),
+  session_text: SessionText(text),
+) -> Result(BitArray, EncodeError) {
   case message {
     SslRequest -> Ok(ssl_request())
     GssEncryptionRequest -> Ok(<<8:32, gss_encryption_request_code:32>>)
@@ -64,7 +68,7 @@ pub fn encode(message: FrontendMessage) -> Result(BitArray, EncodeError) {
       cancel_request(process_id, secret_key)
     GssResponse(data:) -> framed(data, "p")
     Parse(statement:, query:, parameter_type_ids:) ->
-      parse(statement, query, parameter_type_ids)
+      parse(statement, query, parameter_type_ids, session_text)
     Bind(portal:, statement:, parameters:, result_formats:) ->
       bind(portal, statement, parameters, result_formats)
     Describe(target:) -> target_message("D", target)
@@ -72,7 +76,10 @@ pub fn encode(message: FrontendMessage) -> Result(BitArray, EncodeError) {
     Sync -> Ok(sync())
     Flush -> Ok(<<"H", 4:32>>)
     Close(target:) -> target_message("C", target)
-    Query(query:) -> string_message("Q", "query", query)
+    Query(query:) -> {
+      use body <- try(text_field(session_text, "query", query))
+      framed(body, "Q")
+    }
     FunctionCall(function_id:, arguments:, result_format:) ->
       function_call(function_id, arguments, result_format)
     CopyData(data:) -> framed(data, "d")
@@ -196,11 +203,12 @@ fn cancel_request(
 
 fn parse(
   statement: String,
-  query: String,
+  query: text,
   parameter_type_ids: List(Int),
+  session_text: SessionText(text),
 ) -> Result(BitArray, EncodeError) {
   use name <- try(string_field("statement", statement))
-  use text <- try(string_field("query", query))
+  use text <- try(text_field(session_text, "query", query))
   use count <- try(count_field("parameter_type_ids", parameter_type_ids))
   use type_ids <- try(try_map(parameter_type_ids, object_id))
   framed(
@@ -324,8 +332,35 @@ fn string_message(
 
 /// A string as the protocol writes it: its UTF-8 bytes and a zero byte.
 fn string_field(field: String, text: String) -> Result(BitArray, EncodeError) {
-  use <- guard(contains(text, "\u{0000}"), Error(ZeroByteInString(field)))
-  Ok(<<text:utf8, 0>>)
+  bytes_field(field, <<text:utf8>>)
+}
+
+/// A text of the session as the protocol writes it: the bytes that the
+/// session writes for it and a zero byte.
+fn text_field(
+  session_text: SessionText(text),
+  field: String,
+  text: text,
+) -> Result(BitArray, EncodeError) {
+  bytes_field(field, write(session_text, text))
+}
+
+/// Bytes with a zero byte after them, or an error when they hold a zero
+/// byte, which would end the field early.
+fn bytes_field(
+  field: String,
+  bytes: BitArray,
+) -> Result(BitArray, EncodeError) {
+  use <- guard(has_zero_byte(bytes), Error(ZeroByteInString(field)))
+  Ok(<<bytes:bits, 0>>)
+}
+
+fn has_zero_byte(bytes: BitArray) -> Bool {
+  case bytes {
+    <<0, _:bytes>> -> True
+    <<_, rest:bytes>> -> has_zero_byte(rest)
+    _ -> False
+  }
 }
 
 fn count_field(field: String, items: List(a)) -> Result(BitArray, EncodeError) {

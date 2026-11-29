@@ -51,7 +51,10 @@ pub type ListenerMessage {
 /// Why the `LISTEN` for a channel failed on a connection that is up.
 pub type ListenFailure {
   /// The server refused the `LISTEN`. The session stays usable.
-  ListenRefused(report: ServerReport, transaction_status: TransactionStatus)
+  ListenRefused(
+    report: ServerReport(String),
+    transaction_status: TransactionStatus,
+  )
   /// The server answered the `LISTEN` as no PostgreSQL server does: with
   /// an error after a first result, or with a COPY. The session stays
   /// usable.

@@ -48,7 +48,7 @@ pub fn prepare(
   connection: Connection,
   statement: Statement,
   deadline_milliseconds: Int,
-) -> Result(StatementDescription, PrepareError) {
+) -> Result(StatementDescription(String), PrepareError) {
   {
     use <-
       traced(connection, statement, recorded_text(statement), _, prepare_ending)
@@ -89,7 +89,7 @@ pub fn describe_current(
   connection: Connection,
   statement: Statement,
   deadline_milliseconds: Int,
-) -> Result(StatementDescription, PrepareError) {
+) -> Result(StatementDescription(String), PrepareError) {
   {
     use <-
       traced(connection, statement, recorded_text(statement), _, prepare_ending)

@@ -214,6 +214,6 @@ fn simple_query_outcome(
   Outcome(result:, status:, asynchronous_messages: [])
 }
 
-fn division() -> ServerReport {
+fn division() -> ServerReport(String) {
   server_report("ERROR", "22012", "division by zero")
 }

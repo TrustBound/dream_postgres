@@ -15,7 +15,7 @@ import gleam/list.{filter_map}
 /// |> or_fail_with("Expected the SQLSTATE 22012")
 /// ```
 pub fn extract_error_codes(
-  result: MatchResult(List(BackendMessage)),
+  result: MatchResult(List(BackendMessage(String))),
 ) -> MatchResult(List(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -23,7 +23,7 @@ pub fn extract_error_codes(
   }
 }
 
-fn code_of(message: BackendMessage) -> Result(String, Nil) {
+fn code_of(message: BackendMessage(String)) -> Result(String, Nil) {
   case message {
     ErrorResponse(report) -> Ok(report.code)
     _other -> Error(Nil)

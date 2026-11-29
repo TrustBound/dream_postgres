@@ -104,7 +104,10 @@ fn reading(
 
 /// A column of a result, with the description of its type.
 pub type DescribedColumn {
-  DescribedColumn(column: ColumnDescription, type_description: TypeDescription)
+  DescribedColumn(
+    column: ColumnDescription(String),
+    type_description: TypeDescription,
+  )
 }
 
 /// A reader checked against the columns of a result.

@@ -21,7 +21,7 @@ import gleam/result
 
 pub fn parse_answer(
   machine: Machine,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(Transition, UnexpectedMessage) {
   case message {
     ParseComplete -> Ok(wait_with(advance(machine)))
@@ -31,7 +31,7 @@ pub fn parse_answer(
 
 pub fn parameter_answer(
   machine: Machine,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(Transition, UnexpectedMessage) {
   case message {
     ParameterDescriptions(parameters:) ->
@@ -42,7 +42,7 @@ pub fn parameter_answer(
 
 pub fn columns_answer(
   machine: Machine,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(Transition, UnexpectedMessage) {
   case message {
     RowDescription(columns:) ->
@@ -54,7 +54,7 @@ pub fn columns_answer(
 
 pub fn close_answer(
   machine: Machine,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(Transition, UnexpectedMessage) {
   case message {
     CloseComplete -> Ok(wait_with(advance(machine)))
@@ -64,7 +64,7 @@ pub fn close_answer(
 
 pub fn bind_answer(
   machine: Machine,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(Transition, UnexpectedMessage) {
   case message {
     BindComplete -> Ok(wait_with(advance(machine)))
@@ -77,7 +77,7 @@ pub fn bind_answer(
 /// COPY. An empty query gives the empty tag and the count 0.
 pub fn execute_answer(
   machine: Machine,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(Transition, UnexpectedMessage) {
   case message {
     DataRow(values:) -> add_row(machine, values)
@@ -92,7 +92,7 @@ pub fn execute_answer(
 
 pub fn statement_answer(
   machine: Machine,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(Transition, UnexpectedMessage) {
   case message {
     RowDescription(columns:) -> {

@@ -174,9 +174,9 @@ pub type LoginStartError {
 pub type LoginError {
   /// The server sent an ErrorResponse, for example `28P01` for a wrong
   /// password, with every field that it sent.
-  ServerRejectedLogin(report: ServerReport)
+  ServerRejectedLogin(report: ServerReport(String))
   /// A message that the login does not expect at this step.
-  UnexpectedMessage(message: BackendMessage)
+  UnexpectedMessage(message: BackendMessage(String))
   /// The server asks for a login method that the driver does not support.
   UnsupportedLoginMethod(method: LoginMethod)
   /// The server asks for a password, and the settings have none, or an
@@ -228,7 +228,7 @@ pub type LoginOutcome {
     /// its NegotiateProtocolVersion.
     unrecognized_options: List(String),
     /// Each NoticeResponse, in the order the server sent them.
-    notices: List(ServerReport),
+    notices: List(ServerReport(String)),
     /// The transaction status of the first ReadyForQuery.
     transaction_status: TransactionStatus,
   )
@@ -295,7 +295,7 @@ type Progress {
     parameters: Dict(String, String),
     cancel_key: Option(CancelKey),
     /// The newest notice first.
-    notices: List(ServerReport),
+    notices: List(ServerReport(String)),
   )
 }
 
@@ -397,7 +397,7 @@ fn initial_state(
 /// - `Error(LoginError)`: the login failed
 pub fn step(
   state: LoginState,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(LoginStep, LoginError) {
   case message {
     ErrorResponse(report:) -> Error(ServerRejectedLogin(report))
@@ -406,7 +406,7 @@ pub fn step(
   }
 }
 
-fn keep_notice(state: LoginState, report: ServerReport) -> LoginState {
+fn keep_notice(state: LoginState, report: ServerReport(String)) -> LoginState {
   let progress = state.progress
   LoginState(
     ..state,
@@ -416,7 +416,7 @@ fn keep_notice(state: LoginState, report: ServerReport) -> LoginState {
 
 fn stage_step(
   state: LoginState,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(LoginStep, LoginError) {
   case state.stage {
     AwaitingLoginRequest -> login_request(state, message)
@@ -430,7 +430,7 @@ fn stage_step(
 
 fn login_request(
   state: LoginState,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(LoginStep, LoginError) {
   case message {
     NegotiateProtocolVersion(major, minor, options) ->
@@ -450,7 +450,7 @@ fn login_request(
 /// login request.
 fn negotiate(
   state: LoginState,
-  message: BackendMessage,
+  message: BackendMessage(String),
   major: Int,
   minor: Int,
   options: List(String),
@@ -633,7 +633,7 @@ fn server_first(
   state: LoginState,
   mechanism: String,
   first: ClientFirst,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(LoginStep, LoginError) {
   case message {
     AuthenticationSaslContinue(data:) ->
@@ -662,7 +662,7 @@ fn scram_proof(
 fn server_final(
   state: LoginState,
   final: ClientFinal,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(LoginStep, LoginError) {
   case message {
     AuthenticationSaslFinal(data:) -> {
@@ -677,7 +677,7 @@ fn server_final(
 
 fn authentication_ok(
   state: LoginState,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(LoginStep, LoginError) {
   case message {
     AuthenticationOk -> continue(state, AwaitingReadyForQuery, None)
@@ -687,7 +687,7 @@ fn authentication_ok(
 
 fn ready_for_query(
   state: LoginState,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(LoginStep, LoginError) {
   let progress = state.progress
   case message {

@@ -12,12 +12,12 @@ import dream_postgres/driver/query/step.{type UnexpectedMessage}
 pub type Outcome {
   Outcome(
     /// The result columns, for the client's decoders.
-    columns: List(ColumnDescription),
+    columns: List(ColumnDescription(String)),
     result: CommandResult,
     /// Each notice that arrived during the request of this outcome, in
     /// order. The last outcome of a simple query holds the notices of the whole
     /// simple query.
-    notices: List(ServerReport),
+    notices: List(ServerReport(String)),
     /// Each notification since the last outcome, in order. An app that
     /// wants notifications uses the listener, which has its own connection.
     notifications: List(Notification),
@@ -39,5 +39,5 @@ pub type Violation {
   UnexpectedServerMessage(error: UnexpectedMessage)
   /// A message between requests that is not a parameter change, a notice,
   /// a notification or an error.
-  UnexpectedIdleMessage(message: BackendMessage)
+  UnexpectedIdleMessage(message: BackendMessage(String))
 }

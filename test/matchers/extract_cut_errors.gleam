@@ -2,6 +2,7 @@
 
 import dream_postgres/driver/decode.{decode_backend}
 import dream_postgres/driver/message.{type ProtocolError, Decoded, NeedMoreBytes}
+import dream_postgres/driver/session_text.{utf8_text}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/bit_array.{byte_size, slice}
 import gleam/int.{range}
@@ -45,7 +46,7 @@ fn cut_error(
 }
 
 fn decode_error(bytes: BitArray) -> Result(ProtocolError, Nil) {
-  case decode_backend(bytes) {
+  case decode_backend(bytes, utf8_text()) {
     Ok(Decoded(_message, rest)) -> decode_error(rest)
     Ok(NeedMoreBytes) -> Error(Nil)
     Error(error) -> Ok(error)

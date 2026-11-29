@@ -47,6 +47,6 @@ fn changed_column_names_of(error: RunError) -> MatchResult(List(String)) {
   }
 }
 
-fn column_name(column: ColumnDescription) -> String {
+fn column_name(column: ColumnDescription(String)) -> String {
   column.name
 }

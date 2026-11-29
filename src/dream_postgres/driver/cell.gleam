@@ -33,10 +33,11 @@ pub type ParameterDescription {
 }
 
 /// What PostgreSQL said about one result column of a prepared statement.
-pub type ColumnDescription {
+/// The name is a `text` of the session: a `String` for `utf8_text`.
+pub type ColumnDescription(text) {
   ColumnDescription(
     /// The column's name in the result, for example `id` or `?column?`.
-    name: String,
+    name: text,
     /// The OID of the column's type.
     type_id: Int,
     /// The type modifier, for example the length of a `varchar(20)` or the
@@ -51,10 +52,10 @@ pub type ColumnDescription {
 }
 
 /// What PostgreSQL said about a prepared statement, before any Bind.
-pub type StatementDescription {
+pub type StatementDescription(text) {
   StatementDescription(
     parameters: List(ParameterDescription),
-    columns: List(ColumnDescription),
+    columns: List(ColumnDescription(text)),
   )
 }
 
@@ -107,47 +108,49 @@ pub type CommandResult {
 
 /// Every field of an ErrorResponse or a NoticeResponse, as the server sent
 /// them. The driver drops nothing: a field type that this module does not
-/// name goes to `other_fields` with its type byte.
-pub type ServerReport {
+/// name goes to `other_fields` with its type byte. The fields that
+/// PostgreSQL writes in ASCII are `String` and `Int`. The other fields are
+/// a `text` of the session: a `String` for `utf8_text`.
+pub type ServerReport(text) {
   ServerReport(
     /// `ERROR`, `FATAL`, `PANIC`, `WARNING`, `NOTICE`, `DEBUG`, `INFO` or
     /// `LOG`, never localized (field `V`).
     severity: String,
     /// The severity in the server's language (field `S`).
-    localized_severity: String,
+    localized_severity: text,
     /// The SQLSTATE code, for example `23505` (field `C`).
     code: String,
     /// The primary message (field `M`).
-    message: String,
+    message: text,
     /// Field `D`.
-    detail: Option(String),
+    detail: Option(text),
     /// Field `H`.
-    hint: Option(String),
+    hint: Option(text),
     /// A 1-based character position in the query text (field `P`).
     position: Option(Int),
     /// A 1-based character position in `internal_query` (field `p`).
     internal_position: Option(Int),
     /// Field `q`.
-    internal_query: Option(String),
+    internal_query: Option(text),
     /// The call stack of the error (field `W`).
-    context: Option(String),
+    context: Option(text),
     /// Field `s`.
-    schema: Option(String),
+    schema: Option(text),
     /// Field `t`.
-    table: Option(String),
+    table: Option(text),
     /// Field `c`.
-    column: Option(String),
+    column: Option(text),
     /// Field `d`.
-    data_type: Option(String),
+    data_type: Option(text),
     /// Field `n`.
-    constraint: Option(String),
+    constraint: Option(text),
     /// The server's source file (field `F`).
-    file: Option(String),
+    file: Option(text),
     /// The server's source line (field `L`).
     line: Option(Int),
     /// The server's source routine (field `R`).
-    routine: Option(String),
+    routine: Option(text),
     /// Any field type byte not named above, with its value.
-    other_fields: List(#(Int, String)),
+    other_fields: List(#(Int, text)),
   )
 }

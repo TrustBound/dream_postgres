@@ -24,6 +24,6 @@ pub fn extract_notice_messages(
   }
 }
 
-fn message_of(report: ServerReport) -> String {
+fn message_of(report: ServerReport(String)) -> String {
   report.message
 }

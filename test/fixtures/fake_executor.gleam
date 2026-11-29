@@ -23,7 +23,7 @@ import gleam/result
 /// fake_executor.returning(posts.statement(), [posts.cells(1, "First")])
 /// ```
 pub fn returning(
-  statement: StatementDescription,
+  statement: StatementDescription(String),
   rows: List(List(Cell)),
 ) -> Executor {
   Executor(
@@ -49,7 +49,7 @@ pub fn returning(
 /// )
 /// ```
 pub fn returning_for_name(
-  statement: StatementDescription,
+  statement: StatementDescription(String),
   name: Option(String),
   rows: List(List(Cell)),
 ) -> Executor {
@@ -86,7 +86,7 @@ pub fn returning_for_name(
 /// )
 /// ```
 pub fn returning_for(
-  statement: StatementDescription,
+  statement: StatementDescription(String),
   parameters: List(Cell),
   formats: List(Format),
   rows: List(List(Cell)),
@@ -115,7 +115,7 @@ pub fn returning_for(
 /// )
 /// ```
 pub fn failing_run(
-  statement: StatementDescription,
+  statement: StatementDescription(String),
   failure: RunFailure,
 ) -> Executor {
   Executor(
@@ -140,7 +140,7 @@ pub fn failing_run(
 /// )
 /// ```
 pub fn failing_for_parameters(
-  statement: StatementDescription,
+  statement: StatementDescription(String),
   parameters: List(Cell),
   failure: RunFailure,
   rows: List(List(Cell)),

@@ -42,7 +42,7 @@ pub fn keep_asynchronous(state: State, message: AsynchronousMessage) -> State {
 }
 
 /// Sends a notice through the notices sink, if the process has one.
-pub fn send_notice(state: State, report: ServerReport) -> State {
+pub fn send_notice(state: State, report: ServerReport(String)) -> State {
   case state.config.notices {
     Some(notices) -> sink.deliver(notices, report) |> keep_notices(state, _)
     None -> state
@@ -126,7 +126,9 @@ fn with_pending(
   )
 }
 
-fn notice_of(message: AsynchronousMessage) -> Result(ServerReport, Nil) {
+fn notice_of(
+  message: AsynchronousMessage,
+) -> Result(ServerReport(String), Nil) {
   case message {
     Notice(report) -> Ok(report)
     _other -> Error(Nil)

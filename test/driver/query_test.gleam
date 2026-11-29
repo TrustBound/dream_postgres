@@ -66,7 +66,11 @@ pub fn tests() -> TestSuite {
 
 // The values of the tests ---------------------------------------------------
 
-fn column(name: String, type_id: Int, number: Int) -> ColumnDescription {
+fn column(
+  name: String,
+  type_id: Int,
+  number: Int,
+) -> ColumnDescription(String) {
   ColumnDescription(
     name:,
     type_id:,
@@ -81,11 +85,11 @@ fn result_column(
   type_id: Int,
   number: Int,
   format: Format,
-) -> ResultColumn {
+) -> ResultColumn(String) {
   ResultColumn(column: column(name, type_id, number), type_size: 4, format:)
 }
 
-fn unique_violation() -> ServerReport {
+fn unique_violation() -> ServerReport(String) {
   server_report(
     "ERROR",
     "23505",
@@ -93,7 +97,7 @@ fn unique_violation() -> ServerReport {
   )
 }
 
-fn copy_failed() -> ServerReport {
+fn copy_failed() -> ServerReport(String) {
   server_report(
     "ERROR",
     "57014",
@@ -101,7 +105,7 @@ fn copy_failed() -> ServerReport {
   )
 }
 
-fn notice() -> ServerReport {
+fn notice() -> ServerReport(String) {
   server_report("NOTICE", "00000", "table t does not exist, skipping")
 }
 
@@ -1237,7 +1241,7 @@ fn count_test(test_case: CountCase) {
 
 fn prepare_unexpected_test(
   name: String,
-  messages: List(BackendMessage),
+  messages: List(BackendMessage(String)),
   error: UnexpectedMessage,
 ) {
   it(name, fn() {
@@ -1258,7 +1262,7 @@ fn prepare_unexpected_test(
 fn run_unexpected_test(
   name: String,
   result_formats: List(Format),
-  messages: List(BackendMessage),
+  messages: List(BackendMessage(String)),
   error: UnexpectedMessage,
 ) {
   it(name, fn() {
@@ -1278,7 +1282,7 @@ fn run_unexpected_test(
 
 fn prepare_and_run_unexpected_test(
   name: String,
-  messages: List(BackendMessage),
+  messages: List(BackendMessage(String)),
   error: UnexpectedMessage,
 ) {
   it(name, fn() {
@@ -1298,7 +1302,7 @@ fn prepare_and_run_unexpected_test(
 
 fn simple_query_unexpected_test(
   name: String,
-  messages: List(BackendMessage),
+  messages: List(BackendMessage(String)),
   error: UnexpectedMessage,
 ) {
   it(name, fn() {
