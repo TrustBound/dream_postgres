@@ -1,5 +1,5 @@
 import dream_postgres/config.{
-  type Config, checkout_timeout, pool_size, query_timeout,
+  type Config, TimeoutAfter, checkout_timeout, pool_size, query_timeout,
 }
 
 /// A pool for a service with many short queries: 20 connections, at most
@@ -8,6 +8,6 @@ import dream_postgres/config.{
 pub fn busy_service(config: Config) -> Config {
   config
   |> pool_size(20)
-  |> query_timeout(2000)
+  |> query_timeout(TimeoutAfter(milliseconds: 2000))
   |> checkout_timeout(500)
 }

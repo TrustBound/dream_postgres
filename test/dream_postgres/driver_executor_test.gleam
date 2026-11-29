@@ -13,6 +13,7 @@ import dream_postgres/driver/channel_binding
 import dream_postgres/driver/connection/event as connection_event
 import dream_postgres/driver/connection/outcome as connection_outcome
 import dream_postgres/driver/connection/request_failure as connection_request_failure
+import dream_postgres/driver/deadline.{Unbounded, Within}
 import dream_postgres/driver/login
 import dream_postgres/driver/login/login_config
 import dream_postgres/driver/message
@@ -23,7 +24,9 @@ import dream_postgres/driver/transport
 import dream_postgres/error.{PostgresError}
 import dream_postgres/posix
 import dream_postgres/query/definition
-import dream_postgres/query/driver_executor
+import dream_postgres/query/query_end.{
+  EndsAt, NoEnd, monotonic_milliseconds, next_call_deadline,
+}
 import dream_postgres/query/runner
 import dream_postgres/row/reader.{column, row, single}
 import dream_postgres/sql_state.{SyntaxError, UniqueViolation}
@@ -381,7 +384,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             sessions
             |> should
-            |> run_on_executor_with_deadline(500, fn(executor) {
+            |> run_on_executor_with_deadline(Within(500), fn(executor) {
               runner.affected(
                 definition.query("SELECT pg_sleep(5)"),
                 runner.DatabaseLayer(executor),
@@ -544,17 +547,25 @@ pub fn mapping_tests() -> TestSuite {
       ),
       unit.it("no call starts after the deadline of the query", fn() {
         // Arrange
-        let deadline_at = driver_executor.monotonic_milliseconds()
+        let ended = EndsAt(at_milliseconds: monotonic_milliseconds())
 
         // Act
-        let remaining = driver_executor.remaining_milliseconds(deadline_at)
+        let call_deadline = next_call_deadline(ended)
 
         // Assert
-        remaining
+        call_deadline
         |> should
         |> be_error()
         |> be_equal(error.QueryTimeout(stopped_on_server: True))
         |> or_fail_with("Expected QueryTimeout at the deadline")
+      }),
+      unit.it("each call of a query with no timeout has no deadline", fn() {
+        // Act and assert
+        next_call_deadline(NoEnd)
+        |> should
+        |> be_ok()
+        |> be_equal(Unbounded)
+        |> or_fail_with("Expected no deadline for the call")
       }),
       unit.it("a passed deadline is QueryTimeout", fn() {
         // Act and assert

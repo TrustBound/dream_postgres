@@ -1,6 +1,7 @@
 //// A matcher that runs work on the executor of a driver connection of the
 //// chosen version.
 
+import dream_postgres/driver/deadline.{Within}
 import dream_postgres/query/runner.{type Executor}
 import dream_test/types.{type MatchResult}
 import fixtures/executor_sessions.{type ExecutorSessions}
@@ -28,7 +29,7 @@ pub fn run_on_executor(
 ) -> MatchResult(a) {
   run_on_executor_with_deadline(
     result,
-    executor_sessions.deadline_milliseconds,
+    Within(executor_sessions.deadline_milliseconds),
     work,
   )
 }

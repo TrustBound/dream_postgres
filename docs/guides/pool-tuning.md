@@ -26,7 +26,7 @@ When no connection is free, the call waits in a queue, oldest first. It gets the
 
 ```gleam
 import dream_postgres/config.{
-  type Config, checkout_timeout, pool_size, query_timeout,
+  type Config, TimeoutAfter, checkout_timeout, pool_size, query_timeout,
 }
 
 /// A pool for a service with many short queries: 20 connections, at most
@@ -35,7 +35,7 @@ import dream_postgres/config.{
 pub fn busy_service(config: Config) -> Config {
   config
   |> pool_size(20)
-  |> query_timeout(2000)
+  |> query_timeout(TimeoutAfter(milliseconds: 2000))
   |> checkout_timeout(500)
 }
 ```
@@ -58,9 +58,27 @@ While no connection is connected and the last connect failed, a call does not wa
 
 ## The query timeout
 
-`query_timeout` sets the longest time that one query, or one command of a transaction, may take. The default is 5000 ms.
+`query_timeout` sets the longest time that one query, or one command of a transaction, may take. It takes a `QueryTimeout`: `TimeoutAfter(milliseconds:)`, or `NoTimeout`. The default is `TimeoutAfter(milliseconds: 5000)`.
 
-When the time passes, the client asks the server to cancel the query, and the call fails with `QueryTimeout`, a `Timeout` error. The message is "the query did not finish in time". When the server does not confirm the cancel, the message also says "the server did not confirm that it stopped".
+When the time passes, the client asks the server to cancel the query. The call fails with the reason `error.QueryTimeout`, and the kind of the error is `dream_errors.Timeout`. The message is "the query did not finish in time". When the server does not confirm the cancel, the message also says "the server did not confirm that it stopped".
+
+With `NoTimeout`, the client sets no deadline and sends no cancel. The call waits until the server answers, or until the connection ends. Use it for work that can take far longer than a query of the app, such as a migration that builds an index. A timeout of the server, such as `statement_timeout`, still applies.
+
+### Let migrations run with no query timeout <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/migration_config.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```gleam
+import dream_postgres/config.{type Config, NoTimeout, query_timeout}
+
+/// The config of the pool that runs the migrations: a migration such as
+/// `CREATE INDEX CONCURRENTLY` can take far longer than a query of the
+/// app.
+pub fn migration_config(config: Config) -> Config {
+  config
+  |> query_timeout(NoTimeout)
+}
+```
+
+A `TimeoutAfter` below 1 is an `InvalidConfig` error at `start_pool` and at `supervised_pool`, with the fault `InvalidQueryTimeout`. Nothing starts.
 
 A cancel that takes more than the cancel timeout, 2 seconds by default, stops, and the pool closes and replaces the connection. Each statement of a transaction has its own query timeout.
 

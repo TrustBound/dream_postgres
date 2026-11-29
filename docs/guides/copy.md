@@ -176,7 +176,7 @@ pub fn sum_of_totals(
 
 ## Stop a COPY early
 
-A row that the reader cannot read stops `copy_to`, with the reason of that row, for example `UnexpectedNull`. The driver then reads the rest of the COPY from the server and drops it. The session stays usable, and so does a transaction that the COPY runs in. The time that this takes grows with the rows that are left, and the query timeout of the config limits it.
+A row that the reader cannot read stops `copy_to`, with the reason of that row, for example `UnexpectedNull`. The driver then reads the rest of the COPY from the server and drops it. The session stays usable, and so does a transaction that the COPY runs in. The time that this takes grows with the rows that are left, and the query timeout of the config limits it, unless it is `NoTimeout`.
 
 This function reads each total with `codec.int`, which takes no NULL. A NULL total stops the COPY. The transaction goes on, and a query counts the invoices instead:
 
