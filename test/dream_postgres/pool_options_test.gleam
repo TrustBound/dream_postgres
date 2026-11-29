@@ -32,7 +32,6 @@ import fixtures/postgres_failure
 import fixtures/server_pools
 import fixtures/server_reports
 import gleam/erlang/process
-import gleam/list
 import gleam/result
 import matchers/extract_driver_times.{extract_driver_times}
 import matchers/extract_notice_message.{extract_notice_message}
@@ -123,65 +122,125 @@ fn time_setting_tests() {
       |> be_equal(#(5000, 10_000, 2000, 30_000, 7000))
       |> or_fail_with("Expected the return rollback timeout 7000")
     }),
-    ..list.flat_map(
-      [
-        #(
-          "connect_timeout",
-          connect_timeout(default_config(), 0),
-          error.InvalidConnectTimeout(0),
-        ),
-        #(
-          "setup_timeout",
-          setup_timeout(default_config(), 0),
-          error.InvalidSetupTimeout(0),
-        ),
-        #(
-          "cancel_timeout",
-          cancel_timeout(default_config(), -5),
-          error.InvalidCancelTimeout(-5),
-        ),
-        #(
-          "health_check_interval",
-          health_check_interval(default_config(), 0),
-          error.InvalidHealthCheckInterval(0),
-        ),
-        #(
-          "return_rollback_timeout",
-          return_rollback_timeout(default_config(), 0),
-          error.InvalidReturnRollbackTimeout(0),
-        ),
-      ],
-      fn(refused) {
-        let #(setter_name, config, fault) = refused
-        [
-          it(setter_name <> " below 1 is InvalidConfig at start", fn() {
-            // Act and assert
-            config
-            |> start_pool
-            |> should
-            |> be_error()
-            |> have_cause()
-            |> have_reason()
-            |> be_equal(error.InvalidConfig(fault))
-            |> or_fail_with("Expected InvalidConfig at start")
-          }),
-          it(
-            setter_name <> " below 1 is InvalidConfig at supervised_pool",
-            fn() {
-              // Act and assert
-              config
-              |> supervised_pool(name: process.new_name("refused_time_setting"))
-              |> should
-              |> be_error()
-              |> have_cause()
-              |> have_reason()
-              |> be_equal(error.InvalidConfig(fault))
-              |> or_fail_with("Expected InvalidConfig at supervised_pool")
-            },
-          ),
-        ]
+    it("a connect timeout below 1 stops the pool from starting", fn() {
+      // Act and assert
+      connect_timeout(default_config(), 0)
+      |> start_pool
+      |> should
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(error.InvalidConfig(error.InvalidConnectTimeout(0)))
+      |> or_fail_with("Expected the config to be refused at start")
+    }),
+    it(
+      "a connect timeout below 1 stops the supervised pool from starting",
+      fn() {
+        // Act and assert
+        connect_timeout(default_config(), 0)
+        |> supervised_pool(name: process.new_name("refused_time_setting"))
+        |> should
+        |> be_error()
+        |> have_cause()
+        |> have_reason()
+        |> be_equal(error.InvalidConfig(error.InvalidConnectTimeout(0)))
+        |> or_fail_with("Expected the config to be refused when supervised")
       },
-    )
+    ),
+    it("a setup timeout below 1 stops the pool from starting", fn() {
+      // Act and assert
+      setup_timeout(default_config(), 0)
+      |> start_pool
+      |> should
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(error.InvalidConfig(error.InvalidSetupTimeout(0)))
+      |> or_fail_with("Expected the config to be refused at start")
+    }),
+    it("a setup timeout below 1 stops the supervised pool from starting", fn() {
+      // Act and assert
+      setup_timeout(default_config(), 0)
+      |> supervised_pool(name: process.new_name("refused_time_setting"))
+      |> should
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(error.InvalidConfig(error.InvalidSetupTimeout(0)))
+      |> or_fail_with("Expected the config to be refused when supervised")
+    }),
+    it("a cancel timeout below 1 stops the pool from starting", fn() {
+      // Act and assert
+      cancel_timeout(default_config(), -5)
+      |> start_pool
+      |> should
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(error.InvalidConfig(error.InvalidCancelTimeout(-5)))
+      |> or_fail_with("Expected the config to be refused at start")
+    }),
+    it("a cancel timeout below 1 stops the supervised pool from starting", fn() {
+      // Act and assert
+      cancel_timeout(default_config(), -5)
+      |> supervised_pool(name: process.new_name("refused_time_setting"))
+      |> should
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(error.InvalidConfig(error.InvalidCancelTimeout(-5)))
+      |> or_fail_with("Expected the config to be refused when supervised")
+    }),
+    it("a health check interval below 1 stops the pool from starting", fn() {
+      // Act and assert
+      health_check_interval(default_config(), 0)
+      |> start_pool
+      |> should
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(error.InvalidConfig(error.InvalidHealthCheckInterval(0)))
+      |> or_fail_with("Expected the config to be refused at start")
+    }),
+    it(
+      "a health check interval below 1 stops the supervised pool from starting",
+      fn() {
+        // Act and assert
+        health_check_interval(default_config(), 0)
+        |> supervised_pool(name: process.new_name("refused_time_setting"))
+        |> should
+        |> be_error()
+        |> have_cause()
+        |> have_reason()
+        |> be_equal(error.InvalidConfig(error.InvalidHealthCheckInterval(0)))
+        |> or_fail_with("Expected the config to be refused when supervised")
+      },
+    ),
+    it("a return rollback timeout below 1 stops the pool from starting", fn() {
+      // Act and assert
+      return_rollback_timeout(default_config(), 0)
+      |> start_pool
+      |> should
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(error.InvalidConfig(error.InvalidReturnRollbackTimeout(0)))
+      |> or_fail_with("Expected the config to be refused at start")
+    }),
+    it(
+      "a return rollback timeout below 1 stops the supervised pool from starting",
+      fn() {
+        // Act and assert
+        return_rollback_timeout(default_config(), 0)
+        |> supervised_pool(name: process.new_name("refused_time_setting"))
+        |> should
+        |> be_error()
+        |> have_cause()
+        |> have_reason()
+        |> be_equal(error.InvalidConfig(error.InvalidReturnRollbackTimeout(0)))
+        |> or_fail_with("Expected the config to be refused when supervised")
+      },
+    ),
   ])
 }
 
