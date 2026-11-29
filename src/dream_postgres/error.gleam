@@ -328,6 +328,9 @@ pub type ConfigFault {
   InvalidReturnRollbackTimeout(milliseconds: Int)
   /// The query timeout is below 1 millisecond.
   InvalidQueryTimeout(milliseconds: Int)
+  /// The first reconnect delay is below 1 millisecond, or the longest
+  /// reconnect delay is below the first.
+  InvalidReconnectDelays(first: Int, longest: Int)
   /// The user name is empty.
   EmptyUser
   /// The password holds a zero byte.
@@ -1177,6 +1180,12 @@ fn config_fault_message(fault: ConfigFault) -> String {
       "the query timeout of "
       <> int.to_string(milliseconds)
       <> " milliseconds is below 1"
+    InvalidReconnectDelays(first:, longest:) ->
+      "the reconnect delays are not valid: first "
+      <> int.to_string(first)
+      <> " milliseconds, longest "
+      <> int.to_string(longest)
+      <> " milliseconds"
     EmptyUser -> "the user is empty"
     ZeroByteInPassword -> "the password holds a zero byte"
     ZeroByteInParameter(name:) ->
