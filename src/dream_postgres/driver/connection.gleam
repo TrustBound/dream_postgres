@@ -52,6 +52,7 @@ import dream_postgres/driver/connection/session_state.{new_state}
 import dream_postgres/driver/connection/settings.{type ConnectionConfig}
 import dream_postgres/driver/connection/state.{type State}
 import dream_postgres/driver/connection/tracing.{span_target}
+import dream_postgres/driver/deadline.{Within}
 import dream_postgres/driver/login/login_config.{session_text}
 import gleam/erlang/process.{type Subject}
 import gleam/otp/actor
@@ -218,5 +219,5 @@ fn initialise(
 ///
 /// `Nil`, also when the process is gone already.
 pub fn stop(connection: Connection(text)) -> Nil {
-  call(connection, StopRequest, 5000) |> result.unwrap(Nil)
+  call(connection, StopRequest, Within(5000)) |> result.unwrap(Nil)
 }

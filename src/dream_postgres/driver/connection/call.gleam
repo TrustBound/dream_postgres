@@ -17,6 +17,7 @@ import dream_postgres/driver/connection/request_failure.{
   type RunError, ConnectionProcessDown, DeadlinePassed, NoAnswerInTime,
   ProcessGone,
 }
+import dream_postgres/driver/deadline.{type RequestDeadline, Within, extend}
 import dream_postgres/driver/session_text.{type SessionText}
 import dream_postgres/driver/trace.{type SpanTarget}
 import gleam/erlang/process.{type Pid, type Subject}
@@ -40,12 +41,14 @@ pub type Connection(text) {
   )
 }
 
+/// Sends a message and waits for its answer, for the end of the process,
+/// or for the time of `wait`.
 pub fn call(
   connection: Connection(text),
   make: fn(ReplyTo(reply)) -> Message(text),
-  timeout: Int,
+  wait: RequestDeadline,
 ) -> Result(reply, RequestFailure(text)) {
-  call_process(connection.pid, send_request(connection, make, _), timeout)
+  call_process(connection.pid, send_request(connection, make, _), wait)
   |> map_error(call_failure)
 }
 
@@ -64,26 +67,28 @@ pub fn send_request(
   process.send(connection.subject, make(reply_to))
 }
 
-/// Sends a request and waits for its answer. A call that fails gives its
-/// failure to `failed`, which makes the request's own error of it.
+/// Sends a request and waits for its answer: the deadline and the reply
+/// margin, or until the answer when the request has no deadline. A call
+/// that fails gives its failure to `failed`, which makes the request's own
+/// error of it.
 pub fn request(
   connection: Connection(text),
   make: fn(ReplyTo(Result(value, error))) -> Request(text),
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
   failed: fn(RequestFailure(text)) -> error,
 ) -> Result(value, error) {
-  let wait = deadline_milliseconds + connection.reply_margin_milliseconds
-  call(connection, request_message(make, deadline_milliseconds, _), wait)
+  let wait = extend(deadline, by: connection.reply_margin_milliseconds)
+  call(connection, request_message(make, deadline, _), wait)
   |> map_error(failed)
   |> result.flatten
 }
 
 pub fn request_message(
   make: fn(ReplyTo(reply)) -> Request(text),
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
   reply_to: ReplyTo(reply),
 ) -> Message(text) {
-  Request(make(reply_to), deadline_milliseconds)
+  Request(make(reply_to), deadline)
 }
 
 fn state_error(failure: CallFailure) -> ConnectionStateError {
@@ -103,7 +108,7 @@ pub fn snapshot(
   call_process(
     connection.pid,
     send_request(connection, SnapshotRequest, _),
-    connection.reply_margin_milliseconds,
+    Within(connection.reply_margin_milliseconds),
   )
   |> map_error(state_error)
 }

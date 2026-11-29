@@ -9,13 +9,13 @@
 %% replies to the alias, and when the deadline passes, the demonitor turns
 %% the alias off, so a reply that comes later is dropped by the runtime and
 %% never reaches the caller's mailbox. This is how gen_server:call works.
-call(Pid, SendRequest, Timeout) ->
+call(Pid, SendRequest, Wait) ->
     Alias = erlang:monitor(process, Pid, [{alias, reply_demonitor}]),
     SendRequest(Alias),
     receive
         {Alias, Reply} -> {ok, Reply};
         {'DOWN', Alias, process, _Pid, _Reason} -> {error, call_process_down}
-    after Timeout ->
+    after wait_time(Wait) ->
         erlang:demonitor(Alias, [flush]),
         %% A reply that came between the timeout and the demonitor is late
         %% too: take it out of the mailbox, so it never stays there.
@@ -52,25 +52,26 @@ reply(Alias, Value) ->
 open_pushes(Pid) ->
     erlang:monitor(process, Pid, [{alias, demonitor}]).
 
-%% Waits for the next push, for the end of the process, or for Timeout
-%% milliseconds. Every wait ends.
-receive_push(Alias, Timeout) ->
+%% Waits for the next push, for the end of the process, or for the time of
+%% Wait. A wait with a time ends; an unbounded wait ends with a push or
+%% with the end of the process.
+receive_push(Alias, Wait) ->
     receive
         {Alias, Push} -> {ok, Push};
         {'DOWN', Alias, process, _Pid, _Reason} -> {error, call_process_down}
-    after Timeout ->
+    after wait_time(Wait) ->
         {error, call_deadline_passed}
     end.
 
 %% Waits for the end of a COPY (the Gleam record
 %% {pushed_end, Result, WarningCode}), giving {Result, WarningCode},
-%% for the end of the process, or for Timeout milliseconds. It takes no
-%% row: none comes after the caller ended its side.
-receive_end(Alias, Timeout) ->
+%% for the end of the process, or for the time of Wait. It takes no row:
+%% none comes after the caller ended its side.
+receive_end(Alias, Wait) ->
     receive
         {Alias, {pushed_end, Result, WarningCode}} -> {ok, {Result, WarningCode}};
         {'DOWN', Alias, process, _Pid, _Reason} -> {error, call_process_down}
-    after Timeout ->
+    after wait_time(Wait) ->
         {error, call_deadline_passed}
     end.
 
@@ -83,3 +84,7 @@ close_pushes(Alias) ->
 
 flush_pushes(Alias) ->
     receive {Alias, _Push} -> flush_pushes(Alias) after 0 -> nil end.
+
+%% The time of a receive for a Gleam RequestDeadline.
+wait_time({within, Milliseconds}) -> Milliseconds;
+wait_time(unbounded) -> infinity.

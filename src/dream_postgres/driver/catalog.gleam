@@ -42,6 +42,7 @@ import dream_postgres/driver/cell.{type TypeDescription}
 import dream_postgres/driver/connection/call.{type Connection}
 import dream_postgres/driver/connection/extended_query as connection_extended_query
 import dream_postgres/driver/connection/request_failure.{type HousekeepingError}
+import dream_postgres/driver/deadline.{type RequestDeadline}
 import dream_postgres/driver/housekeeping_sql
 import gleam/erlang/process.{type Down, type Pid, type Subject}
 import gleam/option.{type Option, None, Some}
@@ -201,8 +202,8 @@ pub fn stop(catalog: Catalog) -> Nil {
 /// - `catalog`: the catalog of the pool
 /// - `connection`: the caller's connection, for a load
 /// - `type_id`: the type OID
-/// - `deadline_milliseconds`: the longest time for the catalog query of a
-///   load
+/// - `deadline`: how long the catalog query of a load may take, or
+///   `Unbounded` to wait until the server answers
 ///
 /// ## Returns
 ///
@@ -213,9 +214,9 @@ pub fn describe(
   catalog: Catalog,
   connection: Connection(String),
   type_id: Int,
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
 ) -> Result(TypeDescription, CatalogError) {
-  describe_with(catalog, connection, type_id, deadline_milliseconds, AsNamed)
+  describe_with(catalog, connection, type_id, deadline, AsNamed)
 }
 
 /// The description of the type that holds the values of a type: for a
@@ -227,8 +228,8 @@ pub fn describe(
 /// - `catalog`: the catalog of the pool
 /// - `connection`: the caller's connection, for a load
 /// - `type_id`: the type OID
-/// - `deadline_milliseconds`: the longest time for the catalog query of a
-///   load
+/// - `deadline`: how long the catalog query of a load may take, or
+///   `Unbounded` to wait until the server answers
 ///
 /// ## Returns
 ///
@@ -239,22 +240,16 @@ pub fn describe_underlying(
   catalog: Catalog,
   connection: Connection(String),
   type_id: Int,
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
 ) -> Result(TypeDescription, CatalogError) {
-  describe_with(
-    catalog,
-    connection,
-    type_id,
-    deadline_milliseconds,
-    ThroughDomains,
-  )
+  describe_with(catalog, connection, type_id, deadline, ThroughDomains)
 }
 
 fn describe_with(
   catalog: Catalog,
   connection: Connection(String),
   type_id: Int,
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
   resolution: Resolution,
 ) -> Result(TypeDescription, CatalogError) {
   use answer <- try(ask(catalog, Lookup(type_id, resolution, _)))
@@ -266,7 +261,7 @@ fn describe_with(
         connection,
         load_number,
         type_id,
-        deadline_milliseconds,
+        deadline,
         resolution,
       )
   }
@@ -279,14 +274,14 @@ fn load_and_find(
   connection: Connection(String),
   load_number: Int,
   type_id: Int,
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
   resolution: Resolution,
 ) -> Result(TypeDescription, CatalogError) {
   use outcome <- try(
     connection_extended_query.run_housekeeping(
       connection,
       housekeeping_sql.catalog_load,
-      deadline_milliseconds,
+      deadline,
     )
     |> map_error(LoadFailed),
   )

@@ -7,6 +7,7 @@ import dream_postgres/driver/connection/reply.{type CallFailure, type ReplyTo}
 import dream_postgres/driver/connection/request_failure.{
   type ChunkError, type Refusal, type RequestFailure,
 }
+import dream_postgres/driver/deadline.{type RequestDeadline}
 import dream_postgres/driver/message.{type EncodeError}
 import gleam/erlang/process.{type Monitor, type Pid}
 import gleam/erlang/reference.{type Reference}
@@ -113,20 +114,20 @@ pub type EndedCopy(text) {
 pub fn open_pushes(pid: Pid) -> ReplyTo(CopyPush(text))
 
 /// Waits for the next push, for the end of the connection process, or for
-/// `timeout` milliseconds.
+/// the time of `wait`. An `Unbounded` wait has no time.
 @external(erlang, "dream_postgres_connection_ffi", "receive_push")
 pub fn receive_push(
   pushes: ReplyTo(CopyPush(text)),
-  timeout: Int,
+  wait: RequestDeadline,
 ) -> Result(CopyPush(text), CallFailure)
 
 /// Waits for the end of a COPY, for the end of the connection process, or
-/// for `timeout` milliseconds. A row is not an end: no row comes after
-/// the caller ended its side.
+/// for the time of `wait`. An `Unbounded` wait has no time. A row is not
+/// an end: no row comes after the caller ended its side.
 @external(erlang, "dream_postgres_connection_ffi", "receive_end")
 pub fn receive_end(
   pushes: ReplyTo(CopyPush(text)),
-  timeout: Int,
+  wait: RequestDeadline,
 ) -> Result(#(Result(Int, CopyFault(text)), Option(String)), CallFailure)
 
 /// Turns the pushes off: a push that comes later is dropped, and the

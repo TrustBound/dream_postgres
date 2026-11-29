@@ -8,6 +8,7 @@ import dream_postgres/driver/cell.{
 }
 import dream_postgres/driver/connection/extended_query as connection_extended_query
 import dream_postgres/driver/connection/statement as connection_statement
+import dream_postgres/driver/deadline.{Within}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
@@ -77,7 +78,7 @@ fn server_text(
     connection_extended_query.prepare(
       session.connection,
       connection_statement.statement(sql),
-      probe_sessions.deadline_milliseconds,
+      Within(probe_sessions.deadline_milliseconds),
     )
     |> result.map_error(string.inspect),
   )
@@ -102,7 +103,7 @@ fn server_text(
       connection_statement.statement(sql),
       [parameter_cell],
       [TextFormat],
-      probe_sessions.deadline_milliseconds,
+      Within(probe_sessions.deadline_milliseconds),
     )
     |> result.map_error(string.inspect),
   )

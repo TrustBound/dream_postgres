@@ -4,6 +4,7 @@ import dream_postgres/driver/connection/copy_exchange.{
   CopyFaultFailed, StartRefused,
 }
 import dream_postgres/driver/connection/copy_process.{answer_session}
+import dream_postgres/driver/connection/deadline_timer.{stop_timer}
 import dream_postgres/driver/connection/outcome.{type Outcome}
 import dream_postgres/driver/connection/process_message.{
   type Request, type StatementRequest, CopyRequest, HousekeepingRunRequest,
@@ -28,13 +29,12 @@ import dream_postgres/driver/encode.{encode}
 import dream_postgres/driver/message.{type EncodeError, type FrontendMessage}
 import dream_postgres/driver/session_text.{type SessionText}
 import gleam/bit_array.{concat}
-import gleam/erlang/process
 import gleam/list.{try_map}
 import gleam/option.{None}
 import gleam/result
 
 pub fn refuse_ticket(ticket: Ticket(text), refusal: Refusal(text)) -> Nil {
-  process.cancel_timer(ticket.timer)
+  stop_timer(ticket.timer)
   refuse(ticket.request, refusal)
 }
 
