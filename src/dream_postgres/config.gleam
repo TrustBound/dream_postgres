@@ -9,6 +9,7 @@ import dream_postgres/codec.{type Codec}
 import dream_postgres/driver/cell.{type ServerReport}
 import dream_postgres/driver/connection/backoff as connection_backoff
 import dream_postgres/driver/connection/settings as connection_settings
+import dream_postgres/driver/deadline.{type RequestDeadline, Unbounded, Within}
 import dream_postgres/driver/login/login_config
 import dream_postgres/driver/message
 import dream_postgres/driver/pool/pool_event
@@ -64,7 +65,7 @@ pub opaque type Config {
     user: String,
     password: Option(String),
     pool_size: Int,
-    query_timeout_milliseconds: Int,
+    query_timeout: QueryTimeout,
     checkout_timeout_milliseconds: Int,
     interceptors: List(Interceptor),
     secrets: Secrets,
@@ -82,6 +83,19 @@ pub opaque type Config {
     health_check_interval_milliseconds: Int,
     return_rollback_timeout_milliseconds: Int,
   )
+}
+
+/// How long one query, or one command of a transaction, may take.
+pub type QueryTimeout {
+  /// The query has no client deadline: the client sets no timer and sends
+  /// no cancel, and the call waits until the server answers or the
+  /// connection ends. A timeout of the server, such as
+  /// `statement_timeout`, still applies.
+  NoTimeout
+  /// The query must end within `milliseconds`. When the time passes, the
+  /// client asks the server to cancel the query, and the call fails with
+  /// the reason `QueryTimeout`.
+  TimeoutAfter(milliseconds: Int)
 }
 
 /// The default config: host `localhost`, port 5432, database `postgres`,
@@ -119,7 +133,7 @@ pub fn default_config() -> Config {
     user: "postgres",
     password: None,
     pool_size: 10,
-    query_timeout_milliseconds: 5000,
+    query_timeout: TimeoutAfter(milliseconds: 5000),
     checkout_timeout_milliseconds: 5000,
     interceptors: [],
     secrets: secrets(),
@@ -173,9 +187,27 @@ pub fn pool_size(config: Config, pool_size: Int) -> Config {
 }
 
 /// Sets the longest time that one query, or one command of a
-/// transaction, may take.
-pub fn query_timeout(config: Config, milliseconds: Int) -> Config {
-  Config(..config, query_timeout_milliseconds: milliseconds)
+/// transaction, may take: `TimeoutAfter(milliseconds:)`, or `NoTimeout`
+/// for a query that may run until the server answers, such as a
+/// migration that builds an index. The default is
+/// `TimeoutAfter(milliseconds: 5000)`. A `TimeoutAfter` below 1 is
+/// `InvalidConfig` at `start_pool` and at `supervised_pool`.
+///
+/// ### Let migrations run with no query timeout <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/migration_config.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/config.{type Config, NoTimeout, query_timeout}
+///
+/// /// The config of the pool that runs the migrations: a migration such as
+/// /// `CREATE INDEX CONCURRENTLY` can take far longer than a query of the
+/// /// app.
+/// pub fn migration_config(config: Config) -> Config {
+///   config
+///   |> query_timeout(NoTimeout)
+/// }
+/// ```
+pub fn query_timeout(config: Config, timeout: QueryTimeout) -> Config {
+  Config(..config, query_timeout: timeout)
 }
 
 /// Sets the longest time that a call waits for a free connection.
@@ -612,9 +644,11 @@ pub fn connection_count(config: Config) -> Int {
   config.pool_size
 }
 
-/// Refuses a time setting below 1 millisecond, before anything starts.
+/// Refuses a time setting below 1 millisecond, before anything starts. A
+/// query timeout of `NoTimeout` has no time to check.
 @internal
 pub fn check_times(config: Config) -> Result(Nil, Error(PostgresError)) {
+  use <- refuse_query_timeout_below_one(config.query_timeout)
   use <- refuse_below_one(
     config.connect_timeout_milliseconds,
     error.InvalidConnectTimeout,
@@ -636,6 +670,17 @@ pub fn check_times(config: Config) -> Result(Nil, Error(PostgresError)) {
     error.InvalidReturnRollbackTimeout,
   )
   Ok(Nil)
+}
+
+fn refuse_query_timeout_below_one(
+  timeout: QueryTimeout,
+  next: fn() -> Result(Nil, Error(PostgresError)),
+) -> Result(Nil, Error(PostgresError)) {
+  case timeout {
+    TimeoutAfter(milliseconds:) ->
+      refuse_below_one(milliseconds, error.InvalidQueryTimeout, next)
+    NoTimeout -> next()
+  }
 }
 
 fn refuse_below_one(
@@ -667,7 +712,7 @@ pub fn pool_settings(
   connection_state.new_settings(
     host: config.host,
     port: config.port,
-    query_timeout_milliseconds: config.query_timeout_milliseconds,
+    query_deadline: request_deadline(config.query_timeout),
     checkout_timeout_milliseconds: config.checkout_timeout_milliseconds,
     interceptors: config.interceptors,
     lowest_interceptors:,
@@ -675,6 +720,14 @@ pub fn pool_settings(
     recorder: config.recorder,
     replay:,
   )
+}
+
+/// The deadline that the driver gives each request of a query.
+fn request_deadline(timeout: QueryTimeout) -> RequestDeadline {
+  case timeout {
+    TimeoutAfter(milliseconds:) -> Within(milliseconds:)
+    NoTimeout -> Unbounded
+  }
 }
 
 /// The config of the driver pool for the config, with its settings as the

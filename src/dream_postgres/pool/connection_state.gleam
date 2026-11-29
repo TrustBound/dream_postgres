@@ -11,7 +11,7 @@ import dream_postgres/driver/cell.{type CommandResult}
 import dream_postgres/driver/connection/call as connection_call
 import dream_postgres/driver/connection/simple_query as connection_simple_query
 import dream_postgres/driver/connection/status as connection_status
-import dream_postgres/driver/deadline.{Within}
+import dream_postgres/driver/deadline.{type RequestDeadline}
 import dream_postgres/driver/pool as driver_pool
 import dream_postgres/driver/pool/holds as pool_holds
 import dream_postgres/driver/pool/pool_failure
@@ -57,7 +57,9 @@ pub opaque type Settings {
   Settings(
     host: String,
     port: Int,
-    query_timeout_milliseconds: Int,
+    /// The deadline of each request of a query: the query timeout of the
+    /// config, or `Unbounded` for `NoTimeout`.
+    query_deadline: RequestDeadline,
     checkout_timeout_milliseconds: Int,
     interceptors: List(Interceptor),
     /// The interceptors that run after all others, also after the
@@ -151,7 +153,7 @@ pub fn lowest_layer(held: HeldConnection) -> LowestLayer {
         catalog,
         endpoint_of(settings),
         settings.secrets,
-        settings.query_timeout_milliseconds,
+        settings.query_deadline,
       ))
     ReplaySession(replay:, ..) -> runner.AnsweringLayer(replay.answer)
   }
@@ -165,7 +167,7 @@ pub fn copy_from_end(held: HeldConnection) -> fn(Request) -> Outcome {
         catalog,
         endpoint_of(settings),
         settings.secrets,
-        settings.query_timeout_milliseconds,
+        settings.query_deadline,
       )
     ReplaySession(replay:, ..) -> replay.answer
   }
@@ -179,7 +181,7 @@ pub fn copy_to_end(held: HeldConnection) -> fn(Request) -> Outcome {
         catalog,
         endpoint_of(settings),
         settings.secrets,
-        settings.query_timeout_milliseconds,
+        settings.query_deadline,
       )
     ReplaySession(replay:, ..) -> replay.answer
   }
@@ -300,7 +302,7 @@ fn sql_answer_from_session(session: Session, request: Request) -> Outcome {
       connection_simple_query.run_simple_query(
         connection,
         driver_executor.statement(request.sql, None, settings.secrets),
-        Within(settings.query_timeout_milliseconds),
+        settings.query_deadline,
       )
       |> result.map(fn(outcomes) {
         SqlAnswer(results: list.map(outcomes, fn(outcome) { outcome.result }))
@@ -328,7 +330,7 @@ fn sql_answer(answer: Answer) -> Result(List(CommandResult), Reason) {
 pub fn new_settings(
   host host: String,
   port port: Int,
-  query_timeout_milliseconds query_timeout_milliseconds: Int,
+  query_deadline query_deadline: RequestDeadline,
   checkout_timeout_milliseconds checkout_timeout_milliseconds: Int,
   interceptors interceptors: List(Interceptor),
   lowest_interceptors lowest_interceptors: List(Interceptor),
@@ -339,7 +341,7 @@ pub fn new_settings(
   Settings(
     host:,
     port:,
-    query_timeout_milliseconds:,
+    query_deadline:,
     checkout_timeout_milliseconds:,
     interceptors:,
     lowest_interceptors:,
@@ -359,9 +361,9 @@ pub fn settings_port(settings: Settings) -> Int {
   settings.port
 }
 
-/// The longest time in milliseconds of one query, in the settings.
-pub fn settings_query_timeout_milliseconds(settings: Settings) -> Int {
-  settings.query_timeout_milliseconds
+/// The deadline of each request of a query, in the settings.
+pub fn settings_query_deadline(settings: Settings) -> RequestDeadline {
+  settings.query_deadline
 }
 
 /// The connection of a pool, with no added interceptor.

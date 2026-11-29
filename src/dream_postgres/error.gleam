@@ -323,6 +323,8 @@ pub type ConfigFault {
   InvalidCancelTimeout(milliseconds: Int)
   /// The return rollback timeout is below 1 millisecond.
   InvalidReturnRollbackTimeout(milliseconds: Int)
+  /// The query timeout is below 1 millisecond.
+  InvalidQueryTimeout(milliseconds: Int)
   /// The user name is empty.
   EmptyUser
   /// The password holds a zero byte.
@@ -1161,6 +1163,10 @@ fn config_fault_message(fault: ConfigFault) -> String {
       <> " milliseconds is below 1"
     InvalidReturnRollbackTimeout(milliseconds:) ->
       "the return rollback timeout of "
+      <> int.to_string(milliseconds)
+      <> " milliseconds is below 1"
+    InvalidQueryTimeout(milliseconds:) ->
+      "the query timeout of "
       <> int.to_string(milliseconds)
       <> " milliseconds is below 1"
     EmptyUser -> "the user is empty"
