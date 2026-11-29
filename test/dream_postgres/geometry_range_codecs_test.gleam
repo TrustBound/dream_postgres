@@ -2,7 +2,7 @@
 //// texts of PostgreSQL's formats.
 
 import dream_postgres/codec
-import dream_postgres/codec/codec_type.{Malformed, NullValue, OutOfRange}
+import dream_postgres/codec/value_reading.{Malformed, NullValue, OutOfRange}
 import dream_postgres/geometry.{
   Box, Circle, Line, LineSegment, Path, Point, Polygon,
 }

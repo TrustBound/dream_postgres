@@ -4,9 +4,9 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/codec/codec_type.{
-  type Codec, type DecodeIssue, type TypeLookup, Codec, Malformed, NullValue,
-  accepts, decode, encode, utf8_bytes,
+import dream_postgres/codec/codec_type.{type Codec, accepts, decode, encode, new}
+import dream_postgres/codec/value_reading.{
+  type DecodeIssue, type TypeLookup, Malformed, NullValue, utf8_bytes,
 }
 import dream_postgres/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/raw.{
@@ -22,16 +22,16 @@ import gleam/string
 
 /// The codec of an array whose elements have the codec `element`.
 pub fn array(element: Codec(a)) -> Codec(List(a)) {
-  Codec(
-    name: "array of " <> element.name,
-    gleam_type: "List(" <> element.gleam_type <> ")",
-    format: element.format,
+  new(
+    name: "array of " <> codec_type.name(element),
+    gleam_type: "List(" <> codec_type.gleam_type(element) <> ")",
+    format: codec_type.format(element),
     accepts: fn(description, lookup) {
       array_accepts(element, description, lookup)
     },
     encode: fn(values, description, lookup) {
       use element_type <- result.try(array_element_type(description, lookup))
-      case element.format {
+      case codec_type.format(element) {
         BinaryFormat ->
           encode_binary_array(
             element,

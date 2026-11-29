@@ -7,7 +7,8 @@
 //// This module is internal to Dream Postgres.
 
 import dream_postgres/codec.{type Codec}
-import dream_postgres/codec/codec_type.{type TypeLookup}
+import dream_postgres/codec/codec_type
+import dream_postgres/codec/value_reading.{type TypeLookup}
 import dream_postgres/error.{type Reason, SecretColumnNotReplaced}
 import dream_postgres/raw.{
   type Cell, type ColumnDescription, type StatementDescription,

@@ -15,28 +15,15 @@
 //// takes the texts that PostgreSQL's `numeric_in` takes, and gives the
 //// bytes that its `numeric_send` gives for that value.
 
-import dream_postgres/codec/codec_type.{
-  type DecodeIssue, type TypeLookup, Codec, Malformed, binary_bytes, is_base,
+import dream_postgres/codec/value_reading.{
+  type DecodeIssue, type TypeLookup, Malformed, binary_bytes, is_base,
 }
-import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
 import gleam/bit_array
 import gleam/int
 import gleam/list
 import gleam/result
 import gleam/string
-
-/// `numeric`, as its exact text, in the binary format.
-pub const numeric =
-  Codec(
-    name: "numeric",
-    gleam_type: "String",
-    format: BinaryFormat,
-    accepts: accepts_numeric,
-    encode: encode_numeric,
-    decode: decode_numeric,
-    placeholder: "0",
-  )
 
 // The largest display scale, NUMERIC_DSCALE_MAX in PostgreSQL.
 const largest_display_scale = 0x3FFF
@@ -83,13 +70,16 @@ type DecimalDigits {
   )
 }
 
-fn accepts_numeric(description: TypeDescription, _lookup: TypeLookup) -> Bool {
+pub fn accepts_numeric(
+  description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Bool {
   is_base(description, ["numeric"])
 }
 
 // --- Reading --------------------------------------------------------------------
 
-fn decode_numeric(
+pub fn decode_numeric(
   value: Cell,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -234,7 +224,7 @@ fn fraction_text(fraction: String) -> String {
 
 // --- Writing --------------------------------------------------------------------
 
-fn encode_numeric(
+pub fn encode_numeric(
   value: String,
   _description: TypeDescription,
   _lookup: TypeLookup,

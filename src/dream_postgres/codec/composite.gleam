@@ -7,8 +7,9 @@
 //// The codec reads a value with a row reader, the same as a row of a
 //// query, and writes it as a list of fields in the type's order.
 
-import dream_postgres/codec/codec_type.{
-  type Codec, type DecodeIssue, type TypeLookup, Codec, Malformed, binary_bytes,
+import dream_postgres/codec/codec_type.{type Codec, new}
+import dream_postgres/codec/value_reading.{
+  type DecodeIssue, type TypeLookup, Malformed, binary_bytes,
 }
 import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/error
@@ -32,7 +33,7 @@ pub fn composite(
   write to_fields: fn(a) -> List(Value),
   placeholder placeholder: a,
 ) -> Codec(a) {
-  Codec(
+  new(
     name: type_name,
     gleam_type: type_name,
     format: BinaryFormat,
@@ -57,7 +58,7 @@ pub fn composite(
 fn name_issue(type_name: String, issue: DecodeIssue) -> DecodeIssue {
   case issue {
     Malformed(reason:) -> Malformed(type_name <> ": " <> reason)
-    codec_type.NullValue | codec_type.OutOfRange(..) -> issue
+    value_reading.NullValue | value_reading.OutOfRange(..) -> issue
   }
 }
 

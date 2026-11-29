@@ -3,7 +3,8 @@
 //// a query runs, its parameters are checked against the types that the
 //// server gave in the prepared statement's description, then written.
 
-import dream_postgres/codec/codec_type.{type Codec, type TypeLookup}
+import dream_postgres/codec/codec_type.{type Codec}
+import dream_postgres/codec/value_reading.{type TypeLookup}
 import dream_postgres/driver/message.{type Format, BinaryFormat, TextFormat}
 import dream_postgres/error.{
   type Reason, EncodeFailed, ParameterCountMismatch, ParameterTypeMismatch,

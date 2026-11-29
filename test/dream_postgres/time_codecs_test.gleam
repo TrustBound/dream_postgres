@@ -1,7 +1,7 @@
 //// The time codecs against the exact bytes of PostgreSQL's binary formats.
 
 import dream_postgres/codec
-import dream_postgres/codec/codec_type.{Malformed, NullValue, OutOfRange}
+import dream_postgres/codec/value_reading.{Malformed, NullValue, OutOfRange}
 import dream_postgres/raw.{Binary, Null}
 import dream_postgres/time.{
   Finite, Interval, NegativeInfinity, PositiveInfinity, TimeWithOffset,

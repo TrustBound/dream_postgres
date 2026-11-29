@@ -3,45 +3,20 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/codec/codec_type.{
-  type DecodeIssue, type TypeLookup, Codec, Malformed, binary_bytes, is_base,
+import dream_postgres/codec/value_reading.{
+  type DecodeIssue, type TypeLookup, Malformed, binary_bytes, is_base,
   utf8_bytes, utf8_text, wrong_size,
 }
-import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/json.{type Json}
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
 import gleam/bit_array
 import gleam/result
 
-pub const json =
-  Codec(
-    name: "json",
-    gleam_type: "Json",
-    format: BinaryFormat,
-    accepts: accepts_json,
-    encode: encode_json,
-    decode: decode_json,
-    placeholder: placeholder_json,
-  )
-
-pub const jsonb =
-  Codec(
-    name: "jsonb",
-    gleam_type: "Json",
-    format: BinaryFormat,
-    accepts: accepts_jsonb,
-    encode: encode_jsonb,
-    decode: decode_jsonb,
-    placeholder: placeholder_json,
-  )
-
-const placeholder_json = json.null
-
-fn accepts_json(description: TypeDescription, _lookup: TypeLookup) -> Bool {
+pub fn accepts_json(description: TypeDescription, _lookup: TypeLookup) -> Bool {
   is_base(description, ["json"])
 }
 
-fn encode_json(
+pub fn encode_json(
   value: Json,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -49,7 +24,7 @@ fn encode_json(
   Ok(Binary(bit_array.from_string(json.json_to_string(value))))
 }
 
-fn decode_json(
+pub fn decode_json(
   value: Cell,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -58,12 +33,15 @@ fn decode_json(
   parse_json(text)
 }
 
-fn accepts_jsonb(description: TypeDescription, _lookup: TypeLookup) -> Bool {
+pub fn accepts_jsonb(
+  description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Bool {
   is_base(description, ["jsonb"])
 }
 
 // The binary form of jsonb is a version byte, 1, then the text.
-fn encode_jsonb(
+pub fn encode_jsonb(
   value: Json,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -71,7 +49,7 @@ fn encode_jsonb(
   Ok(Binary(<<1, json.json_to_string(value):utf8>>))
 }
 
-fn decode_jsonb(
+pub fn decode_jsonb(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,

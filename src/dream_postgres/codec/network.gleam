@@ -4,10 +4,9 @@
 ////   length, 1 for `cidr` or 0, the address length, then the address.
 //// - `macaddr`, `macaddr8`: the 6 or 8 bytes.
 
-import dream_postgres/codec/codec_type.{
-  type DecodeIssue, type TypeLookup, Codec, binary_bytes, is_base, wrong_size,
+import dream_postgres/codec/value_reading.{
+  type DecodeIssue, type TypeLookup, binary_bytes, is_base, wrong_size,
 }
-import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/network.{
   type IpAddress, type IpNetwork, type MacAddress, IpNetwork, Ipv4, Ipv6,
 }
@@ -19,25 +18,14 @@ import gleam/result
 
 // --- inet and cidr ------------------------------------------------------------
 
-pub const ip_network =
-  Codec(
-    name: "ip network",
-    gleam_type: "IpNetwork",
-    format: BinaryFormat,
-    accepts: accepts_ip_network,
-    encode: encode_ip_network,
-    decode: decode_ip_network,
-    placeholder: IpNetwork(Ipv4(0, 0, 0, 0), 32),
-  )
-
-fn accepts_ip_network(
+pub fn accepts_ip_network(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Bool {
   is_base(description, ["inet", "cidr"])
 }
 
-fn encode_ip_network(
+pub fn encode_ip_network(
   value: IpNetwork,
   description: TypeDescription,
   _lookup: TypeLookup,
@@ -104,7 +92,7 @@ fn shift_in(width: Int) -> fn(Int, Int) -> Int {
   fn(number, part) { int.bitwise_shift_left(number, width) + part }
 }
 
-fn decode_ip_network(
+pub fn decode_ip_network(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,
@@ -133,20 +121,7 @@ fn decode_ip_network(
 
 // --- macaddr and macaddr8 -----------------------------------------------------
 
-pub const mac_address =
-  Codec(
-    name: "mac address",
-    gleam_type: "MacAddress",
-    format: BinaryFormat,
-    accepts: accepts_mac_address,
-    encode: encode_mac_address,
-    decode: decode_mac_address,
-    placeholder: placeholder_mac_address,
-  )
-
-const placeholder_mac_address = network.placeholder_mac_address
-
-fn accepts_mac_address(
+pub fn accepts_mac_address(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Bool {
@@ -155,7 +130,7 @@ fn accepts_mac_address(
 
 // A 6-byte address fits both types: PostgreSQL makes a macaddr8 of it. An
 // 8-byte address does not fit macaddr.
-fn encode_mac_address(
+pub fn encode_mac_address(
   value: MacAddress,
   description: TypeDescription,
   _lookup: TypeLookup,
@@ -171,7 +146,7 @@ fn encode_mac_address(
   }
 }
 
-fn decode_mac_address(
+pub fn decode_mac_address(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,

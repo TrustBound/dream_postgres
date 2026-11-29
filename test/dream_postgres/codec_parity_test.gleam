@@ -3,7 +3,7 @@
 //// maps each value case of the fork to its test.
 
 import dream_postgres/codec.{type Codec}
-import dream_postgres/codec/codec_type.{OutOfRange}
+import dream_postgres/codec/value_reading.{OutOfRange}
 import dream_postgres/geometry.{type Point}
 import dream_postgres/range.{Inclusive, Unbounded}
 import dream_postgres/raw.{Binary}

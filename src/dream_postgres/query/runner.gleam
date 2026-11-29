@@ -6,7 +6,7 @@
 //// last step of the chain prepares, checks and runs it.
 
 import dream_errors.{type Error}
-import dream_postgres/codec/codec_type.{type TypeLookup}
+import dream_postgres/codec/value_reading.{type TypeLookup}
 import dream_postgres/driver/message.{type Format, TextFormat}
 import dream_postgres/error.{
   type PostgresError, type Reason, InterceptorFailed, PostgresError, TooManyRows,
