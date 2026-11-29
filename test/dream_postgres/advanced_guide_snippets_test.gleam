@@ -743,38 +743,81 @@ pub fn unit_tests() -> TestSuite {
       |> be_equal(3)
       |> or_fail_with("Expected 3 rows")
     }),
-    unit.group(
-      "the simulated failures answer each request",
-      list.map(
-        [
-          #("account.transfer", simulate_deadlock, "retry"),
-          #("report.build", simulate_lost_connection, "unavailable"),
-          #("report.build", simulate_timeout, "timeout"),
-          #("user.delete", refuse_deletes, "failed"),
-        ],
-        fn(example) {
-          let #(name, simulation, kind) = example
-          unit.it(name <> " fails as " <> kind, fn() {
-            // Act
-            let outcome =
-              query("SELECT 1")
-              |> named(name)
-              |> affected(pool.with_interceptor(
-                no_database.connection(),
-                simulation,
-              ))
+    unit.it("a simulated deadlock fails the request as retry", fn() {
+      // Act
+      let outcome =
+        query("SELECT 1")
+        |> named("account.transfer")
+        |> affected(pool.with_interceptor(
+          no_database.connection(),
+          simulate_deadlock,
+        ))
 
-            // Assert
-            outcome
-            |> should
-            |> be_error()
-            |> have_kind_name()
-            |> be_equal(kind)
-            |> or_fail_with("Expected the kind " <> kind)
-          })
-        },
-      ),
+      // Assert
+      outcome
+      |> should
+      |> be_error()
+      |> have_kind_name()
+      |> be_equal("retry")
+      |> or_fail_with("Expected the kind retry")
+    }),
+    unit.it(
+      "a simulated lost connection fails the request as unavailable",
+      fn() {
+        // Act
+        let outcome =
+          query("SELECT 1")
+          |> named("report.build")
+          |> affected(pool.with_interceptor(
+            no_database.connection(),
+            simulate_lost_connection,
+          ))
+
+        // Assert
+        outcome
+        |> should
+        |> be_error()
+        |> have_kind_name()
+        |> be_equal("unavailable")
+        |> or_fail_with("Expected the kind unavailable")
+      },
     ),
+    unit.it("a simulated timeout fails the request as timeout", fn() {
+      // Act
+      let outcome =
+        query("SELECT 1")
+        |> named("report.build")
+        |> affected(pool.with_interceptor(
+          no_database.connection(),
+          simulate_timeout,
+        ))
+
+      // Assert
+      outcome
+      |> should
+      |> be_error()
+      |> have_kind_name()
+      |> be_equal("timeout")
+      |> or_fail_with("Expected the kind timeout")
+    }),
+    unit.it("a refused delete fails the request as failed", fn() {
+      // Act
+      let outcome =
+        query("SELECT 1")
+        |> named("user.delete")
+        |> affected(pool.with_interceptor(
+          no_database.connection(),
+          refuse_deletes,
+        ))
+
+      // Assert
+      outcome
+      |> should
+      |> be_error()
+      |> have_kind_name()
+      |> be_equal("failed")
+      |> or_fail_with("Expected the kind failed")
+    }),
     unit.it("replay_server_error.gleam replays a server error", fn() {
       // Arrange
       let unique_violation =

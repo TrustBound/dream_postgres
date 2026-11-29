@@ -20,10 +20,8 @@ import fixtures/driver_tls
 import fixtures/server_pools
 import gleam/erlang/process
 import gleam/int
-import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
-import gleam/string
 import matchers/extract_driver_times.{extract_driver_times}
 import matchers/have_kind_and_sql_state.{have_kind_and_sql_state}
 import matchers/run_and_stop_pool.{run_and_stop_pool}
@@ -465,29 +463,48 @@ fn error_tests() {
       |> be_equal(#(409, "That email has an account already."))
       |> or_fail_with("Expected 409")
     }),
-    ..list.map(
-      [
-        #(Invalid("null value", no_connection()), 400),
-        #(Retry("deadlock detected", no_connection(), None), 503),
-        #(Unavailable("refused", no_connection()), 503),
-        #(Timeout("canceled", no_connection()), 503),
-        #(NotFound("no row"), 500),
-        #(Failed("syntax error", no_connection()), 500),
-      ],
-      fn(example) {
-        let #(failure, status) = example
-        it(
-          "signup_answer.gleam answers " <> string.inspect(failure),
-          fn(_pools) {
-            // Act and assert
-            signup_answer(Error(failure)).0
-            |> should
-            |> be_equal(status)
-            |> or_fail_with("Expected " <> int.to_string(status))
-          },
-        )
-      },
-    )
+    it("signup_answer.gleam: a refused value answers 400", fn(_pools) {
+      // Act and assert
+      signup_answer(Error(Invalid("null value", no_connection()))).0
+      |> should
+      |> be_equal(400)
+      |> or_fail_with("Expected 400")
+    }),
+    it("signup_answer.gleam: a deadlock answers 503", fn(_pools) {
+      // Act and assert
+      signup_answer(Error(Retry("deadlock detected", no_connection(), None))).0
+      |> should
+      |> be_equal(503)
+      |> or_fail_with("Expected 503")
+    }),
+    it("signup_answer.gleam: an unavailable database answers 503", fn(_pools) {
+      // Act and assert
+      signup_answer(Error(Unavailable("refused", no_connection()))).0
+      |> should
+      |> be_equal(503)
+      |> or_fail_with("Expected 503")
+    }),
+    it("signup_answer.gleam: a timed-out query answers 503", fn(_pools) {
+      // Act and assert
+      signup_answer(Error(Timeout("canceled", no_connection()))).0
+      |> should
+      |> be_equal(503)
+      |> or_fail_with("Expected 503")
+    }),
+    it("signup_answer.gleam: a missing row answers 500", fn(_pools) {
+      // Act and assert
+      signup_answer(Error(NotFound("no row"))).0
+      |> should
+      |> be_equal(500)
+      |> or_fail_with("Expected 500")
+    }),
+    it("signup_answer.gleam: a failed query answers 500", fn(_pools) {
+      // Act and assert
+      signup_answer(Error(Failed("syntax error", no_connection()))).0
+      |> should
+      |> be_equal(500)
+      |> or_fail_with("Expected 500")
+    }),
   ]
 }
 
