@@ -7,7 +7,7 @@ import dream_postgres/config.{
   CheckAuthorityAndHost, ConnectFailed, Connected, Disconnected, Free, Held,
   NoCertificateCheck, NoStatementCache, Reconnected, Refused, Replacing,
   Returned, Stopping, SystemAuthorities, TlsOff, TlsPreferred, TlsRequired,
-  Waiting, cancel_timeout, connect_timeout, default_config,
+  Waiting, cancel_timeout, checkout_timeout, connect_timeout, default_config,
   health_check_interval, return_rollback_timeout, setup_timeout,
 }
 import dream_postgres/driver/connection/event as connection_event
@@ -122,6 +122,31 @@ fn time_setting_tests() {
       |> be_equal(#(5000, 10_000, 2000, 30_000, 7000))
       |> or_fail_with("Expected the return rollback timeout 7000")
     }),
+    it("a checkout timeout below 1 stops the pool from starting", fn() {
+      // Act and assert
+      checkout_timeout(default_config(), 0)
+      |> start_pool
+      |> should
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(error.InvalidConfig(error.InvalidCheckoutTimeout(0)))
+      |> or_fail_with("Expected the config to be refused at start")
+    }),
+    it(
+      "a negative checkout timeout stops the supervised pool from starting",
+      fn() {
+        // Act and assert
+        checkout_timeout(default_config(), -5)
+        |> supervised_pool(name: process.new_name("refused_time_setting"))
+        |> should
+        |> be_error()
+        |> have_cause()
+        |> have_reason()
+        |> be_equal(error.InvalidConfig(error.InvalidCheckoutTimeout(-5)))
+        |> or_fail_with("Expected the config to be refused when supervised")
+      },
+    ),
     it("a connect timeout below 1 stops the pool from starting", fn() {
       // Act and assert
       connect_timeout(default_config(), 0)

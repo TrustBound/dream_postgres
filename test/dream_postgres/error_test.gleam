@@ -3514,6 +3514,30 @@ pub fn tests() -> TestSuite {
         },
       ),
       it(
+        "the config is not valid: the checkout timeout of 0 milliseconds is below 1",
+        fn() {
+          // Arrange
+          let failure =
+            postgres_failure.with_reason(
+              error.InvalidConfig(error.InvalidCheckoutTimeout(0)),
+            )
+
+          // Act
+          let found = error.postgres_error_to_dream_error(failure)
+
+          // Assert
+          found
+          |> should
+          |> be_equal(Invalid(
+            "the config is not valid: the checkout timeout of 0 milliseconds is below 1",
+            failure,
+          ))
+          |> or_fail_with(
+            "Expected Invalid with the message: the config is not valid: the checkout timeout of 0 milliseconds is below 1",
+          )
+        },
+      ),
+      it(
         "the config is not valid: the return rollback timeout of 0 milliseconds is below 1",
         fn() {
           // Arrange
