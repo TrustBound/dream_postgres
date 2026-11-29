@@ -7,7 +7,6 @@
 import dream_errors.{type Error}
 import dream_postgres/copy/executor
 import dream_postgres/driver/catalog.{type Catalog}
-import dream_postgres/driver/cell.{type CommandResult}
 import dream_postgres/driver/connection/call as connection_call
 import dream_postgres/driver/connection/simple_query as connection_simple_query
 import dream_postgres/driver/connection/status as connection_status
@@ -26,6 +25,7 @@ import dream_postgres/interceptor.{
 }
 import dream_postgres/query/driver_executor
 import dream_postgres/query/runner.{type LowestLayer}
+import dream_postgres/raw.{type CommandResult}
 import dream_postgres/recorder.{type Recorder}
 import dream_postgres/recorder/replay.{type Replay}
 import dream_postgres/secrets.{type Secrets}

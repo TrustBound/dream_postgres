@@ -3,7 +3,7 @@
 
 import dream_postgres/codec
 import dream_postgres/codec/codec_type.{Malformed, NullValue}
-import dream_postgres/driver/cell.{Binary, Null}
+import dream_postgres/raw.{Binary, Null}
 import dream_postgres/text_search.{
   And, EmptyQuery, Lexeme, Not, Phrase, Term, WeightA, WeightB, WeightC, WeightD,
 }

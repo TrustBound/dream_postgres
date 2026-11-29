@@ -34,12 +34,12 @@
 import dream_errors.{
   type Error, Conflict, Failed, Invalid, NotFound, Retry, Timeout, Unavailable,
 }
-import dream_postgres/driver/cell.{type Cell}
 import dream_postgres/driver/message.{type ServerReport, ServerReport}
 import dream_postgres/error/messages.{
   column_text, statement_ran_text, statements_run_text, timeout_message,
 }
 import dream_postgres/posix.{type Posix}
+import dream_postgres/raw.{type Cell}
 import dream_postgres/sql_state.{
   type SqlState, CardinalityViolationClass, CaseNotFoundClass,
   ConfigurationFileErrorClass, ConnectionExceptionClass, DataExceptionClass,
@@ -455,7 +455,7 @@ pub type RequestFault {
   ZeroByteInString(field: String)
   /// A list has more items than a 16-bit count can give (65535).
   TooManyItems(field: String, count: Int)
-  /// A number is outside the range of its wire field.
+  /// A number is outside the range of its field in the message.
   NumberOutOfRange(field: String, value: Int)
   /// A cancel secret key shorter than 4 or longer than 256 bytes.
   SecretKeyLengthOutOfRange(length: Int)

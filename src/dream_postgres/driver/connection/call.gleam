@@ -1,7 +1,6 @@
 //// A caller's side of a request: the connection handle, and the call that sends
 //// a request and waits for its answer.
 
-import dream_postgres/driver/cell.{type Cell}
 import dream_postgres/driver/connection/outcome.{type Outcome}
 import dream_postgres/driver/connection/process_message.{
   type DescriptionSource, type Message, type Prepared, type Request,
@@ -21,6 +20,7 @@ import dream_postgres/driver/deadline.{type RequestDeadline, Within, extend}
 import dream_postgres/driver/message.{type Format}
 import dream_postgres/driver/session_text.{type SessionText}
 import dream_postgres/driver/trace.{type SpanTarget}
+import dream_postgres/raw.{type Cell}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/option.{None}
 import gleam/result.{map_error}

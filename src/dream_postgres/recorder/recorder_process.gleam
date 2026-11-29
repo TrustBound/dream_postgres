@@ -1,9 +1,9 @@
 //// The process of a recorder: it keeps the recording, and writes it when a
 //// request ends.
 
-import dream_postgres/driver/cell.{type TypeDescription}
 import dream_postgres/error.{type Reason, RecordingNotWritten}
 import dream_postgres/interceptor.{type Outcome, type Request, Request}
+import dream_postgres/raw.{type TypeDescription}
 import dream_postgres/recorder/recorded_answer.{intercepted_copy, take}
 import dream_postgres/recorder/recorder_state.{
   type Message, type State, AbortedBy, OwnerDown, Save, State, Stop, Take,

@@ -2,10 +2,6 @@
 //// its SQL, its parameters, its rows and its ending.
 
 import dream_postgres/copy/request.{type RowFeed, CopyRows, RecordedRows}
-import dream_postgres/driver/cell.{
-  type Cell, type CommandResult, type StatementDescription, type TypeDescription,
-  CommandResult,
-}
 import dream_postgres/error.{type Reason}
 import dream_postgres/interceptor.{
   type Outcome, type Request, CopyFrom, CopyFromAnswer, CopyTo, CopyToAnswer,
@@ -13,6 +9,10 @@ import dream_postgres/interceptor.{
 }
 import dream_postgres/query/definition.{
   type Value, type WriteEvent, SecretWritten, TypeChecked, TypeLookedUp, Written,
+}
+import dream_postgres/raw.{
+  type Cell, type CommandResult, type StatementDescription, type TypeDescription,
+  CommandResult,
 }
 import dream_postgres/recorder/recorder_state.{type WriteSeen, WriteSeen}
 import dream_postgres/recording.{

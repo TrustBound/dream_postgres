@@ -14,7 +14,7 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/driver/cell.{type StatementDescription}
+import dream_postgres/raw.{type StatementDescription}
 import gleam/dict.{type Dict}
 import gleam/int.{to_string}
 import gleam/list.{fold}

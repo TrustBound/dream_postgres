@@ -2,10 +2,6 @@
 //// a SCRAM login on the transport: prepare, run, simple query, errors,
 //// transactions, notices, parameter changes, notifications and COPY.
 
-import dream_postgres/driver/cell.{
-  Binary, ColumnDescription, CommandResult, Null, ParameterDescription,
-  StatementDescription, Text,
-}
 import dream_postgres/driver/message.{
   BinaryFormat, Idle, InFailedTransaction, TextFormat,
 }
@@ -17,6 +13,10 @@ import dream_postgres/driver/query/simple_query.{
   start_simple_query, step_simple_query,
 }
 import dream_postgres/driver/query/step.{CopyNotSupported}
+import dream_postgres/raw.{
+  Binary, ColumnDescription, CommandResult, Null, ParameterDescription,
+  StatementDescription, Text,
+}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}

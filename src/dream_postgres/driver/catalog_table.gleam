@@ -18,7 +18,7 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/driver/cell.{
+import dream_postgres/raw.{
   type Cell, type TypeDescription, type TypeKind, Array, Base, Composite, Domain,
   Enum, Multirange, Null, Pseudo, Range, Text, TypeDescription,
 }

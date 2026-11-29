@@ -1,10 +1,6 @@
 //// The state machine that every step shares: its state, and the small moves
 //// between the phases of a flow.
 
-import dream_postgres/driver/cell.{
-  type Cell, type ColumnDescription, type CommandResult,
-  type ParameterDescription, CommandResult,
-}
 import dream_postgres/driver/encode.{sync}
 import dream_postgres/driver/message.{
   type BackendMessage, type Format, type ServerReport, type TransactionStatus,
@@ -16,6 +12,10 @@ import dream_postgres/driver/query/step.{
   AwaitingReadyForQuery, AwaitingReadyForQueryAfterError, CopyNotSupported,
   CopyingIn, Outcome, ServerError, UnexpectedMessage,
   connection_ending_severities,
+}
+import dream_postgres/raw.{
+  type Cell, type ColumnDescription, type CommandResult,
+  type ParameterDescription, CommandResult,
 }
 import gleam/bool.{guard}
 import gleam/list.{contains, reverse}

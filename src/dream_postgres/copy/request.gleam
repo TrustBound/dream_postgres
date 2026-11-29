@@ -7,11 +7,11 @@
 //// An interceptor that must see each row adds a watcher.
 
 import dream_postgres/copy/binary_format
-import dream_postgres/driver/cell.{type Cell}
 import dream_postgres/driver/connection/call.{type Connection}
 import dream_postgres/error.{type Reason}
 import dream_postgres/query/definition.{type Value}
 import dream_postgres/query/query_end.{type QueryEnd}
+import dream_postgres/raw.{type Cell}
 import dream_postgres/secrets.{type Secrets}
 import gleam/list
 import gleam/option.{type Option, None, Some}

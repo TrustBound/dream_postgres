@@ -7,11 +7,6 @@
 
 import dream_errors.{type Error}
 import dream_postgres/codec/codec_type.{type TypeLookup}
-import dream_postgres/driver/cell.{
-  type Cell, type ColumnDescription, type CommandResult,
-  type StatementDescription, type TypeDescription, Array, Base, Composite,
-  Domain, Enum, Multirange, Pseudo, Range,
-}
 import dream_postgres/driver/message.{type Format, TextFormat}
 import dream_postgres/error.{
   type PostgresError, type Reason, InterceptorFailed, PostgresError, TooManyRows,
@@ -22,6 +17,11 @@ import dream_postgres/interceptor.{
   CopyToAnswer, Request, SqlAnswer, Statement, StatementAnswer,
 }
 import dream_postgres/query/definition.{type Query}
+import dream_postgres/raw.{
+  type Cell, type ColumnDescription, type CommandResult,
+  type StatementDescription, type TypeDescription, Array, Base, Composite,
+  Domain, Enum, Multirange, Pseudo, Range,
+}
 import dream_postgres/row/reader.{type CheckedRow, type Row, DescribedColumn}
 import gleam/dict.{type Dict}
 import gleam/list

@@ -15,8 +15,8 @@ import dream_postgres/codec/codec_type.{
   type DecodeIssue, type TypeLookup, Codec, OutOfRange, binary_bytes, is_base,
   wrong_size,
 }
-import dream_postgres/driver/cell.{type Cell, type TypeDescription, Binary}
 import dream_postgres/driver/message.{BinaryFormat}
+import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
 import dream_postgres/time.{
   type Interval, type MaybeInfinite, type TimeWithOffset, Finite, Interval,
   NegativeInfinity, PositiveInfinity, TimeWithOffset,

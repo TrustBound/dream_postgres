@@ -4,10 +4,6 @@
 //// one message at a time, with no server. Some flows come as bytes through
 //// `decode_backend`.
 
-import dream_postgres/driver/cell.{
-  type ColumnDescription, Binary, ColumnDescription, CommandResult, Null,
-  ParameterDescription, StatementDescription, Text,
-}
 import dream_postgres/driver/message.{
   type BackendMessage, type Format, type ResultColumn, type ServerReport,
   BinaryFormat, Bind, BindComplete, Close, CloseComplete, CommandComplete,
@@ -33,6 +29,10 @@ import dream_postgres/driver/query/step.{
   CopyNotSupported, Finished, Notice, Notification, Outcome, ParameterChanged,
   ReadingCopyOut, ReadingExecuteRows, ReadingSimpleQueryRows, ServerError,
   SimpleQueryFailure, StatementResult, UnexpectedMessage, failure_report,
+}
+import dream_postgres/raw.{
+  type ColumnDescription, Binary, ColumnDescription, CommandResult, Null,
+  ParameterDescription, StatementDescription, Text,
 }
 import dream_test/matchers.{
   be_equal, be_error, be_none, be_ok, be_some, or_fail_with, should,
