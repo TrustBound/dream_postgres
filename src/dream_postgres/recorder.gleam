@@ -48,7 +48,7 @@
 
 import dream_errors.{type Error}
 import dream_postgres/copy/request.{
-  type RowFeed, type RowWatcher, CopyRows, RecordedRows, RowWatcher,
+  type RowFeed, type RowWatcher, RecordedRows, RowWatcher, copy_rows,
 }
 import dream_postgres/error.{
   type PostgresError, type Reason, RecorderNotStarted, RecordingInUse,
@@ -622,10 +622,7 @@ fn stream_watcher(
         Ok(CopyToAnswer(
           description:,
           types:,
-          rows: CopyRows(
-            source: RecordedRows(rows: list.reverse(rows), ending:),
-            watchers: [],
-          ),
+          rows: copy_rows(RecordedRows(rows: list.reverse(rows), ending:), []),
         ))
       save(active_recorder, secrets, copy, outcome, every_type([], types))
       |> result.replace(Nil)

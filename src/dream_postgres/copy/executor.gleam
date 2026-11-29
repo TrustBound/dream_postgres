@@ -7,8 +7,8 @@
 import dream_postgres/codec/value_reading.{type TypeLookup}
 import dream_postgres/copy/binary_format.{type StreamReader}
 import dream_postgres/copy/request.{
-  type CopyRows, type RowFeed, type RowWatcher, type Table, CopyRows,
-  DatabaseRows, RecordedRows,
+  type CopyRows, type RowFeed, type RowWatcher, type Table, DatabaseRows,
+  RecordedRows, copy_rows, rows_source, rows_watchers,
 }
 import dream_postgres/driver/catalog.{type Catalog}
 import dream_postgres/driver/connection/call.{type Connection}
@@ -324,8 +324,8 @@ pub fn copy_to(
   ))
   use Nil <- result.try(reader.require_binary_reads(checked))
   let reading = Reading(checked:, lookup:, fold:)
-  let start = CopyOut(binary_format.new_reader(), initial, rows.watchers)
-  let streamed = case rows.source {
+  let start = CopyOut(binary_format.new_reader(), initial, rows_watchers(rows))
+  let streamed = case rows_source(rows) {
     DatabaseRows(connection:, sql:, name:, query_end:, host:, port:, secrets:) ->
       stream_database_rows(
         connection,
@@ -341,7 +341,7 @@ pub fn copy_to(
       })
       |> result.try(fn(copy_out) { result.replace(ending, copy_out) })
   }
-  finish_watchers(streamed, rows.watchers)
+  finish_watchers(streamed, rows_watchers(rows))
 }
 
 fn copy_to_answer(
@@ -399,8 +399,8 @@ pub fn copy_to_database(
     Ok(CopyToAnswer(
       description:,
       types:,
-      rows: CopyRows(
-        source: DatabaseRows(
+      rows: copy_rows(
+        DatabaseRows(
           connection:,
           sql: request.sql,
           name: request.name,
@@ -409,7 +409,7 @@ pub fn copy_to_database(
           port: endpoint.port,
           secrets:,
         ),
-        watchers: [],
+        [],
       ),
     ))
   }

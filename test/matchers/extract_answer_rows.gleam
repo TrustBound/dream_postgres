@@ -1,7 +1,7 @@
 //// A matcher that gives the cells of the rows of an outcome of an
 //// interceptor.
 
-import dream_postgres/copy/request.{CopyRows, DatabaseRows, RecordedRows}
+import dream_postgres/copy/request.{type CopyRows, on_recorded}
 import dream_postgres/interceptor.{
   type Outcome, CopyFromAnswer, CopyToAnswer, SqlAnswer, StatementAnswer,
 }
@@ -40,12 +40,20 @@ fn rows_of(outcome: Outcome) -> MatchResult(List(List(Cell))) {
     Ok(StatementAnswer(result:, ..)) -> MatchOk(result.rows)
     Ok(SqlAnswer(results:)) ->
       MatchOk(list.flat_map(results, fn(sql_result) { sql_result.rows }))
-    Ok(CopyToAnswer(rows: CopyRows(source: RecordedRows(rows:, ..), ..), ..)) ->
-      MatchOk(rows)
-    Ok(CopyToAnswer(rows: CopyRows(source: DatabaseRows(..), ..), ..))
-    | Ok(CopyFromAnswer(..))
-    | Error(_) -> no_rows(outcome)
+    Ok(CopyToAnswer(rows:, ..)) -> recorded_rows_of(outcome, rows)
+    Ok(CopyFromAnswer(..)) | Error(_) -> no_rows(outcome)
   }
+}
+
+fn recorded_rows_of(
+  outcome: Outcome,
+  rows: CopyRows,
+) -> MatchResult(List(List(Cell))) {
+  on_recorded(
+    rows,
+    fn(recorded, _ending) { MatchOk(recorded) },
+    no_rows(outcome),
+  )
 }
 
 fn no_rows(outcome: Outcome) -> MatchResult(List(List(Cell))) {
