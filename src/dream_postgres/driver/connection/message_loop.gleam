@@ -6,6 +6,7 @@ import dream_postgres/driver/connection/copy_end.{caller_down, copy_notice}
 import dream_postgres/driver/connection/deadline_expiry.{
   cancel_finished, cancel_over, deadline_reached,
 }
+import dream_postgres/driver/connection/deadline_timer.{start_timer}
 import dream_postgres/driver/connection/first_open.{
   attempt_first_open, open_first,
 }
@@ -22,12 +23,12 @@ import dream_postgres/driver/connection/socket_messages.{socket_message_received
 import dream_postgres/driver/connection/state.{
   type State, Lost, Open, State, Ticket,
 }
+import dream_postgres/driver/deadline.{type RequestDeadline}
 import dream_postgres/driver/encode
 import dream_postgres/driver/transaction.{
   aborting_error, transaction_status as tracked_status,
 }
 import dream_postgres/driver/transport
-import gleam/erlang/process
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 
@@ -36,8 +37,8 @@ pub fn handle_message(
   message: Message(text),
 ) -> actor.Next(State(text), Message(text)) {
   case message {
-    Request(request:, deadline_milliseconds:) ->
-      actor.continue(new_request(state, request, deadline_milliseconds))
+    Request(request:, deadline:) ->
+      actor.continue(new_request(state, request, deadline))
     DeadlineReached(id:) -> actor.continue(deadline_reached(state, id))
     CancelFinished(id:, result: cancel_result) ->
       actor.continue(cancel_finished(state, id, cancel_result))
@@ -96,13 +97,14 @@ fn terminate(socket: transport.Connection) -> Nil {
   }
 }
 
-/// Gives the request its number and starts its deadline timer.
+/// Gives the request its number and starts its deadline timer. A request
+/// with no deadline gets no timer.
 fn new_request(
   state: State(text),
   request: Request(text),
-  deadline: Int,
+  deadline: RequestDeadline,
 ) -> State(text) {
   let id = state.next_id
-  let timer = process.send_after(state.subject, deadline, DeadlineReached(id))
+  let timer = start_timer(state.subject, deadline, id)
   accept_request(State(..state, next_id: id + 1), Ticket(id:, request:, timer:))
 }

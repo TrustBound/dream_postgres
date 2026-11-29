@@ -32,6 +32,7 @@ import dream_postgres/driver/connection/settings.{
 }
 import dream_postgres/driver/connection/simple_query as connection_simple_query
 import dream_postgres/driver/connection/status as connection_status
+import dream_postgres/driver/deadline.{Within}
 import dream_postgres/driver/housekeeping_sql.{health_check, rollback}
 import dream_postgres/driver/sink.{type Delivery, Delivered, MapFailed}
 import gleam/erlang/process.{
@@ -278,7 +279,7 @@ fn connect(
 /// every request that the connection has: a request of a caller that
 /// stopped waiting still runs, and may begin a transaction.
 fn reset_connection(state: State, held: Connection(String)) -> State {
-  let deadline = state.config.rollback_deadline_milliseconds
+  let deadline = Within(state.config.rollback_deadline_milliseconds)
   case connection_status.settled_transaction_status(held, deadline) {
     Ok(Idle) -> ready(state)
     _in_transaction_or_down -> roll_back(state, held)
@@ -286,7 +287,7 @@ fn reset_connection(state: State, held: Connection(String)) -> State {
 }
 
 fn roll_back(state: State, held: Connection(String)) -> State {
-  let deadline = state.config.rollback_deadline_milliseconds
+  let deadline = Within(state.config.rollback_deadline_milliseconds)
   case
     connection_simple_query.run_housekeeping_simple_query(
       held,
@@ -300,7 +301,7 @@ fn roll_back(state: State, held: Connection(String)) -> State {
 }
 
 fn check_connection(state: State, idle: Connection(String)) -> State {
-  let deadline = state.config.health_check_deadline_milliseconds
+  let deadline = Within(state.config.health_check_deadline_milliseconds)
   case
     connection_simple_query.run_housekeeping_simple_query(
       idle,

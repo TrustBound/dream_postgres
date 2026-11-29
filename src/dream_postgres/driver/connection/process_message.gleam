@@ -15,6 +15,7 @@ import dream_postgres/driver/connection/request_failure.{
   type ChunkError, type HousekeepingError, type PrepareError, type RunError,
   type SettleError, type SimpleQueryError,
 }
+import dream_postgres/driver/deadline.{type RequestDeadline}
 import dream_postgres/driver/housekeeping_sql.{type HousekeepingSql}
 import dream_postgres/driver/message.{type EncodeError}
 import dream_postgres/driver/query/step.{type CopyDirection}
@@ -28,7 +29,8 @@ import gleam/erlang/reference.{type Reference}
 import gleam/option.{type Option}
 
 pub type Message(text) {
-  Request(request: Request(text), deadline_milliseconds: Int)
+  /// A request, with how long it may take.
+  Request(request: Request(text), deadline: RequestDeadline)
   /// The deadline of the request `id` passed.
   DeadlineReached(id: Int)
   /// The cancel of the request `id` sent its CancelRequest, or failed.

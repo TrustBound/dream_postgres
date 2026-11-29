@@ -19,6 +19,7 @@ import dream_postgres/driver/cell.{
 }
 import dream_postgres/driver/connection/extended_query.{run}
 import dream_postgres/driver/connection/statement as connection_statement
+import dream_postgres/driver/deadline.{Within}
 import dream_test/context
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -136,7 +137,7 @@ fn built_in_type_test(test_case: BuiltInTypeCase) {
         session.catalog,
         session.connection,
         test_case.type_id,
-        5000,
+        Within(5000),
       )
 
     // Assert
@@ -174,7 +175,7 @@ fn extension_type_test(test_case: ExtensionTypeCase) {
           session.catalog,
           session.connection,
           session.type_id,
-          5000,
+          Within(5000),
         )
 
       // Assert
@@ -211,7 +212,7 @@ fn new_type_tests() {
               session.catalog,
               session.connection,
               session.type_id,
-              5000,
+              Within(5000),
             )
 
           // Assert
@@ -245,7 +246,7 @@ fn new_type_tests() {
               session.catalog,
               session.connection,
               session.type_id,
-              5000,
+              Within(5000),
             )
 
           // Assert
@@ -284,7 +285,7 @@ fn domain_tests() {
               session.catalog,
               session.connection,
               session.type_id,
-              5000,
+              Within(5000),
             )
 
           // Assert
@@ -309,7 +310,7 @@ fn domain_tests() {
               session.catalog,
               session.connection,
               session.type_id,
-              5000,
+              Within(5000),
             )
 
           // Assert
@@ -337,7 +338,7 @@ fn domain_tests() {
               session.catalog,
               session.connection,
               session.type_id,
-              5000,
+              Within(5000),
             )
 
           // Assert
@@ -373,7 +374,7 @@ fn load_tests() {
               session.catalog,
               session.connection,
               unknown_type_id,
-              5000,
+              Within(5000),
             )
 
           // Assert
@@ -398,7 +399,7 @@ fn load_tests() {
                 session.catalog,
                 session.connection,
                 session.type_id,
-                5000,
+                Within(5000),
               )
 
             // Assert
@@ -417,7 +418,12 @@ fn load_tests() {
       fn(session: CatalogSession) {
         // Act
         let known =
-          catalog.describe(session.catalog, session.connection, 23, 5000)
+          catalog.describe(
+            session.catalog,
+            session.connection,
+            23,
+            Within(5000),
+          )
 
         // Assert
         known
@@ -485,7 +491,12 @@ fn failed_load_tests() {
         fn(session: CatalogSession) {
           // Act
           let described =
-            catalog.describe(session.catalog, session.connection, 23, 5000)
+            catalog.describe(
+              session.catalog,
+              session.connection,
+              23,
+              Within(5000),
+            )
 
           // Assert
           described
@@ -508,7 +519,7 @@ fn failed_load_tests() {
             connection_statement.statement("SELECT 1/0"),
             [],
             [],
-            5000,
+            Within(5000),
           )
 
         // Assert
@@ -533,7 +544,12 @@ fn process_tests() {
         catalog.stop(session.catalog)
         catalog.stop(session.catalog)
         let answer =
-          catalog.describe(session.catalog, session.connection, 23, 5000)
+          catalog.describe(
+            session.catalog,
+            session.connection,
+            23,
+            Within(5000),
+          )
 
         // Assert
         answer
@@ -570,7 +586,7 @@ fn look_up_during_load(race: LoadRace) -> Result(DuringLoad, String) {
   ))
   let first =
     start_caller(fn() {
-      catalog.describe(race.catalog, race.blocked, 23, 10_000)
+      catalog.describe(race.catalog, race.blocked, 23, Within(10_000))
     })
   let first_event = next_catalog_event(race.events)
   use _began <- try(begin_in_schema(
@@ -579,7 +595,7 @@ fn look_up_during_load(race: LoadRace) -> Result(DuringLoad, String) {
     "CREATE TYPE {schema}.during AS ENUM ('one')",
   ))
   use type_id <- try(type_oid(race.other, race.schema <> ".during"))
-  let during = catalog.describe(race.catalog, race.other, type_id, 5000)
+  let during = catalog.describe(race.catalog, race.other, type_id, Within(5000))
   use _unblocked <- try(unblock_connection(blocking))
   use first_answer <- try(caller_answer(first))
   let later_events = received_catalog_events(race.events)
@@ -656,7 +672,7 @@ fn look_up_known_during_load(
   race: LoadRace,
 ) -> Result(KnownDuringLoad, String) {
   use _loaded <- try(
-    catalog.describe(race.catalog, race.other, 23, 5000)
+    catalog.describe(race.catalog, race.other, 23, Within(5000))
     |> map_error(inspect),
   )
   let first_events = received_catalog_events(race.events)
@@ -667,10 +683,15 @@ fn look_up_known_during_load(
   ))
   let waiting =
     start_caller(fn() {
-      catalog.describe(race.catalog, race.blocked, unknown_type_id, 10_000)
+      catalog.describe(
+        race.catalog,
+        race.blocked,
+        unknown_type_id,
+        Within(10_000),
+      )
     })
   let second_event = next_catalog_event(race.events)
-  let text = catalog.describe(race.catalog, race.other, 25, 5000)
+  let text = catalog.describe(race.catalog, race.other, 25, Within(5000))
   let events_during = received_catalog_events(race.events)
   use _unblocked <- try(unblock_connection(blocking))
   use waiting_answer <- try(caller_answer(waiting))

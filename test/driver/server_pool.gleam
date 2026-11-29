@@ -25,6 +25,7 @@ import dream_postgres/driver/connection/settings.{ConnectionConfig} as connectio
 import dream_postgres/driver/connection/simple_query.{run_simple_query}
 import dream_postgres/driver/connection/statement as connection_statement
 import dream_postgres/driver/connection/status.{transaction_status}
+import dream_postgres/driver/deadline.{Within}
 import dream_postgres/driver/pool
 import dream_postgres/driver/pool/holds as pool_holds
 import dream_postgres/driver/pool/pool_event.{type PoolEvent, MemberFree}
@@ -518,7 +519,7 @@ pub fn simple_query_in_hold(
     pool_holds.hold(pool, 5000, run_simple_query(
       _,
       connection_statement.statement(sql),
-      5000,
+      Within(5000),
     ))
   }
 }

@@ -19,6 +19,7 @@ import dream_postgres/driver/connection/outcome.{type Outcome}
 import dream_postgres/driver/connection/request_failure.{type SimpleQueryError}
 import dream_postgres/driver/connection/simple_query.{run_simple_query}
 import dream_postgres/driver/connection/statement as connection_statement
+import dream_postgres/driver/deadline.{Within}
 import dream_test/context.{type Context}
 import driver/server_connection.{
   type Caller, advisory_lock_sql, caller_answer, query_text,
@@ -70,7 +71,8 @@ pub fn describe_in_new_catalog(
   use type_catalog <- try(
     start_catalog(None) |> map_error(stop_after_error([connection], _)),
   )
-  let description = catalog.describe(type_catalog, connection, type_id, 5000)
+  let description =
+    catalog.describe(type_catalog, connection, type_id, Within(5000))
   catalog.stop(type_catalog)
   stop(connection)
   Ok(description)
@@ -288,7 +290,7 @@ fn describe_in_session(
   session: CatalogSession,
   type_id: Int,
 ) -> Result(CatalogSession, String) {
-  catalog.describe(session.catalog, session.connection, type_id, 5000)
+  catalog.describe(session.catalog, session.connection, type_id, Within(5000))
   |> replace(session)
   |> map_error(fn(error) {
     "could not describe " <> to_string(type_id) <> ": " <> inspect(error)
@@ -301,7 +303,7 @@ pub fn load_unknown_type(
   type_id: Int,
 ) -> fn(CatalogSession) -> Result(CatalogSession, String) {
   fn(session: CatalogSession) {
-    catalog.describe(session.catalog, session.connection, type_id, 5000)
+    catalog.describe(session.catalog, session.connection, type_id, Within(5000))
     |> require_unknown(session, type_id)
   }
 }
@@ -356,7 +358,11 @@ pub fn block_connection(
   use _locked <- try(run_control_simple_query(control, lock))
   let blocker =
     start_caller(fn() {
-      run_simple_query(blocked, connection_statement.statement(lock), 10_000)
+      run_simple_query(
+        blocked,
+        connection_statement.statement(lock),
+        Within(10_000),
+      )
     })
   use _waited <- try(wait_for_lock_waiter(control, key))
   Ok(BlockedConnection(control:, blocked:, key:, blocker:))

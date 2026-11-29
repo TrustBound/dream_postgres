@@ -11,6 +11,7 @@ import dream_postgres/driver/connection/request_failure.{
 import dream_postgres/driver/connection/simple_query.{
   run_housekeeping_simple_query,
 }
+import dream_postgres/driver/deadline.{Within}
 import dream_postgres/driver/housekeeping_sql.{catalog_load, health_check}
 import dream_postgres/driver/transport.{SocketClosed}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
@@ -45,7 +46,8 @@ pub fn tests() -> TestSuite {
           >>)
 
           // Act
-          let answer = run_housekeeping(proxied.connection, catalog_load, 5000)
+          let answer =
+            run_housekeeping(proxied.connection, catalog_load, Within(5000))
 
           // Assert
           answer
@@ -66,7 +68,7 @@ pub fn tests() -> TestSuite {
             run_housekeeping_simple_query(
               proxied.connection,
               health_check,
-              5000,
+              Within(5000),
             )
 
           // Assert
@@ -85,7 +87,7 @@ pub fn tests() -> TestSuite {
             let kept = freeze(proxied.proxy)
             let running =
               start_caller(fn() {
-                run_housekeeping(proxied.connection, catalog_load, 5000)
+                run_housekeeping(proxied.connection, catalog_load, Within(5000))
               })
             use _run <- try(next_kept(kept))
             close_client(proxied.proxy)
@@ -118,7 +120,11 @@ fn lost_session_tests() -> ContextNode(ProxiedConnection) {
       fn(proxied: ProxiedConnection) {
         // Act
         let answer =
-          run_housekeeping_simple_query(proxied.connection, health_check, 5000)
+          run_housekeeping_simple_query(
+            proxied.connection,
+            health_check,
+            Within(5000),
+          )
 
         // Assert
         answer

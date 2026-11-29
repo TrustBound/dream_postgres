@@ -10,6 +10,7 @@ import dream_postgres/driver/connection/event.{
 }
 import dream_postgres/driver/connection/outcome.{type Notification}
 import dream_postgres/driver/connection/settings.{type ConnectionConfig}
+import dream_postgres/driver/deadline.{type RequestDeadline}
 import dream_postgres/driver/sink.{type Sink}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
@@ -21,8 +22,9 @@ pub type ListenerConfig {
     /// its `notifications` to sinks of its own subjects, and its `notices`
     /// to `None`.
     connection: ConnectionConfig(String),
-    /// The longest time that each `LISTEN` and `UNLISTEN` can take.
-    deadline_milliseconds: Int,
+    /// How long each `LISTEN` and `UNLISTEN` may take, or `Unbounded` to
+    /// wait until the server answers.
+    deadline: RequestDeadline,
   )
 }
 

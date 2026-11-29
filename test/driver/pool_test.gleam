@@ -20,6 +20,7 @@ import dream_postgres/driver/connection/outcome.{type Outcome}
 import dream_postgres/driver/connection/request_failure.{
   type SimpleQueryError, ConnectionProcessDown, SimpleQueryRequestFailed,
 }
+import dream_postgres/driver/deadline.{Within}
 import dream_postgres/driver/pool
 import dream_postgres/driver/pool/holds as pool_holds
 import dream_postgres/driver/pool/pool_event.{
@@ -268,7 +269,7 @@ fn server_tests(server: Server) -> ContextNode(PoolSession) {
               types,
               _,
               23,
-              5000,
+              Within(5000),
             ))
             |> map_error(inspect)
           }
@@ -290,7 +291,7 @@ fn server_tests(server: Server) -> ContextNode(PoolSession) {
             pool_holds.catalog(session.pool) |> map_error(inspect),
           )
           pool.stop(session.pool, 1000)
-          Ok(catalog.describe(types, session.control, 23, 5000))
+          Ok(catalog.describe(types, session.control, 23, Within(5000)))
         }
 
         // Assert
@@ -1112,7 +1113,7 @@ fn restarted_tests() -> TestSuite {
               types,
               _,
               23,
-              5000,
+              Within(5000),
             ))
             |> map_error(inspect)
           }

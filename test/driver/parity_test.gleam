@@ -22,6 +22,7 @@ import dream_postgres/driver/connection/settings.{
 import dream_postgres/driver/connection/simple_query.{run_simple_query}
 import dream_postgres/driver/connection/statement as connection_statement
 import dream_postgres/driver/connection/status.{server_parameter}
+import dream_postgres/driver/deadline.{Within}
 import dream_postgres/driver/pool/pool_status.{PoolStatus}
 import dream_postgres/driver/transport.{
   AuthorityFile, AuthorityFileUnreadable, CheckAuthorityAndHost, ConnectClosed,
@@ -92,7 +93,7 @@ import matchers/extract_run_refusal_code.{extract_run_refusal_code}
 import matchers/not_contain_text.{not_contain_text}
 
 /// The longest time of each request.
-const deadline = 5000
+const deadline = Within(5000)
 
 /// The printed form of the password `dream`, as a binary.
 const printed_password = "<<\"dream\">>"

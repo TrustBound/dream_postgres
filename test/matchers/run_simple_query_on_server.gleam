@@ -3,6 +3,7 @@
 
 import dream_postgres/driver/connection/simple_query as connection_simple_query
 import dream_postgres/driver/connection/statement as connection_statement
+import dream_postgres/driver/deadline.{Within}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
@@ -47,7 +48,7 @@ fn run_on_chosen(
     connection_simple_query.run_simple_query(
       session.connection,
       connection_statement.statement(sql),
-      executor_sessions.deadline_milliseconds,
+      Within(executor_sessions.deadline_milliseconds),
     )
     |> result.map_error(string.inspect)
   }

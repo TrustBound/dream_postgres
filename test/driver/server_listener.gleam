@@ -16,6 +16,7 @@ import dream_postgres/driver/connection
 import dream_postgres/driver/connection/backoff.{type Backoff, Backoff}
 import dream_postgres/driver/connection/call.{type Connection}
 import dream_postgres/driver/connection/settings.{ConnectionConfig}
+import dream_postgres/driver/deadline.{Within}
 import dream_postgres/driver/listener.{
   type Listener, start, stop, subscribe, unsubscribe,
 }
@@ -51,7 +52,7 @@ pub fn listener_config(
   use config <- try(application_config(port, application_name))
   Ok(ListenerConfig(
     connection: ConnectionConfig(..config, reconnect:),
-    deadline_milliseconds: 5000,
+    deadline: Within(5000),
   ))
 }
 
@@ -522,7 +523,7 @@ fn short_listener_config(port: Int) -> Result(ListenerConfig, String) {
       setup_timeout_milliseconds: 1000,
       cancel_timeout_milliseconds: 100,
     ),
-    deadline_milliseconds: 100,
+    deadline: Within(100),
   ))
 }
 
