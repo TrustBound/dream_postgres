@@ -61,7 +61,7 @@ import gleam/string.{inspect}
 /// The settings of a pool of connections with `connection`, with no health
 /// check in the time of a test, and deadlines of 5 seconds.
 pub fn pool_config(
-  connection: connection_settings.ConnectionConfig,
+  connection: connection_settings.ConnectionConfig(String),
 ) -> PoolConfig(Nil) {
   PoolConfig(
     connection:,
@@ -127,7 +127,7 @@ pub fn slow_reconnect_config(
 
 fn watched_pool_config(
   config: PoolConfig(attachment),
-  events: Subject(ConnectionEvent),
+  events: Subject(ConnectionEvent(String)),
   pool_events: Subject(PoolEvent),
 ) -> PoolConfig(attachment) {
   PoolConfig(
@@ -162,8 +162,8 @@ pub fn stop_pool(pool: Pool(attachment)) -> Result(Nil, String) {
 pub type PoolSession {
   PoolSession(
     pool: Pool(Nil),
-    control: Connection,
-    events: Subject(ConnectionEvent),
+    control: Connection(String),
+    events: Subject(ConnectionEvent(String)),
     /// The events of the pool's members.
     pool_events: Subject(PoolEvent),
     lock_key: Int,
@@ -265,8 +265,8 @@ pub type ProxiedPool {
     proxy: Proxy,
     /// The port of the proxy, which the pool's connections connect to.
     proxy_port: Int,
-    control: Connection,
-    events: Subject(ConnectionEvent),
+    control: Connection(String),
+    events: Subject(ConnectionEvent(String)),
     pool_events: Subject(PoolEvent),
     lock_key: Int,
   )
@@ -389,7 +389,7 @@ pub fn proxied_pool_act_setup(
 /// seconds, and gives what the callback gave.
 pub fn hold_connection(
   pool: Pool(attachment),
-  callback: fn(Connection) -> Result(value, String),
+  callback: fn(Connection(String)) -> Result(value, String),
 ) -> Result(value, String) {
   pool_holds.hold(pool, 5000, callback)
   |> map_error(fn(error) { "could not hold a connection: " <> inspect(error) })
@@ -416,7 +416,7 @@ pub fn held_transaction_status(
 
 /// The transaction status of the connection.
 pub fn connection_status(
-  connection: Connection,
+  connection: Connection(String),
 ) -> Result(TransactionStatus, String) {
   transaction_status(connection)
   |> map_error(fn(error) {
@@ -426,20 +426,24 @@ pub fn connection_status(
 
 /// Begins a transaction, and gives the transaction status after it.
 pub fn begin_transaction(
-  connection: Connection,
+  connection: Connection(String),
 ) -> Result(TransactionStatus, String) {
   use _begun <- try(run_control_simple_query(connection, "BEGIN"))
   connection_status(connection)
 }
 
 /// Begins a transaction, and gives the backend process ID.
-pub fn begin_on_backend(connection: Connection) -> Result(String, String) {
+pub fn begin_on_backend(
+  connection: Connection(String),
+) -> Result(String, String) {
   use _begun <- try(run_control_simple_query(connection, "BEGIN"))
   backend_pid(connection)
 }
 
 /// Gives the backend process ID, and stops the connection.
-pub fn stop_on_backend(connection: Connection) -> Result(String, String) {
+pub fn stop_on_backend(
+  connection: Connection(String),
+) -> Result(String, String) {
   use pid <- try(backend_pid(connection))
   stop(connection)
   Ok(pid)
@@ -450,7 +454,7 @@ pub fn stop_on_backend(connection: Connection) -> Result(String, String) {
 pub fn while_holding(
   pool: Pool(attachment),
   count: Int,
-  act: fn(List(Connection)) -> value,
+  act: fn(List(Connection(String))) -> value,
 ) -> Result(value, String) {
   hold_more(pool, count, [], act)
 }
@@ -458,8 +462,8 @@ pub fn while_holding(
 fn hold_more(
   pool: Pool(attachment),
   count: Int,
-  held: List(Connection),
-  act: fn(List(Connection)) -> value,
+  held: List(Connection(String)),
+  act: fn(List(Connection(String))) -> value,
 ) -> Result(value, String) {
   case count {
     0 -> Ok(act(held))
@@ -473,7 +477,7 @@ fn hold_more(
 /// Gives the backend process ID, and the server's time after a query on
 /// the connection.
 pub fn backend_pid_and_time(
-  connection: Connection,
+  connection: Connection(String),
 ) -> Result(#(String, String), String) {
   use pid <- try(backend_pid(connection))
   use time <- try(query_text(connection, "SELECT clock_timestamp()::text"))
@@ -485,7 +489,7 @@ pub fn backend_pid_and_time(
 /// killed connection and of the one that the pool hands out after it.
 pub fn kill_and_hold_again(
   pool: Pool(attachment),
-) -> fn(Connection) -> Result(#(String, String), String) {
+) -> fn(Connection(String)) -> Result(#(String, String), String) {
   fn(connection) {
     use first <- try(backend_pid(connection))
     kill_connection(connection)
@@ -508,7 +512,8 @@ pub fn query_in_hold(
 pub fn simple_query_in_hold(
   pool: Pool(attachment),
   sql: String,
-) -> fn() -> Result(Result(List(Outcome), SimpleQueryError), HoldError) {
+) -> fn() ->
+  Result(Result(List(Outcome(String)), SimpleQueryError(String)), HoldError) {
   fn() {
     pool_holds.hold(pool, 5000, run_simple_query(
       _,
@@ -520,7 +525,9 @@ pub fn simple_query_in_hold(
 
 /// The callback of a hold that stops the pool of `handle` with a deadline
 /// of 20 milliseconds, and gives `"stopped"`.
-pub fn stop_pool_inside(handle: Pool(attachment)) -> fn(Connection) -> String {
+pub fn stop_pool_inside(
+  handle: Pool(attachment),
+) -> fn(Connection(String)) -> String {
   fn(_connection) {
     pool.stop(handle, 20)
     "stopped"
@@ -545,7 +552,7 @@ pub type Holder(prepared) {
 /// connection, and waits until it did. An error after 5 seconds.
 pub fn start_holder(
   pool: Pool(attachment),
-  prepare: fn(Connection) -> prepared,
+  prepare: fn(Connection(String)) -> prepared,
 ) -> Result(Holder(prepared), String) {
   let ready = process.new_subject()
   let answer = process.new_subject()
@@ -565,8 +572,8 @@ pub fn start_holder(
 }
 
 fn keep_held(
-  connection: Connection,
-  prepare: fn(Connection) -> prepared,
+  connection: Connection(String),
+  prepare: fn(Connection(String)) -> prepared,
   ready: Subject(#(prepared, Subject(Nil))),
 ) -> Result(Nil, Nil) {
   let release = process.new_subject()
@@ -894,7 +901,7 @@ pub fn kill_member(pool: Pool(attachment)) -> Result(Nil, String) {
 }
 
 /// Kills the process of the connection, as a bug would.
-pub fn kill_connection(connection: Connection) -> Nil {
+pub fn kill_connection(connection: Connection(String)) -> Nil {
   process.kill(pid_of(connection))
 }
 
@@ -936,14 +943,14 @@ pub fn next_pool_event(
 
 /// Waits for the next `Disconnected` event, and drops the others.
 pub fn wait_for_disconnect(
-  events: Subject(ConnectionEvent),
+  events: Subject(ConnectionEvent(String)),
 ) -> Result(Nil, String) {
   wait_for_event(events, is_disconnect, "Disconnected")
 }
 
 /// Waits for the next `ReconnectFailed` event, and drops the others.
 pub fn wait_for_failed_reconnect(
-  events: Subject(ConnectionEvent),
+  events: Subject(ConnectionEvent(String)),
 ) -> Result(Nil, String) {
   wait_for_event(events, is_failed_reconnect, "ReconnectFailed")
 }
@@ -999,15 +1006,15 @@ fn collect_until_free(
 /// The connection events up to and with the next `Connected`, in their
 /// order.
 pub fn connection_events_until_connected(
-  events: Subject(ConnectionEvent),
-) -> Result(List(ConnectionEvent), String) {
+  events: Subject(ConnectionEvent(String)),
+) -> Result(List(ConnectionEvent(String)), String) {
   collect_until_connected(events, [])
 }
 
 fn collect_until_connected(
-  events: Subject(ConnectionEvent),
-  seen: List(ConnectionEvent),
-) -> Result(List(ConnectionEvent), String) {
+  events: Subject(ConnectionEvent(String)),
+  seen: List(ConnectionEvent(String)),
+) -> Result(List(ConnectionEvent(String)), String) {
   case process.receive(events, 5000) {
     Ok(Connected) -> Ok(list.reverse([Connected, ..seen]))
     Ok(event) -> collect_until_connected(events, [event, ..seen])
@@ -1018,15 +1025,15 @@ fn collect_until_connected(
 /// The connection events up to and with the next `Disconnected`, in their
 /// order.
 pub fn connection_events_until_disconnected(
-  events: Subject(ConnectionEvent),
-) -> Result(List(ConnectionEvent), String) {
+  events: Subject(ConnectionEvent(String)),
+) -> Result(List(ConnectionEvent(String)), String) {
   collect_until_disconnected(events, [])
 }
 
 fn collect_until_disconnected(
-  events: Subject(ConnectionEvent),
-  seen: List(ConnectionEvent),
-) -> Result(List(ConnectionEvent), String) {
+  events: Subject(ConnectionEvent(String)),
+  seen: List(ConnectionEvent(String)),
+) -> Result(List(ConnectionEvent(String)), String) {
   case process.receive(events, 5000) {
     Ok(Disconnected(error)) -> Ok(list.reverse([Disconnected(error), ..seen]))
     Ok(event) -> collect_until_disconnected(events, [event, ..seen])
@@ -1034,14 +1041,14 @@ fn collect_until_disconnected(
   }
 }
 
-fn is_disconnect(event: ConnectionEvent) -> Bool {
+fn is_disconnect(event: ConnectionEvent(String)) -> Bool {
   case event {
     Disconnected(..) -> True
     _other -> False
   }
 }
 
-fn is_failed_reconnect(event: ConnectionEvent) -> Bool {
+fn is_failed_reconnect(event: ConnectionEvent(String)) -> Bool {
   case event {
     ReconnectFailed(..) -> True
     _other -> False
@@ -1049,8 +1056,8 @@ fn is_failed_reconnect(event: ConnectionEvent) -> Bool {
 }
 
 fn wait_for_event(
-  events: Subject(ConnectionEvent),
-  wanted: fn(ConnectionEvent) -> Bool,
+  events: Subject(ConnectionEvent(String)),
+  wanted: fn(ConnectionEvent(String)) -> Bool,
   name: String,
 ) -> Result(Nil, String) {
   case process.receive(events, 5000) |> result.map(wanted) {
@@ -1064,7 +1071,7 @@ fn wait_for_event(
 /// it. It asks the control connection again each time, until 5 seconds
 /// passed: no sleep.
 pub fn wait_for_last_query(
-  control: Connection,
+  control: Connection(String),
   pid: String,
   wanted: String,
 ) -> Result(String, String) {
@@ -1072,7 +1079,7 @@ pub fn wait_for_last_query(
 }
 
 fn wait_for_last_query_until(
-  control: Connection,
+  control: Connection(String),
   pid: String,
   wanted: String,
   deadline: Int,

@@ -11,7 +11,7 @@ import dream_postgres/driver/connection/outcome.{type Outcome, Outcome}
 /// ```gleam
 /// connection_request_failure.SimpleQueryCopyRefused([driver_outcomes.insert_outcome()])
 /// ```
-pub fn insert_outcome() -> Outcome {
+pub fn insert_outcome() -> Outcome(String) {
   Outcome(
     columns: [],
     result: CommandResult(rows: [], tag: "INSERT 0 1", count: 1),

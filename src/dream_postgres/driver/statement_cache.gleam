@@ -25,10 +25,10 @@ import gleam/option.{type Option, None, Some}
 pub const default_limit = 512
 
 /// The prepared statements of one connection.
-pub opaque type StatementCache {
+pub opaque type StatementCache(text) {
   StatementCache(
     limit: Int,
-    entries: Dict(String, Entry),
+    entries: Dict(text, Entry(text)),
     /// Counts each use, so the least recently used entry has the lowest
     /// `last_used`.
     clock: Int,
@@ -39,13 +39,13 @@ pub opaque type StatementCache {
   )
 }
 
-type Entry {
-  Entry(name: String, description: StatementDescription(String), last_used: Int)
+type Entry(text) {
+  Entry(name: String, description: StatementDescription(text), last_used: Int)
 }
 
 /// A statement of the cache: its name on the server and its description.
-pub type CachedStatement {
-  CachedStatement(name: String, description: StatementDescription(String))
+pub type CachedStatement(text) {
+  CachedStatement(name: String, description: StatementDescription(text))
 }
 
 /// An empty cache.
@@ -57,7 +57,7 @@ pub type CachedStatement {
 /// ## Returns
 ///
 /// A cache with no statements.
-pub fn new(limit: Int) -> StatementCache {
+pub fn new(limit: Int) -> StatementCache(text) {
   StatementCache(
     limit: int.max(limit, 1),
     entries: dict.new(),
@@ -78,16 +78,20 @@ pub fn new(limit: Int) -> StatementCache {
 ///
 /// The cache with the use counted, and the statement or `None`.
 pub fn lookup(
-  cache: StatementCache,
-  sql: String,
-) -> #(StatementCache, Option(CachedStatement)) {
+  cache: StatementCache(text),
+  sql: text,
+) -> #(StatementCache(text), Option(CachedStatement(text))) {
   case dict.get(cache.entries, sql) {
     Ok(entry) -> #(touch(cache, sql, entry), Some(cached(entry)))
     Error(Nil) -> #(cache, None)
   }
 }
 
-fn touch(cache: StatementCache, sql: String, entry: Entry) -> StatementCache {
+fn touch(
+  cache: StatementCache(text),
+  sql: text,
+  entry: Entry(text),
+) -> StatementCache(text) {
   let used = Entry(..entry, last_used: cache.clock)
   StatementCache(
     ..cache,
@@ -96,7 +100,7 @@ fn touch(cache: StatementCache, sql: String, entry: Entry) -> StatementCache {
   )
 }
 
-fn cached(entry: Entry) -> CachedStatement {
+fn cached(entry: Entry(text)) -> CachedStatement(text) {
   CachedStatement(name: entry.name, description: entry.description)
 }
 
@@ -109,7 +113,9 @@ fn cached(entry: Entry) -> CachedStatement {
 /// ## Returns
 ///
 /// The cache and the name, for example `dream_postgres_1`.
-pub fn new_name(cache: StatementCache) -> #(StatementCache, String) {
+pub fn new_name(
+  cache: StatementCache(text),
+) -> #(StatementCache(text), String) {
   let name = "dream_postgres_" <> to_string(cache.next_name)
   #(StatementCache(..cache, next_name: cache.next_name + 1), name)
 }
@@ -128,11 +134,11 @@ pub fn new_name(cache: StatementCache) -> #(StatementCache, String) {
 ///
 /// The cache with the statement.
 pub fn insert(
-  cache: StatementCache,
-  sql: String,
+  cache: StatementCache(text),
+  sql: text,
   name: String,
-  description: StatementDescription(String),
-) -> StatementCache {
+  description: StatementDescription(text),
+) -> StatementCache(text) {
   let entry = Entry(name:, description:, last_used: cache.clock)
   StatementCache(
     ..cache,
@@ -152,7 +158,7 @@ pub fn insert(
 /// ## Returns
 ///
 /// The cache, with room for one more statement.
-pub fn make_room(cache: StatementCache) -> StatementCache {
+pub fn make_room(cache: StatementCache(text)) -> StatementCache(text) {
   let full = dict.size(cache.entries) >= cache.limit
   case full, dict.to_list(cache.entries) {
     True, [first, ..others] -> forget(cache, least_recent(first, others))
@@ -161,17 +167,17 @@ pub fn make_room(cache: StatementCache) -> StatementCache {
 }
 
 fn least_recent(
-  first: #(String, Entry),
-  others: List(#(String, Entry)),
-) -> String {
+  first: #(text, Entry(text)),
+  others: List(#(text, Entry(text))),
+) -> text {
   let #(sql, _entry) = fold(others, first, older_entry)
   sql
 }
 
 fn older_entry(
-  oldest: #(String, Entry),
-  candidate: #(String, Entry),
-) -> #(String, Entry) {
+  oldest: #(text, Entry(text)),
+  candidate: #(text, Entry(text)),
+) -> #(text, Entry(text)) {
   case { candidate.1 }.last_used < { oldest.1 }.last_used {
     True -> candidate
     False -> oldest
@@ -189,7 +195,7 @@ fn older_entry(
 /// ## Returns
 ///
 /// The cache without the statement.
-pub fn forget(cache: StatementCache, sql: String) -> StatementCache {
+pub fn forget(cache: StatementCache(text), sql: text) -> StatementCache(text) {
   case dict.get(cache.entries, sql) {
     Ok(entry) ->
       StatementCache(
@@ -210,6 +216,8 @@ pub fn forget(cache: StatementCache, sql: String) -> StatementCache {
 /// ## Returns
 ///
 /// The cache with no names to close, and the names.
-pub fn take_stale(cache: StatementCache) -> #(StatementCache, List(String)) {
+pub fn take_stale(
+  cache: StatementCache(text),
+) -> #(StatementCache(text), List(String)) {
   #(StatementCache(..cache, stale: []), cache.stale)
 }

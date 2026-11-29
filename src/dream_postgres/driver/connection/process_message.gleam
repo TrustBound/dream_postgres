@@ -27,15 +27,15 @@ import gleam/erlang/process.{type Down, type ExitMessage, type Pid}
 import gleam/erlang/reference.{type Reference}
 import gleam/option.{type Option}
 
-pub type Message {
-  Request(request: Request, deadline_milliseconds: Int)
+pub type Message(text) {
+  Request(request: Request(text), deadline_milliseconds: Int)
   /// The deadline of the request `id` passed.
   DeadlineReached(id: Int)
   /// The cancel of the request `id` sent its CancelRequest, or failed.
   CancelFinished(id: Int, result: Result(Nil, CancelFailure))
   /// The cancel of the request `id` had all its time.
   CancelOver(id: Int)
-  SnapshotRequest(reply: ReplyTo(Snapshot))
+  SnapshotRequest(reply: ReplyTo(Snapshot(text)))
   StopRequest(reply: ReplyTo(Nil))
   SocketMessage(message: Dynamic)
   ReconnectNow(attempt: Int, previous_wait_milliseconds: Int)
@@ -45,7 +45,7 @@ pub type Message {
   SendChunk(
     id: Reference,
     chunk: BitArray,
-    reply: ReplyTo(Result(Nil, ChunkError)),
+    reply: ReplyTo(Result(Nil, ChunkError(text))),
   )
   /// A notice of the caller of the COPY `id`. A notice needs no answer.
   CopyNotice(id: Reference, notice: CopyNotice)
@@ -54,51 +54,53 @@ pub type Message {
   CallerDown(down: Down)
   /// Connects and logs in for the first time: the starter's only
   /// request. The process answers by the end of its own setup deadline.
-  OpenRequest(reply: ReplyTo(Result(Nil, ConnectError)))
+  OpenRequest(reply: ReplyTo(Result(Nil, ConnectError(text))))
   /// A supervised process tries to connect and log in for the first time.
   /// A failed attempt sends it again after the reconnect backoff.
   OpenAttempt(attempt: Int, previous_wait_milliseconds: Int)
 }
 
 /// A request that goes to the server.
-pub type Request {
-  StatementRequest(statement: StatementRequest)
+pub type Request(text) {
+  StatementRequest(statement: StatementRequest(text))
   /// The transaction status after every request before it.
-  SettledStatusRequest(reply: ReplyTo(Result(TransactionStatus, SettleError)))
+  SettledStatusRequest(
+    reply: ReplyTo(Result(TransactionStatus, SettleError(text))),
+  )
   SimpleQueryRequest(
-    sql: String,
-    reply: ReplyTo(Result(List(Outcome), SimpleQueryError)),
+    sql: text,
+    reply: ReplyTo(Result(List(Outcome(text)), SimpleQueryError(text))),
   )
   /// A driver housekeeping statement, prepared and run in one round trip.
   HousekeepingRunRequest(
     sql: HousekeepingSql,
-    reply: ReplyTo(Result(Outcome, HousekeepingError)),
+    reply: ReplyTo(Result(Outcome(text), HousekeepingError(text))),
   )
   /// A driver housekeeping statement, with the simple query protocol.
   HousekeepingSimpleQueryRequest(
     sql: HousekeepingSql,
-    reply: ReplyTo(Result(List(Outcome), HousekeepingError)),
+    reply: ReplyTo(Result(List(Outcome(text)), HousekeepingError(text))),
   )
   /// A COPY. The answer comes when the server started it.
   CopyRequest(
     id: Reference,
     direction: CopyDirection,
-    sql: String,
+    sql: text,
     caller: Pid,
     /// Where the process pushes the rows and the end of the COPY.
-    pushes: ReplyTo(CopyPush),
-    reply: ReplyTo(Result(Nil, CopyStartError)),
+    pushes: ReplyTo(CopyPush(text)),
+    reply: ReplyTo(Result(Nil, CopyStartError(text))),
   )
 }
 
 /// A request about one statement, which the statement cache serves.
-pub type StatementRequest {
+pub type StatementRequest(text) {
   PrepareStatement(
-    sql: String,
+    sql: text,
     source: DescriptionSource,
-    reply: ReplyTo(Result(Prepared, PrepareError)),
+    reply: ReplyTo(Result(Prepared(text), PrepareError(text))),
   )
-  RunStatement(details: RunDetails)
+  RunStatement(details: RunDetails(text))
 }
 
 /// Where the description of a prepare comes from when the cache holds the
@@ -114,32 +116,32 @@ pub type DescriptionSource {
 /// What a run needs. `previous` is the description of a statement that
 /// the server made the driver prepare again: the run goes on only when
 /// the new description is the same.
-pub type RunDetails {
+pub type RunDetails(text) {
   RunDetails(
-    sql: String,
+    sql: text,
     parameters: List(Cell),
     result_formats: List(Format),
-    reply: ReplyTo(Result(Outcome, RunError)),
-    previous: Option(StatementDescription(String)),
+    reply: ReplyTo(Result(Outcome(text), RunError(text))),
+    previous: Option(StatementDescription(text)),
   )
 }
 
 /// A prepared statement, with the last warning code of its prepare for
 /// its span.
-pub type Prepared {
+pub type Prepared(text) {
   Prepared(
-    description: StatementDescription(String),
+    description: StatementDescription(text),
     warning_code: Option(String),
   )
 }
 
 /// What a caller can read of the connection without a request to the
 /// server.
-pub type Snapshot {
+pub type Snapshot(text) {
   Snapshot(
     transaction_status: TransactionStatus,
-    aborted_by: Option(ServerReport(String)),
-    parameters: Dict(String, String),
+    aborted_by: Option(ServerReport(text)),
+    parameters: Dict(String, text),
   )
 }
 

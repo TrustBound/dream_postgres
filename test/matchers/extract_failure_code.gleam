@@ -22,7 +22,7 @@ import gleam/option.{None, Some}
 /// |> or_fail_with("Expected 42P01")
 /// ```
 pub fn extract_failure_code(
-  result: MatchResult(Failure),
+  result: MatchResult(Failure(String)),
 ) -> MatchResult(String) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -30,7 +30,7 @@ pub fn extract_failure_code(
   }
 }
 
-fn code_of(failure: Failure) -> MatchResult(String) {
+fn code_of(failure: Failure(String)) -> MatchResult(String) {
   case failure {
     ServerError(report) -> MatchOk(report.code)
     CopyNotSupported(Some(report)) -> MatchOk(report.code)

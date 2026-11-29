@@ -12,7 +12,7 @@ import gleam/erlang/process
 import gleam/list
 import gleam/option.{None, Some}
 
-pub fn deadline_passed(state: State) -> Bool {
+pub fn deadline_passed(state: State(text)) -> Bool {
   state.current |> option.map(current_deadline_passed) |> option.unwrap(False)
 }
 
@@ -23,7 +23,10 @@ fn current_deadline_passed(current: Current) -> Bool {
 /// After its deadline, a request's caller gets `DeadlinePassed` when its
 /// step ends, before the step's own answer, which the caller's alias then
 /// drops. A request that the deadline stopped goes no further.
-pub fn answer_deadline(state: State, running: Running) -> State {
+pub fn answer_deadline(
+  state: State(text),
+  running: Running(text),
+) -> State(text) {
   case state.current {
     Some(Current(deadline_passed: True, cancel_confirmed:, ..)) -> {
       refuse_running(running, DeadlinePassed(cancelled: cancel_confirmed))
@@ -33,7 +36,7 @@ pub fn answer_deadline(state: State, running: Running) -> State {
   }
 }
 
-pub fn end_waiting(state: State, id: Int) -> State {
+pub fn end_waiting(state: State(text), id: Int) -> State(text) {
   let #(ended, waiting) = list.partition(state.waiting, has_id(_, id))
   list.each(ended, refuse_ticket(
     _,
@@ -42,11 +45,11 @@ pub fn end_waiting(state: State, id: Int) -> State {
   State(..state, waiting:)
 }
 
-fn has_id(ticket: Ticket, id: Int) -> Bool {
+fn has_id(ticket: Ticket(text), id: Int) -> Bool {
   ticket.id == id
 }
 
-pub fn end_current(state: State) -> State {
+pub fn end_current(state: State(text)) -> State(text) {
   option.map(state.current, stop_timer)
   State(..state, current: None)
 }

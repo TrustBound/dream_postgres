@@ -45,13 +45,19 @@ import gleam/result
 ///   connected yet
 /// - `Error(PrepareFailed(failure))`: the request failed on its connection
 pub fn prepare(
-  connection: Connection,
-  statement: Statement,
+  connection: Connection(text),
+  statement: Statement(text),
   deadline_milliseconds: Int,
-) -> Result(StatementDescription(String), PrepareError) {
+) -> Result(StatementDescription(text), PrepareError(text)) {
   {
     use <-
-      traced(connection, statement, recorded_text(statement), _, prepare_ending)
+      traced(
+        connection,
+        statement,
+        recorded_text(statement, connection.session_text),
+        _,
+        prepare_ending,
+      )
     request(
       connection,
       prepare_request(statement.sql, CachedDescription, _),
@@ -86,13 +92,19 @@ pub fn prepare(
 ///   connected yet
 /// - `Error(PrepareFailed(failure))`: the request failed on its connection
 pub fn describe_current(
-  connection: Connection,
-  statement: Statement,
+  connection: Connection(text),
+  statement: Statement(text),
   deadline_milliseconds: Int,
-) -> Result(StatementDescription(String), PrepareError) {
+) -> Result(StatementDescription(text), PrepareError(text)) {
   {
     use <-
-      traced(connection, statement, recorded_text(statement), _, prepare_ending)
+      traced(
+        connection,
+        statement,
+        recorded_text(statement, connection.session_text),
+        _,
+        prepare_ending,
+      )
     request(
       connection,
       prepare_request(statement.sql, ServerDescription, _),
@@ -127,14 +139,20 @@ pub fn describe_current(
 ///   connected yet
 /// - `Error(RunFailed(failure))`: the request failed on its connection
 pub fn run(
-  connection: Connection,
-  statement: Statement,
+  connection: Connection(text),
+  statement: Statement(text),
   parameters: List(Cell),
   result_formats: List(Format),
   deadline_milliseconds: Int,
-) -> Result(Outcome, RunError) {
+) -> Result(Outcome(text), RunError(text)) {
   use <-
-    traced(connection, statement, recorded_text(statement), _, outcome_ending)
+    traced(
+      connection,
+      statement,
+      recorded_text(statement, connection.session_text),
+      _,
+      outcome_ending,
+    )
   run_without_span(
     connection,
     statement.sql,
@@ -168,10 +186,10 @@ pub fn run(
 /// - `Error(HousekeepingFailed(failure))`: the request failed on its
 ///   connection
 pub fn run_housekeeping(
-  connection: Connection,
+  connection: Connection(text),
   sql: HousekeepingSql,
   deadline_milliseconds: Int,
-) -> Result(Outcome, HousekeepingError) {
+) -> Result(Outcome(text), HousekeepingError(text)) {
   request(
     connection,
     HousekeepingRunRequest(sql, _),
@@ -181,12 +199,12 @@ pub fn run_housekeeping(
 }
 
 fn run_without_span(
-  connection: Connection,
-  sql: String,
+  connection: Connection(text),
+  sql: text,
   parameters: List(Cell),
   result_formats: List(Format),
   deadline_milliseconds: Int,
-) -> Result(Outcome, RunError) {
+) -> Result(Outcome(text), RunError(text)) {
   request(
     connection,
     run_request(sql, parameters, result_formats, _),

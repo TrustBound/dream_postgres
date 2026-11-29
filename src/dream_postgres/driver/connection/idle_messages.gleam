@@ -19,10 +19,10 @@ import gleam/dict
 /// A message between requests: a parameter change, a notice, a
 /// notification, or the error that ends the session.
 pub fn idle_message(
-  state: State,
+  state: State(text),
   socket: transport.Connection,
-  message: BackendMessage(String),
-) -> State {
+  message: BackendMessage(text),
+) -> State(text) {
   case message {
     ParameterStatus(name:, value:) ->
       State(..state, parameters: dict.insert(state.parameters, name, value))

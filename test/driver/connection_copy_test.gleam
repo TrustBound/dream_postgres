@@ -136,7 +136,7 @@ fn connection_tests() -> TestSuite {
   )
 }
 
-fn server_tests(server: Server) -> ContextNode(Connection) {
+fn server_tests(server: Server) -> ContextNode(Connection(String)) {
   group("PostgreSQL " <> to_string(server.version), [
     before_each(start_test_connection(server)),
     group("storing", store_tests()),
@@ -148,7 +148,7 @@ fn server_tests(server: Server) -> ContextNode(Connection) {
   ])
 }
 
-fn store_tests() -> List(ContextNode(Connection)) {
+fn store_tests() -> List(ContextNode(Connection(String))) {
   [
     group("a COPY FROM STDIN", [
       before_each(run_setup_simple_query(
@@ -246,7 +246,7 @@ fn store_tests() -> List(ContextNode(Connection)) {
   ]
 }
 
-fn both_ways_tests() -> List(ContextNode(Connection)) {
+fn both_ways_tests() -> List(ContextNode(Connection(String))) {
   [
     group("a csv COPY", [
       before_each(run_setup_simple_query(
@@ -338,7 +338,7 @@ fn both_ways_tests() -> List(ContextNode(Connection)) {
   ]
 }
 
-fn transaction_tests() -> List(ContextNode(Connection)) {
+fn transaction_tests() -> List(ContextNode(Connection(String))) {
   [
     group("a COPY in a transaction", [
       before_each(run_setup_simple_query(
@@ -438,7 +438,7 @@ fn transaction_tests() -> List(ContextNode(Connection)) {
   ]
 }
 
-fn committed_tests() -> List(ContextNode(Connection)) {
+fn committed_tests() -> List(ContextNode(Connection(String))) {
   [
     before_each(run_setup_simple_query("BEGIN")),
     it(
@@ -495,7 +495,7 @@ fn committed_tests() -> List(ContextNode(Connection)) {
   ]
 }
 
-fn refusal_tests() -> List(ContextNode(Connection)) {
+fn refusal_tests() -> List(ContextNode(Connection(String))) {
   [
     group("a COPY that the server refuses in the middle", [
       before_each(run_setup_simple_query(
@@ -617,7 +617,7 @@ fn refusal_tests() -> List(ContextNode(Connection)) {
   ]
 }
 
-fn app_failure_tests() -> List(ContextNode(Connection)) {
+fn app_failure_tests() -> List(ContextNode(Connection(String))) {
   [
     group("a COPY that the app abandons", [
       before_each(run_setup_simple_query(
@@ -720,7 +720,7 @@ fn app_failure_tests() -> List(ContextNode(Connection)) {
   ]
 }
 
-fn no_copy_tests() -> List(ContextNode(Connection)) {
+fn no_copy_tests() -> List(ContextNode(Connection(String))) {
   [
     it("gives what ran in place of the COPY", fn(connection) {
       // Act
@@ -839,7 +839,7 @@ fn no_copy_tests() -> List(ContextNode(Connection)) {
   ]
 }
 
-fn memory_tests() -> List(ContextNode(Connection)) {
+fn memory_tests() -> List(ContextNode(Connection(String))) {
   [
     group("a load", [
       before_each(run_setup_simple_query(
@@ -896,7 +896,7 @@ fn memory_tests() -> List(ContextNode(Connection)) {
   ]
 }
 
-fn caller_tests() -> List(ContextNode(Connection)) {
+fn caller_tests() -> List(ContextNode(Connection(String))) {
   [
     it("ignores the DOWN of a process that it does not watch", fn(connection) {
       // Act
@@ -1380,12 +1380,12 @@ fn write_failure_tests() -> List(ContextNode(ProxiedConnection)) {
 type CopyAndNext(value, error) {
   CopyAndNext(
     copied: Result(value, error),
-    next: Result(List(Outcome), SimpleQueryError),
+    next: Result(List(Outcome(String)), SimpleQueryError(String)),
   )
 }
 
 type DirectCopy(value, error) =
-  ActOutcome(Connection, CopyAndNext(value, error))
+  ActOutcome(Connection(String), CopyAndNext(value, error))
 
 type ControlledCopy(value, error) =
   ActOutcome(ControlledConnection, CopyAndNext(value, error))
@@ -1393,8 +1393,8 @@ type ControlledCopy(value, error) =
 /// A COPY FROM STDIN whose app sends until the deadline of 300
 /// milliseconds ends it, and the count of its table after it.
 fn copy_past_deadline(
-  connection: Connection,
-) -> Result(CopyAndNext(Int, CopyError(ChunkError)), String) {
+  connection: Connection(String),
+) -> Result(CopyAndNext(Int, CopyError(ChunkError(String), String)), String) {
   use Nil <- try(run_control_simple_query(
     connection,
     "CREATE TEMP TABLE late (id int, name text)",
@@ -1423,7 +1423,7 @@ fn late_copy_tests() -> TestSuite {
     [
       it(
         "ends a COPY FROM STDIN at its deadline while the app sends",
-        fn(shared: DirectCopy(Int, CopyError(ChunkError))) {
+        fn(shared: DirectCopy(Int, CopyError(ChunkError(String), String))) {
           shared.outcome.copied
           |> should
           |> be_error
@@ -1434,7 +1434,7 @@ fn late_copy_tests() -> TestSuite {
       ),
       it(
         "stores no row of a COPY FROM STDIN that passed its deadline",
-        fn(shared: DirectCopy(Int, CopyError(ChunkError))) {
+        fn(shared: DirectCopy(Int, CopyError(ChunkError(String), String))) {
           shared.outcome.next
           |> should
           |> be_ok
@@ -1454,7 +1454,7 @@ fn late_copy_tests() -> TestSuite {
 /// it.
 fn copy_slowly(
   controlled: ControlledConnection,
-) -> Result(CopyAndNext(Int, CopyError(ChunkError)), String) {
+) -> Result(CopyAndNext(Int, CopyError(ChunkError(String), String)), String) {
   use Nil <- try(run_control_simple_query(
     controlled.connection,
     "CREATE TEMP TABLE idle (id int, name text)",
@@ -1482,7 +1482,7 @@ fn slow_produce_tests() -> TestSuite {
     [
       it(
         "cuts off a slow produce function at its deadline",
-        fn(shared: ControlledCopy(Int, CopyError(ChunkError))) {
+        fn(shared: ControlledCopy(Int, CopyError(ChunkError(String), String))) {
           shared.outcome.copied
           |> should
           |> be_error
@@ -1493,7 +1493,7 @@ fn slow_produce_tests() -> TestSuite {
       ),
       it(
         "stores no row of a slow produce function",
-        fn(shared: ControlledCopy(Int, CopyError(ChunkError))) {
+        fn(shared: ControlledCopy(Int, CopyError(ChunkError(String), String))) {
           shared.outcome.next
           |> should
           |> be_ok
@@ -1512,7 +1512,7 @@ fn slow_produce_tests() -> TestSuite {
 /// idle, past the deadline of 300 milliseconds, and a simple query after it.
 fn read_slowly(
   controlled: ControlledConnection,
-) -> Result(CopyAndNext(Bool, CopyError(ChunkError)), String) {
+) -> Result(CopyAndNext(Bool, CopyError(ChunkError(String), String)), String) {
   let copied =
     copy_to(
       controlled.connection,
@@ -1541,7 +1541,7 @@ fn slow_fold_tests() -> TestSuite {
     [
       it(
         "cuts off a slow fold at its deadline",
-        fn(shared: ControlledCopy(Bool, CopyError(ChunkError))) {
+        fn(shared: ControlledCopy(Bool, CopyError(ChunkError(String), String))) {
           shared.outcome.copied
           |> should
           |> be_error
@@ -1552,7 +1552,7 @@ fn slow_fold_tests() -> TestSuite {
       ),
       it(
         "stays usable after a slow fold passed its deadline",
-        fn(shared: ControlledCopy(Bool, CopyError(ChunkError))) {
+        fn(shared: ControlledCopy(Bool, CopyError(ChunkError(String), String))) {
           shared.outcome.next
           |> should
           |> be_ok
@@ -1569,8 +1569,8 @@ fn slow_fold_tests() -> TestSuite {
 /// so the deadline of 300 milliseconds ends the reading of the rest, and
 /// a simple query after it.
 fn read_after_failed_fold(
-  connection: Connection,
-) -> Result(CopyAndNext(Int, CopyError(String)), String) {
+  connection: Connection(String),
+) -> Result(CopyAndNext(Int, CopyError(String, String)), String) {
   let copied =
     copy_to(
       connection,
@@ -1597,7 +1597,7 @@ fn cut_off_fold_tests() -> TestSuite {
     [
       it(
         "cuts off the reading of the rest after a failed fold",
-        fn(shared: DirectCopy(Int, CopyError(String))) {
+        fn(shared: DirectCopy(Int, CopyError(String, String))) {
           shared.outcome.copied
           |> should
           |> be_error
@@ -1610,7 +1610,7 @@ fn cut_off_fold_tests() -> TestSuite {
       ),
       it(
         "stays usable after the deadline cut off the rest of a COPY",
-        fn(shared: DirectCopy(Int, CopyError(String))) {
+        fn(shared: DirectCopy(Int, CopyError(String, String))) {
           shared.outcome.next
           |> should
           |> be_ok
@@ -1629,7 +1629,7 @@ fn cut_off_fold_tests() -> TestSuite {
 /// the COPY.
 fn hold_first_row(
   controlled: ControlledConnection,
-) -> Result(Result(Bool, CopyError(ChunkError)), String) {
+) -> Result(Result(Bool, CopyError(ChunkError(String), String)), String) {
   Ok(
     copy_to(
       controlled.connection,
@@ -1655,7 +1655,7 @@ fn held_row_tests() -> TestSuite {
         fn(
           shared: ActOutcome(
             ControlledConnection,
-            Result(Bool, CopyError(ChunkError)),
+            Result(Bool, CopyError(ChunkError(String), String)),
           ),
         ) {
           shared.outcome
@@ -1674,8 +1674,8 @@ fn held_row_tests() -> TestSuite {
 /// first row, with a deadline of 300 milliseconds. The process resumes
 /// after the COPY returned.
 fn read_from_suspended(
-  connection: Connection,
-) -> Result(Result(Bool, CopyError(Nil)), String) {
+  connection: Connection(String),
+) -> Result(Result(Bool, CopyError(Nil, String)), String) {
   let copied =
     copy_to(
       connection,
@@ -1697,7 +1697,12 @@ fn suspended_row_tests() -> TestSuite {
     [
       it(
         "ends the wait for the next row when the process does not answer",
-        fn(shared: ActOutcome(Connection, Result(Bool, CopyError(Nil)))) {
+        fn(
+          shared: ActOutcome(
+            Connection(String),
+            Result(Bool, CopyError(Nil, String)),
+          ),
+        ) {
           shared.outcome
           |> should
           |> be_error
@@ -1713,8 +1718,8 @@ fn suspended_row_tests() -> TestSuite {
 /// process, with a deadline of 300 milliseconds. The process resumes
 /// after the COPY returned.
 fn end_on_suspended(
-  connection: Connection,
-) -> Result(Result(Int, CopyError(ChunkError)), String) {
+  connection: Connection(String),
+) -> Result(Result(Int, CopyError(ChunkError(String), String)), String) {
   use Nil <- try(run_control_simple_query(
     connection,
     "CREATE TEMP TABLE suspended (id int, name text)",
@@ -1737,7 +1742,12 @@ fn suspended_end_tests() -> TestSuite {
     [
       it(
         "ends the wait for the end when the process does not answer",
-        fn(shared: ActOutcome(Connection, Result(Int, CopyError(ChunkError)))) {
+        fn(
+          shared: ActOutcome(
+            Connection(String),
+            Result(Int, CopyError(ChunkError(String), String)),
+          ),
+        ) {
           shared.outcome
           |> should
           |> be_error
@@ -1753,16 +1763,16 @@ fn suspended_end_tests() -> TestSuite {
 /// the answer of a SELECT.
 type AfterFailedFold {
   AfterFailedFold(
-    copied: Result(Int, CopyError(String)),
+    copied: Result(Int, CopyError(String, String)),
     status: Result(TransactionStatus, ConnectionStateError),
-    next: Result(List(Outcome), SimpleQueryError),
+    next: Result(List(Outcome(String)), SimpleQueryError(String)),
   )
 }
 
 /// Inside a transaction, a COPY TO STDOUT of 100,000 rows whose fold
 /// fails at the first row, then the transaction status and a SELECT.
 fn fail_fold_in_transaction(
-  connection: Connection,
+  connection: Connection(String),
 ) -> Result(AfterFailedFold, String) {
   let copied =
     copy_to(
@@ -1791,7 +1801,7 @@ fn fold_in_transaction_tests() -> TestSuite {
     [
       it(
         "gives AppFailed for the fold that failed in a transaction",
-        fn(shared: ActOutcome(Connection, AfterFailedFold)) {
+        fn(shared: ActOutcome(Connection(String), AfterFailedFold)) {
           shared.outcome.copied
           |> should
           |> be_error
@@ -1801,7 +1811,7 @@ fn fold_in_transaction_tests() -> TestSuite {
       ),
       it(
         "keeps the transaction open after a failed fold",
-        fn(shared: ActOutcome(Connection, AfterFailedFold)) {
+        fn(shared: ActOutcome(Connection(String), AfterFailedFold)) {
           shared.outcome.status
           |> should
           |> be_ok
@@ -1811,7 +1821,7 @@ fn fold_in_transaction_tests() -> TestSuite {
       ),
       it(
         "runs a SELECT in the transaction after a failed fold",
-        fn(shared: ActOutcome(Connection, AfterFailedFold)) {
+        fn(shared: ActOutcome(Connection(String), AfterFailedFold)) {
           shared.outcome.next
           |> should
           |> be_ok
@@ -1827,16 +1837,19 @@ fn fold_in_transaction_tests() -> TestSuite {
 /// The answers of a simple query and of a COPY that the produce function of a
 /// COPY runs on the same connection.
 type InnerAnswers =
-  #(Result(List(Outcome), SimpleQueryError), Result(Int, CopyError(ChunkError)))
+  #(
+    Result(List(Outcome(String)), SimpleQueryError(String)),
+    Result(Int, CopyError(ChunkError(String), String)),
+  )
 
 type InsideCopy =
-  ActOutcome(Connection, Result(Int, CopyError(InnerAnswers)))
+  ActOutcome(Connection(String), Result(Int, CopyError(InnerAnswers, String)))
 
 /// A COPY FROM STDIN whose produce function runs a simple query and a second
 /// COPY on the same connection, each with a deadline of 50 milliseconds.
 fn copy_inside_copy(
-  connection: Connection,
-) -> Result(Result(Int, CopyError(InnerAnswers)), String) {
+  connection: Connection(String),
+) -> Result(Result(Int, CopyError(InnerAnswers, String)), String) {
   use Nil <- try(run_control_simple_query(
     connection,
     "CREATE TEMP TABLE waiting (id int, name text)",
@@ -1894,15 +1907,18 @@ fn copy_inside_tests() -> TestSuite {
 /// The answer of a COPY whose produce function stopped its connection, and
 /// the answer of the chunk that the function sent after the stop.
 type StoppedAnswers =
-  #(Result(Int, CopyError(ChunkError)), Result(Result(Nil, ChunkError), Nil))
+  #(
+    Result(Int, CopyError(ChunkError(String), String)),
+    Result(Result(Nil, ChunkError(String)), Nil),
+  )
 
 type StoppedInside =
-  ActOutcome(Connection, StoppedAnswers)
+  ActOutcome(Connection(String), StoppedAnswers)
 
 /// A COPY FROM STDIN whose produce function stops the connection, then
 /// sends a row.
 fn copy_stopping_its_connection(
-  connection: Connection,
+  connection: Connection(String),
 ) -> Result(StoppedAnswers, String) {
   use Nil <- try(run_control_simple_query(
     connection,
@@ -1956,7 +1972,7 @@ fn copy_stopping_tests() -> TestSuite {
 /// A connection, and a caller process that runs a COPY on it and never
 /// ends by itself.
 type HungCopy(told) {
-  HungCopy(connection: Connection, caller: CopyCaller(told))
+  HungCopy(connection: Connection(String), caller: CopyCaller(told))
 }
 
 /// What the function of the caller told before the caller was killed, and
@@ -1964,7 +1980,7 @@ type HungCopy(told) {
 type CallerEnd(told) {
   CallerEnd(
     told: Result(told, Nil),
-    next: Result(List(Outcome), SimpleQueryError),
+    next: Result(List(Outcome(String)), SimpleQueryError(String)),
   )
 }
 
@@ -1978,7 +1994,7 @@ type EndedCaller(told) =
 /// caller and stops the connection.
 fn hung_copy_setup(
   simple_queries: List(String),
-  copy: fn(Connection, Subject(told)) -> answer,
+  copy: fn(Connection(String), Subject(told)) -> answer,
   next_sql: String,
 ) -> Context(EndedCaller(told)) {
   act_setup(
@@ -1990,7 +2006,7 @@ fn hung_copy_setup(
 
 fn start_hung_copy(
   simple_queries: List(String),
-  copy: fn(Connection, Subject(told)) -> answer,
+  copy: fn(Connection(String), Subject(told)) -> answer,
 ) -> Result(HungCopy(told), String) {
   use connection <- try(start_connection(first_driver_server.port))
   use Nil <- try(
@@ -2067,7 +2083,7 @@ fn refusal_caller_tests() -> TestSuite {
     [
       it(
         "tells the caller the server's refusal of its row",
-        fn(shared: EndedCaller(Result(Nil, ChunkError))) {
+        fn(shared: EndedCaller(Result(Nil, ChunkError(String)))) {
           shared.outcome.told
           |> should
           |> be_ok
@@ -2079,7 +2095,7 @@ fn refusal_caller_tests() -> TestSuite {
       ),
       it(
         "drops the end of a COPY when its caller ends before it took it",
-        fn(shared: EndedCaller(Result(Nil, ChunkError))) {
+        fn(shared: EndedCaller(Result(Nil, ChunkError(String)))) {
           shared.outcome.next
           |> should
           |> be_ok

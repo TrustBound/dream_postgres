@@ -19,7 +19,10 @@ import gleam/erlang/process.{type Subject}
 import gleam/list.{fold}
 import gleam/option.{None}
 
-pub fn new_state(config: ConnectionConfig, subject: Subject(Message)) -> State {
+pub fn new_state(
+  config: ConnectionConfig(text),
+  subject: Subject(Message(text)),
+) -> State(text) {
   State(
     config:,
     subject:,
@@ -42,7 +45,7 @@ pub fn new_state(config: ConnectionConfig, subject: Subject(Message)) -> State {
   )
 }
 
-fn new_cache(config: ConnectionConfig) -> StatementCache {
+fn new_cache(config: ConnectionConfig(text)) -> StatementCache(text) {
   case config.statements {
     CacheStatements(limit:) -> statement_cache.new(limit)
     UnnamedStatements -> statement_cache.new(1)
@@ -52,7 +55,10 @@ fn new_cache(config: ConnectionConfig) -> StatementCache {
 /// The state of a session that just logged in. Bytes that came after the
 /// login's ReadyForQuery wait in the buffer, for `read_messages` after
 /// the process told of the login.
-pub fn connected_state(state: State, session: Session) -> State {
+pub fn connected_state(
+  state: State(text),
+  session: Session(text),
+) -> State(text) {
   let state = fold(session.outcome.notices, state, send_notice)
   State(
     ..state,

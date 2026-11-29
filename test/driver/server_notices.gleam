@@ -15,7 +15,7 @@ import gleam/result.{map, replace_error, try}
 pub fn start_noticed_connection(
   port: Int,
   notices: Subject(ServerReport(String)),
-) -> Result(Connection, String) {
+) -> Result(Connection(String), String) {
   connection_config(port)
   |> map(fn(config) {
     ConnectionConfig(..config, notices: Some(identity_sink(notices)))

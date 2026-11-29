@@ -21,10 +21,10 @@ import gleam/option.{type Option, None, or}
 
 /// The transaction status of a connection, and the error that aborted its
 /// transaction while that transaction is failed.
-pub opaque type TransactionTracker {
+pub opaque type TransactionTracker(text) {
   TransactionTracker(
     status: TransactionStatus,
-    aborting_error: Option(ServerReport(String)),
+    aborting_error: Option(ServerReport(text)),
   )
 }
 
@@ -33,7 +33,7 @@ pub opaque type TransactionTracker {
 /// ## Returns
 ///
 /// A tracker with the status `Idle` and no error.
-pub fn new_tracker() -> TransactionTracker {
+pub fn new_tracker() -> TransactionTracker(text) {
   TransactionTracker(status: Idle, aborting_error: None)
 }
 
@@ -52,10 +52,10 @@ pub fn new_tracker() -> TransactionTracker {
 /// error that it already has; it takes `error` only when it has none.
 /// Outside a failed transaction it has no error.
 pub fn track(
-  tracker: TransactionTracker,
+  tracker: TransactionTracker(text),
   status: TransactionStatus,
-  error: Option(ServerReport(String)),
-) -> TransactionTracker {
+  error: Option(ServerReport(text)),
+) -> TransactionTracker(text) {
   case status {
     InFailedTransaction ->
       TransactionTracker(
@@ -77,9 +77,9 @@ pub fn track(
 ///
 /// The tracker after the step, as `track` gives it.
 pub fn track_step(
-  tracker: TransactionTracker,
-  outcome: Outcome(value, Failure),
-) -> TransactionTracker {
+  tracker: TransactionTracker(text),
+  outcome: Outcome(value, Failure(text), text),
+) -> TransactionTracker(text) {
   track(tracker, outcome.status, step_error(outcome.result))
 }
 
@@ -94,9 +94,9 @@ pub fn track_step(
 ///
 /// The tracker after the step, as `track` gives it.
 pub fn track_simple_query(
-  tracker: TransactionTracker,
-  outcome: Outcome(value, SimpleQueryFailure),
-) -> TransactionTracker {
+  tracker: TransactionTracker(text),
+  outcome: Outcome(value, SimpleQueryFailure(text), text),
+) -> TransactionTracker(text) {
   track(tracker, outcome.status, simple_query_error(outcome.result))
 }
 
@@ -109,7 +109,9 @@ pub fn track_simple_query(
 /// ## Returns
 ///
 /// The status of the last ReadyForQuery, or `Idle` before any step.
-pub fn transaction_status(tracker: TransactionTracker) -> TransactionStatus {
+pub fn transaction_status(
+  tracker: TransactionTracker(text),
+) -> TransactionStatus {
   tracker.status
 }
 
@@ -125,14 +127,14 @@ pub fn transaction_status(tracker: TransactionTracker) -> TransactionStatus {
 /// - `None`: the transaction is not failed, or no tracked step saw the
 ///   error that aborted it
 pub fn aborting_error(
-  tracker: TransactionTracker,
-) -> Option(ServerReport(String)) {
+  tracker: TransactionTracker(text),
+) -> Option(ServerReport(text)) {
   tracker.aborting_error
 }
 
 fn step_error(
-  step_result: Result(value, Failure),
-) -> Option(ServerReport(String)) {
+  step_result: Result(value, Failure(text)),
+) -> Option(ServerReport(text)) {
   case step_result {
     Ok(_) -> None
     Error(failure) -> failure_report(failure)
@@ -140,8 +142,8 @@ fn step_error(
 }
 
 fn simple_query_error(
-  simple_query_result: Result(value, SimpleQueryFailure),
-) -> Option(ServerReport(String)) {
+  simple_query_result: Result(value, SimpleQueryFailure(text)),
+) -> Option(ServerReport(text)) {
   case simple_query_result {
     Ok(_) -> None
     Error(SimpleQueryFailure(failure:, ..)) -> failure_report(failure)

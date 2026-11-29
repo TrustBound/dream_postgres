@@ -28,9 +28,9 @@ const counted_commands = [
 ]
 
 pub fn with_columns(
-  machine: Machine,
-  columns: List(ResultColumn(String)),
-) -> Machine {
+  machine: Machine(text),
+  columns: List(ResultColumn(text)),
+) -> Machine(text) {
   Machine(
     ..machine,
     columns: map(columns, column_description),
@@ -38,20 +38,18 @@ pub fn with_columns(
   )
 }
 
-fn column_description(
-  column: ResultColumn(String),
-) -> ColumnDescription(String) {
+fn column_description(column: ResultColumn(text)) -> ColumnDescription(text) {
   column.column
 }
 
-fn column_format(column: ResultColumn(String)) -> Format {
+fn column_format(column: ResultColumn(text)) -> Format {
   column.format
 }
 
 pub fn add_row(
-  machine: Machine,
+  machine: Machine(text),
   values: List(Option(BitArray)),
-) -> Result(Transition, UnexpectedMessage) {
+) -> Result(Transition(text), UnexpectedMessage(text)) {
   case row_cells(values, machine.cell_formats) {
     Ok(row) -> Ok(wait_with(Machine(..machine, rows: [row, ..machine.rows])))
     Error(Nil) -> unexpected(machine, DataRow(values:))
@@ -88,9 +86,9 @@ fn to_cell(value: Option(BitArray), format: Format) -> Cell {
 /// Keeps the tag and its row count. A tag whose count is not a number is
 /// an error.
 pub fn complete_command(
-  machine: Machine,
+  machine: Machine(text),
   tag: String,
-) -> Result(Machine, UnexpectedMessage) {
+) -> Result(Machine(text), UnexpectedMessage(text)) {
   case row_count(tag) {
     Ok(count) -> Ok(Machine(..machine, tag:, count:))
     Error(Nil) -> unexpected(machine, CommandComplete(tag:))
@@ -100,9 +98,9 @@ pub fn complete_command(
 /// Ends one statement of a simple query: its result joins the others, and the
 /// next statement starts with no columns and no rows.
 pub fn finish_statement(
-  machine: Machine,
+  machine: Machine(text),
   tag: String,
-) -> Result(Transition, UnexpectedMessage) {
+) -> Result(Transition(text), UnexpectedMessage(text)) {
   use completed <- result.map(complete_command(machine, tag))
   let statement =
     StatementResult(

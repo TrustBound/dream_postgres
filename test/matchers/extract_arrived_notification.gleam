@@ -24,14 +24,16 @@ import gleam/string.{inspect}
 /// ```
 pub fn extract_arrived_notification(
   result: MatchResult(ListenerMessage),
-) -> MatchResult(Notification) {
+) -> MatchResult(Notification(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(message) -> notification_of(message)
   }
 }
 
-fn notification_of(message: ListenerMessage) -> MatchResult(Notification) {
+fn notification_of(
+  message: ListenerMessage,
+) -> MatchResult(Notification(String)) {
   case message {
     NotificationArrived(notification) -> MatchOk(notification)
     _other ->

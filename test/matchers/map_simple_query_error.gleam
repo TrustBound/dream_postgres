@@ -18,7 +18,7 @@ import fixtures/endpoints
 /// |> or_fail_with("Expected CopyStatementRefused")
 /// ```
 pub fn map_simple_query_error(
-  result: MatchResult(SimpleQueryError),
+  result: MatchResult(SimpleQueryError(String)),
 ) -> MatchResult(Reason) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)

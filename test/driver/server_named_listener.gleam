@@ -157,7 +157,7 @@ pub type GatedNamedListener {
   GatedNamedListener(
     named: NamedListener,
     gate: Gate,
-    control: Connection,
+    control: Connection(String),
     subscriber: Subject(ListenerMessage),
     channel: String,
   )

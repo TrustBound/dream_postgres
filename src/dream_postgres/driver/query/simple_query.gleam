@@ -18,8 +18,8 @@ import gleam/list.{reverse}
 import gleam/result
 
 /// The state of a simple query step.
-pub opaque type SimpleQueryState {
-  SimpleQueryState(machine: Machine)
+pub opaque type SimpleQueryState(text) {
+  SimpleQueryState(machine: Machine(text))
 }
 
 /// Starts a simple query: one Query message that holds one or more SQL
@@ -32,7 +32,7 @@ pub opaque type SimpleQueryState {
 /// ## Returns
 ///
 /// The messages to send and the state for `step_simple_query`.
-pub fn start_simple_query(sql: String) -> Start(SimpleQueryState) {
+pub fn start_simple_query(sql: text) -> Start(SimpleQueryState(text), text) {
   Start(messages: [Query(sql)], state: simple_query_state())
 }
 
@@ -48,14 +48,14 @@ pub fn start_simple_query(sql: String) -> Start(SimpleQueryState) {
 /// The bytes to send and the state for `step_simple_query`.
 pub fn start_housekeeping_simple_query(
   sql: HousekeepingSql,
-) -> HousekeepingStart(SimpleQueryState) {
+) -> HousekeepingStart(SimpleQueryState(text)) {
   HousekeepingStart(
     bytes: housekeeping_sql.query_message(sql),
     state: simple_query_state(),
   )
 }
 
-fn simple_query_state() -> SimpleQueryState {
+fn simple_query_state() -> SimpleQueryState(text) {
   new_machine(SimpleProtocol, AwaitingStatementResult, [], ColumnFormats([]))
   |> SimpleQueryState
 }
@@ -79,20 +79,24 @@ fn simple_query_state() -> SimpleQueryState {
 /// - `Error(UnexpectedMessage)`: the protocol does not allow the message
 ///   here
 pub fn step_simple_query(
-  state: SimpleQueryState,
-  message: BackendMessage(String),
+  state: SimpleQueryState(text),
+  message: BackendMessage(text),
 ) -> Result(
-  Step(SimpleQueryState, Outcome(List(StatementResult), SimpleQueryFailure)),
-  UnexpectedMessage,
+  Step(
+    SimpleQueryState(text),
+    Outcome(List(StatementResult(text)), SimpleQueryFailure(text), text),
+    text,
+  ),
+  UnexpectedMessage(text),
 ) {
   receive(state.machine, message)
   |> result.map(to_step(_, SimpleQueryState, simple_query_outcome))
 }
 
 fn simple_query_outcome(
-  machine: Machine,
+  machine: Machine(text),
   status: TransactionStatus,
-) -> Outcome(List(StatementResult), SimpleQueryFailure) {
+) -> Outcome(List(StatementResult(text)), SimpleQueryFailure(text), text) {
   let completed = reverse(machine.results)
   step_result(machine, completed)
   |> result.map_error(SimpleQueryFailure(completed, _))

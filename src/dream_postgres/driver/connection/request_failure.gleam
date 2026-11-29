@@ -12,7 +12,7 @@ import gleam/option.{type Option}
 
 /// A failure that any request can meet on its connection: the process is
 /// gone, the deadline passed, or the connection ended.
-pub type RequestFailure {
+pub type RequestFailure(text) {
   /// The connection process is gone, for example after `stop`.
   ConnectionProcessDown
   /// The deadline passed before the result came. `cancelled` says whether
@@ -20,7 +20,7 @@ pub type RequestFailure {
   /// one, or a caller that got no answer in time, gets `False`.
   DeadlinePassed(cancelled: Bool)
   /// The connection ended. `end` says why.
-  ConnectionEnded(end: ConnectionEnd)
+  ConnectionEnded(end: ConnectionEnd(text))
 }
 
 /// Why `transaction_status`, `aborted_by` or `server_parameter` failed.
@@ -35,46 +35,43 @@ pub type ConnectionStateError {
 }
 
 /// Why `settled_transaction_status` failed.
-pub type SettleError {
+pub type SettleError(text) {
   /// The request failed on its connection.
-  SettleFailed(failure: RequestFailure)
+  SettleFailed(failure: RequestFailure(text))
   /// A supervised process has not connected yet. `error` is why its last
   /// attempt failed. It tries again after the reconnect backoff.
-  SettleNotConnected(error: ConnectError)
+  SettleNotConnected(error: ConnectError(text))
 }
 
 /// Why `prepare` failed.
-pub type PrepareError {
+pub type PrepareError(text) {
   /// The request failed on its connection.
-  PrepareFailed(failure: RequestFailure)
+  PrepareFailed(failure: RequestFailure(text))
   /// A supervised process has not connected yet. `error` is why its last
   /// attempt failed. It tries again after the reconnect backoff.
-  PrepareNotConnected(error: ConnectError)
+  PrepareNotConnected(error: ConnectError(text))
   /// The statement cannot be written, for example SQL with a zero byte.
   /// No byte went to the server.
   PrepareUnencodable(error: EncodeError)
   /// The server refused the statement. The connection stays usable.
   PrepareRefused(
-    report: ServerReport(String),
+    report: ServerReport(text),
     transaction_status: TransactionStatus,
   )
 }
 
 /// Why `run` failed.
-pub type RunError {
+pub type RunError(text) {
   /// The request failed on its connection.
-  RunFailed(failure: RequestFailure)
+  RunFailed(failure: RequestFailure(text))
   /// A supervised process has not connected yet. `error` is why its last
   /// attempt failed. It tries again after the reconnect backoff.
-  RunNotConnected(error: ConnectError)
+  RunNotConnected(error: ConnectError(text))
   /// The statement cannot be written, for example SQL with a zero byte.
   /// No byte went to the server.
   RunUnencodable(error: EncodeError)
   /// The server refused the statement. The connection stays usable.
-  RunRefused(
-    report: ServerReport(String),
-    transaction_status: TransactionStatus,
-  )
+  RunRefused(report: ServerReport(text), transaction_status: TransactionStatus)
   /// The statement is a COPY. COPY goes through `copy_from` and `copy_to`.
   /// The driver ended it, and the connection stays usable.
   RunCopyRefused
@@ -83,51 +80,51 @@ pub type RunError {
   /// the cached one any more, for example after `ALTER TABLE`. The
   /// statement did not run: check it against `description` and run it
   /// again.
-  RunStatementChanged(description: StatementDescription(String))
+  RunStatementChanged(description: StatementDescription(text))
 }
 
 /// Why `run_simple_query` or `run_listener_simple_query` failed.
-pub type SimpleQueryError {
+pub type SimpleQueryError(text) {
   /// The request failed on its connection.
-  SimpleQueryRequestFailed(failure: RequestFailure)
+  SimpleQueryRequestFailed(failure: RequestFailure(text))
   /// A supervised process has not connected yet. `error` is why its last
   /// attempt failed. It tries again after the reconnect backoff.
-  SimpleQueryNotConnected(error: ConnectError)
+  SimpleQueryNotConnected(error: ConnectError(text))
   /// The simple query cannot be written, for example SQL with a zero byte. No
   /// byte went to the server.
   SimpleQueryUnencodable(error: EncodeError)
   /// The server refused the first statement of the simple query, so no
   /// statement ran. The connection stays usable.
   SimpleQueryRefused(
-    report: ServerReport(String),
+    report: ServerReport(text),
     transaction_status: TransactionStatus,
   )
   /// A later statement of the simple query failed, after the ones in
   /// `completed` ran. `completed` is never empty: a failure of the first
   /// statement is `SimpleQueryRefused`.
   SimpleQueryFailed(
-    completed: List(Outcome),
-    report: ServerReport(String),
+    completed: List(Outcome(text)),
+    report: ServerReport(text),
     transaction_status: TransactionStatus,
   )
   /// A statement of the simple query is a COPY. COPY goes through `copy_from`
   /// and `copy_to`. `completed` holds the statements that ran before it.
-  SimpleQueryCopyRefused(completed: List(Outcome))
+  SimpleQueryCopyRefused(completed: List(Outcome(text)))
 }
 
 /// Why `run_housekeeping` or `run_housekeeping_simple_query` failed. A
 /// housekeeping statement always encodes, runs on the unnamed statement
 /// and is one statement that is not a COPY, so no case of an unencodable
 /// statement, a changed statement or a later statement is here.
-pub type HousekeepingError {
+pub type HousekeepingError(text) {
   /// The request failed on its connection.
-  HousekeepingFailed(failure: RequestFailure)
+  HousekeepingFailed(failure: RequestFailure(text))
   /// A supervised process has not connected yet. `error` is why its last
   /// attempt failed. It tries again after the reconnect backoff.
-  HousekeepingNotConnected(error: ConnectError)
+  HousekeepingNotConnected(error: ConnectError(text))
   /// The server refused the statement. The connection stays usable.
   HousekeepingRefused(
-    report: ServerReport(String),
+    report: ServerReport(text),
     transaction_status: TransactionStatus,
   )
   /// The server answered as no PostgreSQL server answers the statement:
@@ -137,26 +134,23 @@ pub type HousekeepingError {
 }
 
 /// Why a `copy_from` or a `copy_to` failed.
-pub type CopyError(reason) {
+pub type CopyError(reason, text) {
   /// The app's function failed with `reason`. The driver ended the COPY: a
   /// `COPY ... FROM STDIN` got a CopyFail, so the server stored no row of
   /// it, and the rest of a `COPY ... TO STDOUT` was read and dropped. The
   /// connection stays usable.
   AppFailed(reason: reason)
   /// The request failed on its connection.
-  CopyFailed(failure: RequestFailure)
+  CopyFailed(failure: RequestFailure(text))
   /// A supervised process has not connected yet. `error` is why its last
   /// attempt failed. It tries again after the reconnect backoff.
-  CopyNotConnected(error: ConnectError)
+  CopyNotConnected(error: ConnectError(text))
   /// The statement cannot be written, for example SQL with a zero byte.
   /// No byte went to the server.
   CopyUnencodable(error: EncodeError)
   /// The server refused the COPY or a row of it, for example a row that
   /// is not valid. The connection stays usable.
-  CopyRefused(
-    report: ServerReport(String),
-    transaction_status: TransactionStatus,
-  )
+  CopyRefused(report: ServerReport(text), transaction_status: TransactionStatus)
   /// The SQL of `copy_from` did not start a `COPY ... FROM STDIN`, or the
   /// SQL of `copy_to` did not start a `COPY ... TO STDOUT`. `completed`
   /// says what ran:
@@ -169,28 +163,28 @@ pub type CopyError(reason) {
   /// - `None`: a `COPY ... FROM STDIN` given to `copy_to`. The driver ended
   ///   it with CopyFail, so the server stored no row. Inside a transaction,
   ///   the transaction failed.
-  CopyNotStarted(completed: Option(Outcome))
+  CopyNotStarted(completed: Option(Outcome(text)))
 }
 
 /// Why `send_chunk` failed. The server takes no more data: give `Error`
 /// from the function of `copy_from`.
-pub type ChunkError {
+pub type ChunkError(text) {
   /// The request failed on its connection, or the deadline of the COPY
   /// passed.
-  ChunkFailed(failure: RequestFailure)
+  ChunkFailed(failure: RequestFailure(text))
   /// The COPY of the sender does not take data: it ended, for example
   /// because its `copy_from` returned already.
   ChunkCopyNotRunning
   /// The server refused the COPY, for example a row that is not valid.
   ChunkRefused(
-    report: ServerReport(String),
+    report: ServerReport(text),
     transaction_status: TransactionStatus,
   )
 }
 
 /// Why the process refuses a request that it does not run: the link is
 /// down, or the deadline of the request passed while it waited.
-pub type Refusal {
-  RefusedWithFailure(failure: RequestFailure)
-  RefusedNotConnected(error: ConnectError)
+pub type Refusal(text) {
+  RefusedWithFailure(failure: RequestFailure(text))
+  RefusedNotConnected(error: ConnectError(text))
 }

@@ -21,10 +21,10 @@ import gleam/otp/actor
 /// up, refusing requests as not connected, and tries again after the
 /// reconnect backoff.
 pub fn attempt_first_open(
-  state: State,
+  state: State(text),
   attempt: Int,
   previous_wait_milliseconds: Int,
-) -> State {
+) -> State(text) {
   case open_session(state.config) {
     Ok(session) ->
       connected_state(state, session) |> tell(Connected) |> read_messages
@@ -45,9 +45,9 @@ pub fn attempt_first_open(
 /// The first open of the process. A process that cannot connect answers
 /// with the error and stops.
 pub fn open_first(
-  state: State,
-  reply_to: ReplyTo(Result(Nil, ConnectError)),
-) -> actor.Next(State, Message) {
+  state: State(text),
+  reply_to: ReplyTo(Result(Nil, ConnectError(text))),
+) -> actor.Next(State(text), Message(text)) {
   case open_session(state.config) {
     Ok(session) -> {
       let state = connected_state(state, session) |> tell(Connected)

@@ -17,7 +17,11 @@ import gleam/erlang/reference.{type Reference}
 import gleam/option.{None, Some}
 
 /// A notice of the caller of the COPY `id`.
-pub fn copy_notice(state: State, id: Reference, notice: CopyNotice) -> State {
+pub fn copy_notice(
+  state: State(text),
+  id: Reference,
+  notice: CopyNotice,
+) -> State(text) {
   case notice {
     RowTaken -> take_row(state, id)
     Finish(ending: CompleteCopy) ->
@@ -33,10 +37,10 @@ pub fn copy_notice(state: State, id: Reference, notice: CopyNotice) -> State {
 /// the process serves the next request. A COPY that is over changes
 /// nothing.
 fn finish_side(
-  state: State,
+  state: State(text),
   id: Reference,
-  ending: fn(CopyState) -> #(CopyState, BitArray),
-) -> State {
+  ending: fn(CopyState(text)) -> #(CopyState(text), BitArray),
+) -> State(text) {
   case state.running, state.copy, state.link {
     Some(RunningCopy(state: copy_state, session:)), _, Open(socket:, ..)
       if session.id == id
@@ -50,7 +54,7 @@ fn finish_side(
 
 /// The caller of an ended COPY needs it no more: the process watches the
 /// caller no more, and serves the next request.
-fn drop_ended_copy(state: State, ended: EndedCopy) -> State {
+fn drop_ended_copy(state: State(text), ended: EndedCopy(text)) -> State(text) {
   process.demonitor_process(ended.monitor)
   next_request(State(..state, copy: None))
 }
@@ -59,11 +63,11 @@ fn drop_ended_copy(state: State, ended: EndedCopy) -> State {
 /// a row, and reads on to the end of the COPY. The step drops the rows
 /// after it.
 fn stop_copy(
-  state: State,
+  state: State(text),
   socket: transport.Connection,
-  stopped: #(CopyState, BitArray),
-  session: CopySession,
-) -> State {
+  stopped: #(CopyState(text), BitArray),
+  session: CopySession(text),
+) -> State(text) {
   let #(copy_state, bytes) = stopped
   running_copy(state, copy_state, CopySession(..session, row_pushed: False))
   |> sent(socket, transport.send(socket, bytes))
@@ -73,9 +77,9 @@ fn stop_copy(
 /// Ends the COPY that runs, if one runs, with the bytes that `ending`
 /// gives.
 pub fn end_running_copy(
-  state: State,
-  ending: fn(CopyState) -> #(CopyState, BitArray),
-) -> State {
+  state: State(text),
+  ending: fn(CopyState(text)) -> #(CopyState(text), BitArray),
+) -> State(text) {
   case state.running, state.link {
     Some(RunningCopy(state: copy_state, session:)), Open(socket:, ..) ->
       stop_copy(state, socket, ending(copy_state), session)
@@ -85,7 +89,7 @@ pub fn end_running_copy(
 
 /// The caller of a COPY ended: the COPY is abandoned, or its end is
 /// dropped.
-pub fn caller_down(state: State, down: Down) -> State {
+pub fn caller_down(state: State(text), down: Down) -> State(text) {
   case state.running, state.copy, state.link {
     Some(RunningCopy(state: copy_state, session:)), _, Open(socket:, ..)
       if session.monitor == down.monitor

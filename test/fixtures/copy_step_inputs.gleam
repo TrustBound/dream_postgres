@@ -32,7 +32,7 @@ pub type Seen {
   Row(row: BitArray)
   Sent(bytes: BitArray)
   Waited
-  Finished(outcome: Outcome(CopyResult, Failure))
+  Finished(outcome: Outcome(CopyResult, Failure(String), String))
   ConnectionEnded(report: ServerReport(String))
   Unexpected(phase: Phase)
 }
@@ -131,7 +131,7 @@ pub fn copy_refusal_and_sync() -> BitArray {
 /// What the step gives for its ReadyForQuery, with no asynchronous
 /// message.
 pub fn finished(
-  result: Result(CopyResult, Failure),
+  result: Result(CopyResult, Failure(String)),
   status: TransactionStatus,
 ) -> Seen {
   Finished(Outcome(result:, status:, asynchronous_messages: []))
@@ -143,12 +143,12 @@ pub fn repeated_byte(count: Int) -> BitArray {
 }
 
 /// A copy step for `COPY ... FROM STDIN` after its CopyInResponse.
-pub fn started_copy_in() -> CopyState {
+pub fn started_copy_in() -> CopyState(String) {
   let start = query_copy_step.start_copy("COPY t FROM STDIN", CopyFrom)
   list.fold(copy_in_start(), start.state, take_message)
 }
 
-fn take_message(state: CopyState, input: Input) -> CopyState {
+fn take_message(state: CopyState(String), input: Input) -> CopyState(String) {
   case input {
     FromServer(message) ->
       stepped_state(query_copy_step.step_copy(state, message), state)
@@ -157,9 +157,12 @@ fn take_message(state: CopyState, input: Input) -> CopyState {
 }
 
 fn stepped_state(
-  step: Result(query_copy_step.CopyStep, query_step.UnexpectedMessage),
-  before: CopyState,
-) -> CopyState {
+  step: Result(
+    query_copy_step.CopyStep(String),
+    query_step.UnexpectedMessage(String),
+  ),
+  before: CopyState(String),
+) -> CopyState(String) {
   case step {
     Ok(query_copy_step.CopyStarted(state)) -> state
     Ok(query_copy_step.CopyWait(state)) -> state

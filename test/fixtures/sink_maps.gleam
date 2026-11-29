@@ -20,7 +20,7 @@ pub fn report_code(report: ServerReport(String)) -> String {
 }
 
 /// Converts a notification to its payload.
-pub fn notification_payload(notification: Notification) -> String {
+pub fn notification_payload(notification: Notification(String)) -> String {
   notification.payload
 }
 

@@ -186,43 +186,46 @@ const notice_sql = "DO $$BEGIN RAISE NOTICE 'plain'; END$$"
 
 fn statement_tests() -> TestSuite {
   describe("of a statement", connection_setup(first_driver_server), [
-    it("is named after the statement's name", fn(connection: Connection) {
-      {
-        record_spans_here()
-        use _outcome <- try(
-          run(
-            connection,
-            statement("SELECT $1::text") |> named("greeting.read"),
-            [Text(<<"hello">>)],
-            [],
-            5000,
+    it(
+      "is named after the statement's name",
+      fn(connection: Connection(String)) {
+        {
+          record_spans_here()
+          use _outcome <- try(
+            run(
+              connection,
+              statement("SELECT $1::text") |> named("greeting.read"),
+              [Text(<<"hello">>)],
+              [],
+              5000,
+            )
+            |> map_error(inspect),
           )
-          |> map_error(inspect),
+          next_span()
+        }
+        |> should
+        |> be_equal(
+          Ok(RecordedSpan(
+            name: "greeting.read",
+            kind: "client",
+            attributes: [
+              #("db.namespace", database),
+              #("db.operation.name", "SELECT"),
+              #("db.query.summary", "greeting.read"),
+              #("db.query.text", "SELECT $1::text"),
+              #("db.system.name", "postgresql"),
+              #("server.address", "localhost"),
+              #("server.port", port),
+            ],
+            failed: False,
+          )),
         )
-        next_span()
-      }
-      |> should
-      |> be_equal(
-        Ok(RecordedSpan(
-          name: "greeting.read",
-          kind: "client",
-          attributes: [
-            #("db.namespace", database),
-            #("db.operation.name", "SELECT"),
-            #("db.query.summary", "greeting.read"),
-            #("db.query.text", "SELECT $1::text"),
-            #("db.system.name", "postgresql"),
-            #("server.address", "localhost"),
-            #("server.port", port),
-          ],
-          failed: False,
-        )),
-      )
-      |> or_fail_with("Expected the span of the named statement")
-    }),
+        |> or_fail_with("Expected the span of the named statement")
+      },
+    ),
     it(
       "records a warning's code as its status code and stays OK",
-      fn(connection: Connection) {
+      fn(connection: Connection(String)) {
         {
           record_spans_here()
           use _outcome <- try(
@@ -253,7 +256,7 @@ fn statement_tests() -> TestSuite {
     ),
     it(
       "records the code of the last of several warnings",
-      fn(connection: Connection) {
+      fn(connection: Connection(String)) {
         {
           record_spans_here()
           use _outcome <- try(
@@ -271,7 +274,7 @@ fn statement_tests() -> TestSuite {
     ),
     it(
       "records no status code for a notice that is no warning",
-      fn(connection: Connection) {
+      fn(connection: Connection(String)) {
         {
           record_spans_here()
           use _outcome <- try(
@@ -289,7 +292,7 @@ fn statement_tests() -> TestSuite {
     ),
     it(
       "records no warning of a failed statement on the next statement",
-      fn(connection: Connection) {
+      fn(connection: Connection(String)) {
         {
           record_spans_here()
           use Nil <- try(
@@ -315,7 +318,7 @@ fn statement_tests() -> TestSuite {
         |> or_fail_with("Expected no status code on the SELECT")
       },
     ),
-    it("records no parameter value", fn(connection: Connection) {
+    it("records no parameter value", fn(connection: Connection(String)) {
       {
         record_spans_here()
         use _outcome <- try(
@@ -350,7 +353,7 @@ fn statement_tests() -> TestSuite {
     }),
     it(
       "of a simple query records no text, and the operation of its statement",
-      fn(connection: Connection) {
+      fn(connection: Connection(String)) {
         {
           record_spans_here()
           use _outcomes <- try(
@@ -379,7 +382,7 @@ fn statement_tests() -> TestSuite {
     ),
     it(
       "of a simple query of two statements records no operation",
-      fn(connection: Connection) {
+      fn(connection: Connection(String)) {
         {
           record_spans_here()
           use _outcomes <- try(
@@ -407,7 +410,7 @@ fn statement_tests() -> TestSuite {
     ),
     it(
       "of a prepare records the text and no operation",
-      fn(connection: Connection) {
+      fn(connection: Connection(String)) {
         {
           record_spans_here()
           use _description <- try(
@@ -436,7 +439,7 @@ fn statement_tests() -> TestSuite {
     ),
     it(
       "of a refused statement has its SQLSTATE and the status Error",
-      fn(connection: Connection) {
+      fn(connection: Connection(String)) {
         {
           record_spans_here()
           use Nil <- try(
@@ -472,7 +475,7 @@ fn statement_tests() -> TestSuite {
     ),
     it(
       "of a request that fails in the driver has the error's name",
-      fn(connection: Connection) {
+      fn(connection: Connection(String)) {
         {
           record_spans_here()
           use Nil <- try(
@@ -505,7 +508,7 @@ fn statement_tests() -> TestSuite {
     ),
     it(
       "shares one prepared statement between two names of one text",
-      fn(connection: Connection) {
+      fn(connection: Connection(String)) {
         {
           use _first <- try(
             run(
@@ -588,34 +591,37 @@ fn prepare_warning_tests() -> TestSuite {
 
 fn copy_tests() -> TestSuite {
   describe("of a COPY", connection_setup(first_driver_server), [
-    it("records the warning code of its own notice", fn(connection: Connection) {
-      {
-        use Nil <- try(run_control_simple_query(
-          connection,
-          warning_function_sql,
-        ))
-        record_spans_here()
-        use _rows <- try(
-          copy_to(
+    it(
+      "records the warning code of its own notice",
+      fn(connection: Connection(String)) {
+        {
+          use Nil <- try(run_control_simple_query(
             connection,
-            statement(warning_copy_sql),
-            5000,
-            [],
-            collect_row,
+            warning_function_sql,
+          ))
+          record_spans_here()
+          use _rows <- try(
+            copy_to(
+              connection,
+              statement(warning_copy_sql),
+              5000,
+              [],
+              collect_row,
+            )
+            |> map_error(inspect),
           )
-          |> map_error(inspect),
-        )
-        next_span()
-      }
-      |> should
-      |> be_ok
-      |> extract_span_attribute(key: "db.response.status_code")
-      |> be_equal(Some("01000"))
-      |> or_fail_with("Expected the code 01000 on the span of the COPY")
-    }),
+          next_span()
+        }
+        |> should
+        |> be_ok
+        |> extract_span_attribute(key: "db.response.status_code")
+        |> be_equal(Some("01000"))
+        |> or_fail_with("Expected the code 01000 on the span of the COPY")
+      },
+    ),
     it(
       "records no warning of a COPY on the next statement",
-      fn(connection: Connection) {
+      fn(connection: Connection(String)) {
         {
           use Nil <- try(run_control_simple_query(
             connection,
@@ -646,42 +652,45 @@ fn copy_tests() -> TestSuite {
         |> or_fail_with("Expected no status code on the SELECT")
       },
     ),
-    it("of a COPY TO records the operation COPY", fn(connection: Connection) {
-      {
-        record_spans_here()
-        use _rows <- try(
-          copy_to(
-            connection,
-            statement("COPY (SELECT 1) TO STDOUT"),
-            5000,
-            [],
-            collect_row,
+    it(
+      "of a COPY TO records the operation COPY",
+      fn(connection: Connection(String)) {
+        {
+          record_spans_here()
+          use _rows <- try(
+            copy_to(
+              connection,
+              statement("COPY (SELECT 1) TO STDOUT"),
+              5000,
+              [],
+              collect_row,
+            )
+            |> map_error(inspect),
           )
-          |> map_error(inspect),
+          next_span()
+        }
+        |> should
+        |> be_equal(
+          Ok(RecordedSpan(
+            name: "COPY " <> database,
+            kind: "client",
+            attributes: [
+              #("db.namespace", database),
+              #("db.operation.name", "COPY"),
+              #("db.query.text", "COPY (SELECT 1) TO STDOUT"),
+              #("db.system.name", "postgresql"),
+              #("server.address", "localhost"),
+              #("server.port", port),
+            ],
+            failed: False,
+          )),
         )
-        next_span()
-      }
-      |> should
-      |> be_equal(
-        Ok(RecordedSpan(
-          name: "COPY " <> database,
-          kind: "client",
-          attributes: [
-            #("db.namespace", database),
-            #("db.operation.name", "COPY"),
-            #("db.query.text", "COPY (SELECT 1) TO STDOUT"),
-            #("db.system.name", "postgresql"),
-            #("server.address", "localhost"),
-            #("server.port", port),
-          ],
-          failed: False,
-        )),
-      )
-      |> or_fail_with("Expected the span of the COPY TO")
-    }),
+        |> or_fail_with("Expected the span of the COPY TO")
+      },
+    ),
     it(
       "of a COPY whose function failed has the error AppFailed",
-      fn(connection: Connection) {
+      fn(connection: Connection(String)) {
         {
           use _created <- try(
             run_simple_query(

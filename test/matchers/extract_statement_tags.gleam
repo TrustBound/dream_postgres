@@ -14,7 +14,7 @@ import gleam/list.{map}
 /// |> or_fail_with("Expected two results")
 /// ```
 pub fn extract_statement_tags(
-  result: MatchResult(List(StatementResult)),
+  result: MatchResult(List(StatementResult(String))),
 ) -> MatchResult(List(#(String, Int))) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -22,6 +22,6 @@ pub fn extract_statement_tags(
   }
 }
 
-fn tag_and_count(statement: StatementResult) -> #(String, Int) {
+fn tag_and_count(statement: StatementResult(String)) -> #(String, Int) {
   #(statement.result.tag, statement.result.count)
 }

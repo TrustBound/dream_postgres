@@ -19,7 +19,7 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 /// |> or_fail_with("Expected SetupTimedOut")
 /// ```
 pub fn map_connect_failure(
-  result: MatchResult(ConnectError),
+  result: MatchResult(ConnectError(String)),
   host: String,
   port: Int,
 ) -> MatchResult(ConnectFailure) {

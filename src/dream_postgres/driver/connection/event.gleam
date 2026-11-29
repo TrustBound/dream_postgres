@@ -21,17 +21,17 @@ import dream_postgres/driver/transport.{
 ///
 /// Each process speaks only for itself: a process that replaces another
 /// starts again with `Connected`.
-pub type ConnectionEvent {
+pub type ConnectionEvent(text) {
   /// The process connected and logged in for the first time.
   Connected
   /// An attempt of a supervised process to connect for the first time
   /// failed. The next one follows after the reconnect backoff.
-  ConnectFailed(error: ConnectError)
+  ConnectFailed(error: ConnectError(text))
   /// The connection is lost. The process connects again after the backoff.
-  Disconnected(error: ConnectionEnd)
+  Disconnected(error: ConnectionEnd(text))
   /// An attempt to connect again failed. The next one follows after the
   /// backoff.
-  ReconnectFailed(error: ConnectError)
+  ReconnectFailed(error: ConnectError(text))
   /// The process connected and logged in again.
   Reconnected
 }
@@ -51,18 +51,18 @@ pub type LossReason {
 }
 
 /// Why a connection ended. The process connects again.
-pub type ConnectionEnd {
+pub type ConnectionEnd(text) {
   /// The connection is gone. `reason` says why.
   ConnectionLost(reason: LossReason)
   /// The server ended the session with a FATAL or PANIC error, for example
   /// `57P01` when an administrator stops it.
-  ServerEndedConnection(report: ServerReport(String))
+  ServerEndedConnection(report: ServerReport(text))
   /// The server broke the protocol.
-  ProtocolViolation(violation: Violation)
+  ProtocolViolation(violation: Violation(text))
 }
 
 /// Why the process could not connect and log in.
-pub type ConnectError {
+pub type ConnectError(text) {
   /// The TCP connect or TLS failed.
   TransportRefused(error: TransportError)
   /// The socket failed during the login, for example because the server
@@ -76,7 +76,7 @@ pub type ConnectError {
   /// refused TLS. No login message went to the server.
   LoginRequiresTls
   /// The login failed, for example with the server's 28P01.
-  LoginRefused(error: LoginError)
+  LoginRefused(error: LoginError(text))
   /// The server sent bytes during the login that are not a valid message.
   LoginUndecodable(error: ProtocolError)
   /// The connect and the login took longer than the setup timeout.

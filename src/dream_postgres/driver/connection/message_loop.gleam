@@ -32,9 +32,9 @@ import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 
 pub fn handle_message(
-  state: State,
-  message: Message,
-) -> actor.Next(State, Message) {
+  state: State(text),
+  message: Message(text),
+) -> actor.Next(State(text), Message(text)) {
   case message {
     Request(request:, deadline_milliseconds:) ->
       actor.continue(new_request(state, request, deadline_milliseconds))
@@ -66,7 +66,7 @@ pub fn handle_message(
   }
 }
 
-fn snapshot_of(state: State) -> Snapshot {
+fn snapshot_of(state: State(text)) -> Snapshot(text) {
   Snapshot(
     transaction_status: tracked_status(state.tracker),
     aborted_by: aborting_error(state.tracker),
@@ -77,9 +77,9 @@ fn snapshot_of(state: State) -> Snapshot {
 /// Stops the process. A connected socket gets a Terminate first, so the
 /// server ends the session cleanly.
 fn stop_process(
-  state: State,
+  state: State(text),
   reply_to: Option(ReplyTo(Nil)),
-) -> actor.Next(State, Message) {
+) -> actor.Next(State(text), Message(text)) {
   case state.link {
     Open(socket:, ..) -> terminate(socket)
     Lost(..) -> Nil
@@ -97,7 +97,11 @@ fn terminate(socket: transport.Connection) -> Nil {
 }
 
 /// Gives the request its number and starts its deadline timer.
-fn new_request(state: State, request: Request, deadline: Int) -> State {
+fn new_request(
+  state: State(text),
+  request: Request(text),
+  deadline: Int,
+) -> State(text) {
   let id = state.next_id
   let timer = process.send_after(state.subject, deadline, DeadlineReached(id))
   accept_request(State(..state, next_id: id + 1), Ticket(id:, request:, timer:))

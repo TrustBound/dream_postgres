@@ -18,7 +18,7 @@ import fixtures/endpoints
 /// |> or_fail_with("Expected ConnectionProcessDown")
 /// ```
 pub fn map_prepare_error(
-  result: MatchResult(PrepareError),
+  result: MatchResult(PrepareError(String)),
 ) -> MatchResult(Reason) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)

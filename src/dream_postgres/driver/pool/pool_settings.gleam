@@ -18,7 +18,7 @@ pub type PoolConfig(attachment) {
     /// these settings gets every event of every connection process of the
     /// pool: a connection that replaces another starts with its own
     /// `Connected`.
-    connection: ConnectionConfig,
+    connection: ConnectionConfig(String),
     /// A value of the pool's user, kept by the pool process and read with
     /// `attachment`, also through a handle of the pool's name. The driver
     /// never looks inside it.

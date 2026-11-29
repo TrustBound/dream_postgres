@@ -22,7 +22,7 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected 25P02")
 /// ```
 pub fn extract_housekeeping_refusal_code(
-  result: MatchResult(HousekeepingError),
+  result: MatchResult(HousekeepingError(String)),
 ) -> MatchResult(String) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -30,7 +30,7 @@ pub fn extract_housekeeping_refusal_code(
   }
 }
 
-fn code_of(error: HousekeepingError) -> MatchResult(String) {
+fn code_of(error: HousekeepingError(String)) -> MatchResult(String) {
   case error {
     HousekeepingRefused(report, _status) -> MatchOk(report.code)
     _other ->

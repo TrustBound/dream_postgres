@@ -33,14 +33,14 @@ import gleam/list.{try_map}
 import gleam/option.{None}
 import gleam/result
 
-pub fn refuse_ticket(ticket: Ticket, refusal: Refusal) -> Nil {
+pub fn refuse_ticket(ticket: Ticket(text), refusal: Refusal(text)) -> Nil {
   process.cancel_timer(ticket.timer)
   refuse(ticket.request, refusal)
 }
 
 /// Refuses a request that the process does not run, with the request's
 /// own error.
-fn refuse(request: Request, refusal: Refusal) -> Nil {
+fn refuse(request: Request(text), refusal: Refusal(text)) -> Nil {
   case request {
     StatementRequest(statement) -> refuse_statement(statement, refusal)
     SettledStatusRequest(reply: reply_to) ->
@@ -56,7 +56,10 @@ fn refuse(request: Request, refusal: Refusal) -> Nil {
   }
 }
 
-fn refuse_statement(statement: StatementRequest, refusal: Refusal) -> Nil {
+fn refuse_statement(
+  statement: StatementRequest(text),
+  refusal: Refusal(text),
+) -> Nil {
   case statement {
     PrepareStatement(reply: reply_to, ..) ->
       reply(reply_to, Error(prepare_refusal(refusal)))
@@ -66,7 +69,10 @@ fn refuse_statement(statement: StatementRequest, refusal: Refusal) -> Nil {
 
 /// Fails the request that runs: the connection broke, or its deadline
 /// passed.
-pub fn refuse_running(running: Running, failure: RequestFailure) -> Nil {
+pub fn refuse_running(
+  running: Running(text),
+  failure: RequestFailure(text),
+) -> Nil {
   case running {
     RunningPrepare(reply: reply_to, ..) ->
       reply(reply_to, Error(PrepareFailed(failure)))
@@ -87,35 +93,35 @@ pub fn refuse_running(running: Running, failure: RequestFailure) -> Nil {
   }
 }
 
-fn settle_refusal(refusal: Refusal) -> SettleError {
+fn settle_refusal(refusal: Refusal(text)) -> SettleError(text) {
   case refusal {
     RefusedWithFailure(failure) -> SettleFailed(failure)
     RefusedNotConnected(error) -> SettleNotConnected(error)
   }
 }
 
-fn simple_query_refusal(refusal: Refusal) -> SimpleQueryError {
+fn simple_query_refusal(refusal: Refusal(text)) -> SimpleQueryError(text) {
   case refusal {
     RefusedWithFailure(failure) -> SimpleQueryRequestFailed(failure)
     RefusedNotConnected(error) -> SimpleQueryNotConnected(error)
   }
 }
 
-fn housekeeping_refusal(refusal: Refusal) -> HousekeepingError {
+fn housekeeping_refusal(refusal: Refusal(text)) -> HousekeepingError(text) {
   case refusal {
     RefusedWithFailure(failure) -> HousekeepingFailed(failure)
     RefusedNotConnected(error) -> HousekeepingNotConnected(error)
   }
 }
 
-fn prepare_refusal(refusal: Refusal) -> PrepareError {
+fn prepare_refusal(refusal: Refusal(text)) -> PrepareError(text) {
   case refusal {
     RefusedWithFailure(failure) -> PrepareFailed(failure)
     RefusedNotConnected(error) -> PrepareNotConnected(error)
   }
 }
 
-fn run_refusal(refusal: Refusal) -> RunError {
+fn run_refusal(refusal: Refusal(text)) -> RunError(text) {
   case refusal {
     RefusedWithFailure(failure) -> RunFailed(failure)
     RefusedNotConnected(error) -> RunNotConnected(error)
@@ -123,14 +129,14 @@ fn run_refusal(refusal: Refusal) -> RunError {
 }
 
 pub fn simple_query_unencodable(
-  reply_to: ReplyTo(Result(List(Outcome), SimpleQueryError)),
+  reply_to: ReplyTo(Result(List(Outcome(text)), SimpleQueryError(text))),
   error: EncodeError,
 ) -> Nil {
   reply(reply_to, Error(SimpleQueryUnencodable(error)))
 }
 
 pub fn statement_unencodable(
-  statement: StatementRequest,
+  statement: StatementRequest(text),
   error: EncodeError,
 ) -> Nil {
   case statement {
@@ -147,7 +153,7 @@ pub fn encode_all(
   try_map(messages, encode(_, session_text)) |> result.map(concat)
 }
 
-pub fn statement_sql(statement: StatementRequest) -> String {
+pub fn statement_sql(statement: StatementRequest(text)) -> text {
   case statement {
     PrepareStatement(sql:, ..) -> sql
     RunStatement(details) -> details.sql

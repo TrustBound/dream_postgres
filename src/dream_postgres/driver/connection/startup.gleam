@@ -10,9 +10,9 @@ import dream_postgres/driver/decode.{decode_backend}
 import dream_postgres/driver/login.{
   type LoginMessage, type LoginOutcome, type LoginStartError, type LoginState,
   ChannelBindingRequiresTls, Continue, LoggedIn, encode_login_message,
+  login_session_text,
 }
 import dream_postgres/driver/message.{Decoded, NeedMoreBytes}
-import dream_postgres/driver/session_text.{utf8_text}
 import dream_postgres/driver/transport.{
   type ReceiveError, type TransportError, ConnectTimedOut, ReceiveFailed,
   ReceiveTimedOut,
@@ -22,13 +22,19 @@ import gleam/result.{map_error, try}
 
 /// A connection after the login: the socket, the bytes after the login's
 /// ReadyForQuery, and what the login gave.
-pub type Session {
-  Session(socket: transport.Connection, bytes: BitArray, outcome: LoginOutcome)
+pub type Session(text) {
+  Session(
+    socket: transport.Connection,
+    bytes: BitArray,
+    outcome: LoginOutcome(text),
+  )
 }
 
 /// Connects and logs in, with the socket in passive mode. After it, the
 /// socket sends its next message to this process.
-pub fn open_session(config: ConnectionConfig) -> Result(Session, ConnectError) {
+pub fn open_session(
+  config: ConnectionConfig(text),
+) -> Result(Session(text), ConnectError(text)) {
   let setup_deadline = deadline.from_now(config.setup_timeout_milliseconds)
   use socket <- try(
     transport.connect(config.transport, setup_deadline)
@@ -49,7 +55,7 @@ pub fn open_session(config: ConnectionConfig) -> Result(Session, ConnectError) {
 fn setup_transport_error(
   error: TransportError,
   setup_deadline: Deadline,
-) -> ConnectError {
+) -> ConnectError(text) {
   case error, deadline.has_passed(setup_deadline) {
     ConnectTimedOut, True -> SetupTimedOut
     _, _ -> TransportRefused(error)
@@ -58,9 +64,9 @@ fn setup_transport_error(
 
 fn log_in(
   socket: transport.Connection,
-  config: ConnectionConfig,
+  config: ConnectionConfig(text),
   setup_deadline: Deadline,
-) -> Result(Session, ConnectError) {
+) -> Result(Session(text), ConnectError(text)) {
   use #(state, first) <- try(
     login.start(
       config.login,
@@ -76,7 +82,7 @@ fn log_in(
   |> result.replace(session)
 }
 
-fn login_start_error(error: LoginStartError) -> ConnectError {
+fn login_start_error(error: LoginStartError) -> ConnectError(text) {
   case error {
     ChannelBindingRequiresTls -> LoginRequiresTls
   }
@@ -84,11 +90,11 @@ fn login_start_error(error: LoginStartError) -> ConnectError {
 
 fn login_messages(
   socket: transport.Connection,
-  state: LoginState,
+  state: LoginState(text),
   bytes: BitArray,
   setup_deadline: Deadline,
-) -> Result(Session, ConnectError) {
-  case decode_backend(bytes, utf8_text()) {
+) -> Result(Session(text), ConnectError(text)) {
+  case decode_backend(bytes, login_session_text(state)) {
     Ok(Decoded(message, rest)) ->
       login.step(state, message)
       |> map_error(LoginRefused)
@@ -100,10 +106,10 @@ fn login_messages(
 
 fn login_step(
   socket: transport.Connection,
-  step: login.LoginStep,
+  step: login.LoginStep(text),
   rest: BitArray,
   setup_deadline: Deadline,
-) -> Result(Session, ConnectError) {
+) -> Result(Session(text), ConnectError(text)) {
   case step {
     LoggedIn(outcome) -> Ok(Session(socket:, bytes: rest, outcome:))
     Continue(state:, reply: Some(message)) -> {
@@ -117,10 +123,10 @@ fn login_step(
 
 fn more_login_bytes(
   socket: transport.Connection,
-  state: LoginState,
+  state: LoginState(text),
   bytes: BitArray,
   setup_deadline: Deadline,
-) -> Result(Session, ConnectError) {
+) -> Result(Session(text), ConnectError(text)) {
   use more <- try(
     transport.receive(socket, deadline.time_left(setup_deadline))
     |> map_error(login_receive_error),
@@ -132,15 +138,15 @@ fn more_login_bytes(
 /// that it holds (see `login.encode_login_message`).
 fn send_login_message(
   socket: transport.Connection,
-  message: LoginMessage,
-) -> Result(Nil, ConnectError) {
+  message: LoginMessage(text),
+) -> Result(Nil, ConnectError(text)) {
   transport.send(socket, encode_login_message(message))
   |> map_error(LoginSendFailed)
 }
 
 /// The receive waits for the time left of the setup, so its timeout is
 /// the end of the setup.
-fn login_receive_error(error: ReceiveError) -> ConnectError {
+fn login_receive_error(error: ReceiveError) -> ConnectError(text) {
   case error {
     ReceiveTimedOut -> SetupTimedOut
     ReceiveFailed(error) -> LoginSocketFailed(error)

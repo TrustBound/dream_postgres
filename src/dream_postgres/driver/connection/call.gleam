@@ -17,15 +17,16 @@ import dream_postgres/driver/connection/request_failure.{
   type RunError, ConnectionProcessDown, DeadlinePassed, NoAnswerInTime,
   ProcessGone,
 }
+import dream_postgres/driver/session_text.{type SessionText}
 import dream_postgres/driver/trace.{type SpanTarget}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/option.{None}
 import gleam/result.{map_error}
 
 /// A connection process.
-pub type Connection {
+pub type Connection(text) {
   Connection(
-    subject: Subject(Message),
+    subject: Subject(Message(text)),
     pid: Pid,
     /// How much longer than its deadline a caller waits for the answer:
     /// the time of a cancel, and of a reconnect that runs before the
@@ -33,19 +34,22 @@ pub type Connection {
     reply_margin_milliseconds: Int,
     /// The database and the server that each span of a statement names.
     span_target: SpanTarget,
+    /// How the session reads and writes its texts, and what a span may
+    /// record of a statement's SQL.
+    session_text: SessionText(text),
   )
 }
 
 pub fn call(
-  connection: Connection,
-  make: fn(ReplyTo(reply)) -> Message,
+  connection: Connection(text),
+  make: fn(ReplyTo(reply)) -> Message(text),
   timeout: Int,
-) -> Result(reply, RequestFailure) {
+) -> Result(reply, RequestFailure(text)) {
   call_process(connection.pid, send_request(connection, make, _), timeout)
   |> map_error(call_failure)
 }
 
-pub fn call_failure(failure: CallFailure) -> RequestFailure {
+pub fn call_failure(failure: CallFailure) -> RequestFailure(text) {
   case failure {
     CallProcessDown -> ConnectionProcessDown
     CallDeadlinePassed -> DeadlinePassed(cancelled: False)
@@ -53,8 +57,8 @@ pub fn call_failure(failure: CallFailure) -> RequestFailure {
 }
 
 pub fn send_request(
-  connection: Connection,
-  make: fn(ReplyTo(reply)) -> Message,
+  connection: Connection(text),
+  make: fn(ReplyTo(reply)) -> Message(text),
   reply_to: ReplyTo(reply),
 ) -> Nil {
   process.send(connection.subject, make(reply_to))
@@ -63,10 +67,10 @@ pub fn send_request(
 /// Sends a request and waits for its answer. A call that fails gives its
 /// failure to `failed`, which makes the request's own error of it.
 pub fn request(
-  connection: Connection,
-  make: fn(ReplyTo(Result(value, error))) -> Request,
+  connection: Connection(text),
+  make: fn(ReplyTo(Result(value, error))) -> Request(text),
   deadline_milliseconds: Int,
-  failed: fn(RequestFailure) -> error,
+  failed: fn(RequestFailure(text)) -> error,
 ) -> Result(value, error) {
   let wait = deadline_milliseconds + connection.reply_margin_milliseconds
   call(connection, request_message(make, deadline_milliseconds, _), wait)
@@ -75,10 +79,10 @@ pub fn request(
 }
 
 pub fn request_message(
-  make: fn(ReplyTo(reply)) -> Request,
+  make: fn(ReplyTo(reply)) -> Request(text),
   deadline_milliseconds: Int,
   reply_to: ReplyTo(reply),
-) -> Message {
+) -> Message(text) {
   Request(make(reply_to), deadline_milliseconds)
 }
 
@@ -94,8 +98,8 @@ fn state_error(failure: CallFailure) -> ConnectionStateError {
 /// it connects again, which takes up to the setup timeout: the caller waits
 /// the reply margin, which is longer.
 pub fn snapshot(
-  connection: Connection,
-) -> Result(Snapshot, ConnectionStateError) {
+  connection: Connection(text),
+) -> Result(Snapshot(text), ConnectionStateError) {
   call_process(
     connection.pid,
     send_request(connection, SnapshotRequest, _),
@@ -105,19 +109,19 @@ pub fn snapshot(
 }
 
 pub fn prepare_request(
-  sql: String,
+  sql: text,
   source: DescriptionSource,
-  reply_to: ReplyTo(Result(Prepared, PrepareError)),
-) -> Request {
+  reply_to: ReplyTo(Result(Prepared(text), PrepareError(text))),
+) -> Request(text) {
   StatementRequest(PrepareStatement(sql, source, reply_to))
 }
 
 pub fn run_request(
-  sql: String,
+  sql: text,
   parameters: List(Cell),
   result_formats: List(Format),
-  reply_to: ReplyTo(Result(Outcome, RunError)),
-) -> Request {
+  reply_to: ReplyTo(Result(Outcome(text), RunError(text))),
+) -> Request(text) {
   StatementRequest(
     RunStatement(RunDetails(sql, parameters, result_formats, reply_to, None)),
   )

@@ -16,8 +16,8 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 /// |> or_fail_with("Expected no password text")
 /// ```
 pub fn extract_login_state(
-  result: MatchResult(#(LoginState, LoginMessage)),
-) -> MatchResult(LoginState) {
+  result: MatchResult(#(LoginState(String), LoginMessage(String))),
+) -> MatchResult(LoginState(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(#(state, _startup)) -> MatchOk(state)

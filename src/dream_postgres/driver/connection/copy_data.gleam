@@ -24,7 +24,7 @@ import gleam/option.{Some}
 /// The caller took the row that the process pushed: the process reads on.
 /// A row taken after the process stopped the COPY, or after its end,
 /// changes nothing.
-pub fn take_row(state: State, id: Reference) -> State {
+pub fn take_row(state: State(text), id: Reference) -> State(text) {
   case state.running {
     Some(RunningCopy(state: copy_state, session:))
       if session.id == id && session.row_pushed
@@ -37,7 +37,7 @@ pub fn take_row(state: State, id: Reference) -> State {
 
 /// Reads the messages that came while the process waited for the caller
 /// to take a row, and asks the socket for more.
-pub fn read_on(state: State) -> State {
+pub fn read_on(state: State(text)) -> State(text) {
   state |> read_messages |> receive_next
 }
 
@@ -45,11 +45,11 @@ pub fn read_on(state: State) -> State {
 /// whose caller did not finish its side yet, or of one that is over. Each
 /// chunk gets an answer.
 pub fn chunk_received(
-  state: State,
+  state: State(text),
   id: Reference,
   chunk: BitArray,
-  reply_to: ReplyTo(Result(Nil, ChunkError)),
-) -> State {
+  reply_to: ReplyTo(Result(Nil, ChunkError(text))),
+) -> State(text) {
   case state.running, state.copy, state.link {
     Some(RunningCopy(state: copy_state, session:)), _, Open(socket:, ..)
       if session.id == id
@@ -69,13 +69,13 @@ pub fn chunk_received(
 /// pass, and answers when it went to the socket. Else the chunk waits for
 /// the end of the COPY, which is its answer.
 fn send_copy_chunk(
-  state: State,
+  state: State(text),
   socket: transport.Connection,
-  copy_state: CopyState,
-  session: CopySession,
+  copy_state: CopyState(text),
+  session: CopySession(text),
   chunk: BitArray,
-  reply_to: ReplyTo(Result(Nil, ChunkError)),
-) -> State {
+  reply_to: ReplyTo(Result(Nil, ChunkError(text))),
+) -> State(text) {
   let waiting =
     running_copy(
       state,
@@ -98,12 +98,12 @@ fn send_copy_chunk(
 /// Answers a chunk that went to the socket. A send that failed loses the
 /// connection, and the waiting chunk gets the loss.
 fn chunk_sent(
-  state: State,
-  waiting: State,
+  state: State(text),
+  waiting: State(text),
   socket: transport.Connection,
-  reply_to: ReplyTo(Result(Nil, ChunkError)),
+  reply_to: ReplyTo(Result(Nil, ChunkError(text))),
   sent: Result(Nil, SendError),
-) -> State {
+) -> State(text) {
   case sent {
     Ok(Nil) -> {
       reply(reply_to, Ok(Nil))

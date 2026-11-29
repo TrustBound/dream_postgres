@@ -10,10 +10,10 @@ import dream_postgres/driver/transport.{type TransportConfig}
 import gleam/option.{type Option}
 
 /// Everything a connection process needs.
-pub type ConnectionConfig {
+pub type ConnectionConfig(text) {
   ConnectionConfig(
     transport: TransportConfig,
-    login: LoginConfig,
+    login: LoginConfig(text),
     /// The longest time for one setup: the TCP connect, TLS and the login
     /// together, from the start of the process and again for each
     /// reconnect. Each blocking step waits for its own timeout or for the
@@ -30,11 +30,11 @@ pub type ConnectionConfig {
     reconnect: Backoff,
     /// Where the process tells of each loss and each reconnect, for
     /// example to its pool.
-    events: Option(Sink(ConnectionEvent)),
+    events: Option(Sink(ConnectionEvent(text))),
     /// Where the process sends each notification at once, as it arrives,
     /// also while the connection is idle, for example to the listener.
     /// With `None`, each notification goes with the next outcome.
-    notifications: Option(Sink(Notification)),
+    notifications: Option(Sink(Notification(text))),
     /// Where the process sends each notice at once, as it arrives: during
     /// the login, during any request, and while the connection is idle.
     /// An outcome holds only the notices of its own request, so a notice
@@ -47,7 +47,7 @@ pub type ConnectionConfig {
     /// field to `None` in its own settings, and sends nothing to it again
     /// (see `driver/sink`). A notification after a dropped
     /// `notifications` sink goes with the next outcome.
-    notices: Option(Sink(ServerReport(String))),
+    notices: Option(Sink(ServerReport(text))),
     statements: StatementCaching,
   )
 }

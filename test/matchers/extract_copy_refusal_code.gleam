@@ -20,7 +20,7 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected 42P01")
 /// ```
 pub fn extract_copy_refusal_code(
-  result: MatchResult(CopyError(reason)),
+  result: MatchResult(CopyError(reason, String)),
 ) -> MatchResult(String) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -28,7 +28,7 @@ pub fn extract_copy_refusal_code(
   }
 }
 
-fn code_of(error: CopyError(reason)) -> MatchResult(String) {
+fn code_of(error: CopyError(reason, String)) -> MatchResult(String) {
   case error {
     CopyRefused(report, _status) -> MatchOk(report.code)
     _other ->

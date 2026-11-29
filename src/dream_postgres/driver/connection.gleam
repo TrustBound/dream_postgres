@@ -52,6 +52,7 @@ import dream_postgres/driver/connection/session_state.{new_state}
 import dream_postgres/driver/connection/settings.{type ConnectionConfig}
 import dream_postgres/driver/connection/state.{type State}
 import dream_postgres/driver/connection/tracing.{span_target}
+import dream_postgres/driver/login/login_config.{session_text}
 import gleam/erlang/process.{type Subject}
 import gleam/otp/actor
 import gleam/otp/supervision.{type ChildSpecification}
@@ -71,11 +72,15 @@ import gleam/result.{map_error, try}
 /// - `Ok(Connection)`: the process is connected and ready
 /// - `Error(ConnectError)`: the connect or the login failed. No process
 ///   stays.
-pub fn start(config: ConnectionConfig) -> Result(Connection, ConnectError) {
+pub fn start(
+  config: ConnectionConfig(text),
+) -> Result(Connection(text), ConnectError(text)) {
   start_process(config) |> result.map(started_connection)
 }
 
-fn started_connection(started: actor.Started(Connection)) -> Connection {
+fn started_connection(
+  started: actor.Started(Connection(text)),
+) -> Connection(text) {
   started.data
 }
 
@@ -85,8 +90,8 @@ fn started_connection(started: actor.Started(Connection)) -> Connection {
 /// starter waits for that answer with a monitor and no timer of its own:
 /// no second timer can end a start that the process completed.
 fn start_process(
-  config: ConnectionConfig,
-) -> Result(actor.Started(Connection), ConnectError) {
+  config: ConnectionConfig(text),
+) -> Result(actor.Started(Connection(text)), ConnectError(text)) {
   use started <- try(
     actor.new_with_initialiser(config.setup_timeout_milliseconds, initialise(
       _,
@@ -99,7 +104,9 @@ fn start_process(
   open_process(started.data) |> result.replace(started)
 }
 
-fn open_process(connection: Connection) -> Result(Nil, ConnectError) {
+fn open_process(
+  connection: Connection(text),
+) -> Result(Nil, ConnectError(text)) {
   case
     call_process_until_answer(connection.pid, send_request(
       connection,
@@ -128,7 +135,7 @@ fn open_process(connection: Connection) -> Result(Nil, ConnectError) {
 /// and always returns `Ok`, so `InitFailed` and `InitExited` cannot come
 /// from it, and `InitTimeout` needs a VM too busy to run a new process
 /// within the setup timeout.
-pub fn start_failure(error: actor.StartError) -> ConnectError {
+pub fn start_failure(error: actor.StartError) -> ConnectError(text) {
   case error {
     actor.InitTimeout -> SetupTimedOut
     actor.InitFailed(_) | actor.InitExited(_) -> SetupExited
@@ -154,13 +161,15 @@ pub fn start_failure(error: actor.StartError) -> ConnectError {
 /// db_connection does the same: its `init` returns at once and connects
 /// in the next event, and a failed connect is logged and tried again after
 /// its backoff (db_connection 2.8.1, `DBConnection.Connection`).
-pub fn supervised(config: ConnectionConfig) -> ChildSpecification(Connection) {
+pub fn supervised(
+  config: ConnectionConfig(text),
+) -> ChildSpecification(Connection(text)) {
   supervision.worker(fn() { start_child(config) })
 }
 
 fn start_child(
-  config: ConnectionConfig,
-) -> Result(actor.Started(Connection), actor.StartError) {
+  config: ConnectionConfig(text),
+) -> Result(actor.Started(Connection(text)), actor.StartError) {
   actor.new_with_initialiser(config.setup_timeout_milliseconds, fn(subject) {
     process.send(subject, OpenAttempt(0, 0))
     initialise(subject, config)
@@ -171,9 +180,12 @@ fn start_child(
 
 /// Sets up the process with no I/O: the open comes as its first request.
 fn initialise(
-  subject: Subject(Message),
-  config: ConnectionConfig,
-) -> Result(actor.Initialised(State, Message, Connection), String) {
+  subject: Subject(Message(text)),
+  config: ConnectionConfig(text),
+) -> Result(
+  actor.Initialised(State(text), Message(text), Connection(text)),
+  String,
+) {
   process.trap_exits(True)
   let state = new_state(config, subject)
   let selector =
@@ -190,6 +202,7 @@ fn initialise(
     reply_margin_milliseconds: config.cancel_timeout_milliseconds
       + config.setup_timeout_milliseconds,
     span_target: span_target(config),
+    session_text: session_text(config.login),
   ))
   |> Ok
 }
@@ -204,6 +217,6 @@ fn initialise(
 /// ## Returns
 ///
 /// `Nil`, also when the process is gone already.
-pub fn stop(connection: Connection) -> Nil {
+pub fn stop(connection: Connection(text)) -> Nil {
   call(connection, StopRequest, 5000) |> result.unwrap(Nil)
 }

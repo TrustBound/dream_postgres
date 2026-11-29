@@ -15,7 +15,7 @@ import gleam/list.{map}
 /// |> or_fail_with("Expected the notification on the last outcome")
 /// ```
 pub fn extract_outcome_notifications(
-  result: MatchResult(List(Outcome)),
+  result: MatchResult(List(Outcome(String))),
 ) -> MatchResult(List(List(#(String, String)))) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -23,10 +23,10 @@ pub fn extract_outcome_notifications(
   }
 }
 
-fn notifications_of(outcome: Outcome) -> List(#(String, String)) {
+fn notifications_of(outcome: Outcome(String)) -> List(#(String, String)) {
   map(outcome.notifications, parts_of)
 }
 
-fn parts_of(notification: Notification) -> #(String, String) {
+fn parts_of(notification: Notification(String)) -> #(String, String) {
   #(notification.channel, notification.payload)
 }

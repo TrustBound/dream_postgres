@@ -11,7 +11,7 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 pub type QueryFeed(state, outcome) {
   QueryFeed(
     sent: BitArray,
-    last: Result(Step(state, outcome), UnexpectedMessage),
+    last: Result(Step(state, outcome, String), UnexpectedMessage(String)),
   )
 }
 
@@ -32,7 +32,7 @@ pub fn extract_query_feed(
   result: MatchResult(List(BackendMessage(String))),
   state: state,
   step: fn(state, BackendMessage(String)) ->
-    Result(Step(state, outcome), UnexpectedMessage),
+    Result(Step(state, outcome, String), UnexpectedMessage(String)),
 ) -> MatchResult(QueryFeed(state, outcome)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -49,7 +49,7 @@ fn feed_from(
   fed: QueryFeed(state, outcome),
   messages: List(BackendMessage(String)),
   step: fn(state, BackendMessage(String)) ->
-    Result(Step(state, outcome), UnexpectedMessage),
+    Result(Step(state, outcome, String), UnexpectedMessage(String)),
 ) -> QueryFeed(state, outcome) {
   case fed.last, messages {
     Ok(Wait(state)), [message, ..rest]
@@ -61,7 +61,7 @@ fn feed_from(
 
 fn record(
   sent: BitArray,
-  last: Result(Step(state, outcome), UnexpectedMessage),
+  last: Result(Step(state, outcome, String), UnexpectedMessage(String)),
 ) -> QueryFeed(state, outcome) {
   case last {
     Ok(Send(bytes:, ..)) -> QueryFeed(sent: <<sent:bits, bytes:bits>>, last:)

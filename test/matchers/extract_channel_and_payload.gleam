@@ -16,7 +16,7 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 /// |> or_fail_with("Expected the notification on jobs")
 /// ```
 pub fn extract_channel_and_payload(
-  result: MatchResult(Notification),
+  result: MatchResult(Notification(String)),
 ) -> MatchResult(#(String, String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)

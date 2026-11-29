@@ -16,7 +16,7 @@ import gleam/list.{filter_map}
 /// |> or_fail_with("Expected the parameter changes")
 /// ```
 pub fn extract_parameter_changes(
-  result: MatchResult(List(AsynchronousMessage)),
+  result: MatchResult(List(AsynchronousMessage(String))),
 ) -> MatchResult(List(#(String, String))) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -24,7 +24,9 @@ pub fn extract_parameter_changes(
   }
 }
 
-fn pick(message: AsynchronousMessage) -> Result(#(String, String), Nil) {
+fn pick(
+  message: AsynchronousMessage(String),
+) -> Result(#(String, String), Nil) {
   case message {
     ParameterChanged(name, value) -> Ok(#(name, value))
     _other -> Error(Nil)

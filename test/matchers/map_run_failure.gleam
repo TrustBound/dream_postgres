@@ -19,7 +19,7 @@ import fixtures/endpoints
 /// |> or_fail_with("Expected RunFailed(CopyStatementRefused)")
 /// ```
 pub fn map_run_failure(
-  result: MatchResult(RunError),
+  result: MatchResult(RunError(String)),
 ) -> MatchResult(RunFailure) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)

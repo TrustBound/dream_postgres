@@ -36,7 +36,7 @@ import gleam/result.{replace, replace_error, try}
 pub type Placement {
   /// Started by `start`: the registry starts its session, linked to it,
   /// and answers the starter after the first attempt of the connection.
-  Linked(starter: Subject(Result(Nil, ConnectError)))
+  Linked(starter: Subject(Result(Nil, ConnectError(String))))
   /// A child of the listener's supervisor, under the name: the supervisor
   /// starts the session.
   Named(name: Name(ListenerProcessMessage))
@@ -79,7 +79,7 @@ type RegistryState {
     up: Bool,
     /// The starter of `start`, until the first attempt of the connection
     /// ended. A supervised listener has none.
-    starter: Option(Subject(Result(Nil, ConnectError))),
+    starter: Option(Subject(Result(Nil, ConnectError(String)))),
     /// Each subscription, by the monitor of its subscriber's process.
     subscriptions: Dict(Monitor, Subscriber),
   )
@@ -141,7 +141,7 @@ fn initialise_registry(
 
 fn registry_initialised(
   subject: Subject(ListenerProcessMessage),
-  starter: Option(Subject(Result(Nil, ConnectError))),
+  starter: Option(Subject(Result(Nil, ConnectError(String)))),
 ) -> actor.Initialised(
   RegistryState,
   ListenerProcessMessage,
@@ -362,7 +362,7 @@ fn answer_starter(state: RegistryState) -> RegistryState {
 /// again by itself.
 fn first_connect_failed(
   state: RegistryState,
-  error: ConnectError,
+  error: ConnectError(String),
 ) -> actor.Next(RegistryState, ListenerProcessMessage) {
   case state.starter {
     Some(starter) -> {
@@ -390,7 +390,10 @@ fn monitor_of(session: SessionLink) -> Monitor {
   session.monitor
 }
 
-fn deliver(state: RegistryState, notification: Notification) -> RegistryState {
+fn deliver(
+  state: RegistryState,
+  notification: Notification(String),
+) -> RegistryState {
   entries_on(state, notification.channel)
   |> fold(state, tell(NotificationArrived(notification)))
 }

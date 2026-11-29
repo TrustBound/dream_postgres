@@ -66,7 +66,7 @@ pub fn user_config(
   port: Int,
   user: String,
   password: String,
-) -> Result(ConnectionConfig, String) {
+) -> Result(ConnectionConfig(String), String) {
   use server_address <- try(server_address(port))
   use login <- try(login_config(user, password, [], Protocol30))
   Ok(ConnectionConfig(
@@ -83,7 +83,9 @@ pub fn user_config(
 }
 
 /// The config of a connection to localhost on `port` as `dream`.
-pub fn connection_config(port: Int) -> Result(ConnectionConfig, String) {
+pub fn connection_config(
+  port: Int,
+) -> Result(ConnectionConfig(String), String) {
   user_config(port, "dream", servers.password)
 }
 
@@ -93,7 +95,7 @@ pub fn connection_config(port: Int) -> Result(ConnectionConfig, String) {
 pub fn application_config(
   port: Int,
   application_name: String,
-) -> Result(ConnectionConfig, String) {
+) -> Result(ConnectionConfig(String), String) {
   parameter_config(port, "application_name", application_name)
 }
 
@@ -103,7 +105,7 @@ pub fn parameter_config(
   port: Int,
   name: String,
   value: String,
-) -> Result(ConnectionConfig, String) {
+) -> Result(ConnectionConfig(String), String) {
   parameters_config(port, [#(name, value)])
 }
 
@@ -112,7 +114,7 @@ pub fn parameter_config(
 pub fn parameters_config(
   port: Int,
   parameters: List(#(String, String)),
-) -> Result(ConnectionConfig, String) {
+) -> Result(ConnectionConfig(String), String) {
   login_settings_config(
     port,
     servers.database,
@@ -125,7 +127,7 @@ pub fn parameters_config(
 pub fn database_config(
   port: Int,
   database: String,
-) -> Result(ConnectionConfig, String) {
+) -> Result(ConnectionConfig(String), String) {
   login_settings_config(
     port,
     database,
@@ -136,7 +138,9 @@ pub fn database_config(
 
 /// The config of a connection as `dream` whose password comes from a
 /// function.
-pub fn password_function_config(port: Int) -> Result(ConnectionConfig, String) {
+pub fn password_function_config(
+  port: Int,
+) -> Result(ConnectionConfig(String), String) {
   login_settings_config(
     port,
     servers.database,
@@ -149,7 +153,7 @@ pub fn password_function_config(port: Int) -> Result(ConnectionConfig, String) {
 pub fn host_config(
   host: String,
   port: Int,
-) -> Result(ConnectionConfig, String) {
+) -> Result(ConnectionConfig(String), String) {
   use config <- try(connection_config(port))
   use host_address <- try(
     address(host, port)
@@ -168,7 +172,7 @@ fn login_settings_config(
   database: String,
   password: Password,
   parameters: List(#(String, String)),
-) -> Result(ConnectionConfig, String) {
+) -> Result(ConnectionConfig(String), String) {
   use config <- try(connection_config(port))
   use login <- try(login_settings(
     "dream",
@@ -185,7 +189,7 @@ fn login_settings_config(
 pub fn protocol_config(
   port: Int,
   protocol_version: ProtocolVersion,
-) -> Result(ConnectionConfig, String) {
+) -> Result(ConnectionConfig(String), String) {
   use config <- try(connection_config(port))
   use login <- try(login_config("dream", servers.password, [], protocol_version))
   Ok(ConnectionConfig(..config, login:))
@@ -194,10 +198,10 @@ pub fn protocol_config(
 /// The config with its events sent to `events`, and a first reconnect
 /// delay of `first_delay` milliseconds.
 pub fn watched_config(
-  config: ConnectionConfig,
-  events: Subject(ConnectionEvent),
+  config: ConnectionConfig(String),
+  events: Subject(ConnectionEvent(String)),
   first_delay: Int,
-) -> ConnectionConfig {
+) -> ConnectionConfig(String) {
   ConnectionConfig(
     ..config,
     reconnect: Backoff(first_delay, 60_000, capped_delay),
@@ -206,7 +210,10 @@ pub fn watched_config(
 }
 
 /// The config with the TLS setting `tls`.
-pub fn tls_config(config: ConnectionConfig, tls: Tls) -> ConnectionConfig {
+pub fn tls_config(
+  config: ConnectionConfig(String),
+  tls: Tls,
+) -> ConnectionConfig(String) {
   ConnectionConfig(
     ..config,
     transport: TransportConfig(..config.transport, tls:),
@@ -215,9 +222,9 @@ pub fn tls_config(config: ConnectionConfig, tls: Tls) -> ConnectionConfig {
 
 /// The config with a send timeout of `milliseconds`.
 pub fn send_timeout_config(
-  config: ConnectionConfig,
+  config: ConnectionConfig(String),
   milliseconds: Int,
-) -> ConnectionConfig {
+) -> ConnectionConfig(String) {
   ConnectionConfig(
     ..config,
     transport: TransportConfig(
@@ -229,25 +236,25 @@ pub fn send_timeout_config(
 
 /// The config with the statement caching `caching`.
 pub fn caching_config(
-  config: ConnectionConfig,
+  config: ConnectionConfig(String),
   caching: StatementCaching,
-) -> ConnectionConfig {
+) -> ConnectionConfig(String) {
   ConnectionConfig(..config, statements: caching)
 }
 
 /// The config with a setup timeout of `milliseconds`.
 pub fn setup_timeout_config(
-  config: ConnectionConfig,
+  config: ConnectionConfig(String),
   milliseconds: Int,
-) -> ConnectionConfig {
+) -> ConnectionConfig(String) {
   ConnectionConfig(..config, setup_timeout_milliseconds: milliseconds)
 }
 
 /// The config with a cancel timeout of `milliseconds`.
 pub fn cancel_timeout_config(
-  config: ConnectionConfig,
+  config: ConnectionConfig(String),
   milliseconds: Int,
-) -> ConnectionConfig {
+) -> ConnectionConfig(String) {
   ConnectionConfig(..config, cancel_timeout_milliseconds: milliseconds)
 }
 
@@ -258,7 +265,9 @@ fn server_address(port: Int) -> Result(Address, String) {
 
 /// The config of a connection to localhost on `port` as `dream`, over plain
 /// TCP, whose login requires channel binding.
-pub fn required_binding_config(port: Int) -> Result(ConnectionConfig, String) {
+pub fn required_binding_config(
+  port: Int,
+) -> Result(ConnectionConfig(String), String) {
   use config <- try(connection_config(port))
   use login <- try(login_settings_with(
     "dream",
@@ -276,7 +285,7 @@ fn login_config(
   password: String,
   parameters: List(#(String, String)),
   protocol_version: ProtocolVersion,
-) -> Result(LoginConfig, String) {
+) -> Result(LoginConfig(String), String) {
   login_settings(
     user,
     servers.database,
@@ -292,7 +301,7 @@ fn login_settings(
   password: Password,
   parameters: List(#(String, String)),
   protocol_version: ProtocolVersion,
-) -> Result(LoginConfig, String) {
+) -> Result(LoginConfig(String), String) {
   login_settings_with(
     user,
     database,
@@ -310,7 +319,7 @@ fn login_settings_with(
   parameters: List(#(String, String)),
   protocol_version: ProtocolVersion,
   channel_binding: ChannelBindingSetting,
-) -> Result(LoginConfig, String) {
+) -> Result(LoginConfig(String), String) {
   login_config.new(
     user:,
     database:,
@@ -328,14 +337,14 @@ fn login_settings_with(
 // Started connections ---------------------------------------------------------
 
 /// Starts a connection as `dream` to localhost on `port`.
-pub fn start_connection(port: Int) -> Result(Connection, String) {
+pub fn start_connection(port: Int) -> Result(Connection(String), String) {
   connection_config(port) |> try(start_configured)
 }
 
 /// Starts a connection with `config`.
 pub fn start_configured(
-  config: ConnectionConfig,
-) -> Result(Connection, String) {
+  config: ConnectionConfig(String),
+) -> Result(Connection(String), String) {
   start(config)
   |> map_error(fn(error) { "could not start a connection: " <> inspect(error) })
 }
@@ -344,9 +353,9 @@ pub fn start_configured(
 /// event, which must be `Connected`, so the test reads only the events
 /// after it.
 pub fn start_watched(
-  config: ConnectionConfig,
-  events: Subject(ConnectionEvent),
-) -> Result(Connection, String) {
+  config: ConnectionConfig(String),
+  events: Subject(ConnectionEvent(String)),
+) -> Result(Connection(String), String) {
   use connection <- try(start_configured(config))
   case next_event(events) {
     Ok(Connected) -> Ok(connection)
@@ -359,14 +368,14 @@ pub fn start_watched(
 
 /// Stops the connection. A teardown for `after_each` and for the context
 /// setup. A connection that stopped already stays stopped.
-pub fn stop_connection(connection: Connection) -> Result(Nil, String) {
+pub fn stop_connection(connection: Connection(String)) -> Result(Nil, String) {
   Ok(stop(connection))
 }
 
 /// Runs `sql` on the connection, for a step that prepares the state of a
 /// test.
 pub fn run_control_simple_query(
-  connection: Connection,
+  connection: Connection(String),
   sql: String,
 ) -> Result(Nil, String) {
   run_simple_query(connection, connection_statement.statement(sql), 5000)
@@ -392,7 +401,7 @@ pub fn run_control_simple_query(
 ///   }),
 /// ])
 /// ```
-pub fn connection_setup(server: Server) -> Context(Connection) {
+pub fn connection_setup(server: Server) -> Context(Connection(String)) {
   context.setup(
     setup: fn() { start_connection(server.port) },
     teardown: stop_connection,
@@ -403,15 +412,15 @@ pub fn connection_setup(server: Server) -> Context(Connection) {
 /// The connection in the context it gets stays as it is.
 pub fn start_test_connection(
   server: Server,
-) -> fn(Connection) -> Result(Connection, String) {
+) -> fn(Connection(String)) -> Result(Connection(String), String) {
   fn(_tree_connection) { start_connection(server.port) }
 }
 
 /// A `before_each` hook that starts a connection with `config` for the
 /// test.
 pub fn start_test_configured(
-  config: Result(ConnectionConfig, String),
-) -> fn(Connection) -> Result(Connection, String) {
+  config: Result(ConnectionConfig(String), String),
+) -> fn(Connection(String)) -> Result(Connection(String), String) {
   fn(_tree_connection) { try(config, start_configured) }
 }
 
@@ -420,7 +429,7 @@ pub fn start_test_configured(
 pub fn start_test_caching(
   server: Server,
   caching: StatementCaching,
-) -> fn(Connection) -> Result(Connection, String) {
+) -> fn(Connection(String)) -> Result(Connection(String), String) {
   start_test_configured(
     connection_config(server.port) |> result.map(caching_config(_, caching)),
   )
@@ -437,7 +446,7 @@ pub fn setup_step(
 /// A hook that runs the simple query `sql`, which must work.
 pub fn run_setup_simple_query(
   sql: String,
-) -> fn(Connection) -> Result(Connection, String) {
+) -> fn(Connection(String)) -> Result(Connection(String), String) {
   setup_step(run_control_simple_query(_, sql))
 }
 
@@ -445,7 +454,7 @@ pub fn run_setup_simple_query(
 /// work.
 pub fn run_setup_statement(
   sql: String,
-) -> fn(Connection) -> Result(Connection, String) {
+) -> fn(Connection(String)) -> Result(Connection(String), String) {
   setup_step(fn(connection) {
     run(connection, connection_statement.statement(sql), [], [], 5000)
     |> map_error(fn(error) { "could not run " <> sql <> ": " <> inspect(error) })
@@ -456,7 +465,7 @@ pub fn run_setup_statement(
 /// state after a failure. The setup fails when the simple query works.
 pub fn run_failing_simple_query(
   sql: String,
-) -> fn(Connection) -> Result(Connection, String) {
+) -> fn(Connection(String)) -> Result(Connection(String), String) {
   fn(connection) {
     run_simple_query(connection, connection_statement.statement(sql), 5000)
     |> require_failure(connection, sql)
@@ -467,7 +476,7 @@ pub fn run_failing_simple_query(
 /// fail. The setup fails when the statement works.
 pub fn run_failing_statement(
   sql: String,
-) -> fn(Connection) -> Result(Connection, String) {
+) -> fn(Connection(String)) -> Result(Connection(String), String) {
   run_failing_statement_within(sql, 5000)
 }
 
@@ -477,7 +486,7 @@ pub fn run_failing_statement(
 pub fn run_failing_statement_within(
   sql: String,
   deadline: Int,
-) -> fn(Connection) -> Result(Connection, String) {
+) -> fn(Connection(String)) -> Result(Connection(String), String) {
   fn(connection) {
     run(connection, connection_statement.statement(sql), [], [], deadline)
     |> require_failure(connection, sql)
@@ -489,7 +498,7 @@ pub fn run_failing_statement_within(
 pub fn run_failing_statement_with_parameters(
   sql: String,
   parameters: List(Cell),
-) -> fn(Connection) -> Result(Connection, String) {
+) -> fn(Connection(String)) -> Result(Connection(String), String) {
   fn(connection) {
     run(connection, connection_statement.statement(sql), parameters, [], 5000)
     |> require_failure(connection, sql)
@@ -517,10 +526,10 @@ pub fn require_failure(
 /// other test uses.
 pub type ProxiedConnection {
   ProxiedConnection(
-    connection: Connection,
-    control: Connection,
+    connection: Connection(String),
+    control: Connection(String),
     proxy: Proxy,
-    events: Subject(ConnectionEvent),
+    events: Subject(ConnectionEvent(String)),
     lock_key: Int,
   )
 }
@@ -561,7 +570,7 @@ pub fn start_proxied_with_tls(
 fn start_proxied_configured(
   server: Server,
   first_delay: Int,
-  configure: fn(ConnectionConfig) -> ConnectionConfig,
+  configure: fn(ConnectionConfig(String)) -> ConnectionConfig(String),
 ) -> Result(ProxiedConnection, String) {
   use #(port, proxy) <- try(start_proxy(server.port))
   start_through_proxy(server, first_delay, configure, port, proxy)
@@ -574,7 +583,7 @@ fn start_proxied_configured(
 fn start_through_proxy(
   server: Server,
   first_delay: Int,
-  configure: fn(ConnectionConfig) -> ConnectionConfig,
+  configure: fn(ConnectionConfig(String)) -> ConnectionConfig(String),
   port: Int,
   proxy: Proxy,
 ) -> Result(ProxiedConnection, String) {
@@ -595,7 +604,10 @@ fn start_through_proxy(
 
 /// Stops the connection and gives `error`: for a setup that fails after it
 /// started the connection.
-pub fn stop_after_error(connection: Connection, error: String) -> String {
+pub fn stop_after_error(
+  connection: Connection(String),
+  error: String,
+) -> String {
   stop(connection)
   error
 }
@@ -669,7 +681,7 @@ pub fn run_proxied_setup_simple_query(
 /// A hook that runs the connection hook `hook` on the proxied connection,
 /// for example `run_failing_statement(sql)`.
 pub fn on_proxied_connection(
-  hook: fn(Connection) -> Result(Connection, String),
+  hook: fn(Connection(String)) -> Result(Connection(String), String),
 ) -> fn(ProxiedConnection) -> Result(ProxiedConnection, String) {
   setup_step(fn(proxied: ProxiedConnection) { hook(proxied.connection) })
 }
@@ -755,7 +767,7 @@ pub fn release_advisory_lock(
 /// proxied connection, for `start_caller`.
 pub fn lock_request(
   proxied: ProxiedConnection,
-) -> fn() -> Result(List(Outcome), SimpleQueryError) {
+) -> fn() -> Result(List(Outcome(String)), SimpleQueryError(String)) {
   fn() {
     run_simple_query(
       proxied.connection,
@@ -861,7 +873,7 @@ fn run_shared_act(
 ///
 /// ```gleam
 /// describe("a late COPY", connection_act_setup(first_driver_server, copy_late), [
-///   it("gives DeadlinePassed", fn(shared: ActOutcome(Connection, LateCopy)) {
+///   it("gives DeadlinePassed", fn(shared: ActOutcome(Connection(String), LateCopy)) {
 ///     shared.outcome.copied
 ///     |> should
 ///     |> be_error
@@ -871,8 +883,8 @@ fn run_shared_act(
 /// ```
 pub fn connection_act_setup(
   server: Server,
-  act: fn(Connection) -> Result(outcome, String),
-) -> Context(ActOutcome(Connection, outcome)) {
+  act: fn(Connection(String)) -> Result(outcome, String),
+) -> Context(ActOutcome(Connection(String), outcome)) {
   act_setup(
     start: fn() { start_connection(server.port) },
     stop: stop_connection,
@@ -885,8 +897,8 @@ pub fn connection_act_setup(
 /// of it waits 200 milliseconds past the deadline of its request.
 pub fn short_wait_act_setup(
   server: Server,
-  act: fn(Connection) -> Result(outcome, String),
-) -> Context(ActOutcome(Connection, outcome)) {
+  act: fn(Connection(String)) -> Result(outcome, String),
+) -> Context(ActOutcome(Connection(String), outcome)) {
   act_setup(
     start: fn() { start_short_wait(server) },
     stop: stop_connection,
@@ -896,7 +908,7 @@ pub fn short_wait_act_setup(
 
 /// Starts a connection to `server` with a setup timeout and a cancel
 /// timeout of 100 milliseconds each.
-pub fn start_short_wait(server: Server) -> Result(Connection, String) {
+pub fn start_short_wait(server: Server) -> Result(Connection(String), String) {
   connection_config(server.port)
   |> result.map(setup_timeout_config(_, 100))
   |> result.map(cancel_timeout_config(_, 100))
@@ -907,8 +919,8 @@ pub fn start_short_wait(server: Server) -> Result(Connection, String) {
 /// `BEGIN`, so the act runs inside a transaction.
 pub fn transaction_act_setup(
   server: Server,
-  act: fn(Connection) -> Result(outcome, String),
-) -> Context(ActOutcome(Connection, outcome)) {
+  act: fn(Connection(String)) -> Result(outcome, String),
+) -> Context(ActOutcome(Connection(String), outcome)) {
   act_setup(
     start: fn() { start_in_transaction(server) },
     stop: stop_connection,
@@ -917,7 +929,9 @@ pub fn transaction_act_setup(
 }
 
 /// Starts a connection to `server` and runs `BEGIN` on it.
-pub fn start_in_transaction(server: Server) -> Result(Connection, String) {
+pub fn start_in_transaction(
+  server: Server,
+) -> Result(Connection(String), String) {
   use connection <- try(start_connection(server.port))
   run_control_simple_query(connection, "BEGIN")
   |> replace(connection)
@@ -930,9 +944,9 @@ pub fn start_in_transaction(server: Server) -> Result(Connection, String) {
 /// control connection beside it.
 pub type ControlledConnection {
   ControlledConnection(
-    connection: Connection,
+    connection: Connection(String),
     backend_pid: String,
-    control: Connection,
+    control: Connection(String),
   )
 }
 
@@ -1003,14 +1017,14 @@ pub fn controlled_act_setup(
 
 /// The next event, or `Error(Nil)` after 5 seconds.
 pub fn next_event(
-  events: Subject(ConnectionEvent),
-) -> Result(ConnectionEvent, Nil) {
+  events: Subject(ConnectionEvent(String)),
+) -> Result(ConnectionEvent(String), Nil) {
   process.receive(events, 5000)
 }
 
 /// Waits for the event `Reconnected`, and drops the events before it.
 pub fn wait_for_reconnect(
-  events: Subject(ConnectionEvent),
+  events: Subject(ConnectionEvent(String)),
 ) -> Result(Nil, String) {
   case next_event(events) {
     Ok(Reconnected) -> Ok(Nil)
@@ -1021,8 +1035,8 @@ pub fn wait_for_reconnect(
 
 /// The next event that is not a reconnect refused with 28P01.
 pub fn next_event_after_refused_reconnects(
-  events: Subject(ConnectionEvent),
-) -> Result(ConnectionEvent, Nil) {
+  events: Subject(ConnectionEvent(String)),
+) -> Result(ConnectionEvent(String), Nil) {
   case next_event(events) {
     Ok(ReconnectFailed(LoginRefused(ServerRejectedLogin(report))))
       if report.code == "28P01"
@@ -1034,13 +1048,13 @@ pub fn next_event_after_refused_reconnects(
 // Backends --------------------------------------------------------------------
 
 /// The backend process ID of the connection, as text.
-pub fn backend_pid(connection: Connection) -> Result(String, String) {
+pub fn backend_pid(connection: Connection(String)) -> Result(String, String) {
   query_text(connection, "SELECT pg_backend_pid()::text")
 }
 
 /// The one text cell that `sql` gives on the connection.
 pub fn query_text(
-  connection: Connection,
+  connection: Connection(String),
   sql: String,
 ) -> Result(String, String) {
   run_simple_query(connection, connection_statement.statement(sql), 5000)
@@ -1050,14 +1064,14 @@ pub fn query_text(
 /// The backend process ID of the session that waits for the advisory lock
 /// `key`, as text.
 pub fn lock_waiter_pid(
-  control: Connection,
+  control: Connection(String),
   key: Int,
 ) -> Result(String, String) {
   query_text(control, lock_waiters(key, "pid::text"))
 }
 
 fn single_text(
-  answer: Result(List(Outcome), SimpleQueryError),
+  answer: Result(List(Outcome(String)), SimpleQueryError(String)),
 ) -> Result(String, String) {
   case answer {
     Ok([Outcome(result: CommandResult(rows: [[Text(bytes)]], ..), ..)]) ->
@@ -1070,7 +1084,7 @@ fn single_text(
 /// Ends the backend of `pid` from the control connection. The server sends
 /// it the FATAL error 57P01, then closes its socket.
 pub fn terminate_backend(
-  control: Connection,
+  control: Connection(String),
   pid: String,
 ) -> Result(Nil, String) {
   run_control_simple_query(
@@ -1081,16 +1095,16 @@ pub fn terminate_backend(
 
 /// Sends the connection process a message that is not about its socket.
 @external(erlang, "driver_connection_test_ffi", "send_stray_message")
-pub fn send_stray_message(connection: Connection) -> Nil
+pub fn send_stray_message(connection: Connection(String)) -> Nil
 
 /// Suspends the connection process, so it answers no request until
 /// `resume_connection`.
-pub fn suspend_connection(connection: Connection) -> Nil {
+pub fn suspend_connection(connection: Connection(String)) -> Nil {
   suspend(pid_of(connection))
 }
 
 /// Resumes a connection process that `suspend_connection` suspended.
-pub fn resume_connection(connection: Connection) -> Nil {
+pub fn resume_connection(connection: Connection(String)) -> Nil {
   resume(pid_of(connection))
 }
 
@@ -1102,7 +1116,7 @@ fn resume(pid: Pid) -> Nil
 
 /// The process of a connection.
 @external(erlang, "driver_connection_test_ffi", "pid_of")
-pub fn pid_of(connection: Connection) -> Pid
+pub fn pid_of(connection: Connection(String)) -> Pid
 
 /// The memory of a process, with the binaries it references, and the
 /// length of its mailbox.
@@ -1150,7 +1164,7 @@ pub fn wait_for_reset(pid: Pid, attempts: Int) -> Result(Nil, String)
 /// Waits until the backend `pid` is idle. It asks the control connection
 /// again each time: no sleep.
 pub fn wait_for_idle_backend(
-  control: Connection,
+  control: Connection(String),
   pid: String,
 ) -> Result(Nil, String) {
   let sql = "SELECT state FROM pg_stat_activity WHERE pid = " <> pid
@@ -1158,7 +1172,7 @@ pub fn wait_for_idle_backend(
 }
 
 fn wait_for_text(
-  control: Connection,
+  control: Connection(String),
   sql: String,
   text: String,
   deadline: Int,
@@ -1182,7 +1196,7 @@ fn wait_for_text(
 /// Waits until one session of the server waits for the advisory lock
 /// `key`. It asks the control connection again each time: no sleep.
 pub fn wait_for_lock_waiter(
-  control: Connection,
+  control: Connection(String),
   key: Int,
 ) -> Result(Nil, String) {
   wait_for_one(
@@ -1194,7 +1208,7 @@ pub fn wait_for_lock_waiter(
 
 /// Waits until one session of the server waits for a lock on `table`.
 pub fn wait_for_table_waiter(
-  control: Connection,
+  control: Connection(String),
   table: String,
 ) -> Result(Nil, String) {
   let sql =
@@ -1212,7 +1226,7 @@ fn lock_waiters(key: Int, column: String) -> String {
 }
 
 fn wait_for_one(
-  control: Connection,
+  control: Connection(String),
   sql: String,
   deadline: Int,
 ) -> Result(Nil, String) {
@@ -1232,7 +1246,7 @@ fn wait_for_one(
 /// request comes after the bytes that came before it, so once the value is
 /// there, the process handled all of them. No sleep.
 pub fn wait_for_parameter(
-  connection: Connection,
+  connection: Connection(String),
   name: String,
   value: String,
 ) -> Result(Nil, String) {
@@ -1240,7 +1254,7 @@ pub fn wait_for_parameter(
 }
 
 fn wait_for_value(
-  connection: Connection,
+  connection: Connection(String),
   name: String,
   value: String,
   deadline: Int,
@@ -1264,7 +1278,7 @@ fn wait_for_value(
 /// Asks for the transaction status `count` times more, so a request that
 /// a caller sent before has reached the connection process. No sleep.
 pub fn ask_transaction_status(
-  connection: Connection,
+  connection: Connection(String),
   count: Int,
 ) -> Result(Nil, String) {
   case transaction_status(connection), count {
@@ -1317,8 +1331,8 @@ pub fn caller_answer(caller: Caller(answer)) -> Result(answer, String) {
 /// The outcomes of a caller of a simple query, with an error when the caller
 /// gave no answer or the simple query failed: for a step of a setup.
 pub fn caller_outcomes(
-  caller: Caller(Result(List(Outcome), SimpleQueryError)),
-) -> Result(List(Outcome), String) {
+  caller: Caller(Result(List(Outcome(String)), SimpleQueryError(String))),
+) -> Result(List(Outcome(String)), String) {
   use answer <- try(caller_answer(caller))
   answer
   |> map_error(fn(error) {
@@ -1347,7 +1361,7 @@ fn owner_body(start: fn() -> answer, answers: Subject(answer)) -> Nil {
 /// Starts a supervisor with one connection of `config` as its child, and
 /// gives the process of the supervisor. `stop_supervisor` stops it.
 pub fn start_supervised_connection(
-  config: Result(ConnectionConfig, String),
+  config: Result(ConnectionConfig(String), String),
 ) -> Result(Pid, String) {
   use settings <- try(config)
   static_supervisor.new(static_supervisor.OneForOne)
@@ -1360,7 +1374,7 @@ pub fn start_supervised_connection(
 /// The context of a describe whose tests each check a supervisor with
 /// one connection of `config` as its child. The teardown stops it.
 pub fn supervised_connection_setup(
-  config: Result(ConnectionConfig, String),
+  config: Result(ConnectionConfig(String), String),
 ) -> Context(Pid) {
   context.setup(
     setup: fn() { start_supervised_connection(config) },

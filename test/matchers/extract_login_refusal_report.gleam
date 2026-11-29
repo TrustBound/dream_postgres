@@ -22,7 +22,7 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected FATAL")
 /// ```
 pub fn extract_login_refusal_report(
-  result: MatchResult(ConnectError),
+  result: MatchResult(ConnectError(String)),
 ) -> MatchResult(ServerReport(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -30,7 +30,7 @@ pub fn extract_login_refusal_report(
   }
 }
 
-fn report_of(error: ConnectError) -> MatchResult(ServerReport(String)) {
+fn report_of(error: ConnectError(String)) -> MatchResult(ServerReport(String)) {
   case error {
     LoginRefused(ServerRejectedLogin(report)) -> MatchOk(report)
     _other ->

@@ -20,15 +20,17 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected the loss of the socket")
 /// ```
 pub fn extract_disconnect_error(
-  result: MatchResult(ConnectionEvent),
-) -> MatchResult(ConnectionEnd) {
+  result: MatchResult(ConnectionEvent(String)),
+) -> MatchResult(ConnectionEnd(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(event) -> error_of(event)
   }
 }
 
-fn error_of(event: ConnectionEvent) -> MatchResult(ConnectionEnd) {
+fn error_of(
+  event: ConnectionEvent(String),
+) -> MatchResult(ConnectionEnd(String)) {
   case event {
     Disconnected(error) -> MatchOk(error)
     _other ->

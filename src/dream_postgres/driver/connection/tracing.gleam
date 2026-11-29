@@ -28,7 +28,7 @@ import dream_postgres/driver/transport
 import gleam/list
 import gleam/option.{type Option, None, Some}
 
-pub fn span_target(config: ConnectionConfig) -> SpanTarget {
+pub fn span_target(config: ConnectionConfig(text)) -> SpanTarget {
   let address = config.transport.address
   SpanTarget(
     database: login_config.database(config.login),
@@ -42,8 +42,8 @@ pub fn span_target(config: ConnectionConfig) -> SpanTarget {
 /// during the call leaves its span unended: the span is not exported, as
 /// for any span of a process that ends before it ends its span.
 pub fn traced(
-  connection: Connection,
-  statement: Statement,
+  connection: Connection(text),
+  statement: Statement(text),
   text: Option(String),
   work: fn() -> Result(value, error),
   ending: fn(Result(value, error)) -> SpanEnd,
@@ -58,7 +58,9 @@ pub fn traced(
   result
 }
 
-pub fn prepare_ending(result: Result(Prepared, PrepareError)) -> SpanEnd {
+pub fn prepare_ending(
+  result: Result(Prepared(text), PrepareError(text)),
+) -> SpanEnd {
   case result {
     Ok(prepared) -> Worked(operation: None, warning_code: prepared.warning_code)
     Error(error) ->
@@ -66,14 +68,16 @@ pub fn prepare_ending(result: Result(Prepared, PrepareError)) -> SpanEnd {
   }
 }
 
-pub fn outcome_ending(result: Result(Outcome, RunError)) -> SpanEnd {
+pub fn outcome_ending(
+  result: Result(Outcome(text), RunError(text)),
+) -> SpanEnd {
   case result {
     Ok(outcome) -> worked_ending(outcome)
     Error(error) -> failed_ending(run_error_name(error), run_report(error))
   }
 }
 
-fn worked_ending(outcome: Outcome) -> SpanEnd {
+fn worked_ending(outcome: Outcome(text)) -> SpanEnd {
   Worked(
     operation: Some(trace.operation_of_tag(outcome.result.tag)),
     warning_code: warning_code([outcome]),
@@ -81,7 +85,7 @@ fn worked_ending(outcome: Outcome) -> SpanEnd {
 }
 
 /// The last warning code of the notices of the outcomes, in order.
-fn warning_code(outcomes: List(Outcome)) -> Option(String) {
+fn warning_code(outcomes: List(Outcome(text))) -> Option(String) {
   outcomes
   |> list.flat_map(fn(outcome) { outcome.notices })
   |> list.map(fn(notice) { notice.code })
@@ -90,7 +94,7 @@ fn warning_code(outcomes: List(Outcome)) -> Option(String) {
 
 /// A simple query names its operation only when it ran exactly one statement.
 pub fn simple_query_ending(
-  result: Result(List(Outcome), SimpleQueryError),
+  result: Result(List(Outcome(text)), SimpleQueryError(text)),
 ) -> SpanEnd {
   case result {
     Ok([outcome]) -> worked_ending(outcome)
@@ -104,7 +108,7 @@ pub fn simple_query_ending(
 /// The server confirmed the COPY with its CopyInResponse or
 /// CopyOutResponse, and ends it with the tag `COPY`.
 pub fn copy_ending(
-  result: Result(CopyDone(value), CopyError(reason)),
+  result: Result(CopyDone(value), CopyError(reason, text)),
 ) -> SpanEnd {
   case result {
     Ok(done) -> Worked(operation: Some("COPY"), warning_code: done.warning_code)
@@ -117,10 +121,7 @@ pub fn copy_ending(
 /// docs/db/database-spans.md note 9: `error.type` "SHOULD match the
 /// `db.response.status_code` returned by the database or the client
 /// library, or the canonical name of exception that occurred").
-fn failed_ending(
-  name: String,
-  report: Option(ServerReport(String)),
-) -> SpanEnd {
+fn failed_ending(name: String, report: Option(ServerReport(text))) -> SpanEnd {
   case report {
     Some(report) ->
       Failed(error_type: report.code, status_code: Some(report.code))
@@ -130,7 +131,7 @@ fn failed_ending(
 
 /// The name of a request failure: its constructor's name.
 /// A failure of an ended connection is named by the case of its end.
-fn failure_name(failure: RequestFailure) -> String {
+fn failure_name(failure: RequestFailure(text)) -> String {
   case failure {
     ConnectionProcessDown -> "ConnectionProcessDown"
     DeadlinePassed(..) -> "DeadlinePassed"
@@ -140,7 +141,7 @@ fn failure_name(failure: RequestFailure) -> String {
   }
 }
 
-fn failure_report(failure: RequestFailure) -> Option(ServerReport(String)) {
+fn failure_report(failure: RequestFailure(text)) -> Option(ServerReport(text)) {
   case failure {
     ConnectionEnded(ServerEndedConnection(report:)) -> Some(report)
     ConnectionProcessDown
@@ -152,7 +153,7 @@ fn failure_report(failure: RequestFailure) -> Option(ServerReport(String)) {
 
 /// The name of a prepare error: its constructor's name, or the name of the
 /// request failure that it holds.
-fn prepare_error_name(error: PrepareError) -> String {
+fn prepare_error_name(error: PrepareError(text)) -> String {
   case error {
     PrepareFailed(failure) -> failure_name(failure)
     PrepareNotConnected(..) -> "PrepareNotConnected"
@@ -161,7 +162,7 @@ fn prepare_error_name(error: PrepareError) -> String {
   }
 }
 
-fn prepare_report(error: PrepareError) -> Option(ServerReport(String)) {
+fn prepare_report(error: PrepareError(text)) -> Option(ServerReport(text)) {
   case error {
     PrepareFailed(failure) -> failure_report(failure)
     PrepareRefused(report:, ..) -> Some(report)
@@ -171,7 +172,7 @@ fn prepare_report(error: PrepareError) -> Option(ServerReport(String)) {
 
 /// The name of a run error: its constructor's name, or the name of the
 /// request failure that it holds.
-fn run_error_name(error: RunError) -> String {
+fn run_error_name(error: RunError(text)) -> String {
   case error {
     RunFailed(failure) -> failure_name(failure)
     RunNotConnected(..) -> "RunNotConnected"
@@ -182,7 +183,7 @@ fn run_error_name(error: RunError) -> String {
   }
 }
 
-fn run_report(error: RunError) -> Option(ServerReport(String)) {
+fn run_report(error: RunError(text)) -> Option(ServerReport(text)) {
   case error {
     RunFailed(failure) -> failure_report(failure)
     RunRefused(report:, ..) -> Some(report)
@@ -195,7 +196,7 @@ fn run_report(error: RunError) -> Option(ServerReport(String)) {
 
 /// The name of a simple query error: its constructor's name, or the name of the
 /// request failure that it holds.
-fn simple_query_error_name(error: SimpleQueryError) -> String {
+fn simple_query_error_name(error: SimpleQueryError(text)) -> String {
   case error {
     SimpleQueryRequestFailed(failure) -> failure_name(failure)
     SimpleQueryNotConnected(..) -> "SimpleQueryNotConnected"
@@ -207,8 +208,8 @@ fn simple_query_error_name(error: SimpleQueryError) -> String {
 }
 
 fn simple_query_report(
-  error: SimpleQueryError,
-) -> Option(ServerReport(String)) {
+  error: SimpleQueryError(text),
+) -> Option(ServerReport(text)) {
   case error {
     SimpleQueryRequestFailed(failure) -> failure_report(failure)
     SimpleQueryRefused(report:, ..) | SimpleQueryFailed(report:, ..) ->
@@ -221,7 +222,7 @@ fn simple_query_report(
 
 /// The name of a COPY error: its constructor's name, or the name of the
 /// request failure that it holds.
-fn copy_error_name(error: CopyError(reason)) -> String {
+fn copy_error_name(error: CopyError(reason, text)) -> String {
   case error {
     AppFailed(..) -> "AppFailed"
     CopyFailed(failure) -> failure_name(failure)
@@ -232,7 +233,7 @@ fn copy_error_name(error: CopyError(reason)) -> String {
   }
 }
 
-fn copy_report(error: CopyError(reason)) -> Option(ServerReport(String)) {
+fn copy_report(error: CopyError(reason, text)) -> Option(ServerReport(text)) {
   case error {
     CopyFailed(failure) -> failure_report(failure)
     CopyRefused(report:, ..) -> Some(report)

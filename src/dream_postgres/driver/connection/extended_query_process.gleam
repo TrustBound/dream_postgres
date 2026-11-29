@@ -28,37 +28,45 @@ import gleam/option
 import gleam/result.{map_error}
 
 pub fn prepare_finisher(
-  reply_to: ReplyTo(Result(Prepared, PrepareError)),
+  reply_to: ReplyTo(Result(Prepared(text), PrepareError(text))),
 ) -> Finisher(
-  query_step.Outcome(StatementDescription(String), ServerReport(String)),
+  query_step.Outcome(StatementDescription(text), ServerReport(text), text),
+  text,
 ) {
   fn(state, _socket, outcome) { finish_prepare(state, outcome, reply_to) }
 }
 
 pub fn run_finisher(
-  reply_to: ReplyTo(Result(Outcome, RunError)),
-) -> Finisher(query_step.Outcome(StatementResult, Failure)) {
+  reply_to: ReplyTo(Result(Outcome(text), RunError(text))),
+) -> Finisher(
+  query_step.Outcome(StatementResult(text), Failure(text), text),
+  text,
+) {
   fn(state, _socket, outcome) {
     finish_run(state, outcome, reply_to, run_failure)
   }
 }
 
 pub fn housekeeping_run_finisher(
-  reply_to: ReplyTo(Result(Outcome, HousekeepingError)),
-) -> Finisher(query_step.Outcome(StatementResult, Failure)) {
+  reply_to: ReplyTo(Result(Outcome(text), HousekeepingError(text))),
+) -> Finisher(
+  query_step.Outcome(StatementResult(text), Failure(text), text),
+  text,
+) {
   fn(state, _socket, outcome) {
     finish_run(state, outcome, reply_to, housekeeping_run_failure)
   }
 }
 
 fn finish_prepare(
-  state: State,
+  state: State(text),
   outcome: query_step.Outcome(
-    StatementDescription(String),
-    ServerReport(String),
+    StatementDescription(text),
+    ServerReport(text),
+    text,
   ),
-  reply_to: ReplyTo(Result(Prepared, PrepareError)),
-) -> State {
+  reply_to: ReplyTo(Result(Prepared(text), PrepareError(text))),
+) -> State(text) {
   let state = after_step(state, outcome.asynchronous_messages)
   let tracker = track_prepare(state.tracker, outcome)
   let warning_code = state.warning_code
@@ -72,12 +80,13 @@ fn finish_prepare(
 
 /// A prepare fails only with the server's error.
 pub fn track_prepare(
-  tracker: TransactionTracker,
+  tracker: TransactionTracker(text),
   outcome: query_step.Outcome(
-    StatementDescription(String),
-    ServerReport(String),
+    StatementDescription(text),
+    ServerReport(text),
+    text,
   ),
-) -> TransactionTracker {
+) -> TransactionTracker(text) {
   track(
     tracker,
     outcome.status,
@@ -93,11 +102,11 @@ fn result_error(result: Result(value, error)) -> Result(error, Nil) {
 }
 
 fn finish_run(
-  state: State,
-  outcome: query_step.Outcome(StatementResult, Failure),
-  reply_to: ReplyTo(Result(Outcome, error)),
-  failing: fn(Failure, TransactionStatus) -> error,
-) -> State {
+  state: State(text),
+  outcome: query_step.Outcome(StatementResult(text), Failure(text), text),
+  reply_to: ReplyTo(Result(Outcome(text), error)),
+  failing: fn(Failure(text), TransactionStatus) -> error,
+) -> State(text) {
   let state = after_step(state, outcome.asynchronous_messages)
   let tracker = track_step(state.tracker, outcome)
   let #(state, result) = case outcome.result {
@@ -115,8 +124,8 @@ fn finish_run(
 /// The server refused the prepare of a statement: a `prepare` or the first
 /// run of a statement.
 pub fn prepare_refused(
-  request: StatementRequest,
-  report: ServerReport(String),
+  request: StatementRequest(text),
+  report: ServerReport(text),
   status: TransactionStatus,
 ) -> Nil {
   case request {
@@ -127,7 +136,10 @@ pub fn prepare_refused(
   }
 }
 
-pub fn run_failure(failure: Failure, status: TransactionStatus) -> RunError {
+pub fn run_failure(
+  failure: Failure(text),
+  status: TransactionStatus,
+) -> RunError(text) {
   case failure {
     ServerError(report) -> RunRefused(report, status)
     CopyNotSupported(_report) -> RunCopyRefused
@@ -137,9 +149,9 @@ pub fn run_failure(failure: Failure, status: TransactionStatus) -> RunError {
 /// A housekeeping statement is not a COPY, so a COPY answer breaks the
 /// protocol.
 fn housekeeping_run_failure(
-  failure: Failure,
+  failure: Failure(text),
   status: TransactionStatus,
-) -> HousekeepingError {
+) -> HousekeepingError(text) {
   case failure {
     ServerError(report) -> HousekeepingRefused(report, status)
     CopyNotSupported(_report) -> HousekeepingAnswerUnexpected

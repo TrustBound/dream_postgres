@@ -21,21 +21,21 @@ import gleam/option.{type Option, None, Some}
 
 /// The state that every step shares. The lists that grow during the step
 /// have their newest item first.
-pub type Machine {
+pub type Machine(text) {
   Machine(
     protocol: QueryProtocol,
     phase: Phase,
     next_phases: List(Phase),
     parameters: List(ParameterDescription),
-    columns: List(ColumnDescription(String)),
+    columns: List(ColumnDescription(text)),
     cell_formats: CellFormats,
     rows: List(List(Cell)),
     tag: String,
     count: Int,
-    results: List(StatementResult),
-    error: Option(ServerReport(String)),
+    results: List(StatementResult(text)),
+    error: Option(ServerReport(text)),
     copy_refused: Bool,
-    messages: List(AsynchronousMessage),
+    messages: List(AsynchronousMessage(text)),
     copy_mode: CopyMode,
     /// The COPY of the copy step's direction started.
     copy_began: Bool,
@@ -50,10 +50,10 @@ pub type Machine {
 }
 
 /// What the shared state machine gives after one message.
-pub type Transition {
-  Continue(send: BitArray, machine: Machine)
-  Ready(status: TransactionStatus, machine: Machine)
-  Ended(report: ServerReport(String), machine: Machine)
+pub type Transition(text) {
+  Continue(send: BitArray, machine: Machine(text))
+  Ready(status: TransactionStatus, machine: Machine(text))
+  Ended(report: ServerReport(text), machine: Machine(text))
 }
 
 pub type QueryProtocol {
@@ -91,7 +91,7 @@ pub fn new_machine(
   phase: Phase,
   next_phases: List(Phase),
   cell_formats: CellFormats,
-) -> Machine {
+) -> Machine(text) {
   Machine(
     protocol:,
     phase:,
@@ -114,7 +114,10 @@ pub fn new_machine(
   )
 }
 
-pub fn keep(machine: Machine, message: AsynchronousMessage) -> Transition {
+pub fn keep(
+  machine: Machine(text),
+  message: AsynchronousMessage(text),
+) -> Transition(text) {
   wait_with(Machine(..machine, messages: [message, ..machine.messages]))
 }
 
@@ -124,29 +127,29 @@ pub fn keep(machine: Machine, message: AsynchronousMessage) -> Transition {
 /// so the step sends a new one, unless it sent the one after its CopyDone
 /// or CopyFail.
 /// Whether the server still reads the CopyData of a `COPY ... FROM STDIN`.
-pub fn copy_in_open(machine: Machine) -> Bool {
+pub fn copy_in_open(machine: Machine(text)) -> Bool {
   machine.phase == CopyingIn && !machine.copy_in_ended
 }
 
-pub fn with_phase(machine: Machine, phase: Phase) -> Machine {
+pub fn with_phase(machine: Machine(text), phase: Phase) -> Machine(text) {
   Machine(..machine, phase:)
 }
 
-pub fn advance(machine: Machine) -> Machine {
+pub fn advance(machine: Machine(text)) -> Machine(text) {
   case machine.next_phases {
     [phase, ..next_phases] -> Machine(..machine, phase:, next_phases:)
     [] -> Machine(..machine, phase: AwaitingReadyForQuery)
   }
 }
 
-pub fn wait_with(machine: Machine) -> Transition {
+pub fn wait_with(machine: Machine(text)) -> Transition(text) {
   Continue(send: <<>>, machine:)
 }
 
 pub fn unexpected(
-  machine: Machine,
-  message: BackendMessage(String),
-) -> Result(value, UnexpectedMessage) {
+  machine: Machine(text),
+  message: BackendMessage(text),
+) -> Result(value, UnexpectedMessage(text)) {
   Error(UnexpectedMessage(
     message:,
     phase: machine.phase,
@@ -155,9 +158,9 @@ pub fn unexpected(
 }
 
 pub fn server_error(
-  machine: Machine,
-  report: ServerReport(String),
-) -> Result(Transition, UnexpectedMessage) {
+  machine: Machine(text),
+  report: ServerReport(text),
+) -> Result(Transition(text), UnexpectedMessage(text)) {
   let ends_connection = contains(connection_ending_severities, report.severity)
   use <- guard(ends_connection, Ok(Ended(report:, machine:)))
   let after_error = machine.phase == AwaitingReadyForQueryAfterError
@@ -177,10 +180,10 @@ pub fn server_error(
 }
 
 pub fn outcome(
-  machine: Machine,
+  machine: Machine(text),
   status: TransactionStatus,
   step_result: Result(value, failure),
-) -> Outcome(value, failure) {
+) -> Outcome(value, failure, text) {
   Outcome(
     result: step_result,
     status:,
@@ -188,7 +191,10 @@ pub fn outcome(
   )
 }
 
-pub fn step_result(machine: Machine, value: value) -> Result(value, Failure) {
+pub fn step_result(
+  machine: Machine(text),
+  value: value,
+) -> Result(value, Failure(text)) {
   case machine.copy_refused, machine.error {
     True, error -> Error(CopyNotSupported(error:))
     False, Some(report) -> Error(ServerError(report:))
@@ -196,7 +202,7 @@ pub fn step_result(machine: Machine, value: value) -> Result(value, Failure) {
   }
 }
 
-pub fn command_result(machine: Machine) -> CommandResult {
+pub fn command_result(machine: Machine(text)) -> CommandResult {
   CommandResult(
     rows: reverse(machine.rows),
     tag: machine.tag,
