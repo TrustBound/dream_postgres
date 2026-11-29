@@ -50,7 +50,7 @@ A call holds its connection while it runs. A transaction or a `with_connection` 
 
 ## The checkout timeout
 
-`checkout_timeout` sets the longest time that a call waits for a free connection. The default is 5000 ms.
+`checkout_timeout` sets the longest time that a call waits for a free connection. The default is 5000 ms. A value below 1 is an `InvalidConfig` error at `start_pool` and at `supervised_pool`, with the fault `InvalidCheckoutTimeout`. Nothing starts.
 
 When the wait passes, the call fails with `NoConnection`, an `Unavailable` error with the message "no database connection was free in time". The pool sends a `Refused` event.
 

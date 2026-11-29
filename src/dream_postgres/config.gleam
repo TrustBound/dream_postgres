@@ -209,7 +209,9 @@ pub fn query_timeout(config: Config, timeout: QueryTimeout) -> Config {
   Config(..config, query_timeout: timeout)
 }
 
-/// Sets the longest time that a call waits for a free connection.
+/// Sets the longest time in milliseconds that a call waits for a free
+/// connection. The default is 5000. A value below 1 is `InvalidConfig` at
+/// `start_pool` and at `supervised_pool`.
 pub fn checkout_timeout(config: Config, milliseconds: Int) -> Config {
   Config(..config, checkout_timeout_milliseconds: milliseconds)
 }
@@ -648,6 +650,10 @@ pub fn connection_count(config: Config) -> Int {
 @internal
 pub fn check_times(config: Config) -> Result(Nil, Error(PostgresError)) {
   use <- refuse_query_timeout_below_one(config.query_timeout)
+  use <- refuse_below_one(
+    config.checkout_timeout_milliseconds,
+    error.InvalidCheckoutTimeout,
+  )
   use <- refuse_below_one(
     config.connect_timeout_milliseconds,
     error.InvalidConnectTimeout,
