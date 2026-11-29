@@ -8,7 +8,8 @@ import dream_postgres/config.{
   NoCertificateCheck, NoStatementCache, Reconnected, Refused, Replacing,
   Returned, Stopping, SystemAuthorities, TlsOff, TlsPreferred, TlsRequired,
   Waiting, cancel_timeout, checkout_timeout, connect_timeout, default_config,
-  health_check_interval, return_rollback_timeout, setup_timeout,
+  health_check_interval, reconnect_delays, return_rollback_timeout,
+  setup_timeout,
 }
 import dream_postgres/driver/connection/event as connection_event
 import dream_postgres/driver/connection/settings as connection_settings
@@ -145,6 +146,59 @@ fn time_setting_tests() {
         |> have_reason()
         |> be_equal(error.InvalidConfig(error.InvalidCheckoutTimeout(-5)))
         |> or_fail_with("Expected the config to be refused when supervised")
+      },
+    ),
+    it("a first reconnect delay of 0 stops the pool from starting", fn() {
+      // Act and assert
+      reconnect_delays(
+        default_config(),
+        first_delay_milliseconds: 0,
+        longest_delay_milliseconds: 10_000,
+      )
+      |> start_pool
+      |> should
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(error.InvalidConfig(error.InvalidReconnectDelays(0, 10_000)))
+      |> or_fail_with("Expected the config to be refused at start")
+    }),
+    it(
+      "a negative first reconnect delay stops the supervised pool from starting",
+      fn() {
+        // Act and assert
+        reconnect_delays(
+          default_config(),
+          first_delay_milliseconds: -5,
+          longest_delay_milliseconds: 10_000,
+        )
+        |> supervised_pool(name: process.new_name("refused_time_setting"))
+        |> should
+        |> be_error()
+        |> have_cause()
+        |> have_reason()
+        |> be_equal(
+          error.InvalidConfig(error.InvalidReconnectDelays(-5, 10_000)),
+        )
+        |> or_fail_with("Expected the config to be refused when supervised")
+      },
+    ),
+    it(
+      "a longest reconnect delay below the first stops the pool from starting",
+      fn() {
+        // Act and assert
+        reconnect_delays(
+          default_config(),
+          first_delay_milliseconds: 500,
+          longest_delay_milliseconds: 100,
+        )
+        |> start_pool
+        |> should
+        |> be_error()
+        |> have_cause()
+        |> have_reason()
+        |> be_equal(error.InvalidConfig(error.InvalidReconnectDelays(500, 100)))
+        |> or_fail_with("Expected the config to be refused at start")
       },
     ),
     it("a connect timeout below 1 stops the pool from starting", fn() {

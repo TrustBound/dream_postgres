@@ -258,6 +258,9 @@ pub fn return_rollback_timeout(config: Config, milliseconds: Int) -> Config {
 
 /// Sets the delays of the reconnect backoff: the delay of the first
 /// attempt, doubled for each attempt after it up to the longest delay.
+/// The default is 100 and 10_000. A first delay below 1, or a longest delay
+/// below the first, is `InvalidConfig` at `start_pool` and at
+/// `supervised_pool`, with the fault `InvalidReconnectDelays`.
 pub fn reconnect_delays(
   config: Config,
   first_delay_milliseconds first: Int,
@@ -674,7 +677,25 @@ pub fn check_times(config: Config) -> Result(Nil, Error(PostgresError)) {
     config.return_rollback_timeout_milliseconds,
     error.InvalidReturnRollbackTimeout,
   )
-  Ok(Nil)
+  refuse_reconnect_delays(
+    config.reconnect_first_delay_milliseconds,
+    config.reconnect_longest_delay_milliseconds,
+  )
+}
+
+fn refuse_reconnect_delays(
+  first: Int,
+  longest: Int,
+) -> Result(Nil, Error(PostgresError)) {
+  case first < 1 || longest < first {
+    True ->
+      Error(
+        failure_with_no_query(
+          InvalidConfig(error.InvalidReconnectDelays(first:, longest:)),
+        ),
+      )
+    False -> Ok(Nil)
+  }
 }
 
 fn refuse_query_timeout_below_one(
