@@ -67,6 +67,13 @@ jobs:
       - name: Build project
         run: gleam build
 
+      - name: Check that no public item names a hidden type
+        # A public function, constant or constructor that names a type of
+        # an internal module shows a type that a user cannot name.
+        run: |
+          gleam export package-interface --out build/interface.json
+          sh .github/scripts/check-hidden-types.sh build/interface.json
+
       - name: Start the PostgreSQL servers
         # The tests run queries on real PostgreSQL servers: PostgreSQL 16
         # with SSL off, PostgreSQL 16 with SSL on and the certificates of

@@ -1,11 +1,11 @@
 //// The codec type and its helpers, for the modules of Dream Postgres that
 //// define codecs. An app uses `dream_postgres/codec` and never this module.
 
-import dream_postgres/driver/cell.{
+import dream_postgres/driver/message.{type Format}
+import dream_postgres/raw.{
   type Cell, type TypeDescription, Array, Base, Binary, Composite, Domain, Enum,
   Multirange, Null, Pseudo, Range, Text,
 }
-import dream_postgres/driver/message.{type Format}
 import gleam/bit_array
 import gleam/int
 import gleam/list
@@ -36,7 +36,7 @@ pub type Codec(a) {
     name: String,
     /// The Gleam type, as code, for example `Int` or `List(String)`.
     gleam_type: String,
-    /// The wire format that the codec reads and writes.
+    /// The format, binary or text, that the codec reads and writes.
     format: Format,
     /// Whether the codec takes a type. Domains are resolved before.
     accepts: fn(TypeDescription, TypeLookup) -> Bool,
@@ -61,7 +61,7 @@ pub fn gleam_type(codec: Codec(a)) -> String {
   codec.gleam_type
 }
 
-/// The wire format of the codec.
+/// The format, binary or text, of the codec.
 pub fn format(codec: Codec(a)) -> Format {
   codec.format
 }

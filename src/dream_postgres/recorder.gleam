@@ -50,9 +50,6 @@ import dream_errors.{type Error}
 import dream_postgres/copy/request.{
   type RowFeed, type RowWatcher, CopyRows, RecordedRows, RowWatcher,
 }
-import dream_postgres/driver/cell.{
-  type Cell, type StatementDescription, type TypeDescription, Binary, Null, Text,
-}
 import dream_postgres/error.{
   type PostgresError, type Reason, RecorderNotStarted, RecordingInUse,
   RecordingNotFound, RecordingNotWritten,
@@ -63,6 +60,9 @@ import dream_postgres/interceptor.{
   StatementAnswer,
 }
 import dream_postgres/query/definition.{WrittenCell, WrittenSecret}
+import dream_postgres/raw.{
+  type Cell, type StatementDescription, type TypeDescription, Binary, Null, Text,
+}
 import dream_postgres/recorder/recorder_process.{handle_message}
 import dream_postgres/recorder/recorder_state.{
   type Message, type Session, type State, AbortedBy, OwnerDown, PassingThrough,

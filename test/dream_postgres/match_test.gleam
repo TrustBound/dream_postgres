@@ -3,8 +3,8 @@
 
 import dream_postgres/recorder.{sql_and_parameters, sql_only}
 
-import dream_postgres/driver/cell.{Binary, Null, Text}
 import dream_postgres/interceptor.{CopyTo, Request, Sql}
+import dream_postgres/raw.{Binary, Null, Text}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}

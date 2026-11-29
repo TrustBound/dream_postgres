@@ -3,9 +3,6 @@
 
 import dream_postgres/codec
 import dream_postgres/config
-import dream_postgres/driver/cell.{
-  CommandResult, StatementDescription, TypeDescription,
-}
 import dream_postgres/error.{
   ColumnTypeMismatch, InterceptorFailed, ParameterTypeMismatch, UnknownType,
 }
@@ -18,6 +15,7 @@ import dream_postgres/query.{
   affected, all, named, one, query, run_sql, secret_parameter,
 }
 import dream_postgres/query/runner
+import dream_postgres/raw.{CommandResult, StatementDescription, TypeDescription}
 import dream_postgres/row.{single}
 import dream_postgres/sql_state.{DeadlockDetected}
 import dream_postgres/transaction.{commit, keep_both_errors, step, transaction}
@@ -202,11 +200,11 @@ pub fn unit_tests() -> TestSuite {
                   id: 99,
                   schema: "pg_catalog",
                   name: "int4",
-                  kind: cell.Base,
+                  kind: raw.Base,
                 ),
               ],
               result: CommandResult(
-                rows: [[cell.Binary(<<5:size(32)>>)]],
+                rows: [[raw.Binary(<<5:size(32)>>)]],
                 tag: "SELECT 1",
                 count: 1,
               ),

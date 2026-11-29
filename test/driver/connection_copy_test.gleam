@@ -8,7 +8,6 @@
 //// setups and teardowns start and stop every connection, proxy and
 //// caller.
 
-import dream_postgres/driver/cell.{CommandResult, Text}
 import dream_postgres/driver/connection/call.{type Connection}
 import dream_postgres/driver/connection/copy_caller.{
   copy_from, copy_to, send_chunk,
@@ -32,6 +31,7 @@ import dream_postgres/driver/message.{
   ZeroByteInString,
 }
 import dream_postgres/driver/transport.{SocketClosed}
+import dream_postgres/raw.{CommandResult, Text}
 import dream_test/context.{type Context}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}

@@ -11,9 +11,6 @@ import dream_postgres/copy/request.{
   DatabaseRows, RecordedRows,
 }
 import dream_postgres/driver/catalog.{type Catalog}
-import dream_postgres/driver/cell.{
-  type Cell, type StatementDescription, type TypeDescription, Binary, Null, Text,
-}
 import dream_postgres/driver/connection/call.{type Connection}
 import dream_postgres/driver/connection/copy_caller.{type CopySender} as connection_copy_caller
 import dream_postgres/driver/connection/statement as connection_statement
@@ -33,6 +30,9 @@ import dream_postgres/query/query_end.{
   type QueryEnd, from_deadline, next_call_deadline,
 }
 import dream_postgres/query/runner.{type Executor}
+import dream_postgres/raw.{
+  type Cell, type StatementDescription, type TypeDescription, Binary, Null, Text,
+}
 import dream_postgres/row/reader.{type CheckedRow, type Row, DescribedColumn}
 import dream_postgres/secrets.{type Secrets}
 import gleam/bit_array

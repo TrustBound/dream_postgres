@@ -1,8 +1,6 @@
 //// Extracts the result columns of a statement description.
 
-import dream_postgres/driver/cell.{
-  type ColumnDescription, type StatementDescription,
-}
+import dream_postgres/raw.{type ColumnDescription, type StatementDescription}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Gives the result columns of the description, in order.

@@ -5,10 +5,6 @@
 //// `choose_version` in its `before_all`.
 
 import dream_postgres/codec/codec_type.{type DecodeIssue}
-import dream_postgres/driver/cell.{
-  type Cell, type TypeDescription, type TypeKind, Binary, Null, Text,
-  TypeDescription,
-}
 import dream_postgres/driver/connection
 import dream_postgres/driver/connection/backoff.{Backoff} as connection_backoff
 import dream_postgres/driver/connection/call.{type Connection}
@@ -22,6 +18,10 @@ import dream_postgres/driver/login/login_config.{PreferChannelBinding}
 import dream_postgres/driver/message.{Protocol30}
 import dream_postgres/driver/session_text.{utf8_text}
 import dream_postgres/driver/transport.{NoTls, TransportConfig}
+import dream_postgres/raw.{
+  type Cell, type TypeDescription, type TypeKind, Binary, Null, Text,
+  TypeDescription,
+}
 import driver/servers.{type Server, driver_servers}
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -330,17 +330,17 @@ fn type_kind(
 ) -> Result(TypeKind, String) {
   use parsed <- result.try(list.try_map(type_ids, catalog_int))
   case type_code, category, parsed {
-    "b", "A", [element, _, _, _] -> Ok(cell.Array(element))
-    "b", _, _ -> Ok(cell.Base)
-    "e", _, _ -> Ok(cell.Enum(string.split(labels, ",")))
+    "b", "A", [element, _, _, _] -> Ok(raw.Array(element))
+    "b", _, _ -> Ok(raw.Base)
+    "e", _, _ -> Ok(raw.Enum(string.split(labels, ",")))
     "c", _, _ ->
       string.split(fields, ",")
       |> list.try_map(composite_field)
-      |> result.map(cell.Composite)
-    "d", _, [_, base, _, _] -> Ok(cell.Domain(base))
-    "r", _, [_, _, subtype, _] -> Ok(cell.Range(subtype))
-    "m", _, [_, _, _, range_type] -> Ok(cell.Multirange(range_type))
-    _, _, _ -> Ok(cell.Pseudo)
+      |> result.map(raw.Composite)
+    "d", _, [_, base, _, _] -> Ok(raw.Domain(base))
+    "r", _, [_, _, subtype, _] -> Ok(raw.Range(subtype))
+    "m", _, [_, _, _, range_type] -> Ok(raw.Multirange(range_type))
+    _, _, _ -> Ok(raw.Pseudo)
   }
 }
 

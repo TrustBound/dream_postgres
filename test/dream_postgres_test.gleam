@@ -23,6 +23,7 @@ import dream_postgres/pool_options_test
 import dream_postgres/posix_test
 import dream_postgres/query_test
 import dream_postgres/query_timeout_test
+import dream_postgres/raw_test
 import dream_postgres/reconnect_test
 import dream_postgres/recorder_test
 import dream_postgres/recording_test
@@ -67,6 +68,8 @@ pub fn main() {
     client_test.tests(),
     interceptor_test.unit_tests(),
     interceptor_test.tests(),
+    raw_test.unit_tests(),
+    raw_test.tests(),
     copy_stream_test.tests(),
     copy_test.tests(),
     recording_test.tests(),

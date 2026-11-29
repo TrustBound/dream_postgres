@@ -5,16 +5,16 @@ import dream_postgres/recorder.{sql_and_parameters}
 
 import dream_postgres/codec
 import dream_postgres/copy/request.{CopyRows, RecordedRows}
-import dream_postgres/driver/cell.{
-  type Cell, type TypeDescription, Base, Binary, CommandResult,
-  StatementDescription, TypeDescription,
-}
 import dream_postgres/error.{InterceptorFailed}
 import dream_postgres/interceptor.{
   type Outcome, type Request, CopyFrom, CopyToAnswer, Request, SqlAnswer,
   Statement, StatementAnswer,
 }
 import dream_postgres/query/definition.{type Value}
+import dream_postgres/raw.{
+  type Cell, type TypeDescription, Base, Binary, CommandResult,
+  StatementDescription, TypeDescription,
+}
 import fixtures/column_description
 import gleam/list
 import gleam/option.{None}

@@ -1,7 +1,7 @@
-//// The query steps of the PostgreSQL wire protocol, as pure state machines:
-//// prepare a statement, run a prepared statement, prepare and run in one
-//// round trip, run a simple query with the simple query protocol, and run a
-//// COPY that streams rows into a table or out of one.
+//// The query steps of the PostgreSQL frontend/backend protocol, as pure
+//// state machines: prepare a statement, run a prepared statement, prepare
+//// and run in one round trip, run a simple query with the simple query
+//// protocol, and run a COPY that streams rows into a table or out of one.
 ////
 //// Each step has a start function and a step function. The start function
 //// gives the messages to send and the first state. The step function takes
@@ -31,11 +31,11 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/driver/cell.{type ColumnDescription, type CommandResult}
 import dream_postgres/driver/message.{
   type BackendMessage, type FrontendMessage, type ServerReport,
   type TransactionStatus,
 }
+import dream_postgres/raw.{type ColumnDescription, type CommandResult}
 import gleam/option.{type Option, Some}
 
 /// A message that the server can send at any time, and that a step gives

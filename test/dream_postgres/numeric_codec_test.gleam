@@ -4,8 +4,8 @@
 
 import dream_postgres/codec
 import dream_postgres/codec/codec_type.{Malformed, NullValue}
-import dream_postgres/driver/cell.{Binary, Null}
 import dream_postgres/driver/message.{BinaryFormat}
+import dream_postgres/raw.{Binary, Null}
 import dream_test/matchers.{
   be_equal, be_error, be_false, be_ok, be_true, or_fail_with, should,
 }

@@ -2,10 +2,10 @@
 //// database.
 
 import dream_postgres/codec
-import dream_postgres/driver/cell.{Binary, Null, StatementDescription}
 import dream_postgres/error.{SecretColumnNotReplaced}
 import dream_postgres/pool.{named_connection}
 import dream_postgres/query.{one, query}
+import dream_postgres/raw.{Binary, Null, StatementDescription}
 import dream_postgres/row.{single}
 import dream_postgres/secrets.{secrets}
 import dream_test/context

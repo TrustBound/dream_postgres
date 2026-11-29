@@ -1,7 +1,6 @@
 //// The answer of the process to a caller when a step of the Extended Query
 //// protocol ends.
 
-import dream_postgres/driver/cell.{type StatementDescription}
 import dream_postgres/driver/connection/notices.{
   after_step, plain_outcome, take_pending,
 }
@@ -23,6 +22,7 @@ import dream_postgres/driver/query/step.{
 import dream_postgres/driver/transaction.{
   type TransactionTracker, track, track_step,
 }
+import dream_postgres/raw.{type StatementDescription}
 import gleam/option
 import gleam/result.{map_error}
 
