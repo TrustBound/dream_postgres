@@ -11,6 +11,7 @@ import dream_postgres/driver/cell.{type CommandResult}
 import dream_postgres/driver/connection/call as connection_call
 import dream_postgres/driver/connection/simple_query as connection_simple_query
 import dream_postgres/driver/connection/status as connection_status
+import dream_postgres/driver/deadline.{Within}
 import dream_postgres/driver/pool as driver_pool
 import dream_postgres/driver/pool/holds as pool_holds
 import dream_postgres/driver/pool/pool_failure
@@ -299,7 +300,7 @@ fn sql_answer_from_session(session: Session, request: Request) -> Outcome {
       connection_simple_query.run_simple_query(
         connection,
         driver_executor.statement(request.sql, None, settings.secrets),
-        settings.query_timeout_milliseconds,
+        Within(settings.query_timeout_milliseconds),
       )
       |> result.map(fn(outcomes) {
         SqlAnswer(results: list.map(outcomes, fn(outcome) { outcome.result }))

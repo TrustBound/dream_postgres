@@ -9,6 +9,7 @@ import dream_postgres/driver/connection/process_message.{
 import dream_postgres/driver/connection/request_failure.{
   type ConnectionStateError, type SettleError, SettleFailed,
 }
+import dream_postgres/driver/deadline.{type RequestDeadline}
 import gleam/dict
 import gleam/option.{type Option}
 import gleam/result
@@ -44,7 +45,8 @@ pub fn transaction_status(
 /// ## Parameters
 ///
 /// - `connection`: the connection
-/// - `deadline_milliseconds`: the longest time to wait
+/// - `deadline`: how long the request may take: `Within(milliseconds)`, or
+///   `Unbounded` to wait until the server answers
 ///
 /// ## Returns
 ///
@@ -55,9 +57,9 @@ pub fn transaction_status(
 ///   is gone, or the deadline passed
 pub fn settled_transaction_status(
   connection: Connection(text),
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
 ) -> Result(TransactionStatus, SettleError(text)) {
-  request(connection, SettledStatusRequest, deadline_milliseconds, SettleFailed)
+  request(connection, SettledStatusRequest, deadline, SettleFailed)
 }
 
 fn snapshot_status(snapshot: Snapshot(text)) -> TransactionStatus {

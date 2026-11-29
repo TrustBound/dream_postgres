@@ -24,6 +24,7 @@ import dream_postgres/driver/connection/settings.{ConnectionConfig}
 import dream_postgres/driver/connection/simple_query as connection_simple_query
 import dream_postgres/driver/connection/statement as connection_statement
 import dream_postgres/driver/connection/status as connection_status
+import dream_postgres/driver/deadline.{Within}
 import dream_postgres/driver/housekeeping_sql.{catalog_load, rollback}
 import dream_postgres/driver/transport.{ConnectRefused}
 import dream_test/context.{type Context}
@@ -200,13 +201,13 @@ fn watch_late_server(
     connection_simple_query.run_simple_query(
       connection,
       connection_statement.statement("SELECT 1"),
-      5000,
+      Within(5000),
     )
   let early_prepare =
     connection_extended_query.prepare(
       connection,
       connection_statement.statement("SELECT 1"),
-      5000,
+      Within(5000),
     )
   let early_run =
     connection_extended_query.run(
@@ -214,24 +215,28 @@ fn watch_late_server(
       connection_statement.statement("SELECT 1"),
       [],
       [],
-      5000,
+      Within(5000),
     )
   let early_settle =
-    connection_status.settled_transaction_status(connection, 5000)
+    connection_status.settled_transaction_status(connection, Within(5000))
   let early_copy =
     connection_copy_caller.copy_from(
       connection,
       connection_statement.statement("COPY items FROM STDIN"),
-      5000,
+      Within(5000),
       send_nothing,
     )
   let early_housekeeping_run =
-    connection_extended_query.run_housekeeping(connection, catalog_load, 5000)
+    connection_extended_query.run_housekeeping(
+      connection,
+      catalog_load,
+      Within(5000),
+    )
   let early_housekeeping_simple_query =
     connection_simple_query.run_housekeeping_simple_query(
       connection,
       rollback,
-      5000,
+      Within(5000),
     )
   use Nil <- try(start_forwarder(port, first_driver_server.port))
   let connected_event = next_event_after_failed_connects(events)
@@ -239,7 +244,7 @@ fn watch_late_server(
     connection_simple_query.run_simple_query(
       connection,
       connection_statement.statement("SELECT 1"),
-      5000,
+      Within(5000),
     )
   Ok(LateServer(
     connection:,

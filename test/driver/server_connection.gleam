@@ -33,6 +33,7 @@ import dream_postgres/driver/connection/statement as connection_statement
 import dream_postgres/driver/connection/status.{
   server_parameter, transaction_status,
 }
+import dream_postgres/driver/deadline.{Within}
 import dream_postgres/driver/login.{ServerRejectedLogin}
 import dream_postgres/driver/login/login_config.{
   type ChannelBindingSetting, type LoginConfig, type Password,
@@ -378,7 +379,11 @@ pub fn run_control_simple_query(
   connection: Connection(String),
   sql: String,
 ) -> Result(Nil, String) {
-  run_simple_query(connection, connection_statement.statement(sql), 5000)
+  run_simple_query(
+    connection,
+    connection_statement.statement(sql),
+    Within(5000),
+  )
   |> replace(Nil)
   |> map_error(fn(error) { "could not run " <> sql <> ": " <> inspect(error) })
 }
@@ -456,7 +461,7 @@ pub fn run_setup_statement(
   sql: String,
 ) -> fn(Connection(String)) -> Result(Connection(String), String) {
   setup_step(fn(connection) {
-    run(connection, connection_statement.statement(sql), [], [], 5000)
+    run(connection, connection_statement.statement(sql), [], [], Within(5000))
     |> map_error(fn(error) { "could not run " <> sql <> ": " <> inspect(error) })
   })
 }
@@ -467,7 +472,11 @@ pub fn run_failing_simple_query(
   sql: String,
 ) -> fn(Connection(String)) -> Result(Connection(String), String) {
   fn(connection) {
-    run_simple_query(connection, connection_statement.statement(sql), 5000)
+    run_simple_query(
+      connection,
+      connection_statement.statement(sql),
+      Within(5000),
+    )
     |> require_failure(connection, sql)
   }
 }
@@ -488,7 +497,13 @@ pub fn run_failing_statement_within(
   deadline: Int,
 ) -> fn(Connection(String)) -> Result(Connection(String), String) {
   fn(connection) {
-    run(connection, connection_statement.statement(sql), [], [], deadline)
+    run(
+      connection,
+      connection_statement.statement(sql),
+      [],
+      [],
+      Within(deadline),
+    )
     |> require_failure(connection, sql)
   }
 }
@@ -500,7 +515,13 @@ pub fn run_failing_statement_with_parameters(
   parameters: List(Cell),
 ) -> fn(Connection(String)) -> Result(Connection(String), String) {
   fn(connection) {
-    run(connection, connection_statement.statement(sql), parameters, [], 5000)
+    run(
+      connection,
+      connection_statement.statement(sql),
+      parameters,
+      [],
+      Within(5000),
+    )
     |> require_failure(connection, sql)
   }
 }
@@ -772,7 +793,7 @@ pub fn lock_request(
     run_simple_query(
       proxied.connection,
       connection_statement.statement(advisory_lock_sql(proxied.lock_key)),
-      5000,
+      Within(5000),
     )
   }
 }
@@ -1057,7 +1078,11 @@ pub fn query_text(
   connection: Connection(String),
   sql: String,
 ) -> Result(String, String) {
-  run_simple_query(connection, connection_statement.statement(sql), 5000)
+  run_simple_query(
+    connection,
+    connection_statement.statement(sql),
+    Within(5000),
+  )
   |> single_text
 }
 
@@ -1231,7 +1256,7 @@ fn wait_for_one(
   deadline: Int,
 ) -> Result(Nil, String) {
   let answer =
-    run_simple_query(control, connection_statement.statement(sql), 5000)
+    run_simple_query(control, connection_statement.statement(sql), Within(5000))
   let expired = now_milliseconds() > deadline
   case answer, expired {
     Ok([Outcome(result: CommandResult(rows: [[Text(<<"1">>)]], ..), ..)]), _ ->

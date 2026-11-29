@@ -4,12 +4,50 @@
 //// The setup of a connection has one deadline for the TCP connect, TLS and
 //// the login together. Each blocking step waits only for the time that is
 //// left, so the whole setup ends by the deadline.
+////
+//// A request has a deadline of its own, which can also be unbounded: a
+//// request with no deadline waits until the server answers.
 
 import gleam/int.{max, min}
 
 /// A point in time on the monotonic clock, in milliseconds.
 pub opaque type Deadline {
   Deadline(at_milliseconds: Int)
+}
+
+/// How long a request may take, from the moment the connection process
+/// takes it.
+pub type RequestDeadline {
+  /// The request ends after `milliseconds`: the driver cancels it on the
+  /// server, and its caller gets `DeadlinePassed`.
+  Within(milliseconds: Int)
+  /// The request has no deadline: no timer runs and no cancel is sent, and
+  /// the caller waits until the server answers, or until the connection
+  /// ends.
+  Unbounded
+}
+
+/// The deadline of a request, made longer by `milliseconds`: the time
+/// that a caller waits for the answer of a request with this deadline. A
+/// request with no deadline stays unbounded.
+///
+/// ## Parameters
+///
+/// - `deadline`: the deadline of the request
+/// - `milliseconds`: the time to add
+///
+/// ## Returns
+///
+/// `Within` the sum, or `Unbounded`.
+pub fn extend(
+  deadline: RequestDeadline,
+  by milliseconds: Int,
+) -> RequestDeadline {
+  case deadline {
+    Within(milliseconds: deadline_milliseconds) ->
+      Within(deadline_milliseconds + milliseconds)
+    Unbounded -> Unbounded
+  }
 }
 
 /// A deadline `milliseconds` from now.

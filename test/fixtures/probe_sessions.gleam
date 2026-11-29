@@ -17,6 +17,7 @@ import dream_postgres/driver/connection/outcome.{type Outcome}
 import dream_postgres/driver/connection/settings.{ConnectionConfig} as connection_settings
 import dream_postgres/driver/connection/simple_query as connection_simple_query
 import dream_postgres/driver/connection/statement as connection_statement
+import dream_postgres/driver/deadline.{Within}
 import dream_postgres/driver/login/login_config.{PreferChannelBinding}
 import dream_postgres/driver/message.{Protocol30}
 import dream_postgres/driver/session_text.{utf8_text}
@@ -268,7 +269,7 @@ fn prepare_session(
     connection_simple_query.run_simple_query(
       started,
       connection_statement.statement(session_setup),
-      deadline_milliseconds,
+      Within(deadline_milliseconds),
     )
     |> result.map_error(string.inspect),
   )
@@ -278,7 +279,7 @@ fn prepare_session(
       connection_statement.statement(catalog_query),
       [],
       [],
-      deadline_milliseconds,
+      Within(deadline_milliseconds),
     )
     |> result.map_error(string.inspect),
   )

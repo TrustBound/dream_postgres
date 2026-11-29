@@ -109,9 +109,10 @@ pub type Link(text) {
   Lost(refusal: Refusal(text))
 }
 
-/// A request that waits, with its number and its deadline timer.
+/// A request that waits, with its number and its deadline timer. A
+/// request with no deadline has no timer.
 pub type Ticket(text) {
-  Ticket(id: Int, request: Request(text), timer: Timer)
+  Ticket(id: Int, request: Request(text), timer: Option(Timer))
 }
 
 /// The deadline of the request that runs. After the deadline, the caller
@@ -123,7 +124,7 @@ pub type Ticket(text) {
 pub type Current {
   Current(
     id: Int,
-    timer: Timer,
+    timer: Option(Timer),
     deadline_passed: Bool,
     cancel_confirmed: Bool,
     cancel_done: Bool,

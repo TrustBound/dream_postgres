@@ -18,6 +18,7 @@ import dream_postgres/driver/connection/request_failure.{
 }
 import dream_postgres/driver/connection/settings.{ConnectionConfig}
 import dream_postgres/driver/connection/simple_query as connection_simple_query
+import dream_postgres/driver/deadline.{type RequestDeadline}
 import dream_postgres/driver/listener/process_message.{
   type Listened, type ListenerConfig, type SessionMessage, ChannelHasZeroByte,
   CloseRequest, ConnectionChanged, ConnectionNotified, ListenAnswerUnexpected,
@@ -40,7 +41,7 @@ type SessionState {
     /// The process ID of the registry, looked up once when the session
     /// started.
     registry: Pid,
-    deadline_milliseconds: Int,
+    deadline: RequestDeadline,
   )
 }
 
@@ -97,11 +98,7 @@ fn session_initialised(
 ) -> actor.Initialised(SessionState, SessionMessage, Subject(SessionMessage)) {
   send_to_registry(registry, SessionStarted(subject, process.self()))
   let state =
-    SessionState(
-      connection: started.data,
-      registry:,
-      deadline_milliseconds: config.deadline_milliseconds,
-    )
+    SessionState(connection: started.data, registry:, deadline: config.deadline)
   let selector =
     process.new_selector()
     |> process.select(subject)
@@ -196,7 +193,7 @@ fn run(
   connection_simple_query.run_listener_simple_query(
     state.connection,
     sql,
-    state.deadline_milliseconds,
+    state.deadline,
   )
   |> replace(Nil)
 }

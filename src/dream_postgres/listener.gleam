@@ -3,6 +3,7 @@
 
 import dream_errors.{type Error}
 import dream_postgres/config.{type Config, pool_config}
+import dream_postgres/driver/deadline.{Within}
 import dream_postgres/driver/listener as driver_listener
 import dream_postgres/driver/listener/process_message
 import dream_postgres/driver/sink
@@ -93,9 +94,7 @@ pub fn start_listener(
   use checked <- result.try(pool_config(config, [], None))
   driver_listener.start(process_message.ListenerConfig(
     connection: checked.connection,
-    deadline_milliseconds: settings_query_timeout_milliseconds(
-      checked.attachment,
-    ),
+    deadline: Within(settings_query_timeout_milliseconds(checked.attachment)),
   ))
   |> result.map(Listener)
   |> result.map_error(fn(start_error) {
@@ -148,9 +147,7 @@ pub fn supervised_listener(
   driver_listener.supervised(
     process_message.ListenerConfig(
       connection: checked.connection,
-      deadline_milliseconds: settings_query_timeout_milliseconds(
-        checked.attachment,
-      ),
+      deadline: Within(settings_query_timeout_milliseconds(checked.attachment)),
     ),
     name,
   )

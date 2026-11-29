@@ -17,6 +17,7 @@ import dream_postgres/driver/cell.{
 import dream_postgres/driver/connection/call.{type Connection}
 import dream_postgres/driver/connection/copy_caller.{type CopySender} as connection_copy_caller
 import dream_postgres/driver/connection/statement as connection_statement
+import dream_postgres/driver/deadline.{Within}
 import dream_postgres/error.{
   type Reason, CopyNeedsBinaryCodec, CopyQueryHasParameters, InterceptorFailed,
   MalformedCopyStream,
@@ -172,7 +173,7 @@ fn store_rows(
   connection_copy_caller.copy_from(
     connection,
     driver_executor.statement(sql, None, secrets),
-    remaining,
+    Within(remaining),
     send_rows(_, rest, target, first_chunk),
   )
   |> result.map_error(driver_executor.copy_error_reason(_, endpoint))
@@ -449,7 +450,7 @@ fn stream_database_rows(
     connection_copy_caller.copy_to(
       connection,
       statement,
-      remaining,
+      Within(remaining),
       start,
       fn(copy_out, chunk) { read_chunk(copy_out, chunk, reading) },
     )

@@ -12,6 +12,7 @@ import dream_postgres/driver/connection/request_failure.{
   type PrepareError, type RunError,
 }
 import dream_postgres/driver/connection/statement.{statement}
+import dream_postgres/driver/deadline.{Within}
 import driver/server_connection.{run_control_simple_query, start_connection}
 import gleam/result.{map_error, replace, try}
 import gleam/string.{inspect}
@@ -60,7 +61,7 @@ pub fn run_after_changed_prepare(
     use _first <- try(prepare_select_all(connection))
     use Nil <- try(run_control_simple_query(connection, change_sql))
     use _second <- try(describe_select_all(connection))
-    run(connection, statement(select_all_sql), [], [], 5000)
+    run(connection, statement(select_all_sql), [], [], Within(5000))
     |> replace(Nil)
     |> map_error(inspect)
   }
@@ -71,14 +72,14 @@ pub fn run_after_changed_prepare(
 fn prepare_select_all(
   connection: connection_call.Connection(String),
 ) -> Result(StatementDescription(String), String) {
-  prepare(connection, statement(select_all_sql), 5000)
+  prepare(connection, statement(select_all_sql), Within(5000))
   |> map_error(inspect)
 }
 
 fn describe_select_all(
   connection: connection_call.Connection(String),
 ) -> Result(StatementDescription(String), String) {
-  describe_current(connection, statement(select_all_sql), 5000)
+  describe_current(connection, statement(select_all_sql), Within(5000))
   |> map_error(inspect)
 }
 
@@ -104,7 +105,7 @@ pub fn prepare_and_run_after_change(
     use _first <- try(prepare_select_all(connection))
     use Nil <- try(run_control_simple_query(connection, change_sql))
     use prepared <- try(prepare_select_all(connection))
-    let ran = run(connection, statement(select_all_sql), [], [], 5000)
+    let ran = run(connection, statement(select_all_sql), [], [], Within(5000))
     Ok(StaleOutcome(prepared:, ran:))
   }
   stop(connection)
@@ -118,5 +119,5 @@ pub fn describe_on_stopped_connection(
 ) -> Result(Result(StatementDescription(String), PrepareError(String)), String) {
   use connection <- try(start_connection(port))
   stop(connection)
-  Ok(describe_current(connection, statement(select_all_sql), 5000))
+  Ok(describe_current(connection, statement(select_all_sql), Within(5000)))
 }
