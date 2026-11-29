@@ -3,34 +3,22 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/codec/codec_type.{
-  type DecodeIssue, type TypeLookup, Codec, Malformed, binary_bytes, is_base,
+import dream_postgres/codec/value_reading.{
+  type DecodeIssue, type TypeLookup, Malformed, binary_bytes, is_base,
   wrong_size,
 }
-import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
 import gleam/bit_array
 import gleam/result
 
-pub const bit_string =
-  Codec(
-    name: "bit string",
-    gleam_type: "BitArray",
-    format: BinaryFormat,
-    accepts: accepts_bit_string,
-    encode: encode_bit_string,
-    decode: decode_bit_string,
-    placeholder: <<>>,
-  )
-
-fn accepts_bit_string(
+pub fn accepts_bit_string(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Bool {
   is_base(description, ["bit", "varbit"])
 }
 
-fn encode_bit_string(
+pub fn encode_bit_string(
   value: BitArray,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -40,7 +28,7 @@ fn encode_bit_string(
   Ok(Binary(<<length:size(32), value:bits, 0:size(padding)>>))
 }
 
-fn decode_bit_string(
+pub fn decode_bit_string(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,

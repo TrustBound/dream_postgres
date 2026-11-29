@@ -3,7 +3,7 @@
 //// then reads that text back and compares the value.
 
 import dream_postgres/codec
-import dream_postgres/codec/codec_type.{OutOfRange}
+import dream_postgres/codec/value_reading.{OutOfRange}
 import dream_postgres/geometry.{
   Box, Circle, Line, LineSegment, Path, Point, Polygon,
 }

@@ -8,9 +8,9 @@
 //// comes. The read of a row then follows that list, and refuses a reader
 //// that reads other columns for some values.
 
-import dream_postgres/codec/codec_type.{
-  type Codec, type DecodeIssue, type TypeLookup, Malformed, NullValue,
-  OutOfRange,
+import dream_postgres/codec/codec_type.{type Codec}
+import dream_postgres/codec/value_reading.{
+  type DecodeIssue, type TypeLookup, Malformed, NullValue, OutOfRange,
 }
 import dream_postgres/driver/message.{type Format, BinaryFormat, TextFormat}
 import dream_postgres/error.{

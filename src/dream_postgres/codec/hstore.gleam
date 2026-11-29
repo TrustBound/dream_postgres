@@ -4,8 +4,9 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/codec/codec_type.{
-  type DecodeIssue, type TypeLookup, Codec, Malformed, binary_bytes, is_base,
+import dream_postgres/codec/codec_type.{type Codec, new}
+import dream_postgres/codec/value_reading.{
+  type DecodeIssue, type TypeLookup, Malformed, binary_bytes, is_base,
   utf8_bytes, wrong_size,
 }
 import dream_postgres/driver/message.{BinaryFormat}
@@ -17,8 +18,8 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 
 // A function, not a constant: a constant cannot hold a Dict.
-pub fn hstore() -> codec_type.Codec(Dict(String, Option(String))) {
-  Codec(
+pub fn hstore() -> Codec(Dict(String, Option(String))) {
+  new(
     name: "hstore",
     gleam_type: "Dict(String, Option(String))",
     format: BinaryFormat,

@@ -29,22 +29,15 @@
 //// take that type stops the query before anything runs.
 
 import dream_postgres/codec/array
-import dream_postgres/codec/bit_string
 import dream_postgres/codec/codec_type.{
-  type DecodeIssue, type TypeLookup, Codec, Malformed, OutOfRange, binary_bytes,
-  is_base, special_float, utf8_text, wrong_size,
+  accepts_function, decode_function, encode_function, new,
 }
 import dream_postgres/codec/composite
-import dream_postgres/codec/geometry as geometry_codecs
 import dream_postgres/codec/hstore
-import dream_postgres/codec/json as json_codecs
-import dream_postgres/codec/network as network_codecs
-import dream_postgres/codec/numeric
 import dream_postgres/codec/range as range_codecs
-import dream_postgres/codec/text_search as text_search_codecs
-import dream_postgres/codec/tid as tid_codecs
-import dream_postgres/codec/time as time_codecs
-import dream_postgres/codec/vector as vector_codecs
+import dream_postgres/codec/value_reading.{
+  type DecodeIssue, Malformed, utf8_text,
+}
 import dream_postgres/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/query/definition
 import dream_postgres/range.{type Range}
@@ -53,11 +46,8 @@ import dream_postgres/raw.{
   Multirange, Null, Pseudo, Range, Text,
 }
 import dream_postgres/row/reader.{type Row}
-import dream_uuid.{type Uuid}
 import gleam/bit_array
 import gleam/dict.{type Dict}
-import gleam/float
-import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -107,14 +97,16 @@ pub fn codec_placeholder(codec: Codec(a)) -> a {
 
 /// A codec that also takes NULL, as `None`.
 pub fn nullable(inner: Codec(a)) -> Codec(Option(a)) {
-  Codec(
-    name: "nullable " <> inner.name,
-    gleam_type: "Option(" <> inner.gleam_type <> ")",
-    format: inner.format,
-    accepts: inner.accepts,
+  let inner_encode = encode_function(inner)
+  let inner_decode = decode_function(inner)
+  new(
+    name: "nullable " <> codec_type.name(inner),
+    gleam_type: "Option(" <> codec_type.gleam_type(inner) <> ")",
+    format: codec_type.format(inner),
+    accepts: accepts_function(inner),
     encode: fn(value, description, lookup) {
       case value {
-        Some(present) -> inner.encode(present, description, lookup)
+        Some(present) -> inner_encode(present, description, lookup)
         None -> Ok(Null)
       }
     },
@@ -122,7 +114,7 @@ pub fn nullable(inner: Codec(a)) -> Codec(Option(a)) {
       case value {
         Null -> Ok(None)
         Binary(..) | Text(..) ->
-          inner.decode(value, description, lookup) |> result.map(Some)
+          inner_decode(value, description, lookup) |> result.map(Some)
       }
     },
     placeholder: None,
@@ -175,7 +167,7 @@ pub fn enum(
 ) -> Codec(a) {
   let values = [first, ..rest]
   let labels = list.map(values, fn(pair) { pair.1 })
-  Codec(
+  new(
     name: "enum " <> type_name,
     gleam_type: type_name,
     format: BinaryFormat,
@@ -277,7 +269,7 @@ pub fn custom(
   from_text from_text: fn(String) -> Result(a, String),
   placeholder placeholder: a,
 ) -> Codec(a) {
-  Codec(
+  new(
     name: type_name,
     gleam_type: type_name,
     format: TextFormat,
@@ -297,137 +289,83 @@ pub fn custom(
 
 /// `int2`, `int4`, `int8` and `oid`, as `Int`. A value that does not fit
 /// the parameter's type is refused before the query is sent.
-pub const int =
-  Codec(
-    name: "int",
-    gleam_type: "Int",
-    format: BinaryFormat,
-    accepts: accepts_int,
-    encode: encode_int,
-    decode: decode_int,
-    placeholder: 0,
-  )
+pub const int = codec_type.int
 
 /// `float4` and `float8`, as `Float`. `NaN` and the infinities, which a
 /// `Float` cannot hold, give `OutOfRange`.
-pub const float =
-  Codec(
-    name: "float",
-    gleam_type: "Float",
-    format: BinaryFormat,
-    accepts: accepts_float,
-    encode: encode_float,
-    decode: decode_float,
-    placeholder: 0.0,
-  )
+pub const float = codec_type.float
 
 /// `bool`, as `Bool`.
-pub const bool =
-  Codec(
-    name: "bool",
-    gleam_type: "Bool",
-    format: BinaryFormat,
-    accepts: accepts_bool,
-    encode: encode_bool,
-    decode: decode_bool,
-    placeholder: False,
-  )
+pub const bool = codec_type.bool
 
 /// `text`, `varchar`, `bpchar`, `char`, `name` and the extension type
 /// `citext`, as `String`.
-pub const text =
-  Codec(
-    name: "text",
-    gleam_type: "String",
-    format: BinaryFormat,
-    accepts: accepts_text,
-    encode: encode_text,
-    decode: decode_text,
-    placeholder: "",
-  )
+pub const text = codec_type.text
 
 /// `bytea`, as `BitArray`.
-pub const bytea =
-  Codec(
-    name: "bytea",
-    gleam_type: "BitArray",
-    format: BinaryFormat,
-    accepts: accepts_bytea,
-    encode: encode_bytea,
-    decode: decode_bytea,
-    placeholder: <<>>,
-  )
+pub const bytea = codec_type.bytea
 
 /// `uuid`, as `dream_uuid.Uuid`.
-pub const uuid =
-  Codec(
-    name: "uuid",
-    gleam_type: "Uuid",
-    format: BinaryFormat,
-    accepts: accepts_uuid,
-    encode: encode_uuid,
-    decode: decode_uuid,
-    placeholder: placeholder_uuid,
-  )
+pub const uuid = codec_type.uuid
 
 /// `numeric`, as its exact text, for example `"1234.5600"`, `"NaN"` or
 /// `"Infinity"`. No digit is lost, and no float rounding happens. It uses
 /// the binary format, so it also reads a numeric field of a composite.
-pub const numeric = numeric.numeric
+pub const numeric = codec_type.numeric
 
 /// `json`, as a valid `Json` document.
-pub const json = json_codecs.json
+pub const json = codec_type.json
 
 /// `jsonb`, as a valid `Json` document.
-pub const jsonb = json_codecs.jsonb
+pub const jsonb = codec_type.jsonb
 
 /// `date`, as `gleam_time`'s `Date`. `infinity` and `-infinity` give
 /// `OutOfRange`: read them with `date_or_infinite`.
-pub const date = time_codecs.date
+pub const date = codec_type.date
 
 /// `date`, as a `MaybeInfinite(Date)`, which holds `infinity` too.
-pub const date_or_infinite = time_codecs.date_or_infinite
+pub const date_or_infinite = codec_type.date_or_infinite
 
 /// `time`, as `gleam_time`'s `TimeOfDay`, to the microsecond.
-pub const time = time_codecs.time
+pub const time = codec_type.time
 
 /// `timetz`, as a `TimeWithOffset`.
-pub const time_with_offset = time_codecs.time_with_offset
+pub const time_with_offset = codec_type.time_with_offset
 
 /// `timestamp`, as `gleam_time`'s `Timestamp`, read as UTC. A value is
 /// rounded to the nearest microsecond, as PostgreSQL stores it.
-pub const timestamp = time_codecs.timestamp_codec
+pub const timestamp = codec_type.timestamp_codec
 
 /// `timestamp`, as a `MaybeInfinite(Timestamp)`, which holds `infinity` too.
-pub const timestamp_or_infinite = time_codecs.timestamp_or_infinite
+pub const timestamp_or_infinite = codec_type.timestamp_or_infinite
 
 /// `timestamptz`, as `gleam_time`'s `Timestamp`.
-pub const timestamp_with_time_zone = time_codecs.timestamp_with_time_zone
+pub const timestamp_with_time_zone = codec_type.timestamp_with_time_zone
 
 /// `timestamptz`, as a `MaybeInfinite(Timestamp)`.
 pub const timestamp_with_time_zone_or_infinite =
-  time_codecs.timestamp_with_time_zone_or_infinite
+  codec_type.timestamp_with_time_zone_or_infinite
 
 /// `interval`, as an `Interval` of months, days and microseconds.
-pub const interval = time_codecs.interval
+pub const interval = codec_type.interval
 
 /// `interval`, as a `MaybeInfinite(Interval)`, for the infinite intervals of
 /// PostgreSQL 17 and later. PostgreSQL 16 has no infinite interval: it
 /// reads `PositiveInfinity` as the largest finite interval.
-pub const interval_or_infinite = time_codecs.interval_or_infinite
+pub const interval_or_infinite = codec_type.interval_or_infinite
 
 /// `inet` and `cidr`, as an `IpNetwork`. A `cidr` parameter with bits set
 /// right of its prefix is refused before the query is sent.
-pub const ip_network = network_codecs.ip_network
+pub const ip_network = codec_type.ip_network
 
 /// `macaddr` and `macaddr8`, as a `MacAddress`.
-pub const mac_address = network_codecs.mac_address
+pub const mac_address = codec_type.mac_address
 
 /// `bit` and `varbit`, as a `BitArray` of exactly their bits.
-pub const bit_string = bit_string.bit_string
+pub const bit_string = codec_type.bit_string
 
 /// `tid`, as a `Tid`.
-pub const tid = tid_codecs.tid_codec
+pub const tid = codec_type.tid_codec
 
 /// The extension type `hstore`, as a `Dict` of keys to values that can be
 /// NULL. A function, because a constant cannot hold a `Dict`.
@@ -436,25 +374,25 @@ pub fn hstore() -> Codec(Dict(String, Option(String))) {
 }
 
 /// `point`, as a `Point`.
-pub const point = geometry_codecs.point
+pub const point = codec_type.point
 
 /// `line`, as a `Line`.
-pub const line = geometry_codecs.line
+pub const line = codec_type.line
 
 /// `lseg`, as a `LineSegment`.
-pub const line_segment = geometry_codecs.line_segment
+pub const line_segment = codec_type.line_segment
 
 /// `box`, as a `Box`.
-pub const box = geometry_codecs.box
+pub const box = codec_type.box
 
 /// `path`, as a `Path`.
-pub const path = geometry_codecs.path
+pub const path = codec_type.path
 
 /// `polygon`, as a `Polygon`.
-pub const polygon = geometry_codecs.polygon
+pub const polygon = codec_type.polygon
 
 /// `circle`, as a `Circle`.
-pub const circle = geometry_codecs.circle
+pub const circle = codec_type.circle
 
 /// A codec of a range of the element codec's type, for any range type
 /// whose element the element codec takes:
@@ -481,19 +419,19 @@ pub fn multirange(element: Codec(a)) -> Codec(List(Range(a))) {
 }
 
 /// `tsvector`, as a list of lexemes.
-pub const text_search_vector = text_search_codecs.text_search_vector
+pub const text_search_vector = codec_type.text_search_vector
 
 /// `tsquery`, as a `TsQuery`.
-pub const text_search_query = text_search_codecs.text_search_query
+pub const text_search_query = codec_type.text_search_query
 
 /// The pgvector type `vector`, as a `Vector`.
-pub const vector = vector_codecs.vector
+pub const vector = codec_type.vector
 
 /// The pgvector type `halfvec`, as a `HalfVector`.
-pub const half_vector = vector_codecs.half_vector
+pub const half_vector = codec_type.half_vector
 
 /// The pgvector type `sparsevec`, as a `SparseVector`.
-pub const sparse_vector = vector_codecs.sparse_vector
+pub const sparse_vector = codec_type.sparse_vector
 
 /// A field of a composite value, with its codec, for the `write` function
 /// of `composite`.
@@ -552,207 +490,4 @@ pub fn composite(
   placeholder placeholder: a,
 ) -> Codec(a) {
   composite.composite(type_name:, read: reader, write: to_fields, placeholder:)
-}
-
-// --- int -----------------------------------------------------------------------
-
-fn accepts_int(description: TypeDescription, _lookup: TypeLookup) -> Bool {
-  is_base(description, ["int2", "int4", "int8", "oid"])
-}
-
-fn encode_int(
-  value: Int,
-  description: TypeDescription,
-  _lookup: TypeLookup,
-) -> Result(Cell, String) {
-  case description.name {
-    "int2" ->
-      in_range(value, -32_768, 32_767, "int2")
-      |> result.replace(Binary(<<value:size(16)>>))
-    "int4" ->
-      in_range(value, -2_147_483_648, 2_147_483_647, "int4")
-      |> result.replace(Binary(<<value:size(32)>>))
-    "oid" ->
-      in_range(value, 0, 4_294_967_295, "oid")
-      |> result.replace(Binary(<<value:size(32)>>))
-    _ ->
-      in_range(
-        value,
-        -9_223_372_036_854_775_808,
-        9_223_372_036_854_775_807,
-        "int8",
-      )
-      |> result.replace(Binary(<<value:size(64)>>))
-  }
-}
-
-fn in_range(
-  value: Int,
-  lowest: Int,
-  highest: Int,
-  type_name: String,
-) -> Result(Nil, String) {
-  case value >= lowest && value <= highest {
-    True -> Ok(Nil)
-    False -> Error(int.to_string(value) <> " is out of range for " <> type_name)
-  }
-}
-
-fn decode_int(
-  value: Cell,
-  description: TypeDescription,
-  _lookup: TypeLookup,
-) -> Result(Int, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
-  case description.name, bytes {
-    "oid", <<number:unsigned-size(32)>> -> Ok(number)
-    _, <<number:signed-size(16)>> -> Ok(number)
-    _, <<number:signed-size(32)>> -> Ok(number)
-    _, <<number:signed-size(64)>> -> Ok(number)
-    _, _ -> Error(wrong_size(description, bytes))
-  }
-}
-
-// --- float ---------------------------------------------------------------------
-
-fn accepts_float(description: TypeDescription, _lookup: TypeLookup) -> Bool {
-  is_base(description, ["float4", "float8"])
-}
-
-fn encode_float(
-  value: Float,
-  description: TypeDescription,
-  _lookup: TypeLookup,
-) -> Result(Cell, String) {
-  case description.name {
-    "float4" -> encode_float4(value)
-    _ -> Ok(Binary(<<value:float-size(64)>>))
-  }
-}
-
-fn encode_float4(value: Float) -> Result(Cell, String) {
-  case value >. largest_float4 || value <. 0.0 -. largest_float4 {
-    True -> Error(float.to_string(value) <> " is out of range for float4")
-    False -> Ok(Binary(<<value:float-size(32)>>))
-  }
-}
-
-fn decode_float(
-  value: Cell,
-  description: TypeDescription,
-  _lookup: TypeLookup,
-) -> Result(Float, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
-  case bytes {
-    <<number:float-size(32)>> -> Ok(number)
-    <<number:float-size(64)>> -> Ok(number)
-    <<sign:size(1), 255:size(8), fraction:size(23)>> ->
-      Error(OutOfRange(special_float(sign, fraction)))
-    <<sign:size(1), 2047:size(11), fraction:size(52)>> ->
-      Error(OutOfRange(special_float(sign, fraction)))
-    _ -> Error(wrong_size(description, bytes))
-  }
-}
-
-// The largest finite float4.
-const largest_float4 = 3.4028234663852886e38
-
-// --- bool ----------------------------------------------------------------------
-
-fn accepts_bool(description: TypeDescription, _lookup: TypeLookup) -> Bool {
-  is_base(description, ["bool"])
-}
-
-fn encode_bool(
-  value: Bool,
-  _description: TypeDescription,
-  _lookup: TypeLookup,
-) -> Result(Cell, String) {
-  case value {
-    True -> Ok(Binary(<<1>>))
-    False -> Ok(Binary(<<0>>))
-  }
-}
-
-fn decode_bool(
-  value: Cell,
-  description: TypeDescription,
-  _lookup: TypeLookup,
-) -> Result(Bool, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
-  case bytes {
-    <<1>> -> Ok(True)
-    <<0>> -> Ok(False)
-    _ -> Error(wrong_size(description, bytes))
-  }
-}
-
-// --- text ----------------------------------------------------------------------
-
-fn accepts_text(description: TypeDescription, _lookup: TypeLookup) -> Bool {
-  is_base(description, ["text", "varchar", "bpchar", "char", "name", "citext"])
-}
-
-fn encode_text(
-  value: String,
-  _description: TypeDescription,
-  _lookup: TypeLookup,
-) -> Result(Cell, String) {
-  Ok(Binary(bit_array.from_string(value)))
-}
-
-fn decode_text(
-  value: Cell,
-  _description: TypeDescription,
-  _lookup: TypeLookup,
-) -> Result(String, DecodeIssue) {
-  utf8_text(value)
-}
-
-// --- bytea ---------------------------------------------------------------------
-
-fn accepts_bytea(description: TypeDescription, _lookup: TypeLookup) -> Bool {
-  is_base(description, ["bytea"])
-}
-
-fn encode_bytea(
-  value: BitArray,
-  _description: TypeDescription,
-  _lookup: TypeLookup,
-) -> Result(Cell, String) {
-  Ok(Binary(value))
-}
-
-fn decode_bytea(
-  value: Cell,
-  _description: TypeDescription,
-  _lookup: TypeLookup,
-) -> Result(BitArray, DecodeIssue) {
-  binary_bytes(value)
-}
-
-// --- uuid ----------------------------------------------------------------------
-
-const placeholder_uuid = dream_uuid.nil
-
-fn accepts_uuid(description: TypeDescription, _lookup: TypeLookup) -> Bool {
-  is_base(description, ["uuid"])
-}
-
-fn encode_uuid(
-  value: Uuid,
-  _description: TypeDescription,
-  _lookup: TypeLookup,
-) -> Result(Cell, String) {
-  Ok(Binary(dream_uuid.to_bit_array(value)))
-}
-
-fn decode_uuid(
-  value: Cell,
-  description: TypeDescription,
-  _lookup: TypeLookup,
-) -> Result(Uuid, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
-  dream_uuid.from_bit_array(bytes)
-  |> result.replace_error(wrong_size(description, bytes))
 }
