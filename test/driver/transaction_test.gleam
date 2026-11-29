@@ -1,7 +1,7 @@
 //// Tests for `dream_postgres/driver/transaction`: the transaction status
 //// and the error that aborted a failed transaction, after each outcome.
 
-import dream_postgres/driver/cell.{
+import dream_postgres/driver/message.{
   type ServerReport, type TransactionStatus, Idle, InFailedTransaction,
   InTransaction,
 }

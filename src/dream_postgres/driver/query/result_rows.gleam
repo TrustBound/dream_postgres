@@ -2,11 +2,11 @@
 //// CommandComplete.
 
 import dream_postgres/driver/cell.{
-  type Cell, type ColumnDescription, type Format, Binary, BinaryFormat, Null,
-  Text, TextFormat,
+  type Cell, type ColumnDescription, Binary, Null, Text,
 }
 import dream_postgres/driver/message.{
-  type ResultColumn, CommandComplete, DataRow,
+  type Format, type ResultColumn, BinaryFormat, CommandComplete, DataRow,
+  TextFormat,
 }
 import dream_postgres/driver/query/machine.{
   type CellFormats, type Machine, type Transition, BoundFormats, ColumnFormats,

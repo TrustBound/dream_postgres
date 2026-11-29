@@ -18,28 +18,26 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/driver/cell.{
-  type Format, type ParameterDescription, type ServerReport,
-  type TransactionStatus, BinaryFormat, ColumnDescription, Idle,
-  InFailedTransaction, InTransaction, ServerReport, TextFormat,
-}
+import dream_postgres/driver/cell.{type ParameterDescription, ColumnDescription}
 import dream_postgres/driver/message.{
-  type BackendMessage, type DecodeStep, type EncryptionAnswer,
-  type ProtocolError, type ResultColumn, AuthenticationCleartextPassword,
-  AuthenticationGss, AuthenticationGssContinue, AuthenticationKerberosV5,
-  AuthenticationMd5Password, AuthenticationOk, AuthenticationSasl,
-  AuthenticationSaslContinue, AuthenticationSaslFinal, AuthenticationSspi,
-  BackendKeyData, BindComplete, CloseComplete, CommandComplete, CopyBothResponse,
+  type BackendMessage, type DecodeStep, type EncryptionAnswer, type Format,
+  type ProtocolError, type ResultColumn, type ServerReport,
+  type TransactionStatus, AuthenticationCleartextPassword, AuthenticationGss,
+  AuthenticationGssContinue, AuthenticationKerberosV5, AuthenticationMd5Password,
+  AuthenticationOk, AuthenticationSasl, AuthenticationSaslContinue,
+  AuthenticationSaslFinal, AuthenticationSspi, BackendKeyData, BinaryFormat,
+  BindComplete, CloseComplete, CommandComplete, CopyBothResponse,
   CopyDataFromServer, CopyDoneFromServer, CopyInResponse, CopyOutResponse,
   DataRow, Decoded, EmptyQueryResponse, EncryptionAccepted,
   EncryptionErrorResponse, EncryptionRefused, ErrorResponse,
-  FunctionCallResponse, InvalidMessageBody, InvalidMessageLength,
-  InvalidReportNumber, InvalidSecretKeyLength, InvalidUtf8, MissingReportField,
-  NeedMoreBytes, NegotiateProtocolVersion, NoData, NoticeResponse,
-  NotificationResponse, ParameterDescriptions, ParameterStatus, ParseComplete,
-  PortalSuspended, ReadyForQuery, ResultColumn, RowDescription, UnknownAnswer,
-  UnknownAuthenticationRequest, UnknownFormatCode, UnknownMessageType,
-  UnknownTransactionStatus,
+  FunctionCallResponse, Idle, InFailedTransaction, InTransaction,
+  InvalidMessageBody, InvalidMessageLength, InvalidReportNumber,
+  InvalidSecretKeyLength, InvalidUtf8, MissingReportField, NeedMoreBytes,
+  NegotiateProtocolVersion, NoData, NoticeResponse, NotificationResponse,
+  ParameterDescriptions, ParameterStatus, ParseComplete, PortalSuspended,
+  ReadyForQuery, ResultColumn, RowDescription, ServerReport, TextFormat,
+  UnknownAnswer, UnknownAuthenticationRequest, UnknownFormatCode,
+  UnknownMessageType, UnknownTransactionStatus,
 }
 import dream_postgres/driver/session_text.{type SessionText, read}
 import gleam/bit_array.{to_string}

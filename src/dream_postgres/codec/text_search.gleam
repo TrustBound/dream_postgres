@@ -17,6 +17,7 @@ import dream_postgres/codec/codec_type.{
   utf8_bytes,
 }
 import dream_postgres/driver/cell.{type Cell, type TypeDescription, Binary}
+import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/text_search.{
   type Lexeme, type TsQuery, type TsVector, type Weight, And, EmptyQuery, Lexeme,
   Not, Or, Phrase, Term, WeightA, WeightB, WeightC, WeightD,
@@ -42,7 +43,7 @@ pub const text_search_vector =
   Codec(
     name: "text search vector",
     gleam_type: "TsVector",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_text_search_vector,
     encode: encode_text_search_vector,
     decode: decode_text_search_vector,
@@ -212,7 +213,7 @@ pub const text_search_query =
   Codec(
     name: "text search query",
     gleam_type: "TsQuery",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_text_search_query,
     encode: encode_text_search_query,
     decode: decode_text_search_query,

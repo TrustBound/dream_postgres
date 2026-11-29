@@ -1,9 +1,7 @@
 //// The answer of the process to a caller when a step of the Extended Query
 //// protocol ends.
 
-import dream_postgres/driver/cell.{
-  type ServerReport, type StatementDescription, type TransactionStatus,
-}
+import dream_postgres/driver/cell.{type StatementDescription}
 import dream_postgres/driver/connection/notices.{
   after_step, plain_outcome, take_pending,
 }
@@ -18,6 +16,7 @@ import dream_postgres/driver/connection/request_failure.{
   RunCopyRefused, RunRefused,
 }
 import dream_postgres/driver/connection/state.{type Finisher, type State, State}
+import dream_postgres/driver/message.{type ServerReport, type TransactionStatus}
 import dream_postgres/driver/query/step.{
   type Failure, type StatementResult, CopyNotSupported, ServerError,
 } as query_step

@@ -1,10 +1,9 @@
 //// What a connection process tells its subscriber: that it connected, lost its
 //// connection, or could not connect.
 
-import dream_postgres/driver/cell.{type ServerReport}
 import dream_postgres/driver/connection/outcome.{type Violation}
 import dream_postgres/driver/login.{type LoginError}
-import dream_postgres/driver/message.{type ProtocolError}
+import dream_postgres/driver/message.{type ProtocolError, type ServerReport}
 import dream_postgres/driver/transport.{
   type SendError, type SocketError, type TransportError,
 }

@@ -8,7 +8,7 @@
 import dream_postgres/codec
 import dream_postgres/driver/catalog
 import dream_postgres/driver/catalog_table
-import dream_postgres/driver/cell.{BinaryFormat, Idle, Text}
+import dream_postgres/driver/cell.{Text}
 import dream_postgres/driver/channel_binding
 import dream_postgres/driver/connection/event as connection_event
 import dream_postgres/driver/connection/outcome as connection_outcome
@@ -16,7 +16,7 @@ import dream_postgres/driver/connection/request_failure as connection_request_fa
 import dream_postgres/driver/deadline.{Unbounded, Within}
 import dream_postgres/driver/login
 import dream_postgres/driver/login/login_config
-import dream_postgres/driver/message
+import dream_postgres/driver/message.{BinaryFormat, Idle}
 import dream_postgres/driver/pool/pool_failure
 import dream_postgres/driver/query/step as query_step
 import dream_postgres/driver/scram

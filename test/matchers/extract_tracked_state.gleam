@@ -1,7 +1,7 @@
 //// Extracts the transaction status and the aborting error code of a
 //// transaction tracker.
 
-import dream_postgres/driver/cell.{type ServerReport, type TransactionStatus}
+import dream_postgres/driver/message.{type ServerReport, type TransactionStatus}
 import dream_postgres/driver/transaction.{
   type TransactionTracker, aborting_error, transaction_status,
 }

@@ -2,13 +2,13 @@
 //// and Execute to run it, and both in one round trip.
 
 import dream_postgres/driver/cell.{
-  type Cell, type CommandResult, type Format, type ServerReport,
-  type StatementDescription, type TransactionStatus, StatementDescription,
+  type Cell, type CommandResult, type StatementDescription, StatementDescription,
 }
 import dream_postgres/driver/housekeeping_sql.{type HousekeepingSql}
 import dream_postgres/driver/message.{
-  type BackendMessage, type FrontendMessage, Bind, Close, Describe, Execute,
-  Parse, Portal, Statement, Sync,
+  type BackendMessage, type Format, type FrontendMessage, type ServerReport,
+  type TransactionStatus, Bind, Close, Describe, Execute, Parse, Portal,
+  Statement, Sync,
 }
 import dream_postgres/driver/query/machine.{
   type Machine, type Transition, BoundFormats, Continue, Ended, ExtendedProtocol,

@@ -2,7 +2,6 @@
 //// and notifications go through the sinks of a test, the subscribe of a
 //// sink to a listener, and the waits for what a sink sends.
 
-import dream_postgres/driver/cell.{type ServerReport}
 import dream_postgres/driver/connection/call.{type Connection}
 import dream_postgres/driver/connection/event.{type ConnectionEvent}
 import dream_postgres/driver/connection/outcome.{type Notification}
@@ -11,6 +10,7 @@ import dream_postgres/driver/listener.{type Listener, subscribe}
 import dream_postgres/driver/listener/process_message.{
   type ListenerMessage, type Subscription,
 }
+import dream_postgres/driver/message.{type ServerReport}
 import dream_postgres/driver/pool
 import dream_postgres/driver/pool/holds as pool_holds
 import dream_postgres/driver/pool/pool_event.{

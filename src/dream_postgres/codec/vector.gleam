@@ -11,6 +11,7 @@ import dream_postgres/codec/codec_type.{
   type DecodeIssue, type TypeLookup, Codec, Malformed, binary_bytes, is_base,
 }
 import dream_postgres/driver/cell.{type Cell, type TypeDescription, Binary}
+import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/vector.{type HalfVector, type SparseVector, type Vector}
 import gleam/bit_array
 import gleam/result
@@ -19,7 +20,7 @@ pub const vector =
   Codec(
     name: "vector",
     gleam_type: "Vector",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_vector,
     encode: encode_vector,
     decode: decode_vector,
@@ -32,7 +33,7 @@ pub const half_vector =
   Codec(
     name: "half vector",
     gleam_type: "HalfVector",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_half_vector,
     encode: encode_half_vector,
     decode: decode_half_vector,
@@ -45,7 +46,7 @@ pub const sparse_vector =
   Codec(
     name: "sparse vector",
     gleam_type: "SparseVector",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_sparse_vector,
     encode: encode_sparse_vector,
     decode: decode_sparse_vector,

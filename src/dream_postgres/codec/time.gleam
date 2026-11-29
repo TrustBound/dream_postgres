@@ -16,6 +16,7 @@ import dream_postgres/codec/codec_type.{
   wrong_size,
 }
 import dream_postgres/driver/cell.{type Cell, type TypeDescription, Binary}
+import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/time.{
   type Interval, type MaybeInfinite, type TimeWithOffset, Finite, Interval,
   NegativeInfinity, PositiveInfinity, TimeWithOffset,
@@ -48,7 +49,7 @@ pub const date =
   Codec(
     name: "date",
     gleam_type: "Date",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_date,
     encode: encode_date,
     decode: decode_date,
@@ -59,7 +60,7 @@ pub const date_or_infinite =
   Codec(
     name: "date or infinite",
     gleam_type: "MaybeInfinite(Date)",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_date,
     encode: encode_infinite_date,
     decode: decode_infinite_date,
@@ -162,7 +163,7 @@ pub const time =
   Codec(
     name: "time",
     gleam_type: "TimeOfDay",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_time,
     encode: encode_time,
     decode: decode_time,
@@ -237,7 +238,7 @@ pub const time_with_offset =
   Codec(
     name: "time with offset",
     gleam_type: "TimeWithOffset",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_time_with_offset,
     encode: encode_time_with_offset,
     decode: decode_time_with_offset,
@@ -291,7 +292,7 @@ pub const timestamp_codec =
   Codec(
     name: "timestamp",
     gleam_type: "Timestamp",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_timestamp,
     encode: encode_timestamp,
     decode: decode_timestamp,
@@ -302,7 +303,7 @@ pub const timestamp_or_infinite =
   Codec(
     name: "timestamp or infinite",
     gleam_type: "MaybeInfinite(Timestamp)",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_timestamp,
     encode: encode_infinite_timestamp,
     decode: decode_infinite_timestamp,
@@ -313,7 +314,7 @@ pub const timestamp_with_time_zone =
   Codec(
     name: "timestamp with time zone",
     gleam_type: "Timestamp",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_timestamp_with_time_zone,
     encode: encode_timestamp,
     decode: decode_timestamp,
@@ -324,7 +325,7 @@ pub const timestamp_with_time_zone_or_infinite =
   Codec(
     name: "timestamp with time zone or infinite",
     gleam_type: "MaybeInfinite(Timestamp)",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_timestamp_with_time_zone,
     encode: encode_infinite_timestamp,
     decode: decode_infinite_timestamp,
@@ -422,7 +423,7 @@ pub const interval =
   Codec(
     name: "interval",
     gleam_type: "Interval",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_interval,
     encode: encode_interval,
     decode: decode_interval,
@@ -433,7 +434,7 @@ pub const interval_or_infinite =
   Codec(
     name: "interval or infinite",
     gleam_type: "MaybeInfinite(Interval)",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_interval,
     encode: encode_infinite_interval,
     decode: decode_infinite_interval,

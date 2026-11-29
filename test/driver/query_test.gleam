@@ -5,18 +5,18 @@
 //// `decode_backend`.
 
 import dream_postgres/driver/cell.{
-  type ColumnDescription, type Format, type ServerReport, Binary, BinaryFormat,
-  ColumnDescription, CommandResult, Idle, InFailedTransaction, InTransaction,
-  Null, ParameterDescription, StatementDescription, Text, TextFormat,
+  type ColumnDescription, Binary, ColumnDescription, CommandResult, Null,
+  ParameterDescription, StatementDescription, Text,
 }
 import dream_postgres/driver/message.{
-  type BackendMessage, type ResultColumn, Bind, BindComplete, Close,
-  CloseComplete, CommandComplete, CopyBothResponse, CopyDataFromServer,
-  CopyDoneFromServer, CopyInResponse, CopyOutResponse, DataRow, Describe,
-  EmptyQueryResponse, ErrorResponse, Execute, NoData, NoticeResponse,
+  type BackendMessage, type Format, type ResultColumn, type ServerReport,
+  BinaryFormat, Bind, BindComplete, Close, CloseComplete, CommandComplete,
+  CopyBothResponse, CopyDataFromServer, CopyDoneFromServer, CopyInResponse,
+  CopyOutResponse, DataRow, Describe, EmptyQueryResponse, ErrorResponse, Execute,
+  Idle, InFailedTransaction, InTransaction, NoData, NoticeResponse,
   NotificationResponse, ParameterDescriptions, ParameterStatus, Parse,
   ParseComplete, Portal, PortalSuspended, Query, ReadyForQuery, ResultColumn,
-  RowDescription, Statement, Sync,
+  RowDescription, Statement, Sync, TextFormat,
 }
 import dream_postgres/driver/query/extended_query.{
   start_prepare, start_prepare_and_run, start_prepare_closing, start_run,
