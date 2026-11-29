@@ -17,7 +17,7 @@ import dream_postgres/driver/cell.{
 import dream_postgres/driver/connection/call.{type Connection}
 import dream_postgres/driver/connection/copy_caller.{type CopySender} as connection_copy_caller
 import dream_postgres/driver/connection/statement as connection_statement
-import dream_postgres/driver/deadline.{Within}
+import dream_postgres/driver/deadline.{type RequestDeadline}
 import dream_postgres/error.{
   type Reason, CopyNeedsBinaryCodec, CopyQueryHasParameters, InterceptorFailed,
   MalformedCopyStream,
@@ -29,6 +29,9 @@ import dream_postgres/interceptor.{
 }
 import dream_postgres/query/definition.{type Query, type Value}
 import dream_postgres/query/driver_executor.{type Endpoint, Endpoint}
+import dream_postgres/query/query_end.{
+  type QueryEnd, from_deadline, next_call_deadline,
+}
 import dream_postgres/query/runner.{type Executor}
 import dream_postgres/row/reader.{type CheckedRow, type Row, DescribedColumn}
 import dream_postgres/secrets.{type Secrets}
@@ -119,7 +122,7 @@ pub fn copy_from_database(
   catalog: Catalog,
   endpoint: Endpoint,
   secrets: Secrets,
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
 ) -> fn(Request) -> Outcome {
   fn(request: Request) {
     case request.kind {
@@ -129,7 +132,7 @@ pub fn copy_from_database(
           catalog,
           endpoint,
           secrets,
-          deadline_milliseconds,
+          deadline,
           request.sql,
           table,
           columns,
@@ -149,31 +152,22 @@ fn store_rows(
   catalog: Catalog,
   endpoint: Endpoint,
   secrets: Secrets,
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
   sql: String,
   table: Table,
   columns: List(String),
   rows: RowFeed,
 ) -> Result(Int, Reason) {
-  let deadline_at =
-    driver_executor.monotonic_milliseconds() + deadline_milliseconds
+  let query_end = from_deadline(deadline)
   let executor =
-    driver_executor.executor(
-      connection,
-      catalog,
-      endpoint,
-      secrets,
-      deadline_milliseconds,
-    )
+    driver_executor.executor(connection, catalog, endpoint, secrets, deadline)
   use target <- result.try(target(executor, table, columns))
   use #(first_chunk, rest) <- result.try(start_stream(rows, target))
-  use remaining <- result.try(driver_executor.remaining_milliseconds(
-    deadline_at,
-  ))
+  use copy_deadline <- result.try(next_call_deadline(query_end))
   connection_copy_caller.copy_from(
     connection,
     driver_executor.statement(sql, None, secrets),
-    Within(remaining),
+    copy_deadline,
     send_rows(_, rest, target, first_chunk),
   )
   |> result.map_error(driver_executor.copy_error_reason(_, endpoint))
@@ -332,11 +326,11 @@ pub fn copy_to(
   let reading = Reading(checked:, lookup:, fold:)
   let start = CopyOut(binary_format.new_reader(), initial, rows.watchers)
   let streamed = case rows.source {
-    DatabaseRows(connection:, sql:, name:, deadline_at:, host:, port:, secrets:) ->
+    DatabaseRows(connection:, sql:, name:, query_end:, host:, port:, secrets:) ->
       stream_database_rows(
         connection,
         driver_executor.statement(copy_to_sql(sql), name, secrets),
-        deadline_at,
+        query_end,
         Endpoint(host:, port:),
         start,
         reading,
@@ -391,19 +385,12 @@ pub fn copy_to_database(
   catalog: Catalog,
   endpoint: Endpoint,
   secrets: Secrets,
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
 ) -> fn(Request) -> Outcome {
   fn(request: Request) {
-    let deadline_at =
-      driver_executor.monotonic_milliseconds() + deadline_milliseconds
+    let query_end = from_deadline(deadline)
     let executor =
-      driver_executor.executor(
-        connection,
-        catalog,
-        endpoint,
-        secrets,
-        deadline_milliseconds,
-      )
+      driver_executor.executor(connection, catalog, endpoint, secrets, deadline)
     use description <- result.try(executor.prepare(request.sql, request.name))
     use types <- result.try(runner.describe_every_type(
       executor,
@@ -417,7 +404,7 @@ pub fn copy_to_database(
           connection:,
           sql: request.sql,
           name: request.name,
-          deadline_at:,
+          query_end:,
           host: endpoint.host,
           port: endpoint.port,
           secrets:,
@@ -438,19 +425,17 @@ fn no_parameters(count: Int) -> Result(Nil, Reason) {
 fn stream_database_rows(
   connection: Connection(String),
   statement: connection_statement.Statement(String),
-  deadline_at: Int,
+  query_end: QueryEnd,
   endpoint: Endpoint,
   start: CopyOut(accumulator),
   reading: Reading(a, accumulator),
 ) -> Result(CopyOut(accumulator), Reason) {
-  use remaining <- result.try(driver_executor.remaining_milliseconds(
-    deadline_at,
-  ))
+  use copy_deadline <- result.try(next_call_deadline(query_end))
   use copied <- result.try(
     connection_copy_caller.copy_to(
       connection,
       statement,
-      Within(remaining),
+      copy_deadline,
       start,
       fn(copy_out, chunk) { read_chunk(copy_out, chunk, reading) },
     )

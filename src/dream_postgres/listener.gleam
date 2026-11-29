@@ -3,14 +3,13 @@
 
 import dream_errors.{type Error}
 import dream_postgres/config.{type Config, pool_config}
-import dream_postgres/driver/deadline.{Within}
 import dream_postgres/driver/listener as driver_listener
 import dream_postgres/driver/listener/process_message
 import dream_postgres/driver/sink
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/error/failure.{failure_with_no_query}
 import dream_postgres/pool/connection_state.{
-  settings_host, settings_port, settings_query_timeout_milliseconds,
+  settings_host, settings_port, settings_query_deadline,
 }
 import dream_postgres/query/driver_executor
 import gleam/erlang/process.{type Monitor, type Subject}
@@ -63,8 +62,8 @@ pub type ListenMessage {
 /// Starts a listener with the server, the login and the TLS of the
 /// config, linked to the calling process. It waits until its connection
 /// is up: a server that does not answer gives an error. Each `LISTEN` may
-/// take the query timeout of the config. The pool settings of the config
-/// do not apply.
+/// take the query timeout of the config, with no limit for `NoTimeout`.
+/// The pool settings of the config do not apply.
 ///
 /// ### Start a listener and listen on a channel <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/listen_for_jobs.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
@@ -94,7 +93,7 @@ pub fn start_listener(
   use checked <- result.try(pool_config(config, [], None))
   driver_listener.start(process_message.ListenerConfig(
     connection: checked.connection,
-    deadline: Within(settings_query_timeout_milliseconds(checked.attachment)),
+    deadline: settings_query_deadline(checked.attachment),
   ))
   |> result.map(Listener)
   |> result.map_error(fn(start_error) {
@@ -147,7 +146,7 @@ pub fn supervised_listener(
   driver_listener.supervised(
     process_message.ListenerConfig(
       connection: checked.connection,
-      deadline: Within(settings_query_timeout_milliseconds(checked.attachment)),
+      deadline: settings_query_deadline(checked.attachment),
     ),
     name,
   )

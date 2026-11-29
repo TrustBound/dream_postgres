@@ -1000,7 +1000,7 @@ pub fn unit_tests() -> TestSuite {
           |> config.port(5449)
           |> config.pool_size(1)
           |> config.checkout_timeout(300)
-          |> config.query_timeout(1000)
+          |> config.query_timeout(config.TimeoutAfter(milliseconds: 1000))
 
         // Act and assert
         config

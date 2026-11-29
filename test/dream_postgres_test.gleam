@@ -22,6 +22,7 @@ import dream_postgres/numeric_codec_test
 import dream_postgres/pool_options_test
 import dream_postgres/posix_test
 import dream_postgres/query_test
+import dream_postgres/query_timeout_test
 import dream_postgres/reconnect_test
 import dream_postgres/recorder_test
 import dream_postgres/recording_test
@@ -76,6 +77,7 @@ pub fn main() {
     recorder_test.tests(),
     pool_options_test.unit_tests(),
     pool_options_test.tests(),
+    query_timeout_test.tests(),
     listener_test.mapping_tests(),
     listener_test.tests(),
     verify_test.unit_tests(),

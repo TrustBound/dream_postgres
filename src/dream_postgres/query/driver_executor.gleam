@@ -17,7 +17,7 @@ import dream_postgres/driver/connection/request_failure.{
   type SimpleQueryError,
 } as connection_request_failure
 import dream_postgres/driver/connection/statement.{type Statement} as connection_statement
-import dream_postgres/driver/deadline.{Within}
+import dream_postgres/driver/deadline.{type RequestDeadline}
 import dream_postgres/driver/listener.{type UnsubscribeError}
 import dream_postgres/driver/listener/process_message.{
   type ListenFailure, type ListenerError,
@@ -36,6 +36,7 @@ import dream_postgres/driver/transport.{
 }
 import dream_postgres/error.{type Reason}
 import dream_postgres/posix
+import dream_postgres/query/query_end.{from_deadline, next_call_deadline}
 import dream_postgres/query/runner.{
   type Executor, type RunFailure, Executor, RunFailed, StatementChanged,
 }
@@ -48,53 +49,53 @@ import gleam/result
 import gleam/string
 
 /// The executor that runs each call on the connection, and describes each
-/// type with the catalog. Each call waits at most `deadline_milliseconds`.
-/// The name of a query goes to the driver with its SQL, so the span of
-/// the statement carries it.
+/// type with the catalog. All the calls of the executor share one
+/// deadline, which starts here: each call gets the time that is left, and
+/// no call starts after it. With an `Unbounded` deadline, each call waits
+/// until the server answers. The name of a query goes to the driver with
+/// its SQL, so the span of the statement carries it.
 pub fn executor(
   connection: Connection(String),
   catalog: Catalog,
   endpoint: Endpoint,
   secrets: Secrets,
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
 ) -> Executor {
-  // One deadline for the whole query: each call gets the time that is
-  // left, and no call starts after the deadline.
-  let deadline_at = monotonic_milliseconds() + deadline_milliseconds
+  let query_end = from_deadline(deadline)
   Executor(
     prepare: fn(sql, name) {
-      use remaining <- result.try(remaining_milliseconds(deadline_at))
+      use call_deadline <- result.try(next_call_deadline(query_end))
       connection_extended_query.prepare(
         connection,
         statement(sql, name, secrets),
-        Within(remaining),
+        call_deadline,
       )
       |> result.map_error(prepare_error_reason(_, endpoint))
     },
     describe_current: fn(sql, name) {
-      use remaining <- result.try(remaining_milliseconds(deadline_at))
+      use call_deadline <- result.try(next_call_deadline(query_end))
       connection_extended_query.describe_current(
         connection,
         statement(sql, name, secrets),
-        Within(remaining),
+        call_deadline,
       )
       |> result.map_error(prepare_error_reason(_, endpoint))
     },
     describe_type: fn(type_id) {
-      use remaining <- result.try(remaining_milliseconds(deadline_at))
-      catalog.describe(catalog, connection, type_id, Within(remaining))
+      use call_deadline <- result.try(next_call_deadline(query_end))
+      catalog.describe(catalog, connection, type_id, call_deadline)
       |> result.map_error(catalog_error_reason(_, endpoint))
     },
     run: fn(sql, name, parameters, result_formats) {
-      use remaining <- result.try(
-        remaining_milliseconds(deadline_at) |> result.map_error(RunFailed),
+      use call_deadline <- result.try(
+        next_call_deadline(query_end) |> result.map_error(RunFailed),
       )
       connection_extended_query.run(
         connection,
         statement(sql, name, secrets),
         parameters,
         result_formats,
-        Within(remaining),
+        call_deadline,
       )
       |> result.map(fn(outcome) { outcome.result })
       |> result.map_error(run_failure(_, endpoint))
@@ -138,19 +139,6 @@ pub fn run_failure(
       RunFailed(run_error_reason(run_error, endpoint))
   }
 }
-
-@internal
-pub fn remaining_milliseconds(deadline_at: Int) -> Result(Int, Reason) {
-  let remaining = deadline_at - monotonic_milliseconds()
-  case remaining > 0 {
-    True -> Ok(remaining)
-    False -> Error(error.QueryTimeout(stopped_on_server: True))
-  }
-}
-
-@external(erlang, "dream_postgres_driver_executor_ffi", "monotonic_milliseconds")
-@internal
-pub fn monotonic_milliseconds() -> Int
 
 /// The server a connection talks to, for the connect failures of a
 /// connection that has not logged in yet.

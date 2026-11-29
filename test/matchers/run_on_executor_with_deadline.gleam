@@ -1,6 +1,7 @@
 //// A matcher that runs work on the executor of a driver connection of the
 //// chosen version, with a deadline for each query.
 
+import dream_postgres/driver/deadline.{type RequestDeadline}
 import dream_postgres/query/driver_executor
 import dream_postgres/query/runner.{type Executor}
 import dream_postgres/secrets.{secrets}
@@ -11,8 +12,8 @@ import fixtures/endpoints
 import fixtures/executor_sessions.{type ExecutorSessions}
 import gleam/option.{Some}
 
-/// Run `work` on the executor of the session of the chosen version, with a
-/// deadline of `deadline_milliseconds` for each query. The chain goes on
+/// Run `work` on the executor of the session of the chosen version, with
+/// `deadline` for each query: `Within(milliseconds)`, or `Unbounded`. The chain goes on
 /// with what `work` gives.
 ///
 /// ## Example
@@ -20,7 +21,7 @@ import gleam/option.{Some}
 /// ```gleam
 /// sessions
 /// |> should
-/// |> run_on_executor_with_deadline(1, fn(executor) {
+/// |> run_on_executor_with_deadline(Within(1), fn(executor) {
 ///   runner.affected(query.query("SELECT pg_sleep(1)"), executor, [])
 /// })
 /// |> be_error()
@@ -31,18 +32,18 @@ import gleam/option.{Some}
 /// ```
 pub fn run_on_executor_with_deadline(
   result: MatchResult(ExecutorSessions),
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
   work: fn(Executor) -> a,
 ) -> MatchResult(a) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(sessions) -> run_on_chosen(sessions, deadline_milliseconds, work)
+    MatchOk(sessions) -> run_on_chosen(sessions, deadline, work)
   }
 }
 
 fn run_on_chosen(
   sessions: ExecutorSessions,
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
   work: fn(Executor) -> a,
 ) -> MatchResult(a) {
   case executor_sessions.chosen(sessions) {
@@ -52,7 +53,7 @@ fn run_on_chosen(
         session.catalog,
         endpoints.example_endpoint(),
         secrets(),
-        deadline_milliseconds,
+        deadline,
       )
       |> work
       |> MatchOk
