@@ -3,9 +3,9 @@
 import dream_errors.{
   Conflict, Failed, Invalid, NotFound, Retry, Timeout, Unavailable,
 }
-import dream_postgres/driver/cell
 import dream_postgres/error.{PostgresError, ServerError}
 import dream_postgres/posix
+import dream_postgres/raw
 import dream_postgres/sql_state
 import dream_postgres/transaction
 import dream_test/matchers.{be_equal, be_none, be_some, or_fail_with, should}
@@ -1881,7 +1881,7 @@ pub fn tests() -> TestSuite {
           let failure =
             postgres_failure.with_reason(
               error.UnreadableCatalog(
-                error.UnreadableRow([cell.Text(<<"x">>), cell.Null]),
+                error.UnreadableRow([raw.Text(<<"x">>), raw.Null]),
               ),
             )
 

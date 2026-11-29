@@ -2,9 +2,6 @@
 //// and the read of the rows.
 
 import dream_postgres/codec
-import dream_postgres/driver/cell.{
-  Binary, ParameterDescription, StatementDescription,
-}
 import dream_postgres/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/error.{
   ColumnCountMismatch, DecodeFailed, ParameterCountMismatch, PostgresError,
@@ -12,6 +9,7 @@ import dream_postgres/error.{
 }
 import dream_postgres/query/definition
 import dream_postgres/query/runner.{RunFailed, StatementChanged}
+import dream_postgres/raw.{Binary, ParameterDescription, StatementDescription}
 import dream_postgres/row/reader.{single}
 import dream_test/matchers.{
   be_equal, be_error, be_none, be_ok, be_some, or_fail_with, should,

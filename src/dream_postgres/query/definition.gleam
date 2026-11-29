@@ -4,11 +4,11 @@
 //// server gave in the prepared statement's description, then written.
 
 import dream_postgres/codec/codec_type.{type Codec, type TypeLookup}
-import dream_postgres/driver/cell.{type Cell, type TypeDescription}
 import dream_postgres/driver/message.{type Format, BinaryFormat, TextFormat}
 import dream_postgres/error.{
   type Reason, EncodeFailed, ParameterCountMismatch, ParameterTypeMismatch,
 }
+import dream_postgres/raw.{type Cell, type TypeDescription}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -272,9 +272,9 @@ fn numbered_values(
 // bytes, and takes the codec's format.
 fn cell_format(value: Cell, codec_format: Format) -> Format {
   case value {
-    cell.Binary(..) -> BinaryFormat
-    cell.Text(..) -> TextFormat
-    cell.Null -> codec_format
+    raw.Binary(..) -> BinaryFormat
+    raw.Text(..) -> TextFormat
+    raw.Null -> codec_format
   }
 }
 

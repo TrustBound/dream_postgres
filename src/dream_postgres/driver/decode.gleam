@@ -18,7 +18,6 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/driver/cell.{type ParameterDescription, ColumnDescription}
 import dream_postgres/driver/message.{
   type BackendMessage, type DecodeStep, type EncryptionAnswer, type Format,
   type ProtocolError, type ResultColumn, type ServerReport,
@@ -40,6 +39,7 @@ import dream_postgres/driver/message.{
   UnknownMessageType, UnknownTransactionStatus,
 }
 import dream_postgres/driver/session_text.{type SessionText, read}
+import dream_postgres/raw.{type ParameterDescription, ColumnDescription}
 import gleam/bit_array.{to_string}
 import gleam/bool.{guard}
 import gleam/int.{parse}
@@ -362,7 +362,7 @@ fn parameter_types(
   case bytes {
     <<type_id:32, rest:bytes>> ->
       parameter_types(rest, count - 1, [
-        cell.ParameterDescription(type_id),
+        raw.ParameterDescription(type_id),
         ..collected
       ])
     _ -> Error(InvalidMessageBody(parameter_description_byte))

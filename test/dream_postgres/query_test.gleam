@@ -1,12 +1,12 @@
 //// Queries: the builder, and the check and write of the parameters.
 
 import dream_postgres/codec
-import dream_postgres/driver/cell.{Binary, Null}
 import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/error.{
   EncodeFailed, ParameterCountMismatch, ParameterTypeMismatch,
 }
 import dream_postgres/query/definition.{WrittenParameters}
+import dream_postgres/raw.{Binary, Null}
 import dream_test/matchers.{
   be_equal, be_error, be_none, be_ok, be_some, or_fail_with, should,
 }

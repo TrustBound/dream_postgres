@@ -3,10 +3,10 @@
 
 import dream_postgres/codec
 import dream_postgres/codec/codec_type.{Malformed}
-import dream_postgres/driver/cell.{Binary, Null}
 import dream_postgres/network.{
   IpNetwork, Ipv4, Ipv6, NotAMacAddress, NotAnIpNetwork,
 }
+import dream_postgres/raw.{Binary, Null}
 import dream_postgres/tid.{Tid}
 import dream_test/matchers.{
   be_equal, be_error, be_false, be_ok, be_true, or_fail_with, should,

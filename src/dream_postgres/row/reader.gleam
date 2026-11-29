@@ -12,15 +12,15 @@ import dream_postgres/codec/codec_type.{
   type Codec, type DecodeIssue, type TypeLookup, Malformed, NullValue,
   OutOfRange,
 }
-import dream_postgres/driver/cell.{
-  type Cell, type ColumnDescription, type TypeDescription,
-}
 import dream_postgres/driver/message.{type Format, BinaryFormat, TextFormat}
 import dream_postgres/error.{
   type Reason, AmbiguousColumnName, ColumnCountMismatch, ColumnReadTwice,
   ColumnTypeMismatch, CopyNeedsBinaryCodec, DecodeFailed, MixedColumnReaders,
   NoColumnAtPosition, NoColumnNamed, ProtocolViolation, ReaderDependsOnValue,
   UnexpectedNull, ValueOutOfRange,
+}
+import dream_postgres/raw.{
+  type Cell, type ColumnDescription, type TypeDescription,
 }
 import gleam/dict
 import gleam/int

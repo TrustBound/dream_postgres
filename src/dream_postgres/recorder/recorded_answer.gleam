@@ -3,7 +3,6 @@
 
 import dream_postgres/copy/executor
 import dream_postgres/copy/request.{type RowFeed}
-import dream_postgres/driver/cell.{type TypeDescription}
 import dream_postgres/error.{type Reason, RequestNotMatched, RequestNotRecorded}
 import dream_postgres/interceptor.{
   type Interceptor, type Outcome, type Request, CopyFrom, CopyTo, Request, Sql,
@@ -11,6 +10,7 @@ import dream_postgres/interceptor.{
 }
 import dream_postgres/query/definition.{type Value}
 import dream_postgres/query/runner
+import dream_postgres/raw.{type TypeDescription}
 import dream_postgres/recorder/recorder_state.{type State, State}
 import dream_postgres/recorder/written_entry.{
   feed_rows, recorded_outcome, recorded_sql,

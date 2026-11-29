@@ -1,7 +1,6 @@
 //// A prepare of one statement before a schema change, and a
 //// `describe_current` or a prepare after it, on a connection of its own.
 
-import dream_postgres/driver/cell.{type StatementDescription}
 import dream_postgres/driver/connection.{stop}
 import dream_postgres/driver/connection/call as connection_call
 import dream_postgres/driver/connection/extended_query.{
@@ -13,6 +12,7 @@ import dream_postgres/driver/connection/request_failure.{
 }
 import dream_postgres/driver/connection/statement.{statement}
 import dream_postgres/driver/deadline.{Within}
+import dream_postgres/raw.{type StatementDescription}
 import driver/server_connection.{run_control_simple_query, start_connection}
 import gleam/result.{map_error, replace, try}
 import gleam/string.{inspect}

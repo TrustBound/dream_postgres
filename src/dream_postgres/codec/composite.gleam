@@ -10,13 +10,13 @@
 import dream_postgres/codec/codec_type.{
   type Codec, type DecodeIssue, type TypeLookup, Codec, Malformed, binary_bytes,
 }
-import dream_postgres/driver/cell.{
-  type Cell, type TypeDescription, Array, Base, Binary, ColumnDescription,
-  Composite, Domain, Enum, Multirange, Null, Pseudo, Range, Text,
-}
 import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/error
 import dream_postgres/query/definition.{type Value}
+import dream_postgres/raw.{
+  type Cell, type TypeDescription, Array, Base, Binary, ColumnDescription,
+  Composite, Domain, Enum, Multirange, Null, Pseudo, Range, Text,
+}
 import dream_postgres/row/reader.{
   type DescribedColumn, type Row, DescribedColumn,
 }

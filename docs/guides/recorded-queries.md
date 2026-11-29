@@ -354,7 +354,7 @@ A recording is a JSON file. Its text is the same for the same requests and answe
 - The keys of each object are in alphabetical order.
 - It holds no time.
 - Each request is on its own line with its key, in the order that the answers came.
-- Each cell is hex: exactly the bytes that went over the wire.
+- Each cell is hex: exactly the bytes of the parameter as Dream Postgres sent it, or of the row as PostgreSQL sent it.
 - With each request are the types that its codecs need, so playback checks the codecs as a live run does.
 
 This recording holds one `BEGIN`:
@@ -370,7 +370,7 @@ This recording holds one `BEGIN`:
 }
 ```
 
-The number `dream_postgres_recording` is the format of the file. A file of another format does not load. `dream_postgres/recording` has the types of the file, and `recording.parse_recording` and `recording.format_recording` read and write it.
+The number `dream_postgres_recording` is the format of the file. A file of another format does not load. `dream_postgres/recording` has the types of the file, with the cells and the descriptions of `dream_postgres/raw`, and `recording.parse_recording` and `recording.format_recording` read and write it.
 
 ## What a recording does not hold
 

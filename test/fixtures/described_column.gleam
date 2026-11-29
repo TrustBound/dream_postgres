@@ -1,7 +1,7 @@
 //// Result columns with the description of their type, the way a row
 //// reader checks them.
 
-import dream_postgres/driver/cell.{type TypeDescription}
+import dream_postgres/raw.{type TypeDescription}
 import dream_postgres/row/reader.{type DescribedColumn, DescribedColumn}
 import fixtures/column_description
 

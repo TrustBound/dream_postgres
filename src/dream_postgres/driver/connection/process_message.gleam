@@ -1,7 +1,6 @@
 //// The messages that a connection process receives, and the requests that they
 //// carry.
 
-import dream_postgres/driver/cell.{type Cell, type StatementDescription}
 import dream_postgres/driver/connection/copy_exchange.{
   type CopyNotice, type CopyPush, type CopyStartError,
 }
@@ -21,6 +20,7 @@ import dream_postgres/driver/query/step.{type CopyDirection}
 import dream_postgres/driver/transport.{
   type ReceiveError, type SendError, type TransportError,
 }
+import dream_postgres/raw.{type Cell, type StatementDescription}
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Down, type ExitMessage, type Pid}

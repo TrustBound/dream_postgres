@@ -1,5 +1,5 @@
-//// The messages of the PostgreSQL wire protocol, versions 3.0 and 3.2, as
-//// Gleam values.
+//// The messages of the PostgreSQL frontend/backend protocol, versions 3.0
+//// and 3.2, as Gleam values.
 ////
 //// `driver/encode` writes a `FrontendMessage` as bytes, and `driver/decode`
 //// reads bytes as a `BackendMessage`. Neither touches a socket. The names
@@ -17,7 +17,7 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/driver/cell.{
+import dream_postgres/raw.{
   type Cell, type ColumnDescription, type ParameterDescription,
 }
 import gleam/option.{type Option}
@@ -39,7 +39,7 @@ pub type Target {
   Portal(name: String)
 }
 
-/// The wire format of a parameter or of a result column.
+/// The format, binary or text, of a parameter or of a result column.
 pub type Format {
   BinaryFormat
   TextFormat
@@ -96,7 +96,7 @@ pub type FrontendMessage(text) {
 }
 
 /// One result column of a RowDescription: the description that the client
-/// gets, and the two fields that only the wire needs.
+/// gets, and the two fields that only the protocol needs.
 pub type ResultColumn(text) {
   ResultColumn(
     column: ColumnDescription(text),
@@ -313,7 +313,7 @@ pub type EncodeError {
   ZeroByteInString(field: String)
   /// A list has more items than a 16-bit count can give (65535).
   TooManyItems(field: String, count: Int)
-  /// A number is outside the range of its wire field.
+  /// A number is outside the range of its field in the message.
   NumberOutOfRange(field: String, value: Int)
   /// A cancel secret key shorter than 4 or longer than 256 bytes.
   SecretKeyLengthOutOfRange(length: Int)

@@ -8,11 +8,11 @@
 
 import dream_postgres/codec.{type Codec}
 import dream_postgres/codec/codec_type.{type TypeLookup}
-import dream_postgres/driver/cell.{
+import dream_postgres/error.{type Reason, SecretColumnNotReplaced}
+import dream_postgres/raw.{
   type Cell, type ColumnDescription, type StatementDescription,
   type TypeDescription, Binary, Null, Text,
 }
-import dream_postgres/error.{type Reason, SecretColumnNotReplaced}
 import gleam/dict
 import gleam/list
 import gleam/result

@@ -3,7 +3,6 @@
 //// documentation ("Message Formats"), and each value that a layout cannot
 //// hold.
 
-import dream_postgres/driver/cell.{Binary, Null, Text}
 import dream_postgres/driver/encode.{encode, length_field}
 import dream_postgres/driver/message.{
   type EncodeError, type FrontendMessage, BinaryFormat, Bind, CancelRequest,
@@ -13,6 +12,7 @@ import dream_postgres/driver/message.{
   TooManyItems, ZeroByteInString,
 }
 import dream_postgres/driver/session_text.{utf8_text}
+import dream_postgres/raw.{Binary, Null, Text}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}

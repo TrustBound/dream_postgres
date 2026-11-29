@@ -11,12 +11,12 @@ import dream_postgres/codec/codec_type.{
   type DecodeIssue, type TypeLookup, Codec, Malformed, binary_bytes, is_base,
   read_float8,
 }
-import dream_postgres/driver/cell.{type Cell, type TypeDescription, Binary}
 import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/geometry.{
   type Box, type Circle, type Line, type LineSegment, type Path, type Point,
   type Polygon, Box, Circle, Line, LineSegment, Path, Point, Polygon,
 }
+import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
 import gleam/list
 import gleam/result
 

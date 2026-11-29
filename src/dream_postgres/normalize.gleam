@@ -35,15 +35,15 @@
 //// ```
 
 import dream_postgres/copy/request
-import dream_postgres/driver/cell.{
-  type Cell, type CommandResult, type StatementDescription, type TypeDescription,
-  Binary, CommandResult, Null, Text,
-}
 import dream_postgres/interceptor.{
   type Answer, type Interceptor, type Request, CopyFrom, CopyFromAnswer, CopyTo,
   CopyToAnswer, Request, Sql, SqlAnswer, Statement, StatementAnswer,
 }
 import dream_postgres/query/definition
+import dream_postgres/raw.{
+  type Cell, type CommandResult, type StatementDescription, type TypeDescription,
+  Binary, CommandResult, Null, Text,
+}
 import dream_uuid
 import gleam/bit_array
 import gleam/dict.{type Dict}

@@ -8,7 +8,6 @@
 import dream_postgres/codec
 import dream_postgres/driver/catalog
 import dream_postgres/driver/catalog_table
-import dream_postgres/driver/cell.{Text}
 import dream_postgres/driver/channel_binding
 import dream_postgres/driver/connection/event as connection_event
 import dream_postgres/driver/connection/outcome as connection_outcome
@@ -28,6 +27,7 @@ import dream_postgres/query/query_end.{
   EndsAt, NoEnd, monotonic_milliseconds, next_call_deadline,
 }
 import dream_postgres/query/runner
+import dream_postgres/raw.{Text}
 import dream_postgres/row/reader.{column, row, single}
 import dream_postgres/sql_state.{SyntaxError, UniqueViolation}
 import dream_test/context
@@ -537,7 +537,7 @@ pub fn mapping_tests() -> TestSuite {
         fn() {
           // Act and assert
           connection_request_failure.RunStatementChanged(
-            cell.StatementDescription([], []),
+            raw.StatementDescription([], []),
           )
           |> should
           |> map_run_error()
@@ -857,11 +857,11 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("a changed statement goes back to the runner", fn() {
         // Act and assert
         connection_request_failure.RunStatementChanged(
-          cell.StatementDescription([], []),
+          raw.StatementDescription([], []),
         )
         |> should
         |> map_run_failure()
-        |> be_equal(runner.StatementChanged(cell.StatementDescription([], [])))
+        |> be_equal(runner.StatementChanged(raw.StatementDescription([], [])))
         |> or_fail_with("Expected StatementChanged with the new description")
       }),
       unit.it("a failed request is RunFailed", fn() {

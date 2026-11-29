@@ -6,8 +6,9 @@
 //// and answers: the keys of each object are in alphabetical order, there
 //// is no time in it, and each request is on its own line, in the order
 //// the answers came. Each request has its key, which playback compares.
-//// Each cell is hex, so a value is exactly the bytes that went over the
-//// wire. A parameter of `secret_parameter` is
+//// Each cell is hex, so a value is exactly the bytes of the parameter as
+//// Dream Postgres sent it, or of the row as PostgreSQL sent it. A parameter
+//// of `secret_parameter` is
 //// `{"secret":{"codec":"<codec>"}}`, with no bytes. With each request are
 //// the types that its codecs need, so playback checks the codecs as a
 //// live run does.
@@ -23,13 +24,6 @@
 //// }
 //// ```
 
-import dream_postgres/driver/cell.{
-  type Cell, type ColumnDescription, type CommandResult,
-  type StatementDescription, type TypeDescription, type TypeKind, Array, Base,
-  Binary, ColumnDescription, CommandResult, Composite, Domain, Enum, Multirange,
-  Null, ParameterDescription, Pseudo, Range, StatementDescription, Text,
-  TypeDescription,
-}
 import dream_postgres/driver/message.{ServerReport}
 import dream_postgres/error.{
   type Reason, type ServerError, type Severity, AmbiguousColumnName,
@@ -51,6 +45,13 @@ import dream_postgres/error.{
   UndecodableServerMessage, UnexpectedCommitAnswer, UnexpectedIdleMessage,
   UnexpectedListenAnswer, UnexpectedNull, UnexpectedServerMessage, UnknownType,
   UnlistedSeverity, UnreadableCatalog, ValueOutOfRange, WarningSeverity,
+}
+import dream_postgres/raw.{
+  type Cell, type ColumnDescription, type CommandResult,
+  type StatementDescription, type TypeDescription, type TypeKind, Array, Base,
+  Binary, ColumnDescription, CommandResult, Composite, Domain, Enum, Multirange,
+  Null, ParameterDescription, Pseudo, Range, StatementDescription, Text,
+  TypeDescription,
 }
 import dream_postgres/sql_state
 import gleam/bit_array
@@ -118,8 +119,8 @@ pub type WrittenParameters {
 
 /// One parameter of a statement as it was written.
 pub type WrittenParameter {
-  /// The cell of the parameter: exactly the bytes that went over the
-  /// wire.
+  /// The cell of the parameter: exactly the bytes that Dream Postgres sent
+  /// to PostgreSQL.
   WrittenCell(cell: Cell)
   /// A parameter of `query.secret_parameter`. The file keeps the
   /// name of its codec and no bytes, and playback takes any value with
