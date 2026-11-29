@@ -54,7 +54,7 @@ pub type Slot {
   Slot(
     process: MemberProcess,
     /// The member's connection process, while it has one.
-    connection: Option(Connection),
+    connection: Option(Connection(String)),
     /// Whether the connection has a session with the server now.
     connected: Bool,
     usage: Usage,
@@ -102,7 +102,7 @@ pub type State(attachment) {
     holders: Dict(Int, Holder),
     /// The checkouts that wait, oldest first.
     waiters: List(Waiter),
-    last_connect_error: Option(ConnectError),
+    last_connect_error: Option(ConnectError(String)),
     /// The next lease or waiter ID.
     next_id: Int,
     phase: Phase,

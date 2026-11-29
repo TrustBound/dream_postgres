@@ -19,7 +19,7 @@ import gleam/option.{type Option, map}
 /// |> or_fail_with("Expected the division error")
 /// ```
 pub fn extract_tracked_state(
-  result: MatchResult(TransactionTracker),
+  result: MatchResult(TransactionTracker(String)),
 ) -> MatchResult(#(TransactionStatus, Option(String))) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)

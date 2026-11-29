@@ -23,7 +23,7 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected RunStatementChanged with both columns")
 /// ```
 pub fn extract_changed_column_names(
-  result: MatchResult(RunError),
+  result: MatchResult(RunError(String)),
 ) -> MatchResult(List(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -31,7 +31,9 @@ pub fn extract_changed_column_names(
   }
 }
 
-fn changed_column_names_of(error: RunError) -> MatchResult(List(String)) {
+fn changed_column_names_of(
+  error: RunError(String),
+) -> MatchResult(List(String)) {
   case error {
     RunStatementChanged(description) ->
       MatchOk(map(description.columns, column_name))

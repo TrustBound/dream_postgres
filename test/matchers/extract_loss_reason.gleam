@@ -22,7 +22,7 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected the loss of the connection")
 /// ```
 pub fn extract_loss_reason(
-  result: MatchResult(RequestFailure),
+  result: MatchResult(RequestFailure(String)),
 ) -> MatchResult(LossReason) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -30,7 +30,7 @@ pub fn extract_loss_reason(
   }
 }
 
-fn reason_of(value: RequestFailure) -> MatchResult(LossReason) {
+fn reason_of(value: RequestFailure(String)) -> MatchResult(LossReason) {
   case value {
     ConnectionEnded(ConnectionLost(reason)) -> MatchOk(reason)
     _other ->

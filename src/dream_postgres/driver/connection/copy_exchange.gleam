@@ -14,23 +14,23 @@ import gleam/option.{type Option}
 
 /// Why a COPY that the process ran gave no row count: what its caller
 /// gets with its start, its calls, or its end.
-pub type CopyFault {
-  CopyFaultFailed(failure: RequestFailure)
+pub type CopyFault(text) {
+  CopyFaultFailed(failure: RequestFailure(text))
   CopyFaultRefused(
-    report: ServerReport(String),
+    report: ServerReport(text),
     transaction_status: TransactionStatus,
   )
-  CopyFaultNotStarted(completed: Option(Outcome))
+  CopyFaultNotStarted(completed: Option(Outcome(text)))
 }
 
 /// Why the start of a COPY failed.
-pub type CopyStartError {
+pub type CopyStartError(text) {
   /// The process refused the request before it ran.
-  StartRefused(refusal: Refusal)
+  StartRefused(refusal: Refusal(text))
   /// The statement cannot be written.
   StartUnencodable(error: EncodeError)
   /// The COPY ended before it started.
-  StartEnded(fault: CopyFault)
+  StartEnded(fault: CopyFault(text))
 }
 
 /// What the caller of a COPY tells the process while its COPY runs. No
@@ -65,28 +65,28 @@ pub type CopyDone(value) {
 
 /// What the process pushes to the caller of a COPY. The caller waits for
 /// a push or for the end of the process, so each wait ends.
-pub type CopyPush {
+pub type CopyPush(text) {
   /// A row of a `COPY ... TO STDOUT`. The process reads nothing more from
   /// the socket until the caller sends `RowTaken`.
   PushedRow(row: BitArray)
   /// The end of the COPY: its row count, or why there is none. The
   /// process pushes it once.
-  PushedEnd(result: Result(Int, CopyFault), warning_code: Option(String))
+  PushedEnd(result: Result(Int, CopyFault(text)), warning_code: Option(String))
 }
 
 /// The caller's side of a COPY that runs.
-pub type CopySession {
+pub type CopySession(text) {
   CopySession(
     id: Reference,
     /// The monitor of the caller's process.
     monitor: Monitor,
     /// The caller waits for the start of the COPY.
-    start: Option(ReplyTo(Result(Nil, CopyStartError))),
+    start: Option(ReplyTo(Result(Nil, CopyStartError(text)))),
     /// Where the process pushes the rows and the end.
-    pushes: ReplyTo(CopyPush),
+    pushes: ReplyTo(CopyPush(text)),
     /// The chunks that wait for the end of the COPY, which is their
     /// answer.
-    waiting_chunks: List(ReplyTo(Result(Nil, ChunkError))),
+    waiting_chunks: List(ReplyTo(Result(Nil, ChunkError(text)))),
     /// The caller ended its side of the COPY: it needs the COPY no more
     /// after the process pushed the end.
     finished: Bool,
@@ -99,33 +99,37 @@ pub type CopySession {
 /// A COPY that ended, whose caller did not finish its side yet. The
 /// process pushed the end to the caller already. The connection serves no
 /// other request until the caller finishes, or until its process ends.
-pub type EndedCopy {
-  EndedCopy(id: Reference, monitor: Monitor, result: Result(Int, CopyFault))
+pub type EndedCopy(text) {
+  EndedCopy(
+    id: Reference,
+    monitor: Monitor,
+    result: Result(Int, CopyFault(text)),
+  )
 }
 
 /// Makes where the connection process pushes the rows and the end of a
 /// COPY: a monitor of the process that is also an alias of the caller.
 @external(erlang, "dream_postgres_connection_ffi", "open_pushes")
-pub fn open_pushes(pid: Pid) -> ReplyTo(CopyPush)
+pub fn open_pushes(pid: Pid) -> ReplyTo(CopyPush(text))
 
 /// Waits for the next push, for the end of the connection process, or for
 /// `timeout` milliseconds.
 @external(erlang, "dream_postgres_connection_ffi", "receive_push")
 pub fn receive_push(
-  pushes: ReplyTo(CopyPush),
+  pushes: ReplyTo(CopyPush(text)),
   timeout: Int,
-) -> Result(CopyPush, CallFailure)
+) -> Result(CopyPush(text), CallFailure)
 
 /// Waits for the end of a COPY, for the end of the connection process, or
 /// for `timeout` milliseconds. A row is not an end: no row comes after
 /// the caller ended its side.
 @external(erlang, "dream_postgres_connection_ffi", "receive_end")
 pub fn receive_end(
-  pushes: ReplyTo(CopyPush),
+  pushes: ReplyTo(CopyPush(text)),
   timeout: Int,
-) -> Result(#(Result(Int, CopyFault), Option(String)), CallFailure)
+) -> Result(#(Result(Int, CopyFault(text)), Option(String)), CallFailure)
 
 /// Turns the pushes off: a push that comes later is dropped, and the
 /// pushes that wait in the mailbox are taken out.
 @external(erlang, "dream_postgres_connection_ffi", "close_pushes")
-pub fn close_pushes(pushes: ReplyTo(CopyPush)) -> Nil
+pub fn close_pushes(pushes: ReplyTo(CopyPush(text))) -> Nil

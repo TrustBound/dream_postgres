@@ -24,7 +24,7 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected the server to end the session")
 /// ```
 pub fn extract_ending_report(
-  result: MatchResult(ConnectionEnd),
+  result: MatchResult(ConnectionEnd(String)),
 ) -> MatchResult(ServerReport(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -32,7 +32,9 @@ pub fn extract_ending_report(
   }
 }
 
-fn report_of(error: ConnectionEnd) -> MatchResult(ServerReport(String)) {
+fn report_of(
+  error: ConnectionEnd(String),
+) -> MatchResult(ServerReport(String)) {
   case error {
     ServerEndedConnection(report) -> MatchOk(report)
     _other ->

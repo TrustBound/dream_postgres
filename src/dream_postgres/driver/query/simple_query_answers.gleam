@@ -10,9 +10,9 @@ import dream_postgres/driver/query/result_rows.{add_row, finish_statement}
 import dream_postgres/driver/query/step.{type UnexpectedMessage}
 
 pub fn simple_query_row_answer(
-  machine: Machine,
-  message: BackendMessage(String),
-) -> Result(Transition, UnexpectedMessage) {
+  machine: Machine(text),
+  message: BackendMessage(text),
+) -> Result(Transition(text), UnexpectedMessage(text)) {
   case message {
     DataRow(values:) -> add_row(machine, values)
     CommandComplete(tag:) -> finish_statement(machine, tag)

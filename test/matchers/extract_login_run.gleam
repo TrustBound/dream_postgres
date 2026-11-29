@@ -17,7 +17,7 @@ import gleam/string.{inspect}
 /// What a login gave: the bytes of each reply in order, and the outcome if
 /// it ended.
 pub type LoginRun {
-  LoginRun(replies: List(BitArray), outcome: Option(LoginOutcome))
+  LoginRun(replies: List(BitArray), outcome: Option(LoginOutcome(String)))
 }
 
 /// Takes the result of `start`, and gives each message to `step` in turn.
@@ -34,9 +34,11 @@ pub type LoginRun {
 /// |> or_fail_with("Expected a login with no password")
 /// ```
 pub fn extract_login_run(
-  result: MatchResult(Result(#(LoginState, LoginMessage), LoginStartError)),
+  result: MatchResult(
+    Result(#(LoginState(String), LoginMessage(String)), LoginStartError),
+  ),
   messages: List(BackendMessage(String)),
-) -> MatchResult(Result(LoginRun, LoginError)) {
+) -> MatchResult(Result(LoginRun, LoginError(String))) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(started) -> run_started(started, messages)
@@ -44,9 +46,9 @@ pub fn extract_login_run(
 }
 
 fn run_started(
-  started: Result(#(LoginState, LoginMessage), LoginStartError),
+  started: Result(#(LoginState(String), LoginMessage(String)), LoginStartError),
   messages: List(BackendMessage(String)),
-) -> MatchResult(Result(LoginRun, LoginError)) {
+) -> MatchResult(Result(LoginRun, LoginError(String))) {
   case started {
     Ok(started) -> MatchOk(run(started, messages))
     Error(error) ->
@@ -62,17 +64,17 @@ fn run_started(
 }
 
 fn run(
-  started: #(LoginState, LoginMessage),
+  started: #(LoginState(String), LoginMessage(String)),
   messages: List(BackendMessage(String)),
-) -> Result(LoginRun, LoginError) {
+) -> Result(LoginRun, LoginError(String)) {
   run_messages(started.0, messages, [])
 }
 
 fn run_messages(
-  state: LoginState,
+  state: LoginState(String),
   messages: List(BackendMessage(String)),
   replies: List(BitArray),
-) -> Result(LoginRun, LoginError) {
+) -> Result(LoginRun, LoginError(String)) {
   case messages {
     [] -> Ok(LoginRun(reverse(replies), None))
     [message, ..rest] ->
@@ -81,10 +83,10 @@ fn run_messages(
 }
 
 fn next_step(
-  login_step: LoginStep,
+  login_step: LoginStep(String),
   rest: List(BackendMessage(String)),
   replies: List(BitArray),
-) -> Result(LoginRun, LoginError) {
+) -> Result(LoginRun, LoginError(String)) {
   case login_step {
     Continue(state:, reply:) ->
       run_messages(state, rest, add_reply(replies, reply))
@@ -94,7 +96,7 @@ fn next_step(
 
 fn add_reply(
   replies: List(BitArray),
-  reply: Option(LoginMessage),
+  reply: Option(LoginMessage(String)),
 ) -> List(BitArray) {
   case reply {
     Some(message) -> [encode_login_message(message), ..replies]

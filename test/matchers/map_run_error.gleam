@@ -17,7 +17,9 @@ import fixtures/endpoints
 /// |> be_equal(error.CopyStatementRefused(statements_run: 0))
 /// |> or_fail_with("Expected CopyStatementRefused")
 /// ```
-pub fn map_run_error(result: MatchResult(RunError)) -> MatchResult(Reason) {
+pub fn map_run_error(
+  result: MatchResult(RunError(String)),
+) -> MatchResult(Reason) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(run_error) ->

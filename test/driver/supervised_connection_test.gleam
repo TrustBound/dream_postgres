@@ -151,17 +151,20 @@ pub fn tests() -> TestSuite {
 /// What a supervised connection did before and after its server listened.
 type LateServer {
   LateServer(
-    connection: Connection,
-    first_event: Result(ConnectionEvent, Nil),
-    early_simple_query: Result(List(Outcome), SimpleQueryError),
-    early_prepare: Result(StatementDescription(String), PrepareError),
-    early_run: Result(Outcome, RunError),
-    early_settle: Result(TransactionStatus, SettleError),
-    early_copy: Result(Int, CopyError(ChunkError)),
-    early_housekeeping_run: Result(Outcome, HousekeepingError),
-    early_housekeeping_simple_query: Result(List(Outcome), HousekeepingError),
-    connected_event: Result(ConnectionEvent, Nil),
-    late_request: Result(List(Outcome), SimpleQueryError),
+    connection: Connection(String),
+    first_event: Result(ConnectionEvent(String), Nil),
+    early_simple_query: Result(List(Outcome(String)), SimpleQueryError(String)),
+    early_prepare: Result(StatementDescription(String), PrepareError(String)),
+    early_run: Result(Outcome(String), RunError(String)),
+    early_settle: Result(TransactionStatus, SettleError(String)),
+    early_copy: Result(Int, CopyError(ChunkError(String), String)),
+    early_housekeeping_run: Result(Outcome(String), HousekeepingError(String)),
+    early_housekeeping_simple_query: Result(
+      List(Outcome(String)),
+      HousekeepingError(String),
+    ),
+    connected_event: Result(ConnectionEvent(String), Nil),
+    late_request: Result(List(Outcome(String)), SimpleQueryError(String)),
   )
 }
 
@@ -188,9 +191,9 @@ fn start_before_server() -> Result(LateServer, String) {
 }
 
 fn watch_late_server(
-  connection: Connection,
+  connection: Connection(String),
   port: Int,
-  events: process.Subject(ConnectionEvent),
+  events: process.Subject(ConnectionEvent(String)),
 ) -> Result(LateServer, String) {
   let first_event = next_event(events)
   let early_simple_query =

@@ -15,8 +15,8 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 /// |> or_fail_with("Expected both notices")
 /// ```
 pub fn extract_asynchronous_messages(
-  result: MatchResult(Outcome(value, failure)),
-) -> MatchResult(List(AsynchronousMessage)) {
+  result: MatchResult(Outcome(value, failure, String)),
+) -> MatchResult(List(AsynchronousMessage(String))) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(outcome) -> MatchOk(outcome.asynchronous_messages)

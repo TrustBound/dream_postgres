@@ -114,7 +114,7 @@ pub fn copy_from(
 /// COPY starts. A later row that cannot be written ends the COPY with no
 /// row stored.
 pub fn copy_from_database(
-  connection: Connection,
+  connection: Connection(String),
   catalog: Catalog,
   endpoint: Endpoint,
   secrets: Secrets,
@@ -144,7 +144,7 @@ pub fn copy_from_database(
 }
 
 fn store_rows(
-  connection: Connection,
+  connection: Connection(String),
   catalog: Catalog,
   endpoint: Endpoint,
   secrets: Secrets,
@@ -217,7 +217,7 @@ fn start_stream(
 }
 
 fn send_rows(
-  sender: CopySender,
+  sender: CopySender(String),
   rows: RowFeed,
   target: Target,
   pending: BitArray,
@@ -235,7 +235,7 @@ fn send_rows(
 // Sends the pending bytes once they fill a chunk, and gives what is still
 // pending.
 fn send_full(
-  sender: CopySender,
+  sender: CopySender(String),
   pending: BitArray,
 ) -> Result(BitArray, Reason) {
   case bit_array.byte_size(pending) >= chunk_bytes {
@@ -244,7 +244,7 @@ fn send_full(
   }
 }
 
-fn send(sender: CopySender, chunk: BitArray) -> Result(Nil, Reason) {
+fn send(sender: CopySender(String), chunk: BitArray) -> Result(Nil, Reason) {
   connection_copy_caller.send_chunk(sender, chunk)
   |> result.map_error(driver_executor.chunk_error_reason)
 }
@@ -386,7 +386,7 @@ fn finish_watchers(
 /// COPY itself starts when the reader is checked, and must end before the
 /// deadline that starts here.
 pub fn copy_to_database(
-  connection: Connection,
+  connection: Connection(String),
   catalog: Catalog,
   endpoint: Endpoint,
   secrets: Secrets,
@@ -435,8 +435,8 @@ fn no_parameters(count: Int) -> Result(Nil, Reason) {
 }
 
 fn stream_database_rows(
-  connection: Connection,
-  statement: connection_statement.Statement,
+  connection: Connection(String),
+  statement: connection_statement.Statement(String),
   deadline_at: Int,
   endpoint: Endpoint,
   start: CopyOut(accumulator),

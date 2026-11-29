@@ -19,7 +19,7 @@ import fixtures/endpoints
 /// |> or_fail_with("Expected the reason of the function")
 /// ```
 pub fn map_copy_error(
-  result: MatchResult(CopyError(Reason)),
+  result: MatchResult(CopyError(Reason, String)),
 ) -> MatchResult(Reason) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)

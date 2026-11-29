@@ -34,7 +34,7 @@ import gleam/string
 pub type ProbeSession {
   ProbeSession(
     version: Int,
-    connection: Connection,
+    connection: Connection(String),
     types: Dict(Int, TypeDescription),
   )
 }
@@ -209,7 +209,7 @@ pub fn type_of(
 /// probe_sessions.first_cell(outcome)
 /// // -> Ok(Text(<<"7">>))
 /// ```
-pub fn first_cell(outcome: Outcome) -> Result(Cell, String) {
+pub fn first_cell(outcome: Outcome(String)) -> Result(Cell, String) {
   outcome.result.rows
   |> list.first
   |> result.try(list.first)
@@ -262,7 +262,7 @@ fn start_session(server: Server) -> Result(ProbeSession, String) {
 }
 
 fn prepare_session(
-  started: Connection,
+  started: Connection(String),
 ) -> Result(Dict(Int, TypeDescription), String) {
   use _ <- result.try(
     connection_simple_query.run_simple_query(

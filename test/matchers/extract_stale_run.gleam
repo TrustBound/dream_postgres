@@ -20,7 +20,7 @@ import driver/server_prepare.{type StaleOutcome}
 /// ```
 pub fn extract_stale_run(
   result: MatchResult(StaleOutcome),
-) -> MatchResult(Result(Outcome, RunError)) {
+) -> MatchResult(Result(Outcome(String), RunError(String))) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(outcome) -> MatchOk(outcome.ran)

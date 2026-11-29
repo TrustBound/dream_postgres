@@ -36,10 +36,10 @@ import dream_postgres/driver/housekeeping_sql.{type HousekeepingSql}
 /// - `Error(SimpleQueryRequestFailed(failure))`: the request failed on its
 ///   connection
 pub fn run_simple_query(
-  connection: Connection,
-  statement: Statement,
+  connection: Connection(text),
+  statement: Statement(text),
   deadline_milliseconds: Int,
-) -> Result(List(Outcome), SimpleQueryError) {
+) -> Result(List(Outcome(text)), SimpleQueryError(text)) {
   // A simple query is not parameterized, so its SQL may hold values: it is not
   // recorded (OTel semantic conventions at commit 7c8eb86d04,
   // docs/db/database-spans.md note 15: "Non-parameterized query text SHOULD NOT
@@ -75,10 +75,10 @@ pub fn run_simple_query(
 /// - `Error(HousekeepingFailed(failure))`: the request failed on its
 ///   connection
 pub fn run_housekeeping_simple_query(
-  connection: Connection,
+  connection: Connection(text),
   sql: HousekeepingSql,
   deadline_milliseconds: Int,
-) -> Result(List(Outcome), HousekeepingError) {
+) -> Result(List(Outcome(text)), HousekeepingError(text)) {
   request(
     connection,
     HousekeepingSimpleQueryRequest(sql, _),
@@ -102,18 +102,18 @@ pub fn run_housekeeping_simple_query(
 ///
 /// The result of `run_simple_query`, with the same errors.
 pub fn run_listener_simple_query(
-  connection: Connection,
-  sql: String,
+  connection: Connection(text),
+  sql: text,
   deadline_milliseconds: Int,
-) -> Result(List(Outcome), SimpleQueryError) {
+) -> Result(List(Outcome(text)), SimpleQueryError(text)) {
   run_simple_query_without_span(connection, sql, deadline_milliseconds)
 }
 
 fn run_simple_query_without_span(
-  connection: Connection,
-  sql: String,
+  connection: Connection(text),
+  sql: text,
   deadline_milliseconds: Int,
-) -> Result(List(Outcome), SimpleQueryError) {
+) -> Result(List(Outcome(text)), SimpleQueryError(text)) {
   request(
     connection,
     SimpleQueryRequest(sql, _),

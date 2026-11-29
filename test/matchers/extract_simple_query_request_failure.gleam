@@ -20,15 +20,17 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected ConnectionProcessDown")
 /// ```
 pub fn extract_simple_query_request_failure(
-  result: MatchResult(SimpleQueryError),
-) -> MatchResult(RequestFailure) {
+  result: MatchResult(SimpleQueryError(String)),
+) -> MatchResult(RequestFailure(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(error) -> failure_of(error)
   }
 }
 
-fn failure_of(error: SimpleQueryError) -> MatchResult(RequestFailure) {
+fn failure_of(
+  error: SimpleQueryError(String),
+) -> MatchResult(RequestFailure(String)) {
   case error {
     SimpleQueryRequestFailed(failure) -> MatchOk(failure)
     _other ->

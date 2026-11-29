@@ -37,7 +37,7 @@ pub type LoginFailure {
   DecodeFailed(error: ProtocolError)
   NonceRefused(error: ClientNonceError)
   StartFailed(error: LoginStartError)
-  LoginFailed(error: LoginError)
+  LoginFailed(error: LoginError(String))
 }
 
 /// One test login.
@@ -56,7 +56,7 @@ pub type TestLogin {
 pub fn log_in(
   server: Server,
   test_login: TestLogin,
-) -> Result(LoginOutcome, LoginFailure) {
+) -> Result(LoginOutcome(String), LoginFailure) {
   log_in_with(server, test_login, login.random_client_nonce())
 }
 
@@ -66,7 +66,7 @@ pub fn log_in_with_nonce(
   server: Server,
   test_login: TestLogin,
   nonce_bytes: BitArray,
-) -> Result(LoginOutcome, LoginFailure) {
+) -> Result(LoginOutcome(String), LoginFailure) {
   use nonce <- try(login.client_nonce(nonce_bytes) |> map_error(NonceRefused))
   log_in_with(server, test_login, nonce)
 }
@@ -75,7 +75,7 @@ fn log_in_with(
   server: Server,
   test_login: TestLogin,
   nonce: ClientNonce,
-) -> Result(LoginOutcome, LoginFailure) {
+) -> Result(LoginOutcome(String), LoginFailure) {
   use config <- try(login_config(test_login))
   use connection <- try(open(server, test_login))
   let outcome = run_login(connection, config, nonce)
@@ -109,7 +109,7 @@ fn close_with(
 
 fn login_config(
   test_login: TestLogin,
-) -> Result(login_config.LoginConfig, LoginFailure) {
+) -> Result(login_config.LoginConfig(String), LoginFailure) {
   login_config.new(
     user: test_login.user,
     database: servers.database,
@@ -141,9 +141,9 @@ fn open(
 
 fn run_login(
   connection: Connection,
-  config: login_config.LoginConfig,
+  config: login_config.LoginConfig(String),
   nonce: ClientNonce,
-) -> Result(#(LoginOutcome, BitArray), LoginFailure) {
+) -> Result(#(LoginOutcome(String), BitArray), LoginFailure) {
   use #(state, first) <- try(
     login.start(config, nonce, server_certificate(connection))
     |> map_error(StartFailed),
@@ -154,9 +154,9 @@ fn run_login(
 
 fn read_messages(
   connection: Connection,
-  state: LoginState,
+  state: LoginState(String),
   bytes: BitArray,
-) -> Result(#(LoginOutcome, BitArray), LoginFailure) {
+) -> Result(#(LoginOutcome(String), BitArray), LoginFailure) {
   case decode_backend(bytes, utf8_text()) {
     Ok(Decoded(message, rest)) ->
       login.step(state, message)
@@ -169,9 +169,9 @@ fn read_messages(
 
 fn next_step(
   connection: Connection,
-  login_step: login.LoginStep,
+  login_step: login.LoginStep(String),
   rest: BitArray,
-) -> Result(#(LoginOutcome, BitArray), LoginFailure) {
+) -> Result(#(LoginOutcome(String), BitArray), LoginFailure) {
   case login_step {
     LoggedIn(outcome) -> Ok(#(outcome, rest))
     Continue(state:, reply:) -> reply_and_read(connection, state, reply, rest)
@@ -180,17 +180,17 @@ fn next_step(
 
 fn reply_and_read(
   connection: Connection,
-  state: LoginState,
-  reply: Option(LoginMessage),
+  state: LoginState(String),
+  reply: Option(LoginMessage(String)),
   rest: BitArray,
-) -> Result(#(LoginOutcome, BitArray), LoginFailure) {
+) -> Result(#(LoginOutcome(String), BitArray), LoginFailure) {
   use Nil <- try(send_reply(connection, reply))
   read_messages(connection, state, rest)
 }
 
 fn send_reply(
   connection: Connection,
-  reply: Option(LoginMessage),
+  reply: Option(LoginMessage(String)),
 ) -> Result(Nil, LoginFailure) {
   case reply {
     Some(message) -> send_message(connection, message)
@@ -200,16 +200,16 @@ fn send_reply(
 
 fn read_more(
   connection: Connection,
-  state: LoginState,
+  state: LoginState(String),
   bytes: BitArray,
-) -> Result(#(LoginOutcome, BitArray), LoginFailure) {
+) -> Result(#(LoginOutcome(String), BitArray), LoginFailure) {
   use more <- try(receive(connection, 5000) |> map_error(ReceiveRefused))
   read_messages(connection, state, <<bytes:bits, more:bits>>)
 }
 
 fn send_message(
   connection: Connection,
-  message: LoginMessage,
+  message: LoginMessage(String),
 ) -> Result(Nil, LoginFailure) {
   send(connection, encode_login_message(message)) |> map_error(SendRefused)
 }

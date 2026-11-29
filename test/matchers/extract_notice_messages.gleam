@@ -16,7 +16,7 @@ import gleam/list.{map}
 /// |> or_fail_with("Expected a notice for each row")
 /// ```
 pub fn extract_notice_messages(
-  result: MatchResult(Outcome),
+  result: MatchResult(Outcome(String)),
 ) -> MatchResult(List(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)

@@ -17,7 +17,7 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 /// |> or_fail_with("Expected ConnectionProcessDown")
 /// ```
 pub fn map_request_failure(
-  result: MatchResult(RequestFailure),
+  result: MatchResult(RequestFailure(String)),
 ) -> MatchResult(Reason) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)

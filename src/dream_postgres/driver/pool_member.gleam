@@ -51,7 +51,7 @@ pub type MemberConfig {
     /// every event of each connection process of the member: a replacement
     /// starts with its own `Connected`. The member sends each event to it,
     /// and drops it when its map crashes.
-    connection: ConnectionConfig,
+    connection: ConnectionConfig(String),
     /// The longest time that the query of a health check may take.
     health_check_deadline_milliseconds: Int,
     /// The longest time that the reset of a returned connection may take:
@@ -67,18 +67,18 @@ pub type MemberReport {
   MemberStarted(slot: Int, member: Member)
   /// A new connection process is connected and idle, outside any
   /// transaction.
-  MemberConnected(slot: Int, connection: Connection)
+  MemberConnected(slot: Int, connection: Connection(String))
   /// The connection that the pool gave to a rollback or a health check is
   /// idle again, outside any transaction.
   MemberReady(slot: Int)
   /// The connection lost its session with the server, for `error`. Its
   /// process connects again.
-  SessionLost(slot: Int, error: ConnectionEnd)
+  SessionLost(slot: Int, error: ConnectionEnd(String))
   /// The connection connected and logged in again after a loss.
   SessionBack(slot: Int)
   /// A start of a connection process, or a reconnect of the connection,
   /// failed.
-  MemberConnectFailed(slot: Int, error: ConnectError)
+  MemberConnectFailed(slot: Int, error: ConnectError(String))
   /// The member stopped its connection process, or the process exited.
   /// The member starts a new one.
   MemberReplacing(slot: Int)
@@ -91,9 +91,9 @@ pub opaque type Member {
 
 type Message {
   Connect(attempt: Int, previous_wait_milliseconds: Int)
-  Reset(connection: Connection)
-  CheckHealth(connection: Connection)
-  EventReceived(event: ConnectionEvent)
+  Reset(connection: Connection(String))
+  CheckHealth(connection: Connection(String))
+  EventReceived(event: ConnectionEvent(String))
   ExitReceived(exit: ExitMessage)
 }
 
@@ -104,11 +104,11 @@ type State {
     reports: Subject(MemberReport),
     subject: Subject(Message),
     /// The subject that the connection process sends its events to.
-    events: Subject(ConnectionEvent),
+    events: Subject(ConnectionEvent(String)),
     /// The supervisor that started the member.
     parent: Pid,
     /// The connection process, while the member has one.
-    connection: Option(Connection),
+    connection: Option(Connection(String)),
   )
 }
 
@@ -202,7 +202,7 @@ pub fn member_pid(member: Member) -> Pid {
 /// ## Returns
 ///
 /// `Nil` at once. The member does the work in its own process.
-pub fn reset(member: Member, connection: Connection) -> Nil {
+pub fn reset(member: Member, connection: Connection(String)) -> Nil {
   process.send(member.subject, Reset(connection))
 }
 
@@ -218,7 +218,7 @@ pub fn reset(member: Member, connection: Connection) -> Nil {
 /// ## Returns
 ///
 /// `Nil` at once. The member does the work in its own process.
-pub fn check_health(member: Member, connection: Connection) -> Nil {
+pub fn check_health(member: Member, connection: Connection(String)) -> Nil {
   process.send(member.subject, CheckHealth(connection))
 }
 
@@ -277,7 +277,7 @@ fn connect(
 /// one whose process is gone, gets a ROLLBACK. The status is the one after
 /// every request that the connection has: a request of a caller that
 /// stopped waiting still runs, and may begin a transaction.
-fn reset_connection(state: State, held: Connection) -> State {
+fn reset_connection(state: State, held: Connection(String)) -> State {
   let deadline = state.config.rollback_deadline_milliseconds
   case connection_status.settled_transaction_status(held, deadline) {
     Ok(Idle) -> ready(state)
@@ -285,7 +285,7 @@ fn reset_connection(state: State, held: Connection) -> State {
   }
 }
 
-fn roll_back(state: State, held: Connection) -> State {
+fn roll_back(state: State, held: Connection(String)) -> State {
   let deadline = state.config.rollback_deadline_milliseconds
   case
     connection_simple_query.run_housekeeping_simple_query(
@@ -299,7 +299,7 @@ fn roll_back(state: State, held: Connection) -> State {
   }
 }
 
-fn check_connection(state: State, idle: Connection) -> State {
+fn check_connection(state: State, idle: Connection(String)) -> State {
   let deadline = state.config.health_check_deadline_milliseconds
   case
     connection_simple_query.run_housekeeping_simple_query(
@@ -322,7 +322,7 @@ fn ready(state: State) -> State {
 /// itself: the subscriber of the connection's events hears the events of
 /// the stopped process, then the `Connected` of the new one, and the
 /// pool hears `MemberReplacing`.
-fn replace(state: State, broken: Connection) -> State {
+fn replace(state: State, broken: Connection(String)) -> State {
   connection.stop(broken)
   let state = drop_stale_events(state)
   report(state, MemberReplacing(state.slot))
@@ -344,7 +344,10 @@ fn drop_stale_events(state: State) -> State {
 /// The report of a connection event. The member reports a new connection
 /// itself, as `MemberConnected`, once its start worked, and a member's
 /// connection starts with `start`, which never sends `ConnectFailed`.
-fn report_of_event(slot: Int, event: ConnectionEvent) -> Option(MemberReport) {
+fn report_of_event(
+  slot: Int,
+  event: ConnectionEvent(String),
+) -> Option(MemberReport) {
   case event {
     Disconnected(error:) -> Some(SessionLost(slot, error))
     ReconnectFailed(error:) -> Some(MemberConnectFailed(slot, error))
@@ -381,7 +384,7 @@ fn report(state: State, member_report: MemberReport) -> Nil {
 
 /// Sends the event of the connection through the events sink of the
 /// connection settings, if they have one.
-fn tell(state: State, event: ConnectionEvent) -> State {
+fn tell(state: State, event: ConnectionEvent(String)) -> State {
   case state.config.connection.events {
     Some(events) -> sink.deliver(events, event) |> keep_events(state, _)
     None -> state

@@ -20,7 +20,7 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected 22012")
 /// ```
 pub fn extract_run_refusal_code(
-  result: MatchResult(RunError),
+  result: MatchResult(RunError(String)),
 ) -> MatchResult(String) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -28,7 +28,7 @@ pub fn extract_run_refusal_code(
   }
 }
 
-fn code_of(error: RunError) -> MatchResult(String) {
+fn code_of(error: RunError(String)) -> MatchResult(String) {
   case error {
     RunRefused(report, _status) -> MatchOk(report.code)
     _other ->

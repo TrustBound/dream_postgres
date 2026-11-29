@@ -9,35 +9,35 @@ import dream_postgres/driver/message.{type BackendMessage, type ProtocolError}
 import dream_postgres/driver/query/step.{type UnexpectedMessage}
 
 /// The result of one statement.
-pub type Outcome {
+pub type Outcome(text) {
   Outcome(
     /// The result columns, for the client's decoders.
-    columns: List(ColumnDescription(String)),
+    columns: List(ColumnDescription(text)),
     result: CommandResult,
     /// Each notice that arrived during the request of this outcome, in
     /// order. The last outcome of a simple query holds the notices of the whole
     /// simple query.
-    notices: List(ServerReport(String)),
+    notices: List(ServerReport(text)),
     /// Each notification since the last outcome, in order. An app that
     /// wants notifications uses the listener, which has its own connection.
-    notifications: List(Notification),
+    notifications: List(Notification(text)),
     transaction_status: TransactionStatus,
   )
 }
 
 /// A notification of `NOTIFY`, from the backend with this process ID.
-pub type Notification {
-  Notification(process_id: Int, channel: String, payload: String)
+pub type Notification(text) {
+  Notification(process_id: Int, channel: text, payload: text)
 }
 
 /// A message of the server that the driver did not expect.
-pub type Violation {
+pub type Violation(text) {
   /// Bytes that are not a valid message.
   UndecodableMessage(error: ProtocolError)
   /// A valid message that the protocol does not allow at this point of a
   /// request.
-  UnexpectedServerMessage(error: UnexpectedMessage)
+  UnexpectedServerMessage(error: UnexpectedMessage(text))
   /// A message between requests that is not a parameter change, a notice,
   /// a notification or an error.
-  UnexpectedIdleMessage(message: BackendMessage(String))
+  UnexpectedIdleMessage(message: BackendMessage(text))
 }

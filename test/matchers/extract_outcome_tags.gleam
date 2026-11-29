@@ -15,7 +15,7 @@ import gleam/list.{map}
 /// |> or_fail_with("Expected the tag SELECT 1")
 /// ```
 pub fn extract_outcome_tags(
-  result: MatchResult(List(Outcome)),
+  result: MatchResult(List(Outcome(String))),
 ) -> MatchResult(List(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -23,6 +23,6 @@ pub fn extract_outcome_tags(
   }
 }
 
-fn tag_of(outcome: Outcome) -> String {
+fn tag_of(outcome: Outcome(String)) -> String {
   outcome.result.tag
 }

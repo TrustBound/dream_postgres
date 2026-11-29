@@ -34,9 +34,9 @@ import gleam/string.{inspect}
 /// The sinks of one connection.
 pub type ConnectionSinks {
   ConnectionSinks(
-    events: Option(Sink(ConnectionEvent)),
+    events: Option(Sink(ConnectionEvent(String))),
     notices: Option(Sink(ServerReport(String))),
-    notifications: Option(Sink(Notification)),
+    notifications: Option(Sink(Notification(String))),
   )
 }
 
@@ -44,7 +44,7 @@ pub type ConnectionSinks {
 pub fn start_sunk_connection(
   port: Int,
   sinks: ConnectionSinks,
-) -> Result(Connection, String) {
+) -> Result(Connection(String), String) {
   use config <- try(connection_config(port))
   ConnectionConfig(
     ..config,
@@ -60,7 +60,7 @@ pub fn start_sunk_connection(
 pub fn start_sunk_pool(
   port: Int,
   pool_events: Option(Sink(PoolEvent)),
-  connection_events: Option(Sink(ConnectionEvent)),
+  connection_events: Option(Sink(ConnectionEvent(String))),
 ) -> Result(Pool(Nil), String) {
   use config <- try(connection_config(port))
   let connection = ConnectionConfig(..config, events: connection_events)
@@ -95,7 +95,7 @@ pub fn raise_across_replacement(
   port: Int,
   sinks: ConnectionSinks,
   witness: Subject(called),
-  raise: fn(Connection) -> Result(String, String),
+  raise: fn(Connection(String)) -> Result(String, String),
 ) -> Result(ReplacedRun(called), String) {
   use config <- try(connection_config(port))
   let pool_events = process.new_subject()
@@ -149,7 +149,7 @@ pub fn raise_across_replacement(
 /// whose `MemberFree` the function waits for.
 pub fn replace_after_events_crash(
   port: Int,
-  events: Sink(ConnectionEvent),
+  events: Sink(ConnectionEvent(String)),
   witness: Subject(called),
 ) -> Result(Result(called, Nil), String) {
   use config <- try(connection_config(port))
@@ -188,7 +188,7 @@ pub fn replace_after_events_crash(
 /// on them.
 fn hold_both(
   pool: Pool(Nil),
-  use_both: fn(Connection, Connection) -> Result(value, String),
+  use_both: fn(Connection(String), Connection(String)) -> Result(value, String),
 ) -> Result(value, String) {
   pool_holds.hold(pool, 5000, fn(first) {
     pool_holds.hold(pool, 5000, use_both(first, _))
@@ -211,7 +211,7 @@ fn wait_for_replacing(pool_events: Subject(PoolEvent)) -> Result(Nil, String) {
 
 /// Runs a statement that makes the server send a warning notice, then
 /// gives the answer of a query.
-pub fn raise_notice(connection: Connection) -> Result(String, String) {
+pub fn raise_notice(connection: Connection(String)) -> Result(String, String) {
   use _ran <- try(run_control_simple_query(
     connection,
     "DO $$BEGIN RAISE WARNING 'through a pool sink'; END$$",
@@ -221,7 +221,9 @@ pub fn raise_notice(connection: Connection) -> Result(String, String) {
 
 /// Makes the connection's session notify itself, then gives the answer of
 /// a query.
-pub fn raise_notification(connection: Connection) -> Result(String, String) {
+pub fn raise_notification(
+  connection: Connection(String),
+) -> Result(String, String) {
   use _notified <- try(notify_self(connection, "pool_sink", "through a pool"))
   query_text(connection, "SELECT 'answered'")
 }
@@ -237,7 +239,7 @@ pub fn hold_text(pool: Pool(Nil), sql: String) -> Result(String, String) {
 /// Makes the connection's session listen on `channel`, then notify it with
 /// `payload`, so the session gets its own notification.
 pub fn notify_self(
-  connection: Connection,
+  connection: Connection(String),
   channel: String,
   payload: String,
 ) -> Result(Nil, String) {

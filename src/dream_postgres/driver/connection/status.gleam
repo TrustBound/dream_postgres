@@ -31,7 +31,7 @@ import gleam/result
 /// - `Error(NoAnswerInTime)`: the process did not answer within the reply
 ///   margin
 pub fn transaction_status(
-  connection: Connection,
+  connection: Connection(text),
 ) -> Result(TransactionStatus, ConnectionStateError) {
   snapshot(connection) |> result.map(snapshot_status)
 }
@@ -54,13 +54,13 @@ pub fn transaction_status(
 /// - `Error(SettleFailed(failure))`: the connection is lost, the process
 ///   is gone, or the deadline passed
 pub fn settled_transaction_status(
-  connection: Connection,
+  connection: Connection(text),
   deadline_milliseconds: Int,
-) -> Result(TransactionStatus, SettleError) {
+) -> Result(TransactionStatus, SettleError(text)) {
   request(connection, SettledStatusRequest, deadline_milliseconds, SettleFailed)
 }
 
-fn snapshot_status(snapshot: Snapshot) -> TransactionStatus {
+fn snapshot_status(snapshot: Snapshot(text)) -> TransactionStatus {
   snapshot.transaction_status
 }
 
@@ -85,12 +85,12 @@ fn snapshot_status(snapshot: Snapshot) -> TransactionStatus {
 /// - `Error(NoAnswerInTime)`: the process did not answer within the reply
 ///   margin
 pub fn aborted_by(
-  connection: Connection,
-) -> Result(Option(ServerReport(String)), ConnectionStateError) {
+  connection: Connection(text),
+) -> Result(Option(ServerReport(text)), ConnectionStateError) {
   snapshot(connection) |> result.map(snapshot_aborted_by)
 }
 
-fn snapshot_aborted_by(snapshot: Snapshot) -> Option(ServerReport(String)) {
+fn snapshot_aborted_by(snapshot: Snapshot(text)) -> Option(ServerReport(text)) {
   snapshot.aborted_by
 }
 
@@ -115,12 +115,12 @@ fn snapshot_aborted_by(snapshot: Snapshot) -> Option(ServerReport(String)) {
 /// - `Error(NoAnswerInTime)`: the process did not answer within the reply
 ///   margin
 pub fn server_parameter(
-  connection: Connection,
+  connection: Connection(text),
   name: String,
-) -> Result(Option(String), ConnectionStateError) {
+) -> Result(Option(text), ConnectionStateError) {
   snapshot(connection) |> result.map(parameter_of(_, name))
 }
 
-fn parameter_of(snapshot: Snapshot, name: String) -> Option(String) {
+fn parameter_of(snapshot: Snapshot(text), name: String) -> Option(text) {
   dict.get(snapshot.parameters, name) |> option.from_result
 }

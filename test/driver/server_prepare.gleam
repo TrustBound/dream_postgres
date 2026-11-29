@@ -69,14 +69,14 @@ pub fn run_after_changed_prepare(
 }
 
 fn prepare_select_all(
-  connection: connection_call.Connection,
+  connection: connection_call.Connection(String),
 ) -> Result(StatementDescription(String), String) {
   prepare(connection, statement(select_all_sql), 5000)
   |> map_error(inspect)
 }
 
 fn describe_select_all(
-  connection: connection_call.Connection,
+  connection: connection_call.Connection(String),
 ) -> Result(StatementDescription(String), String) {
   describe_current(connection, statement(select_all_sql), 5000)
   |> map_error(inspect)
@@ -87,7 +87,7 @@ fn describe_select_all(
 pub type StaleOutcome {
   StaleOutcome(
     prepared: StatementDescription(String),
-    ran: Result(Outcome, RunError),
+    ran: Result(Outcome(String), RunError(String)),
   )
 }
 
@@ -115,7 +115,7 @@ pub fn prepare_and_run_after_change(
 /// description of `select_all_sql`.
 pub fn describe_on_stopped_connection(
   port: Int,
-) -> Result(Result(StatementDescription(String), PrepareError), String) {
+) -> Result(Result(StatementDescription(String), PrepareError(String)), String) {
   use connection <- try(start_connection(port))
   stop(connection)
   Ok(describe_current(connection, statement(select_all_sql), 5000))

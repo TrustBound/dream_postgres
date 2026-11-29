@@ -12,11 +12,11 @@ pub type PoolEvent {
   MemberConnected(slot: Int)
   /// The member's connection lost its session, for `error`. Its process
   /// connects again.
-  MemberDisconnected(slot: Int, error: ConnectionEnd)
+  MemberDisconnected(slot: Int, error: ConnectionEnd(String))
   /// The member's connection connected and logged in again after a loss.
   MemberReconnected(slot: Int)
   /// A start or a reconnect of the member's connection failed.
-  MemberConnectFailed(slot: Int, error: ConnectError)
+  MemberConnectFailed(slot: Int, error: ConnectError(String))
   /// The member stopped its connection process, after a failed rollback or
   /// health check, or the process exited. A new one starts.
   MemberReplacing(slot: Int)

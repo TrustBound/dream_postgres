@@ -38,7 +38,7 @@ import gleam/result.{try}
 pub fn hold(
   pool: Pool(attachment),
   deadline_milliseconds: Int,
-  callback: fn(Connection) -> value,
+  callback: fn(Connection(String)) -> value,
 ) -> Result(value, HoldError) {
   use lease <- result.map(check_out(pool, deadline_milliseconds))
   let value = callback(lease.connection)

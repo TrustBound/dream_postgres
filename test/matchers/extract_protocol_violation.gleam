@@ -24,15 +24,17 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected the violation")
 /// ```
 pub fn extract_protocol_violation(
-  result: MatchResult(RequestFailure),
-) -> MatchResult(Violation) {
+  result: MatchResult(RequestFailure(String)),
+) -> MatchResult(Violation(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(value) -> violation_of(value)
   }
 }
 
-fn violation_of(value: RequestFailure) -> MatchResult(Violation) {
+fn violation_of(
+  value: RequestFailure(String),
+) -> MatchResult(Violation(String)) {
   case value {
     ConnectionEnded(ProtocolViolation(violation)) -> MatchOk(violation)
     _other ->

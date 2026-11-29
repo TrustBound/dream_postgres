@@ -115,7 +115,7 @@ pub type UnsubscribeError {
 /// Why a listener did not start.
 pub type StartError {
   /// Its connection could not connect and log in.
-  ConnectFailed(error: ConnectError)
+  ConnectFailed(error: ConnectError(String))
   /// The registry or the session did not start.
   ListenerNotStarted(error: actor.StartError)
 }
@@ -129,7 +129,7 @@ pub opaque type Listener {
 
 /// What the starter of `start` waits for.
 type Opening {
-  Opened(result: Result(Nil, ConnectError))
+  Opened(result: Result(Nil, ConnectError(String)))
   ListenerDown(reason: process.ExitReason)
 }
 
@@ -167,7 +167,7 @@ pub fn start(config: ListenerConfig) -> Result(Listener, StartError) {
 /// process stays.
 fn wait_until_opened(
   started: actor.Started(Subject(ListenerProcessMessage)),
-  opened: Subject(Result(Nil, ConnectError)),
+  opened: Subject(Result(Nil, ConnectError(String))),
 ) -> Result(Listener, StartError) {
   let monitor = process.monitor(started.pid)
   let opening =

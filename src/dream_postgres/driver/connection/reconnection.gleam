@@ -25,10 +25,10 @@ import gleam/option.{None, Some}
 /// every waiting one fail with the error, the subscriber hears of it, and
 /// a reconnect follows after the first delay of the backoff.
 pub fn lose(
-  state: State,
+  state: State(text),
   socket: transport.Connection,
-  end: ConnectionEnd,
-) -> State {
+  end: ConnectionEnd(text),
+) -> State(text) {
   end_link(state, socket, running_error: ConnectionEnded(end), end:)
 }
 
@@ -37,11 +37,11 @@ pub fn lose(
 /// the link is lost get `ConnectionEnded(end)`, and the subscriber gets
 /// `Disconnected(end)`.
 pub fn end_link(
-  state: State,
+  state: State(text),
   socket: transport.Connection,
-  running_error running_error: RequestFailure,
-  end end: ConnectionEnd,
-) -> State {
+  running_error running_error: RequestFailure(text),
+  end end: ConnectionEnd(text),
+) -> State(text) {
   let refusal = RefusedWithFailure(ConnectionEnded(end))
   transport.close(socket)
   option.map(state.running, refuse_running(_, running_error))
@@ -59,7 +59,7 @@ pub fn end_link(
 }
 
 /// Sends the event through the events sink, if the process has one.
-pub fn tell(state: State, event: ConnectionEvent) -> State {
+pub fn tell(state: State(text), event: ConnectionEvent(text)) -> State(text) {
   case state.config.events {
     Some(events) -> sink.deliver(events, event) |> keep_events(state, _)
     None -> state
@@ -67,7 +67,7 @@ pub fn tell(state: State, event: ConnectionEvent) -> State {
 }
 
 /// An events sink whose map crashed is dropped.
-fn keep_events(state: State, delivery: Delivery) -> State {
+fn keep_events(state: State(text), delivery: Delivery) -> State(text) {
   case delivery {
     Delivered -> state
     MapFailed ->
@@ -76,7 +76,7 @@ fn keep_events(state: State, delivery: Delivery) -> State {
 }
 
 pub fn schedule_reconnect(
-  state: State,
+  state: State(text),
   attempt: Int,
   previous_wait_milliseconds: Int,
 ) -> Nil {
@@ -87,10 +87,10 @@ pub fn schedule_reconnect(
 }
 
 pub fn lose_if_connected(
-  state: State,
+  state: State(text),
   socket: transport.Connection,
-  end: ConnectionEnd,
-) -> State {
+  end: ConnectionEnd(text),
+) -> State(text) {
   case state.link {
     Open(..) -> lose(state, socket, end)
     Lost(..) -> state

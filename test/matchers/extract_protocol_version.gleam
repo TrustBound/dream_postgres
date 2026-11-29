@@ -15,7 +15,7 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 /// |> or_fail_with("Expected the protocol_version")
 /// ```
 pub fn extract_protocol_version(
-  result: MatchResult(LoginOutcome),
+  result: MatchResult(LoginOutcome(String)),
 ) -> MatchResult(ProtocolVersion) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)

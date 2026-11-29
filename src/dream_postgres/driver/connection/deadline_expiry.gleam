@@ -29,7 +29,7 @@ import gleam/option.{Some}
 /// acts on a cancel only between rows, never while it waits to write a row
 /// that the caller did not take. A COPY that the server ended already
 /// waits for its caller, with its own result.
-pub fn deadline_reached(state: State, id: Int) -> State {
+pub fn deadline_reached(state: State(text), id: Int) -> State(text) {
   case state.current, state.running, state.link {
     Some(current), Some(_running), Open(socket:, ..) if current.id == id ->
       start_cancel(state, socket, current)
@@ -42,10 +42,10 @@ pub fn deadline_reached(state: State, id: Int) -> State {
 /// not reach the server leaves the statement running, so the connection
 /// is closed and replaced.
 pub fn cancel_finished(
-  state: State,
+  state: State(text),
   id: Int,
   cancel_result: Result(Nil, CancelFailure),
-) -> State {
+) -> State(text) {
   case cancel_result {
     Ok(Nil) -> for_current(state, id, mark_cancel_done)
     Error(_unreached) -> for_current(state, id, lose_at_deadline)
@@ -54,7 +54,7 @@ pub fn cancel_finished(
 
 /// A cancel that did not end in time leaves the connection in an unknown
 /// state, so it is closed and replaced.
-pub fn cancel_over(state: State, id: Int) -> State {
+pub fn cancel_over(state: State(text), id: Int) -> State(text) {
   for_current(state, id, lose_at_deadline)
 }
 
@@ -64,10 +64,10 @@ pub fn cancel_over(state: State, id: Int) -> State {
 /// server took the cancel could end the COPY first, and leave the cancel
 /// to stop the next statement.
 fn mark_cancel_done(
-  state: State,
+  state: State(text),
   _socket: transport.Connection,
   current: Current,
-) -> State {
+) -> State(text) {
   State(..state, current: Some(Current(..current, cancel_done: True)))
   |> end_running_copy(query_copy_step.abandon_copy)
   |> next_request

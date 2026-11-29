@@ -32,7 +32,7 @@ pub type QueryFailure {
   ReceiveRefused(error: ReceiveError)
   EncodeFailed(error: EncodeError)
   DecodeFailed(error: ProtocolError)
-  StepRefused(error: UnexpectedMessage)
+  StepRefused(error: UnexpectedMessage(String))
   ServerEnded(report: ServerReport(String))
 }
 
@@ -44,7 +44,7 @@ pub type Session {
 /// A step function of a module of `dream_postgres/driver/query`.
 pub type StepFunction(state, outcome) =
   fn(state, BackendMessage(String)) ->
-    Result(Step(state, outcome), UnexpectedMessage)
+    Result(Step(state, outcome, String), UnexpectedMessage(String))
 
 /// Logs in as `dream` with SCRAM over plain TCP, and gives the session.
 /// The connection closes when the test process ends.
@@ -71,7 +71,7 @@ fn session_of(opened: #(Connection, BitArray)) -> Session {
 /// after it.
 pub fn run_step(
   session: Session,
-  start: Start(state),
+  start: Start(state, String),
   step: StepFunction(state, outcome),
 ) -> Result(#(outcome, Session), QueryFailure) {
   use Nil <- try(send_messages(session.connection, start.messages))
@@ -95,7 +95,7 @@ fn read_messages(
 
 fn next_step(
   session: Session,
-  query_step: Step(state, outcome),
+  query_step: Step(state, outcome, String),
   step: StepFunction(state, outcome),
 ) -> Result(#(outcome, Session), QueryFailure) {
   case query_step {

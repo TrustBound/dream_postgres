@@ -21,7 +21,7 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected the app's failure")
 /// ```
 pub fn extract_app_failure(
-  result: MatchResult(CopyError(reason)),
+  result: MatchResult(CopyError(reason, String)),
 ) -> MatchResult(reason) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -29,7 +29,7 @@ pub fn extract_app_failure(
   }
 }
 
-fn reason_of(value: CopyError(reason)) -> MatchResult(reason) {
+fn reason_of(value: CopyError(reason, String)) -> MatchResult(reason) {
   case value {
     AppFailed(reason) -> MatchOk(reason)
     _other ->

@@ -19,7 +19,7 @@ import gleam/list
 /// The step after some inputs, what it gave for each, newest first, and
 /// whether it still takes inputs.
 type Fed {
-  Fed(state: CopyState, seen: List(Seen), open: Bool)
+  Fed(state: CopyState(String), seen: List(Seen), open: Bool)
 }
 
 /// Feeds the inputs to a new copy step of `direction`, in order, up to the
@@ -61,11 +61,14 @@ fn feed_one(fed: Fed, input: Input) -> Fed {
   }
 }
 
-fn app_step(fed: Fed, stepped: #(CopyState, BitArray)) -> Fed {
+fn app_step(fed: Fed, stepped: #(CopyState(String), BitArray)) -> Fed {
   Fed(state: stepped.0, seen: [Sent(stepped.1), ..fed.seen], open: True)
 }
 
-fn seen_step(fed: Fed, step: Result(CopyStep, UnexpectedMessage)) -> Fed {
+fn seen_step(
+  fed: Fed,
+  step: Result(CopyStep(String), UnexpectedMessage(String)),
+) -> Fed {
   case step {
     Ok(CopyStarted(state)) -> Fed(state, [Started, ..fed.seen], True)
     Ok(CopyRow(row, state)) -> Fed(state, [Row(row), ..fed.seen], True)

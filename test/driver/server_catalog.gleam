@@ -76,7 +76,10 @@ pub fn describe_in_new_catalog(
   Ok(description)
 }
 
-fn stop_after_error(connections: List(Connection), error: String) -> String {
+fn stop_after_error(
+  connections: List(Connection(String)),
+  error: String,
+) -> String {
   each(connections, stop)
   error
 }
@@ -94,7 +97,7 @@ fn unique_schema() -> String {
 
 /// The OID of the type `type_name`, as the connection sees it.
 pub fn type_oid(
-  connection: Connection,
+  connection: Connection(String),
   type_name: String,
 ) -> Result(Int, String) {
   use text <- try(query_text(
@@ -107,7 +110,7 @@ pub fn type_oid(
 /// Begins a transaction on the connection, makes the schema `schema` and
 /// runs `statements` in it. Each `{schema}` in `statements` is the schema.
 pub fn begin_in_schema(
-  connection: Connection,
+  connection: Connection(String),
   schema: String,
   statements: String,
 ) -> Result(Nil, String) {
@@ -122,7 +125,7 @@ pub fn begin_in_schema(
 
 /// Rolls back the transaction of the connection, so no type that the test
 /// made stays on the server.
-pub fn roll_back(connection: Connection) -> Result(Nil, String) {
+pub fn roll_back(connection: Connection(String)) -> Result(Nil, String) {
   run_control_simple_query(connection, "ROLLBACK")
 }
 
@@ -133,7 +136,7 @@ pub fn roll_back(connection: Connection) -> Result(Nil, String) {
 /// and `part_type_id` are 0 until a hook finds them.
 pub type CatalogSession {
   CatalogSession(
-    connection: Connection,
+    connection: Connection(String),
     catalog: Catalog,
     events: Subject(CatalogEvent),
     schema: String,
@@ -323,7 +326,7 @@ fn require_unknown(
 /// A hook that runs the connection hook `step` on the session's
 /// connection, for example `run_setup_simple_query("BEGIN")`.
 pub fn on_session_connection(
-  step: fn(Connection) -> Result(Connection, String),
+  step: fn(Connection(String)) -> Result(Connection(String), String),
 ) -> fn(CatalogSession) -> Result(CatalogSession, String) {
   fn(session: CatalogSession) { step(session.connection) |> replace(session) }
 }
@@ -334,10 +337,10 @@ pub fn on_session_connection(
 /// advisory lock of the control connection.
 pub type BlockedConnection {
   BlockedConnection(
-    control: Connection,
-    blocked: Connection,
+    control: Connection(String),
+    blocked: Connection(String),
     key: Int,
-    blocker: Caller(Result(List(Outcome), SimpleQueryError)),
+    blocker: Caller(Result(List(Outcome(String)), SimpleQueryError(String))),
   )
 }
 
@@ -345,8 +348,8 @@ pub type BlockedConnection {
 /// and waits until the server shows the waiting session: no sleep. Tests
 /// that run at the same time use different keys.
 pub fn block_connection(
-  control: Connection,
-  blocked: Connection,
+  control: Connection(String),
+  blocked: Connection(String),
   key: Int,
 ) -> Result(BlockedConnection, String) {
   let lock = advisory_lock_sql(key)
@@ -380,9 +383,9 @@ pub fn unblock_connection(blocked: BlockedConnection) -> Result(Nil, String) {
 /// key and the schema are ones that no other test uses.
 pub type LoadRace {
   LoadRace(
-    control: Connection,
-    blocked: Connection,
-    other: Connection,
+    control: Connection(String),
+    blocked: Connection(String),
+    other: Connection(String),
     catalog: Catalog,
     events: Subject(CatalogEvent),
     schema: String,

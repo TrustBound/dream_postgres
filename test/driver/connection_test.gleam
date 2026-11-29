@@ -263,7 +263,7 @@ fn connection_tests() -> TestSuite {
   )
 }
 
-fn server_tests(server: Server) -> ContextNode(Connection) {
+fn server_tests(server: Server) -> ContextNode(Connection(String)) {
   group("PostgreSQL " <> to_string(server.version), [
     before_each(start_test_connection(server)),
     it("keeps the server_version that the login reported", fn(connection) {
@@ -413,7 +413,7 @@ const notice_simple_query =
 const notice_and_notify_simple_query =
   "LISTEN jobs; DO $$ BEGIN RAISE NOTICE 'hello'; END $$; NOTIFY jobs, 'done'"
 
-fn failed_transaction_tests() -> ContextNode(Connection) {
+fn failed_transaction_tests() -> ContextNode(Connection(String)) {
   group("a statement that fails inside a transaction", [
     before_each(run_setup_simple_query("BEGIN")),
     it("fails the statement with 22012", fn(connection) {
@@ -501,7 +501,7 @@ fn failed_transaction_tests() -> ContextNode(Connection) {
   ])
 }
 
-fn transaction_status_tests() -> ContextNode(Connection) {
+fn transaction_status_tests() -> ContextNode(Connection(String)) {
   group("the transaction status", [
     before_each(run_setup_simple_query("BEGIN")),
     it("knows the transaction status after BEGIN", fn(connection) {
@@ -549,7 +549,7 @@ fn transaction_status_tests() -> ContextNode(Connection) {
   ])
 }
 
-fn first_server_tests() -> List(ContextNode(Connection)) {
+fn first_server_tests() -> List(ContextNode(Connection(String))) {
   [
     before_each(start_test_connection(first_driver_server)),
     it("gives ProcessGone for its state after it stopped", fn(connection) {
@@ -874,13 +874,13 @@ const cleartext_password_request = <<"R", 8:32, 3:32>>
 /// that works ends with the process that made it.
 type StartInputs {
   StartInputs(
-    wrong_password: ConnectionConfig,
-    no_listener: ConnectionConfig,
-    silent_server: ConnectionConfig,
-    undecodable_login: ConnectionConfig,
-    first_server: ConnectionConfig,
-    through_proxy: ConnectionConfig,
-    required_binding: ConnectionConfig,
+    wrong_password: ConnectionConfig(String),
+    no_listener: ConnectionConfig(String),
+    silent_server: ConnectionConfig(String),
+    undecodable_login: ConnectionConfig(String),
+    first_server: ConnectionConfig(String),
+    through_proxy: ConnectionConfig(String),
+    required_binding: ConnectionConfig(String),
     proxy: Proxy,
   )
 }
@@ -1327,7 +1327,7 @@ fn running_prepare_lost_tests(
 fn loss_event_test(
   name: String,
   breaking: fn(Proxy) -> Nil,
-  expected: ConnectionEnd,
+  expected: ConnectionEnd(String),
 ) -> ContextNode(ProxiedConnection) {
   it("tells of " <> name, fn(proxied: ProxiedConnection) {
     // Act
@@ -1616,9 +1616,9 @@ fn lock_tests() -> ContextNode(ProxiedConnection) {
 
 type LossAndReconnect {
   LossAndReconnect(
-    lost: Result(ConnectionEvent, Nil),
-    back: Result(ConnectionEvent, Nil),
-    outcomes: Result(List(Outcome), SimpleQueryError),
+    lost: Result(ConnectionEvent(String), Nil),
+    back: Result(ConnectionEvent(String), Nil),
+    outcomes: Result(List(Outcome(String)), SimpleQueryError(String)),
   )
 }
 
@@ -1691,11 +1691,11 @@ fn loss_tests() -> TestSuite {
 /// same time.
 type RefusedReconnect {
   RefusedReconnect(
-    connection: Connection,
-    control: Connection,
-    lost: Result(ConnectionEvent, Nil),
-    refused: Result(ConnectionEvent, Nil),
-    back: Result(ConnectionEvent, Nil),
+    connection: Connection(String),
+    control: Connection(String),
+    lost: Result(ConnectionEvent(String), Nil),
+    refused: Result(ConnectionEvent(String), Nil),
+    back: Result(ConnectionEvent(String), Nil),
   )
 }
 
@@ -1788,8 +1788,14 @@ fn refused_reconnect_tests() -> TestSuite {
 
 type RequestsAtLoss {
   RequestsAtLoss(
-    running: Result(Result(List(Outcome), SimpleQueryError), String),
-    waiting: Result(Result(List(Outcome), SimpleQueryError), String),
+    running: Result(
+      Result(List(Outcome(String)), SimpleQueryError(String)),
+      String,
+    ),
+    waiting: Result(
+      Result(List(Outcome(String)), SimpleQueryError(String)),
+      String,
+    ),
   )
 }
 
@@ -1860,8 +1866,14 @@ fn requests_at_loss_tests() -> TestSuite {
 
 type TwoRequests {
   TwoRequests(
-    first: Result(Result(List(Outcome), SimpleQueryError), String),
-    second: Result(Result(List(Outcome), SimpleQueryError), String),
+    first: Result(
+      Result(List(Outcome(String)), SimpleQueryError(String)),
+      String,
+    ),
+    second: Result(
+      Result(List(Outcome(String)), SimpleQueryError(String)),
+      String,
+    ),
   )
 }
 
@@ -1931,10 +1943,13 @@ fn deadline_tests(server: Server) -> TestSuite {
 /// cancel could stop B.
 type GatedDeadline {
   GatedDeadline(
-    connection: Connection,
+    connection: Connection(String),
     gate: CancelGate,
-    first: Result(Outcome, RunError),
-    second: Result(Result(List(Outcome), SimpleQueryError), String),
+    first: Result(Outcome(String), RunError(String)),
+    second: Result(
+      Result(List(Outcome(String)), SimpleQueryError(String)),
+      String,
+    ),
     events: List(GateEvent),
   )
 }
@@ -2043,11 +2058,11 @@ fn gated_deadline_tests(server: Server) -> TestSuite {
 /// the connection runs a statement again.
 type CancelAtDeadline {
   CancelAtDeadline(
-    connection: Connection,
-    control: Connection,
-    late: Result(Outcome, RunError),
-    state: Result(List(Outcome), SimpleQueryError),
-    next: Result(Outcome, RunError),
+    connection: Connection(String),
+    control: Connection(String),
+    late: Result(Outcome(String), RunError(String)),
+    state: Result(List(Outcome(String)), SimpleQueryError(String)),
+    next: Result(Outcome(String), RunError(String)),
   )
 }
 
@@ -2160,10 +2175,10 @@ fn cancel_at_deadline_tests(server: Server) -> TestSuite {
 /// cancel timeout of 200 milliseconds.
 type LostCancel {
   LostCancel(
-    connection: Connection,
+    connection: Connection(String),
     proxy: Proxy,
-    answer: Result(Outcome, RunError),
-    event: Result(ConnectionEvent, Nil),
+    answer: Result(Outcome(String), RunError(String)),
+    event: Result(ConnectionEvent(String), Nil),
   )
 }
 
@@ -2244,7 +2259,7 @@ fn lost_cancel_tests(
 /// ClosedAfterDeadline. Its first reconnect comes after 60 seconds, so
 /// later requests see the loss. The fake server ends by itself once the
 /// connection closed.
-fn start_keyless_connection() -> Result(Connection, String) {
+fn start_keyless_connection() -> Result(Connection(String), String) {
   let login_answer = <<"R", 8:32, 0:32, "Z", 5:32, "I">>
   use #(port, _fake_server) <- try(start_fake_server(Answer(login_answer)))
   use config <- try(connection_config(port))
@@ -2260,8 +2275,8 @@ fn start_keyless_connection() -> Result(Connection, String) {
 /// A `before_each` hook that starts a keyless connection, with its own
 /// fake server, for the test.
 fn start_test_keyless(
-  _tree_connection: Connection,
-) -> Result(Connection, String) {
+  _tree_connection: Connection(String),
+) -> Result(Connection(String), String) {
   start_keyless_connection()
 }
 
@@ -2381,8 +2396,11 @@ fn keyless_session_tests() -> TestSuite {
 
 type WaitingAtDeadline {
   WaitingAtDeadline(
-    waiting: Result(List(Outcome), SimpleQueryError),
-    first: Result(Result(List(Outcome), SimpleQueryError), String),
+    waiting: Result(List(Outcome(String)), SimpleQueryError(String)),
+    first: Result(
+      Result(List(Outcome(String)), SimpleQueryError(String)),
+      String,
+    ),
   )
 }
 
@@ -2442,7 +2460,7 @@ fn waiting_at_deadline_tests() -> TestSuite {
 type WaitingStatus {
   WaitingStatus(
     quick: Result(TransactionStatus, ConnectionStateError),
-    settled: Result(TransactionStatus, SettleError),
+    settled: Result(TransactionStatus, SettleError(String)),
   )
 }
 
@@ -2508,7 +2526,7 @@ fn waiting_status_tests() -> TestSuite {
 
 // The startup parameter `options` sets run-time parameters, as dream_model
 // does to get the rewritten query tree in a notice.
-fn model_tests(server: Server) -> ContextNode(Connection) {
+fn model_tests(server: Server) -> ContextNode(Connection(String)) {
   group("PostgreSQL " <> to_string(server.version), [
     group("with the rewritten query tree in a notice", [
       before_each(
@@ -2676,7 +2694,7 @@ const noisy_query = "SELECT pg_temp.noisy(g) FROM generate_series(1, 3) AS g"
 const prepared_statements =
   "SELECT name || ' ' || (generic_plans + custom_plans)::text FROM pg_prepared_statements ORDER BY name"
 
-fn cache_tests(server: Server) -> ContextNode(Connection) {
+fn cache_tests(server: Server) -> ContextNode(Connection(String)) {
   group("PostgreSQL " <> to_string(server.version), [
     group("with a cache of 512 statements", [
       before_each(start_test_caching(server, CacheStatements(512))),
@@ -2754,7 +2772,7 @@ fn cache_tests(server: Server) -> ContextNode(Connection) {
   ])
 }
 
-fn one_statement_cache_tests() -> List(ContextNode(Connection)) {
+fn one_statement_cache_tests() -> List(ContextNode(Connection(String))) {
   [
     it(
       "prepares a statement one time and runs it again by its name",
@@ -2872,7 +2890,7 @@ fn one_statement_cache_tests() -> List(ContextNode(Connection)) {
   ]
 }
 
-fn changed_table_tests() -> List(ContextNode(Connection)) {
+fn changed_table_tests() -> List(ContextNode(Connection(String))) {
   [
     before_each(run_setup_simple_query("CREATE TEMP TABLE changing (a int)")),
     before_each(run_setup_statement("SELECT * FROM changing")),
@@ -2975,7 +2993,9 @@ fn changed_table_tests() -> List(ContextNode(Connection)) {
   ]
 }
 
-fn unnamed_statement_tests(server: Server) -> List(ContextNode(Connection)) {
+fn unnamed_statement_tests(
+  server: Server,
+) -> List(ContextNode(Connection(String))) {
   [
     before_each(start_test_caching(server, UnnamedStatements)),
     it(

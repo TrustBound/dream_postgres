@@ -17,7 +17,7 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected Wait after ParseComplete")
 /// ```
 pub fn be_wait(
-  result: MatchResult(Step(state, outcome)),
+  result: MatchResult(Step(state, outcome, String)),
 ) -> MatchResult(state) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -25,7 +25,7 @@ pub fn be_wait(
   }
 }
 
-fn state_of(step: Step(state, outcome)) -> MatchResult(state) {
+fn state_of(step: Step(state, outcome, String)) -> MatchResult(state) {
   case step {
     Wait(state) -> MatchOk(state)
     _other ->

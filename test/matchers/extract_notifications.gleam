@@ -14,7 +14,7 @@ import gleam/list.{filter_map}
 /// |> or_fail_with("Expected the notifications")
 /// ```
 pub fn extract_notifications(
-  result: MatchResult(List(AsynchronousMessage)),
+  result: MatchResult(List(AsynchronousMessage(String))),
 ) -> MatchResult(List(#(String, String))) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -22,7 +22,9 @@ pub fn extract_notifications(
   }
 }
 
-fn pick(message: AsynchronousMessage) -> Result(#(String, String), Nil) {
+fn pick(
+  message: AsynchronousMessage(String),
+) -> Result(#(String, String), Nil) {
   case message {
     Notification(_process_id, channel, payload) -> Ok(#(channel, payload))
     _other -> Error(Nil)

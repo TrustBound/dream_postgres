@@ -69,7 +69,7 @@ pub type CatalogError {
   /// caused.
   UnknownType(type_id: Int)
   /// The catalog query failed on the caller's connection.
-  LoadFailed(error: HousekeepingError)
+  LoadFailed(error: HousekeepingError(String))
   /// The rows of the catalog query do not make a table.
   UnreadableCatalog(error: RowError)
   /// The catalog process is gone.
@@ -211,7 +211,7 @@ pub fn stop(catalog: Catalog) -> Nil {
 ///   catalog is gone
 pub fn describe(
   catalog: Catalog,
-  connection: Connection,
+  connection: Connection(String),
   type_id: Int,
   deadline_milliseconds: Int,
 ) -> Result(TypeDescription, CatalogError) {
@@ -237,7 +237,7 @@ pub fn describe(
 ///   catalog is gone
 pub fn describe_underlying(
   catalog: Catalog,
-  connection: Connection,
+  connection: Connection(String),
   type_id: Int,
   deadline_milliseconds: Int,
 ) -> Result(TypeDescription, CatalogError) {
@@ -252,7 +252,7 @@ pub fn describe_underlying(
 
 fn describe_with(
   catalog: Catalog,
-  connection: Connection,
+  connection: Connection(String),
   type_id: Int,
   deadline_milliseconds: Int,
   resolution: Resolution,
@@ -276,7 +276,7 @@ fn describe_with(
 /// the type again in the catalog's table.
 fn load_and_find(
   catalog: Catalog,
-  connection: Connection,
+  connection: Connection(String),
   load_number: Int,
   type_id: Int,
   deadline_milliseconds: Int,

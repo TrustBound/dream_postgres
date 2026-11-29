@@ -14,7 +14,7 @@ import gleam/erlang/process.{
 /// A connection that a checkout gives, with the ID of the hold and the
 /// manager process that gave it.
 pub type Lease {
-  Lease(id: Int, connection: Connection, manager: Pid)
+  Lease(id: Int, connection: Connection(String), manager: Pid)
 }
 
 /// Sends a request to the manager's process (see the FFI module).

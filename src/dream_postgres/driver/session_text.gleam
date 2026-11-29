@@ -8,20 +8,28 @@
 //// This module is internal to Dream Postgres.
 
 import gleam/bit_array.{from_string, to_string}
+import gleam/option.{type Option, Some}
 
-/// The texts of a session: the `client_encoding` it starts with, and how
-/// bytes become a text and a text becomes bytes.
+/// The texts of a session: the `client_encoding` it starts with, how
+/// bytes become a text and a text becomes bytes, and the SQL text that a
+/// span may record for a statement.
 pub opaque type SessionText(text) {
   SessionText(
     client_encoding: String,
     read: fn(BitArray) -> Result(text, Nil),
     write: fn(text) -> BitArray,
+    span_sql: fn(text) -> Option(String),
   )
 }
 
 /// Texts are `String`. The session's `client_encoding` is `UTF8`.
 pub fn utf8_text() -> SessionText(String) {
-  SessionText(client_encoding: "UTF8", read: to_string, write: from_string)
+  SessionText(
+    client_encoding: "UTF8",
+    read: to_string,
+    write: from_string,
+    span_sql: Some,
+  )
 }
 
 /// The `client_encoding` that the StartupMessage of the session sends.
@@ -45,4 +53,15 @@ pub fn read(
 /// Makes the bytes that the driver sends for a text.
 pub fn write(session_text: SessionText(text), text: text) -> BitArray {
   session_text.write(text)
+}
+
+/// The text that a span records as `db.query.text` for the SQL of a
+/// statement with no span text of its own.
+///
+/// ## Returns
+///
+/// - `Some(text)`: the SQL, as a span may record it
+/// - `None`: the span records no text
+pub fn span_sql(session_text: SessionText(text), sql: text) -> Option(String) {
+  session_text.span_sql(sql)
 }

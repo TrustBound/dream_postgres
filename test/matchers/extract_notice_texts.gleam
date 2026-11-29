@@ -14,7 +14,7 @@ import gleam/list.{filter_map}
 /// |> or_fail_with("Expected the notice texts")
 /// ```
 pub fn extract_notice_texts(
-  result: MatchResult(List(AsynchronousMessage)),
+  result: MatchResult(List(AsynchronousMessage(String))),
 ) -> MatchResult(List(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -22,7 +22,7 @@ pub fn extract_notice_texts(
   }
 }
 
-fn pick(message: AsynchronousMessage) -> Result(String, Nil) {
+fn pick(message: AsynchronousMessage(String)) -> Result(String, Nil) {
   case message {
     Notice(report) -> Ok(report.message)
     _other -> Error(Nil)

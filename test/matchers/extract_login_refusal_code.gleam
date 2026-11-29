@@ -20,7 +20,7 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected 28P01")
 /// ```
 pub fn extract_login_refusal_code(
-  result: MatchResult(ConnectError),
+  result: MatchResult(ConnectError(String)),
 ) -> MatchResult(String) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -28,7 +28,7 @@ pub fn extract_login_refusal_code(
   }
 }
 
-fn code_of(error: ConnectError) -> MatchResult(String) {
+fn code_of(error: ConnectError(String)) -> MatchResult(String) {
   case error {
     LoginRefused(ServerRejectedLogin(report)) -> MatchOk(report.code)
     _other ->
