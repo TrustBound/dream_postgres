@@ -117,7 +117,7 @@ fn close_phase(_name: String) -> Phase {
   AwaitingCloseComplete
 }
 
-fn close_message(name: String) -> FrontendMessage {
+fn close_message(name: String) -> FrontendMessage(String) {
   Close(Statement(name))
 }
 
@@ -136,9 +136,12 @@ fn close_message(name: String) -> FrontendMessage {
 ///   here
 pub fn step_prepare(
   state: PrepareState,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(
-  Step(PrepareState, Outcome(StatementDescription, ServerReport)),
+  Step(
+    PrepareState,
+    Outcome(StatementDescription(String), ServerReport(String)),
+  ),
   UnexpectedMessage,
 ) {
   receive(state.machine, message)
@@ -197,7 +200,7 @@ pub fn start_run(
 ///   here
 pub fn step_run(
   state: RunState,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(Step(RunState, Outcome(CommandResult, Failure)), UnexpectedMessage) {
   receive(state.machine, message)
   |> result.map(to_step(_, RunState, run_outcome))
@@ -288,7 +291,7 @@ fn prepare_and_run_state(result_formats: List(Format)) -> PrepareAndRunState {
 ///   here
 pub fn step_prepare_and_run(
   state: PrepareAndRunState,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(
   Step(PrepareAndRunState, Outcome(StatementResult, Failure)),
   UnexpectedMessage,
@@ -316,7 +319,7 @@ pub fn to_step(
 fn prepare_outcome(
   machine: Machine,
   status: TransactionStatus,
-) -> Outcome(StatementDescription, ServerReport) {
+) -> Outcome(StatementDescription(String), ServerReport(String)) {
   let description =
     StatementDescription(
       parameters: machine.parameters,

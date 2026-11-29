@@ -4,6 +4,7 @@
 import dream_postgres/driver/deadline
 import dream_postgres/driver/decode.{decode_backend}
 import dream_postgres/driver/message.{type BackendMessage, Decoded}
+import dream_postgres/driver/session_text.{utf8_text}
 import dream_postgres/driver/transport.{
   type Connection, type TransportConfig, type TransportError, close, receive,
   send, server_certificate,
@@ -17,7 +18,7 @@ import gleam/string.{inspect}
 /// What a login as `dream_trust` got: the first message of the server,
 /// and whether the connection has a server certificate, which is TLS.
 pub type StartupAnswer {
-  StartupAnswer(message: BackendMessage, encrypted: Bool)
+  StartupAnswer(message: BackendMessage(String), encrypted: Bool)
 }
 
 /// Opens a connection whose setup deadline is a minute away, so only the
@@ -53,7 +54,9 @@ pub fn read_startup_answer(
   StartupAnswer(message:, encrypted:)
 }
 
-fn first_answer(connection: Connection) -> Result(BackendMessage, String) {
+fn first_answer(
+  connection: Connection,
+) -> Result(BackendMessage(String), String) {
   let startup =
     startup_message_bytes(0, "dream_trust", [#("database", database)])
   use Nil <- try(send(connection, startup) |> map_error(inspect))
@@ -61,8 +64,8 @@ fn first_answer(connection: Connection) -> Result(BackendMessage, String) {
   first_message(answer)
 }
 
-fn first_message(bytes: BitArray) -> Result(BackendMessage, String) {
-  case decode_backend(bytes) {
+fn first_message(bytes: BitArray) -> Result(BackendMessage(String), String) {
+  case decode_backend(bytes, utf8_text()) {
     Ok(Decoded(message, _rest)) -> Ok(message)
     other -> Error(inspect(other))
   }

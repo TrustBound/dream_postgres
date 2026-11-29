@@ -15,6 +15,7 @@ import dream_postgres/driver/login/login_config.{
 import dream_postgres/driver/message.{
   type ProtocolError, type ProtocolVersion, Decoded, NeedMoreBytes,
 }
+import dream_postgres/driver/session_text.{utf8_text}
 import dream_postgres/driver/transport.{
   type Connection, type ReceiveError, type SendError, type Tls,
   type TransportError, TransportConfig, address, close, receive, send,
@@ -116,6 +117,7 @@ fn login_config(
     parameters: [],
     channel_binding: test_login.channel_binding,
     protocol_version: test_login.protocol_version,
+    text: utf8_text(),
   )
   |> map_error(ConfigRefused)
 }
@@ -155,7 +157,7 @@ fn read_messages(
   state: LoginState,
   bytes: BitArray,
 ) -> Result(#(LoginOutcome, BitArray), LoginFailure) {
-  case decode_backend(bytes) {
+  case decode_backend(bytes, utf8_text()) {
     Ok(Decoded(message, rest)) ->
       login.step(state, message)
       |> map_error(LoginFailed)

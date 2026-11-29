@@ -26,6 +26,7 @@ import dream_postgres/driver/connection/state.{
 }
 import dream_postgres/driver/encode.{encode}
 import dream_postgres/driver/message.{type EncodeError, type FrontendMessage}
+import dream_postgres/driver/session_text.{type SessionText}
 import gleam/bit_array.{concat}
 import gleam/erlang/process
 import gleam/list.{try_map}
@@ -140,9 +141,10 @@ pub fn statement_unencodable(
 }
 
 pub fn encode_all(
-  messages: List(FrontendMessage),
+  messages: List(FrontendMessage(text)),
+  session_text: SessionText(text),
 ) -> Result(BitArray, EncodeError) {
-  try_map(messages, encode) |> result.map(concat)
+  try_map(messages, encode(_, session_text)) |> result.map(concat)
 }
 
 pub fn statement_sql(statement: StatementRequest) -> String {

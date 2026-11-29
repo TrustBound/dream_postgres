@@ -11,7 +11,7 @@ import dream_postgres/driver/cell.{type ColumnDescription, ColumnDescription}
 /// column_description.new("id", 23)
 /// // -> ColumnDescription(name: "id", type_id: 23, type_modifier: -1, table_id: 0, column_number: 0)
 /// ```
-pub fn new(name: String, type_id: Int) -> ColumnDescription {
+pub fn new(name: String, type_id: Int) -> ColumnDescription(String) {
   ColumnDescription(
     name:,
     type_id:,

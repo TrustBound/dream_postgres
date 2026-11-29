@@ -15,7 +15,7 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 /// |> or_fail_with("Expected 22012")
 /// ```
 pub fn extract_report_code(
-  result: MatchResult(ServerReport),
+  result: MatchResult(ServerReport(String)),
 ) -> MatchResult(String) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)

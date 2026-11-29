@@ -27,7 +27,10 @@ const counted_commands = [
   "INSERT", "UPDATE", "DELETE", "MERGE", "SELECT", "MOVE", "FETCH", "COPY",
 ]
 
-pub fn with_columns(machine: Machine, columns: List(ResultColumn)) -> Machine {
+pub fn with_columns(
+  machine: Machine,
+  columns: List(ResultColumn(String)),
+) -> Machine {
   Machine(
     ..machine,
     columns: map(columns, column_description),
@@ -35,11 +38,13 @@ pub fn with_columns(machine: Machine, columns: List(ResultColumn)) -> Machine {
   )
 }
 
-fn column_description(column: ResultColumn) -> ColumnDescription {
+fn column_description(
+  column: ResultColumn(String),
+) -> ColumnDescription(String) {
   column.column
 }
 
-fn column_format(column: ResultColumn) -> Format {
+fn column_format(column: ResultColumn(String)) -> Format {
   column.format
 }
 

@@ -24,7 +24,7 @@ import gleam/string.{inspect}
 /// ```
 pub fn extract_state_after(
   result: MatchResult(LoginState),
-  messages: List(BackendMessage),
+  messages: List(BackendMessage(String)),
 ) -> MatchResult(LoginState) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -34,7 +34,7 @@ pub fn extract_state_after(
 
 fn state_after(
   state: LoginState,
-  messages: List(BackendMessage),
+  messages: List(BackendMessage(String)),
 ) -> MatchResult(LoginState) {
   case messages {
     [] -> MatchOk(state)
@@ -44,7 +44,7 @@ fn state_after(
 
 fn next_state(
   stepped: Result(LoginStep, LoginError),
-  rest: List(BackendMessage),
+  rest: List(BackendMessage(String)),
 ) -> MatchResult(LoginState) {
   case stepped {
     Ok(Continue(state:, reply: _)) -> state_after(state, rest)

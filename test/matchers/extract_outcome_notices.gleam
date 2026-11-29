@@ -28,6 +28,6 @@ fn notices_of(outcome: Outcome) -> List(String) {
   map(outcome.notices, message_of)
 }
 
-fn message_of(report: ServerReport) -> String {
+fn message_of(report: ServerReport(String)) -> String {
   report.message
 }

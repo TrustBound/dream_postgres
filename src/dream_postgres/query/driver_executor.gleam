@@ -454,7 +454,7 @@ fn message_fault(protocol_error: ProtocolError) -> error.MessageFault {
 // The kind of a backend message. Its contents are not kept, because a
 // DataRow or a CopyData holds the values of rows.
 fn server_message_kind(
-  backend_message: BackendMessage,
+  backend_message: BackendMessage(String),
 ) -> error.ServerMessageKind {
   case backend_message {
     message.AuthenticationOk -> error.AuthenticationOk

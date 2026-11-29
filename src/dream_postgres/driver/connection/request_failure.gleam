@@ -54,7 +54,10 @@ pub type PrepareError {
   /// No byte went to the server.
   PrepareUnencodable(error: EncodeError)
   /// The server refused the statement. The connection stays usable.
-  PrepareRefused(report: ServerReport, transaction_status: TransactionStatus)
+  PrepareRefused(
+    report: ServerReport(String),
+    transaction_status: TransactionStatus,
+  )
 }
 
 /// Why `run` failed.
@@ -68,7 +71,10 @@ pub type RunError {
   /// No byte went to the server.
   RunUnencodable(error: EncodeError)
   /// The server refused the statement. The connection stays usable.
-  RunRefused(report: ServerReport, transaction_status: TransactionStatus)
+  RunRefused(
+    report: ServerReport(String),
+    transaction_status: TransactionStatus,
+  )
   /// The statement is a COPY. COPY goes through `copy_from` and `copy_to`.
   /// The driver ended it, and the connection stays usable.
   RunCopyRefused
@@ -77,7 +83,7 @@ pub type RunError {
   /// the cached one any more, for example after `ALTER TABLE`. The
   /// statement did not run: check it against `description` and run it
   /// again.
-  RunStatementChanged(description: StatementDescription)
+  RunStatementChanged(description: StatementDescription(String))
 }
 
 /// Why `run_simple_query` or `run_listener_simple_query` failed.
@@ -93,7 +99,7 @@ pub type SimpleQueryError {
   /// The server refused the first statement of the simple query, so no
   /// statement ran. The connection stays usable.
   SimpleQueryRefused(
-    report: ServerReport,
+    report: ServerReport(String),
     transaction_status: TransactionStatus,
   )
   /// A later statement of the simple query failed, after the ones in
@@ -101,7 +107,7 @@ pub type SimpleQueryError {
   /// statement is `SimpleQueryRefused`.
   SimpleQueryFailed(
     completed: List(Outcome),
-    report: ServerReport,
+    report: ServerReport(String),
     transaction_status: TransactionStatus,
   )
   /// A statement of the simple query is a COPY. COPY goes through `copy_from`
@@ -121,7 +127,7 @@ pub type HousekeepingError {
   HousekeepingNotConnected(error: ConnectError)
   /// The server refused the statement. The connection stays usable.
   HousekeepingRefused(
-    report: ServerReport,
+    report: ServerReport(String),
     transaction_status: TransactionStatus,
   )
   /// The server answered as no PostgreSQL server answers the statement:
@@ -147,7 +153,10 @@ pub type CopyError(reason) {
   CopyUnencodable(error: EncodeError)
   /// The server refused the COPY or a row of it, for example a row that
   /// is not valid. The connection stays usable.
-  CopyRefused(report: ServerReport, transaction_status: TransactionStatus)
+  CopyRefused(
+    report: ServerReport(String),
+    transaction_status: TransactionStatus,
+  )
   /// The SQL of `copy_from` did not start a `COPY ... FROM STDIN`, or the
   /// SQL of `copy_to` did not start a `COPY ... TO STDOUT`. `completed`
   /// says what ran:
@@ -173,7 +182,10 @@ pub type ChunkError {
   /// because its `copy_from` returned already.
   ChunkCopyNotRunning
   /// The server refused the COPY, for example a row that is not valid.
-  ChunkRefused(report: ServerReport, transaction_status: TransactionStatus)
+  ChunkRefused(
+    report: ServerReport(String),
+    transaction_status: TransactionStatus,
+  )
 }
 
 /// Why the process refuses a request that it does not run: the link is

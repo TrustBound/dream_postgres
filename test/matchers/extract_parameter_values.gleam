@@ -15,7 +15,7 @@ import gleam/list.{filter_map}
 /// |> or_fail_with("Expected the server_version 18.7")
 /// ```
 pub fn extract_parameter_values(
-  result: MatchResult(List(BackendMessage)),
+  result: MatchResult(List(BackendMessage(String))),
   named name: String,
 ) -> MatchResult(List(String)) {
   case result {
@@ -24,7 +24,10 @@ pub fn extract_parameter_values(
   }
 }
 
-fn value_of(message: BackendMessage, name: String) -> Result(String, Nil) {
+fn value_of(
+  message: BackendMessage(String),
+  name: String,
+) -> Result(String, Nil) {
   case message {
     ParameterStatus(parameter, value) if parameter == name -> Ok(value)
     _other -> Error(Nil)

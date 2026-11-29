@@ -27,13 +27,13 @@ pub type Machine {
     phase: Phase,
     next_phases: List(Phase),
     parameters: List(ParameterDescription),
-    columns: List(ColumnDescription),
+    columns: List(ColumnDescription(String)),
     cell_formats: CellFormats,
     rows: List(List(Cell)),
     tag: String,
     count: Int,
     results: List(StatementResult),
-    error: Option(ServerReport),
+    error: Option(ServerReport(String)),
     copy_refused: Bool,
     messages: List(AsynchronousMessage),
     copy_mode: CopyMode,
@@ -53,7 +53,7 @@ pub type Machine {
 pub type Transition {
   Continue(send: BitArray, machine: Machine)
   Ready(status: TransactionStatus, machine: Machine)
-  Ended(report: ServerReport, machine: Machine)
+  Ended(report: ServerReport(String), machine: Machine)
 }
 
 pub type QueryProtocol {
@@ -145,7 +145,7 @@ pub fn wait_with(machine: Machine) -> Transition {
 
 pub fn unexpected(
   machine: Machine,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(value, UnexpectedMessage) {
   Error(UnexpectedMessage(
     message:,
@@ -156,7 +156,7 @@ pub fn unexpected(
 
 pub fn server_error(
   machine: Machine,
-  report: ServerReport,
+  report: ServerReport(String),
 ) -> Result(Transition, UnexpectedMessage) {
   let ends_connection = contains(connection_ending_severities, report.severity)
   use <- guard(ends_connection, Ok(Ended(report:, machine:)))

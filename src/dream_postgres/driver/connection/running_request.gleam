@@ -81,6 +81,7 @@ import dream_postgres/driver/query/step.{
   type HousekeepingStart, type Start, type Step, type UnexpectedMessage,
   CopyNotSupported, Finished, Send, ServerError, Wait,
 } as query_step
+import dream_postgres/driver/session_text.{utf8_text}
 import dream_postgres/driver/statement_cache.{
   type CachedStatement, CachedStatement,
 }
@@ -162,7 +163,7 @@ fn advance(
   state: State,
   socket: transport.Connection,
   running: Running,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> State {
   case running {
     RunningPrepare(state: step_state, reply: reply_to) ->
@@ -227,7 +228,7 @@ fn advance_prepare(
   running: Running,
   step_state: PrepareState,
   reply_to: ReplyTo(Result(Prepared, PrepareError)),
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> State {
   follow(
     state,
@@ -245,7 +246,7 @@ fn advance_run(
   running: Running,
   step_state: PrepareAndRunState,
   reply_to: ReplyTo(Result(Outcome, RunError)),
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> State {
   follow(
     state,
@@ -263,7 +264,7 @@ fn advance_query(
   running: Running,
   step_state: SimpleQueryState,
   reply_to: ReplyTo(Result(List(Outcome), SimpleQueryError)),
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> State {
   follow(
     state,
@@ -281,7 +282,7 @@ fn advance_housekeeping_run(
   running: Running,
   step_state: PrepareAndRunState,
   reply_to: ReplyTo(Result(Outcome, HousekeepingError)),
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> State {
   follow(
     state,
@@ -299,7 +300,7 @@ fn advance_housekeeping_query(
   running: Running,
   step_state: SimpleQueryState,
   reply_to: ReplyTo(Result(List(Outcome), HousekeepingError)),
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> State {
   follow(
     state,
@@ -318,7 +319,7 @@ fn advance_named_prepare(
   step_state: PrepareState,
   request: StatementRequest,
   name: String,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> State {
   follow(
     state,
@@ -337,7 +338,7 @@ fn advance_cached_run(
   step_state: RunState,
   details: RunDetails,
   statement: CachedStatement,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> State {
   follow(
     state,
@@ -460,7 +461,7 @@ fn begin_copy(
   start: Start(CopyState),
   session: CopySession,
 ) -> State {
-  case encode_all(start.messages) {
+  case encode_all(start.messages, utf8_text()) {
     Ok(bytes) ->
       running_copy(state, start.state, session)
       |> sent(socket, transport.send(socket, bytes))
@@ -532,7 +533,7 @@ fn cached_run_refused(
   socket: transport.Connection,
   details: RunDetails,
   cached: CachedStatement,
-  report: ServerReport,
+  report: ServerReport(String),
   status: TransactionStatus,
 ) -> State {
   let stale = report.code == "0A000" || report.code == "26000"
@@ -584,7 +585,10 @@ fn finish_cached_run(
 fn finish_named_prepare(
   state: State,
   socket: transport.Connection,
-  outcome: query_step.Outcome(StatementDescription, ServerReport),
+  outcome: query_step.Outcome(
+    StatementDescription(String),
+    ServerReport(String),
+  ),
   request: StatementRequest,
   name: String,
 ) -> State {
@@ -673,7 +677,7 @@ fn follow_copy(
 fn handle_server_message(
   state: State,
   socket: transport.Connection,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> State {
   case state.running {
     Some(running) ->
@@ -716,7 +720,9 @@ pub fn lose_on_error(
 fn named_prepare_finisher(
   request: StatementRequest,
   name: String,
-) -> Finisher(query_step.Outcome(StatementDescription, ServerReport)) {
+) -> Finisher(
+  query_step.Outcome(StatementDescription(String), ServerReport(String)),
+) {
   fn(state, socket, outcome) {
     finish_named_prepare(state, socket, outcome, request, name)
   }
@@ -781,7 +787,7 @@ fn read_message(
   socket: transport.Connection,
   bytes: BitArray,
 ) -> State {
-  case decode_backend(bytes) {
+  case decode_backend(bytes, utf8_text()) {
     Ok(Decoded(message, rest)) ->
       State(..state, link: Open(socket, rest))
       |> handle_server_message(socket, message)
@@ -895,7 +901,7 @@ fn start_step(
   running: fn(step_state) -> Running,
   fail: fn(EncodeError) -> Nil,
 ) -> State {
-  case encode_all(start.messages) {
+  case encode_all(start.messages, utf8_text()) {
     Ok(bytes) ->
       State(..state, running: Some(running(start.state)))
       |> sent(socket, transport.send(socket, bytes))
@@ -931,7 +937,7 @@ fn ended(
   state: State,
   socket: transport.Connection,
   current: Running,
-  report: ServerReport,
+  report: ServerReport(String),
   messages: List(AsynchronousMessage),
 ) -> State {
   let state = fold(messages, state, keep_asynchronous)

@@ -94,7 +94,7 @@ pub fn replace_text(declared: Secrets, sql: String) -> String {
 @internal
 pub fn replace_columns(
   declared: Secrets,
-  description: StatementDescription,
+  description: StatementDescription(String),
   types: List(TypeDescription),
   rows: List(List(Cell)),
 ) -> Result(List(List(Cell)), Reason) {
@@ -124,7 +124,7 @@ pub fn replace_columns(
 // column of the answer at `position`.
 fn column_replacements(
   declared: Secrets,
-  answer_column: ColumnDescription,
+  answer_column: ColumnDescription(String),
   position: Int,
   lookup: TypeLookup,
 ) -> Result(List(#(Int, Cell)), Reason) {

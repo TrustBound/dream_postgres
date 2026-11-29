@@ -30,7 +30,9 @@ pub fn undecodable_message(protocol_error: ProtocolError) -> RequestFailure {
 /// ```gleam
 /// driver_errors.unexpected_message(message.BindComplete)
 /// ```
-pub fn unexpected_message(backend_message: BackendMessage) -> RequestFailure {
+pub fn unexpected_message(
+  backend_message: BackendMessage(String),
+) -> RequestFailure {
   unexpected(backend_message, query_step.ReadingExecuteRows)
 }
 
@@ -46,7 +48,10 @@ pub fn unexpected_message_in_phase(phase: Phase) -> RequestFailure {
   unexpected(message.NoData, phase)
 }
 
-fn unexpected(backend_message: BackendMessage, phase: Phase) -> RequestFailure {
+fn unexpected(
+  backend_message: BackendMessage(String),
+  phase: Phase,
+) -> RequestFailure {
   connection_request_failure.ConnectionEnded(
     connection_event.ProtocolViolation(
       connection_outcome.UnexpectedServerMessage(

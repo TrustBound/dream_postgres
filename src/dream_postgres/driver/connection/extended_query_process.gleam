@@ -29,7 +29,9 @@ import gleam/result.{map_error}
 
 pub fn prepare_finisher(
   reply_to: ReplyTo(Result(Prepared, PrepareError)),
-) -> Finisher(query_step.Outcome(StatementDescription, ServerReport)) {
+) -> Finisher(
+  query_step.Outcome(StatementDescription(String), ServerReport(String)),
+) {
   fn(state, _socket, outcome) { finish_prepare(state, outcome, reply_to) }
 }
 
@@ -51,7 +53,10 @@ pub fn housekeeping_run_finisher(
 
 fn finish_prepare(
   state: State,
-  outcome: query_step.Outcome(StatementDescription, ServerReport),
+  outcome: query_step.Outcome(
+    StatementDescription(String),
+    ServerReport(String),
+  ),
   reply_to: ReplyTo(Result(Prepared, PrepareError)),
 ) -> State {
   let state = after_step(state, outcome.asynchronous_messages)
@@ -68,7 +73,10 @@ fn finish_prepare(
 /// A prepare fails only with the server's error.
 pub fn track_prepare(
   tracker: TransactionTracker,
-  outcome: query_step.Outcome(StatementDescription, ServerReport),
+  outcome: query_step.Outcome(
+    StatementDescription(String),
+    ServerReport(String),
+  ),
 ) -> TransactionTracker {
   track(
     tracker,
@@ -108,7 +116,7 @@ fn finish_run(
 /// run of a statement.
 pub fn prepare_refused(
   request: StatementRequest,
-  report: ServerReport,
+  report: ServerReport(String),
   status: TransactionStatus,
 ) -> Nil {
   case request {

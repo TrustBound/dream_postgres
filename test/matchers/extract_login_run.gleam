@@ -35,7 +35,7 @@ pub type LoginRun {
 /// ```
 pub fn extract_login_run(
   result: MatchResult(Result(#(LoginState, LoginMessage), LoginStartError)),
-  messages: List(BackendMessage),
+  messages: List(BackendMessage(String)),
 ) -> MatchResult(Result(LoginRun, LoginError)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -45,7 +45,7 @@ pub fn extract_login_run(
 
 fn run_started(
   started: Result(#(LoginState, LoginMessage), LoginStartError),
-  messages: List(BackendMessage),
+  messages: List(BackendMessage(String)),
 ) -> MatchResult(Result(LoginRun, LoginError)) {
   case started {
     Ok(started) -> MatchOk(run(started, messages))
@@ -63,14 +63,14 @@ fn run_started(
 
 fn run(
   started: #(LoginState, LoginMessage),
-  messages: List(BackendMessage),
+  messages: List(BackendMessage(String)),
 ) -> Result(LoginRun, LoginError) {
   run_messages(started.0, messages, [])
 }
 
 fn run_messages(
   state: LoginState,
-  messages: List(BackendMessage),
+  messages: List(BackendMessage(String)),
   replies: List(BitArray),
 ) -> Result(LoginRun, LoginError) {
   case messages {
@@ -82,7 +82,7 @@ fn run_messages(
 
 fn next_step(
   login_step: LoginStep,
-  rest: List(BackendMessage),
+  rest: List(BackendMessage(String)),
   replies: List(BitArray),
 ) -> Result(LoginRun, LoginError) {
   case login_step {

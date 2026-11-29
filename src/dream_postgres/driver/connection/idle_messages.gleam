@@ -21,7 +21,7 @@ import gleam/dict
 pub fn idle_message(
   state: State,
   socket: transport.Connection,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> State {
   case message {
     ParameterStatus(name:, value:) ->

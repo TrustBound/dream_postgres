@@ -13,6 +13,7 @@ import dream_postgres/driver/login/login_config
 import dream_postgres/driver/message
 import dream_postgres/driver/pool/pool_event
 import dream_postgres/driver/pool/pool_settings.{type PoolConfig}
+import dream_postgres/driver/session_text.{utf8_text}
 import dream_postgres/driver/sink
 import dream_postgres/driver/transport
 import dream_postgres/error.{type PostgresError, type Severity, InvalidConfig}
@@ -732,6 +733,7 @@ fn login_config_of(
     parameters: [],
     channel_binding: login_config.PreferChannelBinding,
     protocol_version: message.Protocol30,
+    text: utf8_text(),
   )
   |> result.map_error(fn(config_error) {
     failure_with_no_query(
@@ -818,7 +820,7 @@ pub fn statement_caching(
 
 /// The notice of the client for a notice report of the driver.
 @internal
-pub fn server_notice(report: ServerReport) -> ServerNotice {
+pub fn server_notice(report: ServerReport(String)) -> ServerNotice {
   let error.ServerError(
     severity:,
     sql_state:,

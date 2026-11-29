@@ -56,7 +56,7 @@ pub type ConnectionEnd {
   ConnectionLost(reason: LossReason)
   /// The server ended the session with a FATAL or PANIC error, for example
   /// `57P01` when an administrator stops it.
-  ServerEndedConnection(report: ServerReport)
+  ServerEndedConnection(report: ServerReport(String))
   /// The server broke the protocol.
   ProtocolViolation(violation: Violation)
 }

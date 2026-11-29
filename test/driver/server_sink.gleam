@@ -35,7 +35,7 @@ import gleam/string.{inspect}
 pub type ConnectionSinks {
   ConnectionSinks(
     events: Option(Sink(ConnectionEvent)),
-    notices: Option(Sink(ServerReport)),
+    notices: Option(Sink(ServerReport(String))),
     notifications: Option(Sink(Notification)),
   )
 }

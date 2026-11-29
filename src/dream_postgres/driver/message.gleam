@@ -40,8 +40,9 @@ pub type Target {
   Portal(name: String)
 }
 
-/// A message that the client sends to the server.
-pub type FrontendMessage {
+/// A message that the client sends to the server. The SQL of a Parse or a
+/// Query is a `text` of the session: a `String` for `utf8_text`.
+pub type FrontendMessage(text) {
   /// Asks the server for TLS before the StartupMessage.
   SslRequest
   /// Asks the server for GSSAPI encryption before the StartupMessage.
@@ -54,7 +55,7 @@ pub type FrontendMessage {
   GssResponse(data: BitArray)
   /// Prepares a statement: its name, its SQL, and the type OIDs of the
   /// first parameters (0 leaves a type for the server to choose).
-  Parse(statement: String, query: String, parameter_type_ids: List(Int))
+  Parse(statement: String, query: text, parameter_type_ids: List(Int))
   /// Binds the parameters of a prepared statement to a portal, and gives
   /// the format of each result column. A cell's own form gives the format
   /// of each parameter.
@@ -75,7 +76,7 @@ pub type FrontendMessage {
   /// Closes a prepared statement or a portal.
   Close(target: Target)
   /// Runs SQL with the simple query protocol.
-  Query(query: String)
+  Query(query: text)
   /// Calls a function by its OID, with the format of each argument from
   /// its cell and the format of the result.
   FunctionCall(function_id: Int, arguments: List(Cell), result_format: Format)
@@ -91,9 +92,9 @@ pub type FrontendMessage {
 
 /// One result column of a RowDescription: the description that the client
 /// gets, and the two fields that only the wire needs.
-pub type ResultColumn {
+pub type ResultColumn(text) {
   ResultColumn(
-    column: ColumnDescription,
+    column: ColumnDescription(text),
     /// The type's size in bytes, from `pg_type.typlen`. A negative size is
     /// a type of variable width.
     type_size: Int,
@@ -103,8 +104,10 @@ pub type ResultColumn {
   )
 }
 
-/// A message that the server sends to the client.
-pub type BackendMessage {
+/// A message that the server sends to the client. The names, messages and
+/// payloads that PostgreSQL converts to the client's encoding are a `text`
+/// of the session: a `String` for `utf8_text`.
+pub type BackendMessage(text) {
   /// The login is done.
   AuthenticationOk
   /// The server asks for Kerberos V5, which no supported server offers.
@@ -152,7 +155,7 @@ pub type BackendMessage {
   /// The query string was empty.
   EmptyQueryResponse
   /// An error, with every field the server sent.
-  ErrorResponse(report: ServerReport)
+  ErrorResponse(report: ServerReport(text))
   /// The result of a FunctionCall, or `None` for NULL.
   FunctionCallResponse(result: Option(BitArray))
   /// The server does not speak the asked minor protocol version, or does
@@ -169,13 +172,13 @@ pub type BackendMessage {
   /// The statement or portal returns no rows.
   NoData
   /// A notice, with every field the server sent.
-  NoticeResponse(report: ServerReport)
+  NoticeResponse(report: ServerReport(text))
   /// A `NOTIFY` on a channel that this connection listens to.
-  NotificationResponse(process_id: Int, channel: String, payload: String)
+  NotificationResponse(process_id: Int, channel: text, payload: text)
   /// The parameters of a prepared statement.
   ParameterDescriptions(parameters: List(ParameterDescription))
   /// The value of a run-time parameter, for example `server_version`.
-  ParameterStatus(name: String, value: String)
+  ParameterStatus(name: String, value: text)
   /// A Parse is done.
   ParseComplete
   /// An Execute stopped at its row limit.
@@ -183,7 +186,7 @@ pub type BackendMessage {
   /// The server waits for a new query, with the transaction status.
   ReadyForQuery(status: TransactionStatus)
   /// The result columns of a query, a statement or a portal.
-  RowDescription(columns: List(ResultColumn))
+  RowDescription(columns: List(ResultColumn(text)))
 }
 
 /// The answer to an SslRequest or a GssEncryptionRequest.

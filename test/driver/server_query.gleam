@@ -15,6 +15,7 @@ import dream_postgres/driver/query/step.{
   type Start, type Step, type UnexpectedMessage, ConnectionEnded, Finished, Send,
   Wait,
 }
+import dream_postgres/driver/session_text.{utf8_text}
 import dream_postgres/driver/transport.{
   type Connection, type ReceiveError, type SendError, NoTls, receive, send,
 }
@@ -32,7 +33,7 @@ pub type QueryFailure {
   EncodeFailed(error: EncodeError)
   DecodeFailed(error: ProtocolError)
   StepRefused(error: UnexpectedMessage)
-  ServerEnded(report: ServerReport)
+  ServerEnded(report: ServerReport(String))
 }
 
 /// A logged-in connection, and the bytes that came but are not read yet.
@@ -42,7 +43,8 @@ pub type Session {
 
 /// A step function of a module of `dream_postgres/driver/query`.
 pub type StepFunction(state, outcome) =
-  fn(state, BackendMessage) -> Result(Step(state, outcome), UnexpectedMessage)
+  fn(state, BackendMessage(String)) ->
+    Result(Step(state, outcome), UnexpectedMessage)
 
 /// Logs in as `dream` with SCRAM over plain TCP, and gives the session.
 /// The connection closes when the test process ends.
@@ -81,7 +83,7 @@ fn read_messages(
   state: state,
   step: StepFunction(state, outcome),
 ) -> Result(#(outcome, Session), QueryFailure) {
-  case decode_backend(session.bytes) {
+  case decode_backend(session.bytes, utf8_text()) {
     Ok(Decoded(message, rest)) ->
       step(state, message)
       |> map_error(StepRefused)
@@ -131,16 +133,16 @@ fn read_more(
 
 fn send_messages(
   connection: Connection,
-  messages: List(FrontendMessage),
+  messages: List(FrontendMessage(String)),
 ) -> Result(Nil, QueryFailure) {
   use bytes <- try(try_each_encoded(messages) |> map_error(EncodeFailed))
   send(connection, bytes) |> map_error(SendRefused)
 }
 
 fn try_each_encoded(
-  messages: List(FrontendMessage),
+  messages: List(FrontendMessage(String)),
 ) -> Result(BitArray, EncodeError) {
   messages
-  |> try_map(encode)
+  |> try_map(encode(_, utf8_text()))
   |> result.map(concat)
 }

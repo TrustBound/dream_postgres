@@ -17,15 +17,17 @@ import gleam/list.{filter_map}
 /// |> or_fail_with("Expected one RowDescription")
 /// ```
 pub fn extract_row_descriptions(
-  result: MatchResult(List(BackendMessage)),
-) -> MatchResult(List(List(ResultColumn))) {
+  result: MatchResult(List(BackendMessage(String))),
+) -> MatchResult(List(List(ResultColumn(String)))) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(messages) -> MatchOk(filter_map(messages, columns_of))
   }
 }
 
-fn columns_of(message: BackendMessage) -> Result(List(ResultColumn), Nil) {
+fn columns_of(
+  message: BackendMessage(String),
+) -> Result(List(ResultColumn(String)), Nil) {
   case message {
     RowDescription(columns) -> Ok(columns)
     _other -> Error(Nil)

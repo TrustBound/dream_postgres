@@ -42,7 +42,7 @@ pub fn query() -> Query {
 /// ```gleam
 /// fake_executor.returning(posts.statement(), [posts.cells(1, "First")])
 /// ```
-pub fn statement() -> StatementDescription {
+pub fn statement() -> StatementDescription(String) {
   StatementDescription(parameters: [ParameterDescription(23)], columns: [
     column_description.new("id", 23),
     column_description.new("title", 25),

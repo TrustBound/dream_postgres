@@ -12,6 +12,7 @@ import dream_postgres/driver/login.{
   ChannelBindingRequiresTls, Continue, LoggedIn, encode_login_message,
 }
 import dream_postgres/driver/message.{Decoded, NeedMoreBytes}
+import dream_postgres/driver/session_text.{utf8_text}
 import dream_postgres/driver/transport.{
   type ReceiveError, type TransportError, ConnectTimedOut, ReceiveFailed,
   ReceiveTimedOut,
@@ -87,7 +88,7 @@ fn login_messages(
   bytes: BitArray,
   setup_deadline: Deadline,
 ) -> Result(Session, ConnectError) {
-  case decode_backend(bytes) {
+  case decode_backend(bytes, utf8_text()) {
     Ok(Decoded(message, rest)) ->
       login.step(state, message)
       |> map_error(LoginRefused)

@@ -12,6 +12,7 @@ import dream_postgres/driver/message.{
   SecretKeyLengthOutOfRange, SslRequest, Statement, Sync, Terminate,
   TooManyItems, ZeroByteInString,
 }
+import dream_postgres/driver/session_text.{utf8_text}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
@@ -30,17 +31,17 @@ pub fn tests() -> TestSuite {
 }
 
 type MessageCase {
-  MessageCase(name: String, message: FrontendMessage, bytes: BitArray)
+  MessageCase(name: String, message: FrontendMessage(String), bytes: BitArray)
 }
 
 type ErrorCase {
-  ErrorCase(name: String, message: FrontendMessage, error: EncodeError)
+  ErrorCase(name: String, message: FrontendMessage(String), error: EncodeError)
 }
 
 fn bytes_test(test_case: MessageCase) {
   it(test_case.name, fn() {
     // Act
-    let bytes = encode(test_case.message)
+    let bytes = encode(test_case.message, utf8_text())
 
     // Assert
     bytes
@@ -54,7 +55,7 @@ fn bytes_test(test_case: MessageCase) {
 fn error_test(test_case: ErrorCase) {
   it(test_case.name, fn() {
     // Act
-    let bytes = encode(test_case.message)
+    let bytes = encode(test_case.message, utf8_text())
 
     // Assert
     bytes

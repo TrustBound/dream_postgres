@@ -351,7 +351,10 @@ pub fn copy_to(
 
 fn copy_to_answer(
   answer: Answer,
-) -> Result(#(StatementDescription, List(TypeDescription), CopyRows), Reason) {
+) -> Result(
+  #(StatementDescription(String), List(TypeDescription), CopyRows),
+  Reason,
+) {
   case answer {
     CopyToAnswer(description:, types:, rows:) -> Ok(#(description, types, rows))
     StatementAnswer(..) | SqlAnswer(..) | CopyFromAnswer(..) ->

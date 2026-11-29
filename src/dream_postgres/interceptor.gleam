@@ -133,7 +133,7 @@ pub type Answer {
   /// statement, the type of each of its columns with the types of their
   /// parts, and the rows, in cells, with the command tag.
   StatementAnswer(
-    description: StatementDescription,
+    description: StatementDescription(String),
     types: List(TypeDescription),
     result: CommandResult,
   )
@@ -145,7 +145,7 @@ pub type Answer {
   /// each of its columns with the types of their parts, and its rows. The
   /// rows are read one at a time after the reader of the COPY is checked.
   CopyToAnswer(
-    description: StatementDescription,
+    description: StatementDescription(String),
     types: List(TypeDescription),
     rows: CopyRows,
   )

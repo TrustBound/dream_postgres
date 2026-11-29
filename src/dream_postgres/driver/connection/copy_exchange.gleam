@@ -16,7 +16,10 @@ import gleam/option.{type Option}
 /// gets with its start, its calls, or its end.
 pub type CopyFault {
   CopyFaultFailed(failure: RequestFailure)
-  CopyFaultRefused(report: ServerReport, transaction_status: TransactionStatus)
+  CopyFaultRefused(
+    report: ServerReport(String),
+    transaction_status: TransactionStatus,
+  )
   CopyFaultNotStarted(completed: Option(Outcome))
 }
 

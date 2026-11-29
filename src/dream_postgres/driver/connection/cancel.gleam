@@ -19,6 +19,7 @@ import dream_postgres/driver/login.{type CancelKey}
 import dream_postgres/driver/message.{
   type BackendMessage, CancelRequest, ErrorResponse,
 }
+import dream_postgres/driver/session_text.{utf8_text}
 import dream_postgres/driver/transport.{ReceiveFailed, SocketClosed}
 import gleam/erlang/process.{type Subject}
 import gleam/option.{None, Some}
@@ -70,7 +71,7 @@ fn send_cancel(
   key: CancelKey,
 ) -> Result(Nil, CancelFailure) {
   use request <- try(
-    encode(CancelRequest(key.process_id, key.secret_key))
+    encode(CancelRequest(key.process_id, key.secret_key), utf8_text())
     |> map_error(CancelUnencodable),
   )
   // The cancel process ends within half the cancel timeout: its connect
@@ -115,7 +116,7 @@ pub fn start_cancel(
 }
 
 /// The server confirms a cancel with the error 57014.
-pub fn confirm_cancel(state: State, message: BackendMessage) -> State {
+pub fn confirm_cancel(state: State, message: BackendMessage(String)) -> State {
   case message, state.current {
     ErrorResponse(report), Some(current) if current.deadline_passed ->
       State(

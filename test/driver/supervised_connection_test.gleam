@@ -154,7 +154,7 @@ type LateServer {
     connection: Connection,
     first_event: Result(ConnectionEvent, Nil),
     early_simple_query: Result(List(Outcome), SimpleQueryError),
-    early_prepare: Result(StatementDescription, PrepareError),
+    early_prepare: Result(StatementDescription(String), PrepareError),
     early_run: Result(Outcome, RunError),
     early_settle: Result(TransactionStatus, SettleError),
     early_copy: Result(Int, CopyError(ChunkError)),

@@ -1684,7 +1684,7 @@ fn lost_reason_message(lost: LostReason) -> String {
 }
 
 /// The server error of a server report.
-pub fn report_to_server_error(report: ServerReport) -> ServerError {
+pub fn report_to_server_error(report: ServerReport(String)) -> ServerError {
   let ServerReport(
     severity:,
     localized_severity:,

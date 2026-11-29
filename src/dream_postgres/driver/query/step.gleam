@@ -44,7 +44,7 @@ pub type AsynchronousMessage {
   /// A ParameterStatus: a run-time parameter has this value now.
   ParameterChanged(name: String, value: String)
   /// A NoticeResponse, with every field the server sent.
-  Notice(report: ServerReport)
+  Notice(report: ServerReport(String))
   /// A NotificationResponse: a `NOTIFY` on a channel that the connection
   /// listens to.
   Notification(process_id: Int, channel: String, payload: String)
@@ -95,7 +95,7 @@ pub type Phase {
 pub type UnexpectedMessage {
   UnexpectedMessage(
     /// The message, as it came.
-    message: BackendMessage,
+    message: BackendMessage(String),
     /// What the step waited for.
     phase: Phase,
     /// The asynchronous messages that came before it, in order.
@@ -106,13 +106,13 @@ pub type UnexpectedMessage {
 /// Why a step that read up to ReadyForQuery did not succeed.
 pub type Failure {
   /// The server sent an ErrorResponse, with every field.
-  ServerError(report: ServerReport)
+  ServerError(report: ServerReport(String))
   /// The server started a COPY, which a query step does not do, or a COPY
   /// of the other direction than the copy step's. The step refused it and
   /// read up to ReadyForQuery. The error is the ErrorResponse that came
   /// after the COPY started, if one came: for a `COPY ... FROM STDIN` it is
   /// the server's answer to the CopyFail.
-  CopyNotSupported(error: Option(ServerReport))
+  CopyNotSupported(error: Option(ServerReport(String)))
 }
 
 /// The result of one statement: its result columns and its command result.
@@ -120,7 +120,7 @@ pub type StatementResult {
   StatementResult(
     /// The columns of the RowDescription, or none for a statement that
     /// returns no rows.
-    columns: List(ColumnDescription),
+    columns: List(ColumnDescription(String)),
     /// The rows, the command tag and the row count of the tag.
     result: CommandResult,
   )
@@ -145,7 +145,7 @@ pub type Outcome(value, failure) {
 /// The start of a step: the messages to send, in order, and the first
 /// state.
 pub type Start(state) {
-  Start(messages: List(FrontendMessage), state: state)
+  Start(messages: List(FrontendMessage(String)), state: state)
 }
 
 /// The start of a step of a driver housekeeping statement: its bytes,
@@ -167,7 +167,7 @@ pub type Step(state, outcome) {
   /// The server sent an ErrorResponse with the severity `FATAL` or `PANIC`
   /// and closes the connection.
   ConnectionEnded(
-    report: ServerReport,
+    report: ServerReport(String),
     asynchronous_messages: List(AsynchronousMessage),
   )
 }
@@ -202,7 +202,7 @@ pub type CopyResult {
 ///
 /// - `Some(report)`: the ErrorResponse that ended the step
 /// - `None`: a refused COPY that ended without an error
-pub fn failure_report(failure: Failure) -> Option(ServerReport) {
+pub fn failure_report(failure: Failure) -> Option(ServerReport(String)) {
   case failure {
     ServerError(report:) -> Some(report)
     CopyNotSupported(error:) -> error

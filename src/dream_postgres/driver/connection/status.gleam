@@ -86,11 +86,11 @@ fn snapshot_status(snapshot: Snapshot) -> TransactionStatus {
 ///   margin
 pub fn aborted_by(
   connection: Connection,
-) -> Result(Option(ServerReport), ConnectionStateError) {
+) -> Result(Option(ServerReport(String)), ConnectionStateError) {
   snapshot(connection) |> result.map(snapshot_aborted_by)
 }
 
-fn snapshot_aborted_by(snapshot: Snapshot) -> Option(ServerReport) {
+fn snapshot_aborted_by(snapshot: Snapshot) -> Option(ServerReport(String)) {
   snapshot.aborted_by
 }
 
