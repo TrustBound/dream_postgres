@@ -51,15 +51,15 @@
 
 import dream_postgres/codec.{type Field}
 import dream_postgres/copy/request
-import dream_postgres/driver/cell.{
-  type CommandResult, type StatementDescription, type TypeDescription, Base,
-  ColumnDescription, CommandResult, StatementDescription, TypeDescription,
-}
 import dream_postgres/error.{
   type Reason, ClosedByServer, ConnectionLost, ErrorSeverity, InterceptorFailed,
   QueryTimeout, Server, ServerError,
 }
 import dream_postgres/query/definition
+import dream_postgres/raw.{
+  type CommandResult, type StatementDescription, type TypeDescription, Base,
+  ColumnDescription, CommandResult, StatementDescription, TypeDescription,
+}
 import dream_postgres/sql_state.{type SqlState}
 import gleam/int
 import gleam/list
@@ -128,6 +128,10 @@ pub type Outcome =
 /// The answer to a request. It holds all that the row reader needs, so an
 /// answer that no database gave reads the same as one that a database
 /// gave.
+///
+/// Its cells, command results, statement descriptions and type
+/// descriptions are the types of `dream_postgres/raw`, so an interceptor
+/// can build an answer or change one.
 pub type Answer {
   /// The answer to a `Statement`: the description of the prepared
   /// statement, the type of each of its columns with the types of their

@@ -1,8 +1,8 @@
 //// A matcher that reads chunks of binary COPY data to their end.
 
 import dream_postgres/copy/binary_format.{type StreamReader}
-import dream_postgres/driver/cell.{type Cell}
 import dream_postgres/error.{type CopyStreamFault}
+import dream_postgres/raw.{type Cell}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/list
 import gleam/result

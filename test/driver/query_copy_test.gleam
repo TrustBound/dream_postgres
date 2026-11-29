@@ -3,7 +3,6 @@
 //// Flow", "COPY Operations") and with what the app does, one at a time,
 //// with no server.
 
-import dream_postgres/driver/cell.{CommandResult, Text}
 import dream_postgres/driver/message.{
   Bind, BindComplete, CommandComplete, CopyBothResponse, CopyDataFromServer,
   CopyDoneFromServer, CopyInResponse, DataRow, ErrorResponse, Execute, Idle,
@@ -15,6 +14,7 @@ import dream_postgres/driver/query/step.{
   AwaitingParseComplete, CopyCompleted, CopyFrom, CopyNotSupported, CopyTo,
   CopyingIn, NoCopyStarted, Notice, Outcome, ServerError,
 }
+import dream_postgres/raw.{CommandResult, Text}
 import dream_test/matchers.{be_equal, be_false, be_true, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}

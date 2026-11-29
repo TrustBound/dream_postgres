@@ -7,9 +7,9 @@ import dream_postgres/codec/codec_type.{
   type DecodeIssue, type TypeLookup, Codec, Malformed, binary_bytes, is_base,
   utf8_bytes, utf8_text, wrong_size,
 }
-import dream_postgres/driver/cell.{type Cell, type TypeDescription, Binary}
 import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/json.{type Json}
+import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
 import gleam/bit_array
 import gleam/result
 

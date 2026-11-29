@@ -10,7 +10,6 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/driver/cell.{type Cell, Binary, Null, Text}
 import dream_postgres/driver/message.{
   type EncodeError, type Format, type FrontendMessage, type Target, BinaryFormat,
   Bind, CancelRequest, Close, CopyData, CopyDone, CopyFail, Describe, Execute,
@@ -19,6 +18,7 @@ import dream_postgres/driver/message.{
   Statement, Sync, Terminate, TextFormat, TooManyItems, ZeroByteInString,
 }
 import dream_postgres/driver/session_text.{type SessionText, write}
+import dream_postgres/raw.{type Cell, Binary, Null, Text}
 import gleam/bit_array.{byte_size}
 import gleam/bool.{guard}
 import gleam/list.{length, try_map}
@@ -53,8 +53,8 @@ const cancel_request_code = 80_877_102
 /// ## Returns
 ///
 /// - `Ok(bytes)`: the whole message, with its type byte and its length
-/// - `Error(EncodeError)`: a field holds a value that its wire layout cannot
-///   hold
+/// - `Error(EncodeError)`: a field holds a value that does not fit in its
+///   place in the message
 pub fn encode(
   message: FrontendMessage(text),
   session_text: SessionText(text),

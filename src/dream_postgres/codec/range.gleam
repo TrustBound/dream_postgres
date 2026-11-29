@@ -15,13 +15,13 @@ import dream_postgres/codec/codec_type.{
   type Codec, type DecodeIssue, type TypeLookup, Codec, Malformed, NullValue,
   accepts, decode, encode, utf8_bytes,
 }
-import dream_postgres/driver/cell.{
-  type Cell, type TypeDescription, Array, Base, Binary, Composite, Domain, Enum,
-  Multirange, Null, Pseudo, Range as RangeKind, Text,
-}
 import dream_postgres/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/range.{
   type Bound, type Range, EmptyRange, Exclusive, Inclusive, Range, Unbounded,
+}
+import dream_postgres/raw.{
+  type Cell, type TypeDescription, Array, Base, Binary, Composite, Domain, Enum,
+  Multirange, Null, Pseudo, Range as RangeKind, Text,
 }
 import gleam/bit_array
 import gleam/int

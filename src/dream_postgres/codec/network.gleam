@@ -7,11 +7,11 @@
 import dream_postgres/codec/codec_type.{
   type DecodeIssue, type TypeLookup, Codec, binary_bytes, is_base, wrong_size,
 }
-import dream_postgres/driver/cell.{type Cell, type TypeDescription, Binary}
 import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/network.{
   type IpAddress, type IpNetwork, type MacAddress, IpNetwork, Ipv4, Ipv6,
 }
+import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
 import gleam/bit_array
 import gleam/int
 import gleam/list

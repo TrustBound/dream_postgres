@@ -4,11 +4,11 @@
 import dream_postgres/copy/binary_format
 import dream_postgres/copy/executor
 import dream_postgres/copy/request
-import dream_postgres/driver/cell.{Binary}
 import dream_postgres/error.{
   BytesAfterCopyTrailer, CopyStreamCutShort, InvalidCopyFieldCount,
   InvalidCopyFieldLength, InvalidCopySignature, UnsupportedCopyFlags,
 }
+import dream_postgres/raw.{Binary}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}

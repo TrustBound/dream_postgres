@@ -2,10 +2,10 @@
 //// interceptor.
 
 import dream_postgres/copy/request.{CopyRows, DatabaseRows, RecordedRows}
-import dream_postgres/driver/cell.{type Cell}
 import dream_postgres/interceptor.{
   type Outcome, CopyFromAnswer, CopyToAnswer, SqlAnswer, StatementAnswer,
 }
+import dream_postgres/raw.{type Cell}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }

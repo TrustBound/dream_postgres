@@ -1,12 +1,12 @@
 //// The outcome of a request: its result, the notices and the notifications that
 //// came with it.
 
-import dream_postgres/driver/cell.{type ColumnDescription, type CommandResult}
 import dream_postgres/driver/message.{
   type BackendMessage, type ProtocolError, type ServerReport,
   type TransactionStatus,
 }
 import dream_postgres/driver/query/step.{type UnexpectedMessage}
+import dream_postgres/raw.{type ColumnDescription, type CommandResult}
 
 /// The result of one statement.
 pub type Outcome(text) {

@@ -6,7 +6,6 @@
 //// through a proxy, a pool, a pool through a proxy, nothing, or a
 //// supervised connection. Each start is in a setup whose teardown stops it.
 
-import dream_postgres/driver/cell.{type Cell, Binary, Null, Text}
 import dream_postgres/driver/connection.{start}
 import dream_postgres/driver/connection/call.{type Connection}
 import dream_postgres/driver/connection/event.{
@@ -29,6 +28,7 @@ import dream_postgres/driver/transport.{
   PostgresNegotiation, RequireTls, ServerRefusedTls, SocketClosed, TlsFailed,
   address,
 }
+import dream_postgres/raw.{type Cell, Binary, Null, Text}
 import dream_test/context
 import dream_test/matchers.{
   be_equal, be_error, be_ok, be_some, be_true, or_fail_with, should,

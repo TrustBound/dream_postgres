@@ -9,6 +9,7 @@ An interceptor is a function that each request of a connection goes through befo
 - [The order of the chain](#the-order-of-the-chain)
 - [What goes through the chain](#what-goes-through-the-chain)
 - [Answer with no database](#answer-with-no-database)
+- [Build or change an answer](#build-or-change-an-answer)
 - [Simulate a failure](#simulate-a-failure)
 - [Where to go next](#where-to-go-next)
 
@@ -219,6 +220,187 @@ pub fn answer_three_updates(
 ```
 
 An interceptor that answers a `run_sql` call with the answer of another kind of request makes the call fail with `InterceptorFailed`.
+
+## Build or change an answer
+
+An answer is made of the values of `dream_postgres/raw`: the cells of each row, the command tag, the description of the prepared statement and the types of its columns. An interceptor can build an answer from them, or change the answer of the database before the row reader reads it.
+
+A `run_sql` call and the `BEGIN` and `COMMIT` of a transaction need a `SqlAnswer`, with one `CommandResult` for each statement. With this interceptor, a transaction commits on a connection with no database:
+
+### Answer the commands of a transaction <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/answer_transaction_commands.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```gleam
+import dream_postgres/interceptor.{type Outcome, type Request, Sql, SqlAnswer}
+import dream_postgres/raw.{CommandResult}
+
+/// Answers the `BEGIN` and the `COMMIT` of a transaction, so a test of the
+/// transaction needs no database.
+pub fn answer_transaction_commands(
+  request: Request,
+  next: fn(Request) -> Outcome,
+) -> Outcome {
+  case request.kind, request.sql {
+    Sql, "BEGIN" ->
+      Ok(SqlAnswer([CommandResult(rows: [], tag: "BEGIN", count: 0)]))
+    Sql, "COMMIT" ->
+      Ok(SqlAnswer([CommandResult(rows: [], tag: "COMMIT", count: 0)]))
+    _, _ -> next(request)
+  }
+}
+```
+
+`interceptor.rows` makes columns of base types only. An answer with a column of an enum, a composite, a domain, a range or an array names the type and its kind with a `TypeDescription`:
+
+### Answer with an enum column <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/answer_with_a_mood.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```gleam
+import dream_postgres/interceptor.{type Outcome, type Request, StatementAnswer}
+import dream_postgres/raw.{
+  Base, Binary, ColumnDescription, CommandResult, Enum, ParameterDescription,
+  StatementDescription, TypeDescription,
+}
+import gleam/option.{None, Some}
+
+/// Answers `user.mood`, a query with one `text` parameter and a column of
+/// the enum `mood`. `interceptor.rows` makes columns of base types only,
+/// so this answer is built from its parts.
+pub fn answer_with_a_mood(
+  request: Request,
+  next: fn(Request) -> Outcome,
+) -> Outcome {
+  case request.name {
+    Some("user.mood") ->
+      Ok(StatementAnswer(
+        description: StatementDescription(
+          parameters: [ParameterDescription(type_id: 25)],
+          columns: [
+            ColumnDescription(
+              name: "mood",
+              type_id: 16_400,
+              type_modifier: -1,
+              table_id: 0,
+              column_number: 0,
+            ),
+          ],
+        ),
+        types: [
+          TypeDescription(
+            id: 25,
+            schema: "pg_catalog",
+            name: "text",
+            kind: Base,
+          ),
+          TypeDescription(
+            id: 16_400,
+            schema: "public",
+            name: "mood",
+            kind: Enum(labels: ["happy", "sad"]),
+          ),
+        ],
+        result: CommandResult(
+          rows: [[Binary(<<"sad":utf8>>)]],
+          tag: "SELECT 1",
+          count: 1,
+        ),
+      ))
+    Some(_) | None -> next(request)
+  }
+}
+```
+
+The row reader reads the cell with the codec of the enum, as it reads a row of the database. A query of `user.mood` read with `mood_codec` gives `Sad`.
+
+An interceptor that calls `next` gets the answer of the database. It can change the rows, here to give NULL in place of the first column of each row:
+
+### Hide the first column <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/hide_first_column.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```gleam
+import dream_postgres/interceptor.{
+  type Answer, type Outcome, type Request, CopyFromAnswer, CopyToAnswer,
+  SqlAnswer, StatementAnswer,
+}
+import dream_postgres/raw.{type Cell, CommandResult, Null}
+import gleam/list
+import gleam/result
+
+/// Gives NULL in place of the first column of each row that the database
+/// sends.
+pub fn hide_first_column(
+  request: Request,
+  next: fn(Request) -> Outcome,
+) -> Outcome {
+  next(request)
+  |> result.map(with_first_column_hidden)
+}
+
+fn with_first_column_hidden(answer: Answer) -> Answer {
+  case answer {
+    StatementAnswer(description:, types:, result: command_result) ->
+      StatementAnswer(
+        description:,
+        types:,
+        result: CommandResult(
+          ..command_result,
+          rows: list.map(command_result.rows, hide_first_cell),
+        ),
+      )
+    SqlAnswer(..) | CopyFromAnswer(..) | CopyToAnswer(..) -> answer
+  }
+}
+
+fn hide_first_cell(row: List(Cell)) -> List(Cell) {
+  case row {
+    [_first, ..rest] -> [Null, ..rest]
+    [] -> []
+  }
+}
+```
+
+It can also read the description of the answer, and refuse it:
+
+### Refuse an answer with a password column <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/refuse_password_columns.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```gleam
+import dream_postgres/interceptor.{
+  type Answer, type Outcome, type Request, CopyFromAnswer, CopyToAnswer,
+  SqlAnswer, StatementAnswer, refuse,
+}
+import dream_postgres/raw.{type ColumnDescription, type StatementDescription}
+import gleam/list
+import gleam/result
+
+/// Refuses each answer that has a column named `password`, so no password
+/// hash reaches the code that reads the rows.
+pub fn refuse_password_columns(
+  request: Request,
+  next: fn(Request) -> Outcome,
+) -> Outcome {
+  next(request)
+  |> result.try(check_columns)
+}
+
+fn check_columns(answer: Answer) -> Outcome {
+  case answer {
+    StatementAnswer(description:, ..) | CopyToAnswer(description:, ..) ->
+      refuse_a_password_column(answer, description)
+    SqlAnswer(..) | CopyFromAnswer(..) -> Ok(answer)
+  }
+}
+
+fn refuse_a_password_column(
+  answer: Answer,
+  description: StatementDescription(String),
+) -> Outcome {
+  case list.any(description.columns, is_password) {
+    True -> Error(refuse("the answer has a password column"))
+    False -> Ok(answer)
+  }
+}
+
+fn is_password(column: ColumnDescription(String)) -> Bool {
+  column.name == "password"
+}
+```
 
 ## Simulate a failure
 

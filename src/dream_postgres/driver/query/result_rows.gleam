@@ -1,9 +1,6 @@
 //// The rows and the command results of a statement: RowDescription, DataRow and
 //// CommandComplete.
 
-import dream_postgres/driver/cell.{
-  type Cell, type ColumnDescription, Binary, Null, Text,
-}
 import dream_postgres/driver/message.{
   type Format, type ResultColumn, BinaryFormat, CommandComplete, DataRow,
   TextFormat,
@@ -15,6 +12,7 @@ import dream_postgres/driver/query/machine.{
 import dream_postgres/driver/query/step.{
   type UnexpectedMessage, AwaitingStatementResult, StatementResult,
 }
+import dream_postgres/raw.{type Cell, type ColumnDescription, Binary, Null, Text}
 import gleam/bool.{guard}
 import gleam/int.{parse}
 import gleam/list.{contains, last, map, strict_zip}

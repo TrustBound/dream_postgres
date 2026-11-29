@@ -8,11 +8,11 @@ import dream_postgres/codec/codec_type.{
   type Codec, type DecodeIssue, type TypeLookup, Codec, Malformed, NullValue,
   accepts, decode, encode, utf8_bytes,
 }
-import dream_postgres/driver/cell.{
+import dream_postgres/driver/message.{BinaryFormat, TextFormat}
+import dream_postgres/raw.{
   type Cell, type TypeDescription, Array, Base, Binary, Composite, Domain, Enum,
   Multirange, Null, Pseudo, Range, Text,
 }
-import dream_postgres/driver/message.{BinaryFormat, TextFormat}
 import gleam/bit_array
 import gleam/int
 import gleam/list

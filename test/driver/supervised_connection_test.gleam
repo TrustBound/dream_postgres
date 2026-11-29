@@ -2,7 +2,6 @@
 //// stays up, refuses each kind of request as not connected, and connects
 //// once the server listens.
 
-import dream_postgres/driver/cell.{type StatementDescription}
 import dream_postgres/driver/connection.{supervised}
 import dream_postgres/driver/connection/backoff.{Backoff}
 import dream_postgres/driver/connection/call.{type Connection}
@@ -26,6 +25,7 @@ import dream_postgres/driver/deadline.{Within}
 import dream_postgres/driver/housekeeping_sql.{catalog_load, rollback}
 import dream_postgres/driver/message.{type TransactionStatus}
 import dream_postgres/driver/transport.{ConnectRefused}
+import dream_postgres/raw.{type StatementDescription}
 import dream_test/context.{type Context}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
