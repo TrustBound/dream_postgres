@@ -3,13 +3,13 @@
 //// documentation ("Message Formats"), and each value that a layout cannot
 //// hold.
 
-import dream_postgres/driver/cell.{Binary, BinaryFormat, Null, Text, TextFormat}
+import dream_postgres/driver/cell.{Binary, Null, Text}
 import dream_postgres/driver/encode.{encode, length_field}
 import dream_postgres/driver/message.{
-  type EncodeError, type FrontendMessage, Bind, CancelRequest, Close, CopyData,
-  CopyDone, CopyFail, Describe, Execute, Flush, FunctionCall,
+  type EncodeError, type FrontendMessage, BinaryFormat, Bind, CancelRequest,
+  Close, CopyData, CopyDone, CopyFail, Describe, Execute, Flush, FunctionCall,
   GssEncryptionRequest, GssResponse, NumberOutOfRange, Parse, Portal, Query,
-  SecretKeyLengthOutOfRange, SslRequest, Statement, Sync, Terminate,
+  SecretKeyLengthOutOfRange, SslRequest, Statement, Sync, Terminate, TextFormat,
   TooManyItems, ZeroByteInString,
 }
 import dream_postgres/driver/session_text.{utf8_text}

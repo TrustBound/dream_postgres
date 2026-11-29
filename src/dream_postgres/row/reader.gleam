@@ -13,8 +13,9 @@ import dream_postgres/codec/codec_type.{
   OutOfRange,
 }
 import dream_postgres/driver/cell.{
-  type Cell, type ColumnDescription, type Format, type TypeDescription,
+  type Cell, type ColumnDescription, type TypeDescription,
 }
+import dream_postgres/driver/message.{type Format, BinaryFormat, TextFormat}
 import dream_postgres/error.{
   type Reason, AmbiguousColumnName, ColumnCountMismatch, ColumnReadTwice,
   ColumnTypeMismatch, CopyNeedsBinaryCodec, DecodeFailed, MixedColumnReaders,
@@ -153,14 +154,14 @@ pub fn result_formats(checked: CheckedRow(a)) -> List(Format) {
 /// Whether every codec the reader reads with uses the binary format, as
 /// the fields of a composite value in binary need.
 pub fn reads_only_binary(checked: CheckedRow(a)) -> Bool {
-  list.all(checked.reads, fn(read) { read.format == cell.BinaryFormat })
+  list.all(checked.reads, fn(read) { read.format == BinaryFormat })
 }
 
 /// Checks that every codec the reader reads with uses the binary format,
 /// as a binary COPY needs. The first codec in the text format gives
 /// `CopyNeedsBinaryCodec` with its column.
 pub fn require_binary_reads(checked: CheckedRow(a)) -> Result(Nil, Reason) {
-  case list.find(checked.reads, fn(read) { read.format == cell.TextFormat }) {
+  case list.find(checked.reads, fn(read) { read.format == TextFormat }) {
     Error(Nil) -> Ok(Nil)
     Ok(read) ->
       Error(CopyNeedsBinaryCodec(
@@ -198,7 +199,7 @@ pub fn check(
   let formats =
     list.map(numbered, fn(numbered_column) {
       dict.get(read_formats, numbered_column.0)
-      |> result.unwrap(cell.TextFormat)
+      |> result.unwrap(TextFormat)
     })
   Ok(CheckedRow(reader:, reads:, column_count:, formats:))
 }

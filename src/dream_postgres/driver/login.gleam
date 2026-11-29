@@ -20,7 +20,6 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/driver/cell.{type ServerReport, type TransactionStatus}
 import dream_postgres/driver/channel_binding.{
   type CertificateError, server_end_point_hash,
 }
@@ -32,12 +31,12 @@ import dream_postgres/driver/login/login_config.{
   parameters, password_text, protocol_version, session_text, user,
 }
 import dream_postgres/driver/message.{
-  type BackendMessage, type ProtocolVersion, AuthenticationCleartextPassword,
-  AuthenticationGss, AuthenticationKerberosV5, AuthenticationMd5Password,
-  AuthenticationOk, AuthenticationSasl, AuthenticationSaslContinue,
-  AuthenticationSaslFinal, AuthenticationSspi, BackendKeyData, ErrorResponse,
-  NegotiateProtocolVersion, NoticeResponse, ParameterStatus, Protocol30,
-  Protocol32, ReadyForQuery,
+  type BackendMessage, type ProtocolVersion, type ServerReport,
+  type TransactionStatus, AuthenticationCleartextPassword, AuthenticationGss,
+  AuthenticationKerberosV5, AuthenticationMd5Password, AuthenticationOk,
+  AuthenticationSasl, AuthenticationSaslContinue, AuthenticationSaslFinal,
+  AuthenticationSspi, BackendKeyData, ErrorResponse, NegotiateProtocolVersion,
+  NoticeResponse, ParameterStatus, Protocol30, Protocol32, ReadyForQuery,
 }
 import dream_postgres/driver/scram.{
   type ChannelBinding, type ClientFinal, type ClientFirst, type ServerFinalError,

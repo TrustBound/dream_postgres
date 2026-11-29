@@ -1,6 +1,5 @@
 //// The span of a request: its target, its ending, and the text of its failures.
 
-import dream_postgres/driver/cell.{type ServerReport}
 import dream_postgres/driver/connection/call.{type Connection}
 import dream_postgres/driver/connection/copy_exchange.{type CopyDone}
 import dream_postgres/driver/connection/event.{
@@ -21,6 +20,7 @@ import dream_postgres/driver/connection/request_failure.{
 import dream_postgres/driver/connection/settings.{type ConnectionConfig}
 import dream_postgres/driver/connection/statement.{type Statement}
 import dream_postgres/driver/login/login_config
+import dream_postgres/driver/message.{type ServerReport}
 import dream_postgres/driver/trace.{
   type SpanEnd, type SpanTarget, Failed, SpanQuery, SpanTarget, Worked,
 }

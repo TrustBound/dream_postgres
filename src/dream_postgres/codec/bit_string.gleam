@@ -8,6 +8,7 @@ import dream_postgres/codec/codec_type.{
   wrong_size,
 }
 import dream_postgres/driver/cell.{type Cell, type TypeDescription, Binary}
+import dream_postgres/driver/message.{BinaryFormat}
 import gleam/bit_array
 import gleam/result
 
@@ -15,7 +16,7 @@ pub const bit_string =
   Codec(
     name: "bit string",
     gleam_type: "BitArray",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_bit_string,
     encode: encode_bit_string,
     decode: decode_bit_string,

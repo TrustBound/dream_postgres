@@ -3,12 +3,9 @@
 //// PostgreSQL documentation ("Message Flow", "COPY Operations"), and what
 //// the step gives back for each.
 
-import dream_postgres/driver/cell.{
-  type ServerReport, type TransactionStatus, ServerReport, TextFormat,
-}
 import dream_postgres/driver/message.{
-  type BackendMessage, BindComplete, CopyInResponse, CopyOutResponse,
-  ParseComplete,
+  type BackendMessage, type ServerReport, type TransactionStatus, BindComplete,
+  CopyInResponse, CopyOutResponse, ParseComplete, ServerReport, TextFormat,
 }
 import dream_postgres/driver/query/copy_step.{type CopyState} as query_copy_step
 import dream_postgres/driver/query/step.{

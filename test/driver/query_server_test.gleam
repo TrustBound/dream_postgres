@@ -3,9 +3,11 @@
 //// transactions, notices, parameter changes, notifications and COPY.
 
 import dream_postgres/driver/cell.{
-  Binary, BinaryFormat, ColumnDescription, CommandResult, Idle,
-  InFailedTransaction, Null, ParameterDescription, StatementDescription, Text,
-  TextFormat,
+  Binary, ColumnDescription, CommandResult, Null, ParameterDescription,
+  StatementDescription, Text,
+}
+import dream_postgres/driver/message.{
+  BinaryFormat, Idle, InFailedTransaction, TextFormat,
 }
 import dream_postgres/driver/query/extended_query.{
   start_prepare, start_prepare_and_run, start_run, step_prepare,

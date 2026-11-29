@@ -9,8 +9,7 @@
 //// every connection.
 
 import dream_postgres/driver/cell.{
-  type TransactionStatus, Binary, BinaryFormat, ColumnDescription, CommandResult,
-  Idle, InFailedTransaction, InTransaction, Null, ParameterDescription,
+  Binary, ColumnDescription, CommandResult, Null, ParameterDescription,
   StatementDescription, Text,
 }
 import dream_postgres/driver/connection.{start, stop, supervised}
@@ -49,7 +48,8 @@ import dream_postgres/driver/connection/status.{
 import dream_postgres/driver/deadline.{Unbounded, Within}
 import dream_postgres/driver/housekeeping_sql.{catalog_load, health_check}
 import dream_postgres/driver/message.{
-  BindComplete, Protocol32, TooManyItems, UnknownMessageType, ZeroByteInString,
+  type TransactionStatus, BinaryFormat, BindComplete, Idle, InFailedTransaction,
+  InTransaction, Protocol32, TooManyItems, UnknownMessageType, ZeroByteInString,
 }
 import dream_postgres/driver/transport.{
   ConnectRefused, ConnectionReset, SendFailed, SendTimedOut, SocketClosed,

@@ -9,6 +9,7 @@ import dream_postgres/codec/codec_type.{
   utf8_bytes, wrong_size,
 }
 import dream_postgres/driver/cell.{type Cell, type TypeDescription, Binary}
+import dream_postgres/driver/message.{BinaryFormat}
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/list
@@ -20,7 +21,7 @@ pub fn hstore() -> codec_type.Codec(Dict(String, Option(String))) {
   Codec(
     name: "hstore",
     gleam_type: "Dict(String, Option(String))",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_hstore,
     encode: encode_hstore,
     decode: decode_hstore,

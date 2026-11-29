@@ -3,8 +3,9 @@
 
 import dream_postgres/codec
 import dream_postgres/driver/cell.{
-  Binary, BinaryFormat, ParameterDescription, StatementDescription, TextFormat,
+  Binary, ParameterDescription, StatementDescription,
 }
+import dream_postgres/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/error.{
   ColumnCountMismatch, DecodeFailed, ParameterCountMismatch, PostgresError,
   QueryTimeout, StatementChangedDuringRun, TooManyRows,

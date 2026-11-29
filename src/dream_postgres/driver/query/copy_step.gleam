@@ -1,12 +1,12 @@
 //// The COPY protocol: CopyIn and CopyOut, the CopyData that the app sends, and
 //// the end of the COPY.
 
-import dream_postgres/driver/cell.{type ServerReport, type TransactionStatus}
 import dream_postgres/driver/encode.{
   copy_abandonment, copy_data_messages, copy_done, sync,
 }
 import dream_postgres/driver/message.{
-  type BackendMessage, Bind, Execute, Parse, Sync,
+  type BackendMessage, type ServerReport, type TransactionStatus, Bind, Execute,
+  Parse, Sync,
 }
 import dream_postgres/driver/query/machine.{
   type Machine, type Transition, BoundFormats, Continue, CopyBeganSignal,

@@ -46,9 +46,10 @@ import dream_postgres/codec/tid as tid_codecs
 import dream_postgres/codec/time as time_codecs
 import dream_postgres/codec/vector as vector_codecs
 import dream_postgres/driver/cell.{
-  type Cell, type TypeDescription, Array, Base, Binary, BinaryFormat, Composite,
-  Domain, Enum, Multirange, Null, Pseudo, Range, Text, TextFormat,
+  type Cell, type TypeDescription, Array, Base, Binary, Composite, Domain, Enum,
+  Multirange, Null, Pseudo, Range, Text,
 }
+import dream_postgres/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/query/definition
 import dream_postgres/range.{type Range}
 import dream_postgres/row/reader.{type Row}

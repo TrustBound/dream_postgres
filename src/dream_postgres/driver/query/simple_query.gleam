@@ -1,9 +1,10 @@
 //// The Simple Query protocol: one Query message, and the results of each of its
 //// statements.
 
-import dream_postgres/driver/cell.{type TransactionStatus}
 import dream_postgres/driver/housekeeping_sql.{type HousekeepingSql}
-import dream_postgres/driver/message.{type BackendMessage, Query}
+import dream_postgres/driver/message.{
+  type BackendMessage, type TransactionStatus, Query,
+}
 import dream_postgres/driver/query/extended_query.{to_step}
 import dream_postgres/driver/query/machine.{
   type Machine, ColumnFormats, SimpleProtocol, new_machine, outcome, step_result,

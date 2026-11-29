@@ -8,10 +8,11 @@
 import dream_errors.{type Error}
 import dream_postgres/codec/codec_type.{type TypeLookup}
 import dream_postgres/driver/cell.{
-  type Cell, type ColumnDescription, type CommandResult, type Format,
+  type Cell, type ColumnDescription, type CommandResult,
   type StatementDescription, type TypeDescription, Array, Base, Composite,
   Domain, Enum, Multirange, Pseudo, Range,
 }
+import dream_postgres/driver/message.{type Format, TextFormat}
 import dream_postgres/error.{
   type PostgresError, type Reason, InterceptorFailed, PostgresError, TooManyRows,
   UnknownType,
@@ -368,7 +369,7 @@ fn no_reader(
   _cache: TypeCache,
   _lookup: TypeLookup,
 ) -> Result(#(Nil, List(Format)), Reason) {
-  Ok(#(Nil, list.map(columns, fn(_column) { cell.TextFormat })))
+  Ok(#(Nil, list.map(columns, fn(_column) { TextFormat })))
 }
 
 // --- The types of a statement ------------------------------------------------------

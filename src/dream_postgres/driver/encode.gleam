@@ -10,15 +10,13 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/driver/cell.{
-  type Cell, type Format, Binary, BinaryFormat, Null, Text, TextFormat,
-}
+import dream_postgres/driver/cell.{type Cell, Binary, Null, Text}
 import dream_postgres/driver/message.{
-  type EncodeError, type FrontendMessage, type Target, Bind, CancelRequest,
-  Close, CopyData, CopyDone, CopyFail, Describe, Execute, Flush, FunctionCall,
-  GssEncryptionRequest, GssResponse, MessageTooLong, NumberOutOfRange, Parse,
-  Portal, Query, SecretKeyLengthOutOfRange, SslRequest, Statement, Sync,
-  Terminate, TooManyItems, ZeroByteInString,
+  type EncodeError, type Format, type FrontendMessage, type Target, BinaryFormat,
+  Bind, CancelRequest, Close, CopyData, CopyDone, CopyFail, Describe, Execute,
+  Flush, FunctionCall, GssEncryptionRequest, GssResponse, MessageTooLong,
+  NumberOutOfRange, Parse, Portal, Query, SecretKeyLengthOutOfRange, SslRequest,
+  Statement, Sync, Terminate, TextFormat, TooManyItems, ZeroByteInString,
 }
 import dream_postgres/driver/session_text.{type SessionText, write}
 import gleam/bit_array.{byte_size}

@@ -9,8 +9,6 @@
 //// This module is internal. An app sees these values only through an
 //// interceptor's request and outcome.
 
-import gleam/option.{type Option}
-
 /// One value of a parameter or of a row, as it travels on the wire.
 pub type Cell {
   /// The binary form of the value's type.
@@ -19,12 +17,6 @@ pub type Cell {
   Text(bytes: BitArray)
   /// SQL NULL.
   Null
-}
-
-/// The wire format of a parameter or of a result column.
-pub type Format {
-  BinaryFormat
-  TextFormat
 }
 
 /// What PostgreSQL said about one parameter of a prepared statement.
@@ -84,16 +76,6 @@ pub type TypeKind {
   Pseudo
 }
 
-/// The state of the connection's transaction, after each command.
-pub type TransactionStatus {
-  /// Not in a transaction.
-  Idle
-  /// In a transaction that can still commit.
-  InTransaction
-  /// In a transaction that failed. Only a rollback can end it.
-  InFailedTransaction
-}
-
 /// The result of one command: its rows, in cells, and its command tag.
 pub type CommandResult {
   CommandResult(
@@ -103,54 +85,5 @@ pub type CommandResult {
     tag: String,
     /// The row count of the tag, or 0 for a tag with no count.
     count: Int,
-  )
-}
-
-/// Every field of an ErrorResponse or a NoticeResponse, as the server sent
-/// them. The driver drops nothing: a field type that this module does not
-/// name goes to `other_fields` with its type byte. The fields that
-/// PostgreSQL writes in ASCII are `String` and `Int`. The other fields are
-/// a `text` of the session: a `String` for `utf8_text`.
-pub type ServerReport(text) {
-  ServerReport(
-    /// `ERROR`, `FATAL`, `PANIC`, `WARNING`, `NOTICE`, `DEBUG`, `INFO` or
-    /// `LOG`, never localized (field `V`).
-    severity: String,
-    /// The severity in the server's language (field `S`).
-    localized_severity: text,
-    /// The SQLSTATE code, for example `23505` (field `C`).
-    code: String,
-    /// The primary message (field `M`).
-    message: text,
-    /// Field `D`.
-    detail: Option(text),
-    /// Field `H`.
-    hint: Option(text),
-    /// A 1-based character position in the query text (field `P`).
-    position: Option(Int),
-    /// A 1-based character position in `internal_query` (field `p`).
-    internal_position: Option(Int),
-    /// Field `q`.
-    internal_query: Option(text),
-    /// The call stack of the error (field `W`).
-    context: Option(text),
-    /// Field `s`.
-    schema: Option(text),
-    /// Field `t`.
-    table: Option(text),
-    /// Field `c`.
-    column: Option(text),
-    /// Field `d`.
-    data_type: Option(text),
-    /// Field `n`.
-    constraint: Option(text),
-    /// The server's source file (field `F`).
-    file: Option(text),
-    /// The server's source line (field `L`).
-    line: Option(Int),
-    /// The server's source routine (field `R`).
-    routine: Option(text),
-    /// Any field type byte not named above, with its value.
-    other_fields: List(#(Int, text)),
   )
 }
