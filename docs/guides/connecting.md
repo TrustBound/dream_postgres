@@ -334,7 +334,7 @@ A connection that lost its session does not go to a call until it is connected a
 
 ## PgBouncer and the statement cache
 
-By default, each connection prepares a statement one time under a name, and runs it again by that name. Each connection keeps at most 512 statements, and closes the statement that it used least recently to make space. `statement_cache(CacheStatements(limit: n))` sets another limit.
+By default, each connection prepares a statement one time under a name, and runs it again by that name. Each connection keeps at most 512 statements, and closes the statement that it used least recently to make space. `statement_cache(CacheStatements(limit: n))` sets another limit. A limit below 1 is an `InvalidConfig` error at `start_pool` and at `supervised_pool`, with the fault `InvalidStatementCacheLimit`. Nothing starts. Use `NoStatementCache` to turn the cache off.
 
 PgBouncer in transaction mode can send the next transaction to another server session, where the named statement does not exist. Behind such a pooler, use `NoStatementCache`. Each statement is then prepared again for each run, with no name:
 
