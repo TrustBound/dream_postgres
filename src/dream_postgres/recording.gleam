@@ -30,6 +30,7 @@ import dream_postgres/driver/cell.{
   Null, ParameterDescription, Pseudo, Range, StatementDescription, Text,
   TypeDescription,
 }
+import dream_postgres/driver/message.{ServerReport}
 import dream_postgres/error.{
   type Reason, type ServerError, type Severity, AmbiguousColumnName,
   CatalogProcessDown, ChannelTooLong, ColumnCountMismatch, ColumnReadTwice,
@@ -766,7 +767,7 @@ fn server_error_decoder() -> Decoder(ServerError) {
     }),
   )
   decode.success(
-    error.report_to_server_error(cell.ServerReport(
+    error.report_to_server_error(ServerReport(
       severity:,
       localized_severity:,
       code:,

@@ -5,9 +5,10 @@
 import dream_postgres/codec
 import dream_postgres/codec/codec_type.{Malformed, NullValue, OutOfRange}
 import dream_postgres/driver/cell.{
-  Array, Base, Binary, BinaryFormat, Composite, Domain, Enum, Multirange, Null,
-  Pseudo, Range, Text, TextFormat, TypeDescription,
+  Array, Base, Binary, Composite, Domain, Enum, Multirange, Null, Pseudo, Range,
+  Text, TypeDescription,
 }
+import dream_postgres/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/json
 import dream_test/matchers.{
   be_empty, be_equal, be_error, be_false, be_none, be_ok, be_some, be_true,

@@ -3,13 +3,12 @@
 //// step's messages, decodes each message of the server, gives it to the
 //// step function, and sends what the step asks, until the step is done.
 
-import dream_postgres/driver/cell.{type ServerReport}
 import dream_postgres/driver/decode.{decode_backend}
 import dream_postgres/driver/encode.{encode}
 import dream_postgres/driver/login/login_config.{PreferChannelBinding}
 import dream_postgres/driver/message.{
   type BackendMessage, type EncodeError, type FrontendMessage,
-  type ProtocolError, Decoded, NeedMoreBytes, Protocol30,
+  type ProtocolError, type ServerReport, Decoded, NeedMoreBytes, Protocol30,
 }
 import dream_postgres/driver/query/step.{
   type Start, type Step, type UnexpectedMessage, ConnectionEnded, Finished, Send,

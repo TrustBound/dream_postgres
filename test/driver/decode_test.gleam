@@ -3,29 +3,27 @@
 //// documentation ("Message Formats"); every cut of each message; and each
 //// way that bytes can fail to be a message.
 
-import dream_postgres/driver/cell.{
-  BinaryFormat, ColumnDescription, Idle, InFailedTransaction, InTransaction,
-  ParameterDescription, ServerReport, TextFormat,
-}
+import dream_postgres/driver/cell.{ColumnDescription, ParameterDescription}
 import dream_postgres/driver/decode.{
   decode_backend, decode_gss_encryption_answer, decode_ssl_answer,
 }
 import dream_postgres/driver/message.{
-  type BackendMessage, type ProtocolError, AuthenticationCleartextPassword,
-  AuthenticationGss, AuthenticationGssContinue, AuthenticationKerberosV5,
-  AuthenticationMd5Password, AuthenticationOk, AuthenticationSasl,
-  AuthenticationSaslContinue, AuthenticationSaslFinal, AuthenticationSspi,
-  BackendKeyData, BindComplete, CloseComplete, CommandComplete, CopyBothResponse,
-  CopyDataFromServer, CopyDoneFromServer, CopyInResponse, CopyOutResponse,
-  DataRow, Decoded, EmptyQueryResponse, EncryptionAccepted,
-  EncryptionErrorResponse, EncryptionRefused, ErrorResponse,
-  FunctionCallResponse, InvalidMessageBody, InvalidMessageLength,
-  InvalidReportNumber, InvalidSecretKeyLength, InvalidUtf8, MissingReportField,
-  NeedMoreBytes, NegotiateProtocolVersion, NoData, NoticeResponse,
-  NotificationResponse, ParameterDescriptions, ParameterStatus, ParseComplete,
-  PortalSuspended, ReadyForQuery, ResultColumn, RowDescription, UnknownAnswer,
-  UnknownAuthenticationRequest, UnknownFormatCode, UnknownMessageType,
-  UnknownTransactionStatus,
+  type BackendMessage, type ProtocolError, type ServerReport,
+  AuthenticationCleartextPassword, AuthenticationGss, AuthenticationGssContinue,
+  AuthenticationKerberosV5, AuthenticationMd5Password, AuthenticationOk,
+  AuthenticationSasl, AuthenticationSaslContinue, AuthenticationSaslFinal,
+  AuthenticationSspi, BackendKeyData, BinaryFormat, BindComplete, CloseComplete,
+  CommandComplete, CopyBothResponse, CopyDataFromServer, CopyDoneFromServer,
+  CopyInResponse, CopyOutResponse, DataRow, Decoded, EmptyQueryResponse,
+  EncryptionAccepted, EncryptionErrorResponse, EncryptionRefused, ErrorResponse,
+  FunctionCallResponse, Idle, InFailedTransaction, InTransaction,
+  InvalidMessageBody, InvalidMessageLength, InvalidReportNumber,
+  InvalidSecretKeyLength, InvalidUtf8, MissingReportField, NeedMoreBytes,
+  NegotiateProtocolVersion, NoData, NoticeResponse, NotificationResponse,
+  ParameterDescriptions, ParameterStatus, ParseComplete, PortalSuspended,
+  ReadyForQuery, ResultColumn, RowDescription, ServerReport, TextFormat,
+  UnknownAnswer, UnknownAuthenticationRequest, UnknownFormatCode,
+  UnknownMessageType, UnknownTransactionStatus,
 }
 import dream_postgres/driver/session_text.{utf8_text}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
@@ -435,7 +433,7 @@ fn minimal_report(
   severity: String,
   text: String,
   other_fields: List(#(Int, String)),
-) -> cell.ServerReport(String) {
+) -> ServerReport(String) {
   ServerReport(
     severity:,
     localized_severity: severity,

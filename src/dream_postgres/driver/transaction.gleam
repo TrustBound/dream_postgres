@@ -9,7 +9,7 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/driver/cell.{
+import dream_postgres/driver/message.{
   type ServerReport, type TransactionStatus, Idle, InFailedTransaction,
   InTransaction,
 }

@@ -8,6 +8,7 @@ import dream_postgres/codec/codec_type.{
   type DecodeIssue, type TypeLookup, Codec, binary_bytes, is_base, wrong_size,
 }
 import dream_postgres/driver/cell.{type Cell, type TypeDescription, Binary}
+import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/network.{
   type IpAddress, type IpNetwork, type MacAddress, IpNetwork, Ipv4, Ipv6,
 }
@@ -22,7 +23,7 @@ pub const ip_network =
   Codec(
     name: "ip network",
     gleam_type: "IpNetwork",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_ip_network,
     encode: encode_ip_network,
     decode: decode_ip_network,
@@ -136,7 +137,7 @@ pub const mac_address =
   Codec(
     name: "mac address",
     gleam_type: "MacAddress",
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: accepts_mac_address,
     encode: encode_mac_address,
     decode: decode_mac_address,

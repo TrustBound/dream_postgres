@@ -1,10 +1,7 @@
 //// The messages that a connection process receives, and the requests that they
 //// carry.
 
-import dream_postgres/driver/cell.{
-  type Cell, type Format, type ServerReport, type StatementDescription,
-  type TransactionStatus,
-}
+import dream_postgres/driver/cell.{type Cell, type StatementDescription}
 import dream_postgres/driver/connection/copy_exchange.{
   type CopyNotice, type CopyPush, type CopyStartError,
 }
@@ -17,7 +14,9 @@ import dream_postgres/driver/connection/request_failure.{
 }
 import dream_postgres/driver/deadline.{type RequestDeadline}
 import dream_postgres/driver/housekeeping_sql.{type HousekeepingSql}
-import dream_postgres/driver/message.{type EncodeError}
+import dream_postgres/driver/message.{
+  type EncodeError, type Format, type ServerReport, type TransactionStatus,
+}
 import dream_postgres/driver/query/step.{type CopyDirection}
 import dream_postgres/driver/transport.{
   type ReceiveError, type SendError, type TransportError,

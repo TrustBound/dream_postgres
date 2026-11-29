@@ -2,10 +2,7 @@
 //// the server message by message, and goes on to the next step, or to the next
 //// request.
 
-import dream_postgres/driver/cell.{
-  type CommandResult, type ServerReport, type StatementDescription,
-  type TransactionStatus, Idle,
-}
+import dream_postgres/driver/cell.{type CommandResult, type StatementDescription}
 import dream_postgres/driver/connection/cancel.{confirm_cancel}
 import dream_postgres/driver/connection/copy_exchange.{
   type CopyPush, type CopySession, type CopyStartError, CopySession,
@@ -67,7 +64,8 @@ import dream_postgres/driver/decode.{decode_backend}
 import dream_postgres/driver/housekeeping_sql.{type HousekeepingSql}
 import dream_postgres/driver/login/login_config.{session_text}
 import dream_postgres/driver/message.{
-  type BackendMessage, type EncodeError, Decoded, NeedMoreBytes,
+  type BackendMessage, type EncodeError, type ServerReport,
+  type TransactionStatus, Decoded, Idle, NeedMoreBytes,
 }
 import dream_postgres/driver/query/copy_step.{
   type CopyState, type CopyStep, CopyConnectionEnded, CopyFinished, CopyRow,

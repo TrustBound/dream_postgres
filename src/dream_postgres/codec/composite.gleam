@@ -14,6 +14,7 @@ import dream_postgres/driver/cell.{
   type Cell, type TypeDescription, Array, Base, Binary, ColumnDescription,
   Composite, Domain, Enum, Multirange, Null, Pseudo, Range, Text,
 }
+import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/error
 import dream_postgres/query/definition.{type Value}
 import dream_postgres/row/reader.{
@@ -34,7 +35,7 @@ pub fn composite(
   Codec(
     name: type_name,
     gleam_type: type_name,
-    format: cell.BinaryFormat,
+    format: BinaryFormat,
     accepts: fn(description, lookup) {
       accepts(type_name, reader, description, lookup)
     },

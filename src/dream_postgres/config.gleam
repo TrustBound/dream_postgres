@@ -6,12 +6,11 @@
 
 import dream_errors.{type Error}
 import dream_postgres/codec.{type Codec}
-import dream_postgres/driver/cell.{type ServerReport}
 import dream_postgres/driver/connection/backoff as connection_backoff
 import dream_postgres/driver/connection/settings as connection_settings
 import dream_postgres/driver/deadline.{type RequestDeadline, Unbounded, Within}
 import dream_postgres/driver/login/login_config
-import dream_postgres/driver/message
+import dream_postgres/driver/message.{type ServerReport}
 import dream_postgres/driver/pool/pool_event
 import dream_postgres/driver/pool/pool_settings.{type PoolConfig}
 import dream_postgres/driver/session_text.{utf8_text}

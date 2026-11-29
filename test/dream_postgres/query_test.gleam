@@ -1,7 +1,8 @@
 //// Queries: the builder, and the check and write of the parameters.
 
 import dream_postgres/codec
-import dream_postgres/driver/cell.{Binary, BinaryFormat, Null}
+import dream_postgres/driver/cell.{Binary, Null}
+import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/error.{
   EncodeFailed, ParameterCountMismatch, ParameterTypeMismatch,
 }

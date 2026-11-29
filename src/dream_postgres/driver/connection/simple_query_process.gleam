@@ -1,6 +1,5 @@
 //// The answer of the process to a caller when a Simple Query ends.
 
-import dream_postgres/driver/cell.{type TransactionStatus}
 import dream_postgres/driver/connection/notices.{after_step, outcomes_of}
 import dream_postgres/driver/connection/outcome.{type Outcome}
 import dream_postgres/driver/connection/reply.{type ReplyTo, reply}
@@ -10,6 +9,7 @@ import dream_postgres/driver/connection/request_failure.{
   SimpleQueryRefused,
 }
 import dream_postgres/driver/connection/state.{type Finisher, type State, State}
+import dream_postgres/driver/message.{type TransactionStatus}
 import dream_postgres/driver/query/step.{
   type Failure, type SimpleQueryFailure, type StatementResult, CopyNotSupported,
   ServerError, SimpleQueryFailure,

@@ -2,7 +2,8 @@
 //// and the read of a row.
 
 import dream_postgres/codec
-import dream_postgres/driver/cell.{Binary, BinaryFormat, Null, TextFormat}
+import dream_postgres/driver/cell.{Binary, Null}
+import dream_postgres/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/error.{
   AmbiguousColumnName, ColumnCountMismatch, ColumnReadTwice, ColumnTypeMismatch,
   DecodeFailed, MixedColumnReaders, NoColumnAtPosition, NoColumnNamed,

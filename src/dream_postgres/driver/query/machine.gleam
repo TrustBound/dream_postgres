@@ -2,12 +2,14 @@
 //// between the phases of a flow.
 
 import dream_postgres/driver/cell.{
-  type Cell, type ColumnDescription, type CommandResult, type Format,
-  type ParameterDescription, type ServerReport, type TransactionStatus,
-  CommandResult,
+  type Cell, type ColumnDescription, type CommandResult,
+  type ParameterDescription, CommandResult,
 }
 import dream_postgres/driver/encode.{sync}
-import dream_postgres/driver/message.{type BackendMessage, ErrorResponse}
+import dream_postgres/driver/message.{
+  type BackendMessage, type Format, type ServerReport, type TransactionStatus,
+  ErrorResponse,
+}
 import dream_postgres/driver/query/step.{
   type AsynchronousMessage, type CopyDirection, type Failure, type Outcome,
   type Phase, type StatementResult, type UnexpectedMessage,
