@@ -19,6 +19,7 @@ import dream_postgres/driver/connection/simple_query as connection_simple_query
 import dream_postgres/driver/connection/statement as connection_statement
 import dream_postgres/driver/login/login_config.{PreferChannelBinding}
 import dream_postgres/driver/message.{Protocol30}
+import dream_postgres/driver/session_text.{utf8_text}
 import dream_postgres/driver/transport.{NoTls, TransportConfig}
 import driver/servers.{type Server, driver_servers}
 import gleam/bit_array
@@ -232,6 +233,7 @@ fn start_session(server: Server) -> Result(ProbeSession, String) {
       parameters: [],
       channel_binding: PreferChannelBinding,
       protocol_version: Protocol30,
+      text: utf8_text(),
     )
     |> result.map_error(string.inspect),
   )

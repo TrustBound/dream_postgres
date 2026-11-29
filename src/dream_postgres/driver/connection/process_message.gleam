@@ -120,14 +120,17 @@ pub type RunDetails {
     parameters: List(Cell),
     result_formats: List(Format),
     reply: ReplyTo(Result(Outcome, RunError)),
-    previous: Option(StatementDescription),
+    previous: Option(StatementDescription(String)),
   )
 }
 
 /// A prepared statement, with the last warning code of its prepare for
 /// its span.
 pub type Prepared {
-  Prepared(description: StatementDescription, warning_code: Option(String))
+  Prepared(
+    description: StatementDescription(String),
+    warning_code: Option(String),
+  )
 }
 
 /// What a caller can read of the connection without a request to the
@@ -135,7 +138,7 @@ pub type Prepared {
 pub type Snapshot {
   Snapshot(
     transaction_status: TransactionStatus,
-    aborted_by: Option(ServerReport),
+    aborted_by: Option(ServerReport(String)),
     parameters: Dict(String, String),
   )
 }

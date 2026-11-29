@@ -25,14 +25,14 @@ import gleam/string.{inspect}
 /// ```
 pub fn extract_ending_report(
   result: MatchResult(ConnectionEnd),
-) -> MatchResult(ServerReport) {
+) -> MatchResult(ServerReport(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(error) -> report_of(error)
   }
 }
 
-fn report_of(error: ConnectionEnd) -> MatchResult(ServerReport) {
+fn report_of(error: ConnectionEnd) -> MatchResult(ServerReport(String)) {
   case error {
     ServerEndedConnection(report) -> MatchOk(report)
     _other ->

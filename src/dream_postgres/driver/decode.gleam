@@ -41,6 +41,7 @@ import dream_postgres/driver/message.{
   UnknownAuthenticationRequest, UnknownFormatCode, UnknownMessageType,
   UnknownTransactionStatus,
 }
+import dream_postgres/driver/session_text.{type SessionText, read}
 import gleam/bit_array.{to_string}
 import gleam/bool.{guard}
 import gleam/int.{parse}
@@ -126,6 +127,7 @@ const named_report_fields = [
 /// ## Parameters
 ///
 /// - `bytes`: the bytes read so far, from the start of a message
+/// - `session_text`: how the session reads the texts of the server
 ///
 /// ## Returns
 ///
@@ -135,10 +137,11 @@ const named_report_fields = [
 /// - `Error(ProtocolError)`: the first message is not valid
 pub fn decode_backend(
   bytes: BitArray,
-) -> Result(DecodeStep(BackendMessage), ProtocolError) {
+  session_text: SessionText(text),
+) -> Result(DecodeStep(BackendMessage(text)), ProtocolError) {
   case bytes {
     <<type_byte, length:32-signed, after_length:bytes>> ->
-      split_message(type_byte, length, after_length)
+      split_message(type_byte, length, after_length, session_text)
     _ -> Ok(NeedMoreBytes)
   }
 }
@@ -198,11 +201,12 @@ fn split_message(
   type_byte: Int,
   length: Int,
   after_length: BitArray,
-) -> Result(DecodeStep(BackendMessage), ProtocolError) {
+  session_text: SessionText(text),
+) -> Result(DecodeStep(BackendMessage(text)), ProtocolError) {
   use <- guard(length < 4, Error(InvalidMessageLength(type_byte, length)))
   case after_length {
     <<body:bytes-size(length - 4), rest:bytes>> ->
-      decode_body(type_byte, body) |> map(Decoded(_, rest))
+      decode_body(type_byte, body, session_text) |> map(Decoded(_, rest))
     _ -> Ok(NeedMoreBytes)
   }
 }
@@ -210,7 +214,8 @@ fn split_message(
 fn decode_body(
   type_byte: Int,
   body: BitArray,
-) -> Result(BackendMessage, ProtocolError) {
+  session_text: SessionText(text),
+) -> Result(BackendMessage(text), ProtocolError) {
   case <<type_byte>> {
     <<"R">> -> authentication(body)
     <<"K">> -> backend_key_data(body)
@@ -224,25 +229,29 @@ fn decode_body(
     <<"W">> -> copy_response(body, type_byte, CopyBothResponse)
     <<"D">> -> data_row(body)
     <<"I">> -> no_body(body, type_byte, EmptyQueryResponse)
-    <<"E">> -> server_report(body, type_byte) |> map(ErrorResponse)
+    <<"E">> ->
+      server_report(body, type_byte, session_text) |> map(ErrorResponse)
     <<"V">> -> function_call_response(body)
     <<"v">> -> negotiate_protocol_version(body)
     <<"n">> -> no_body(body, type_byte, NoData)
-    <<"N">> -> server_report(body, type_byte) |> map(NoticeResponse)
-    <<"A">> -> notification_response(body)
+    <<"N">> ->
+      server_report(body, type_byte, session_text) |> map(NoticeResponse)
+    <<"A">> -> notification_response(body, session_text)
     <<"t">> -> parameter_descriptions(body)
-    <<"S">> -> parameter_status(body)
+    <<"S">> -> parameter_status(body, session_text)
     <<"1">> -> no_body(body, type_byte, ParseComplete)
     <<"s">> -> no_body(body, type_byte, PortalSuspended)
     <<"Z">> -> ready_for_query(body)
-    <<"T">> -> row_description(body)
+    <<"T">> -> row_description(body, session_text)
     _ -> Error(UnknownMessageType(type_byte))
   }
 }
 
 // Authentication ------------------------------------------------------------
 
-fn authentication(body: BitArray) -> Result(BackendMessage, ProtocolError) {
+fn authentication(
+  body: BitArray,
+) -> Result(BackendMessage(text), ProtocolError) {
   case body {
     <<0:32>> -> Ok(AuthenticationOk)
     <<2:32>> -> Ok(AuthenticationKerberosV5)
@@ -262,14 +271,18 @@ fn authentication(body: BitArray) -> Result(BackendMessage, ProtocolError) {
 
 /// A code that the protocol defines but with the wrong body is an invalid
 /// body. Any other code is a request that the protocol does not define.
-fn unknown_authentication(code: Int) -> Result(BackendMessage, ProtocolError) {
+fn unknown_authentication(
+  code: Int,
+) -> Result(BackendMessage(text), ProtocolError) {
   use <- guard(contains(authentication_codes, code), {
     Error(InvalidMessageBody(authentication_byte))
   })
   Error(UnknownAuthenticationRequest(code))
 }
 
-fn backend_key_data(body: BitArray) -> Result(BackendMessage, ProtocolError) {
+fn backend_key_data(
+  body: BitArray,
+) -> Result(BackendMessage(text), ProtocolError) {
   case body {
     <<process_id:32, secret_key:bytes>> ->
       secret_key_message(process_id, secret_key)
@@ -280,7 +293,7 @@ fn backend_key_data(body: BitArray) -> Result(BackendMessage, ProtocolError) {
 fn secret_key_message(
   process_id: Int,
   secret_key: BitArray,
-) -> Result(BackendMessage, ProtocolError) {
+) -> Result(BackendMessage(text), ProtocolError) {
   let length = bit_array.byte_size(secret_key)
   use <- guard(length < 4 || length > 256, {
     Error(InvalidSecretKeyLength(length))
@@ -290,7 +303,7 @@ fn secret_key_message(
 
 fn negotiate_protocol_version(
   body: BitArray,
-) -> Result(BackendMessage, ProtocolError) {
+) -> Result(BackendMessage(text), ProtocolError) {
   case body {
     <<major:16, minor:16, count:32, names:bytes>> -> {
       use #(options, rest) <- try(
@@ -308,7 +321,9 @@ fn negotiate_protocol_version(
 
 // Queries --------------------------------------------------------------------
 
-fn ready_for_query(body: BitArray) -> Result(BackendMessage, ProtocolError) {
+fn ready_for_query(
+  body: BitArray,
+) -> Result(BackendMessage(text), ProtocolError) {
   case body {
     <<status>> -> transaction_status(status) |> map(ReadyForQuery)
     _ -> Error(InvalidMessageBody(ready_for_query_byte))
@@ -326,7 +341,7 @@ fn transaction_status(status: Int) -> Result(TransactionStatus, ProtocolError) {
 
 fn parameter_descriptions(
   body: BitArray,
-) -> Result(BackendMessage, ProtocolError) {
+) -> Result(BackendMessage(text), ProtocolError) {
   case body {
     <<count:16, type_ids:bytes>> -> {
       use #(parameters, rest) <- try(parameter_types(type_ids, count, []))
@@ -356,10 +371,15 @@ fn parameter_types(
   }
 }
 
-fn row_description(body: BitArray) -> Result(BackendMessage, ProtocolError) {
+fn row_description(
+  body: BitArray,
+  session_text: SessionText(text),
+) -> Result(BackendMessage(text), ProtocolError) {
   case body {
     <<count:16, fields:bytes>> -> {
-      use #(columns, rest) <- try(result_columns(fields, count, []))
+      use #(columns, rest) <- try(
+        result_columns(fields, count, session_text, []),
+      )
       end_of_body(RowDescription(columns), rest, row_description_byte)
     }
     _ -> Error(InvalidMessageBody(row_description_byte))
@@ -369,18 +389,23 @@ fn row_description(body: BitArray) -> Result(BackendMessage, ProtocolError) {
 fn result_columns(
   bytes: BitArray,
   count: Int,
-  collected: List(ResultColumn),
-) -> Result(#(List(ResultColumn), BitArray), ProtocolError) {
+  session_text: SessionText(text),
+  collected: List(ResultColumn(text)),
+) -> Result(#(List(ResultColumn(text)), BitArray), ProtocolError) {
   use <- guard(count == 0, Ok(#(reverse(collected), bytes)))
-  use #(name, after_name) <- try(take_string(bytes, row_description_byte))
+  use #(name, after_name) <- try(take_text(
+    bytes,
+    row_description_byte,
+    session_text,
+  ))
   use #(column, rest) <- try(result_column(name, after_name))
-  result_columns(rest, count - 1, [column, ..collected])
+  result_columns(rest, count - 1, session_text, [column, ..collected])
 }
 
 fn result_column(
-  name: String,
+  name: text,
   bytes: BitArray,
-) -> Result(#(ResultColumn, BitArray), ProtocolError) {
+) -> Result(#(ResultColumn(text), BitArray), ProtocolError) {
   case bytes {
     <<
       table_id:32,
@@ -406,7 +431,7 @@ fn result_column(
   }
 }
 
-fn data_row(body: BitArray) -> Result(BackendMessage, ProtocolError) {
+fn data_row(body: BitArray) -> Result(BackendMessage(text), ProtocolError) {
   case body {
     <<count:16, cells:bytes>> -> {
       use #(values, rest) <- try(values(cells, count, data_row_byte, []))
@@ -418,7 +443,7 @@ fn data_row(body: BitArray) -> Result(BackendMessage, ProtocolError) {
 
 fn function_call_response(
   body: BitArray,
-) -> Result(BackendMessage, ProtocolError) {
+) -> Result(BackendMessage(text), ProtocolError) {
   use #(value, rest) <- try(one_value(body, function_call_response_byte))
   end_of_body(FunctionCallResponse(value), rest, function_call_response_byte)
 }
@@ -451,8 +476,8 @@ fn one_value(
 fn copy_response(
   body: BitArray,
   type_byte: Int,
-  message: fn(Format, List(Format)) -> BackendMessage,
-) -> Result(BackendMessage, ProtocolError) {
+  message: fn(Format, List(Format)) -> BackendMessage(text),
+) -> Result(BackendMessage(text), ProtocolError) {
   case body {
     <<format_code:8, count:16, codes:bytes>> -> {
       use format <- try(format_from_code(format_code, type_byte))
@@ -491,24 +516,34 @@ fn format_from_code(
 
 // Status, notifications and reports ------------------------------------------
 
-fn parameter_status(body: BitArray) -> Result(BackendMessage, ProtocolError) {
+fn parameter_status(
+  body: BitArray,
+  session_text: SessionText(text),
+) -> Result(BackendMessage(text), ProtocolError) {
   use #(name, after_name) <- try(take_string(body, parameter_status_byte))
-  use #(value, rest) <- try(take_string(after_name, parameter_status_byte))
+  use #(value, rest) <- try(take_text(
+    after_name,
+    parameter_status_byte,
+    session_text,
+  ))
   end_of_body(ParameterStatus(name, value), rest, parameter_status_byte)
 }
 
 fn notification_response(
   body: BitArray,
-) -> Result(BackendMessage, ProtocolError) {
+  session_text: SessionText(text),
+) -> Result(BackendMessage(text), ProtocolError) {
   case body {
     <<process_id:32, strings:bytes>> -> {
-      use #(channel, after_channel) <- try(take_string(
+      use #(channel, after_channel) <- try(take_text(
         strings,
         notification_response_byte,
+        session_text,
       ))
-      use #(payload, rest) <- try(take_string(
+      use #(payload, rest) <- try(take_text(
         after_channel,
         notification_response_byte,
+        session_text,
       ))
       end_of_body(
         NotificationResponse(process_id, channel, payload),
@@ -524,16 +559,18 @@ fn notification_response(
 fn server_report(
   body: BitArray,
   type_byte: Int,
-) -> Result(ServerReport, ProtocolError) {
+  session_text: SessionText(text),
+) -> Result(ServerReport(text), ProtocolError) {
   use fields <- try(report_fields(body, type_byte, []))
-  use severity <- try(required_field(fields, severity_code, type_byte))
+  use texts <- try(try_map(fields, report_text(_, type_byte, session_text)))
+  use severity <- try(required_string(fields, severity_code, type_byte))
   use localized_severity <- try(required_field(
-    fields,
+    texts,
     localized_severity_code,
     type_byte,
   ))
-  use code <- try(required_field(fields, sqlstate_code, type_byte))
-  use message <- try(required_field(fields, message_code, type_byte))
+  use code <- try(required_string(fields, sqlstate_code, type_byte))
+  use message <- try(required_field(texts, message_code, type_byte))
   use position <- try(number_field(fields, position_code, type_byte))
   use internal_position <- try(number_field(
     fields,
@@ -546,61 +583,86 @@ fn server_report(
     localized_severity:,
     code:,
     message:,
-    detail: optional_field(fields, detail_code),
-    hint: optional_field(fields, hint_code),
+    detail: optional_field(texts, detail_code),
+    hint: optional_field(texts, hint_code),
     position:,
     internal_position:,
-    internal_query: optional_field(fields, internal_query_code),
-    context: optional_field(fields, context_code),
-    schema: optional_field(fields, schema_code),
-    table: optional_field(fields, table_code),
-    column: optional_field(fields, column_code),
-    data_type: optional_field(fields, data_type_code),
-    constraint: optional_field(fields, constraint_code),
-    file: optional_field(fields, file_code),
+    internal_query: optional_field(texts, internal_query_code),
+    context: optional_field(texts, context_code),
+    schema: optional_field(texts, schema_code),
+    table: optional_field(texts, table_code),
+    column: optional_field(texts, column_code),
+    data_type: optional_field(texts, data_type_code),
+    constraint: optional_field(texts, constraint_code),
+    file: optional_field(texts, file_code),
     line:,
-    routine: optional_field(fields, routine_code),
-    other_fields: other_fields(fields),
+    routine: optional_field(texts, routine_code),
+    other_fields: other_fields(texts),
   ))
 }
 
-/// The fields in the order the server sent them: each code byte and its
-/// value.
+/// The fields in the order the server sent them: each code byte and the
+/// bytes of its value.
 fn report_fields(
   bytes: BitArray,
   type_byte: Int,
-  collected: List(#(Int, String)),
-) -> Result(List(#(Int, String)), ProtocolError) {
+  collected: List(#(Int, BitArray)),
+) -> Result(List(#(Int, BitArray)), ProtocolError) {
   case bytes {
     <<0>> -> Ok(reverse(collected))
     <<code, after_code:bytes>> if code != 0 -> {
-      use #(value, rest) <- try(take_string(after_code, type_byte))
+      use #(value, rest) <- try(take_bytes(after_code, type_byte))
       report_fields(rest, type_byte, [#(code, value), ..collected])
     }
     _ -> Error(InvalidMessageBody(type_byte))
   }
 }
 
+/// One report field with its value as a text of the session.
+fn report_text(
+  field: #(Int, BitArray),
+  type_byte: Int,
+  session_text: SessionText(text),
+) -> Result(#(Int, text), ProtocolError) {
+  let #(code, value) = field
+  read(session_text, value)
+  |> map(pair.new(code, _))
+  |> replace_error(InvalidUtf8(type_byte))
+}
+
 fn required_field(
-  fields: List(#(Int, String)),
+  fields: List(#(Int, value)),
   code: Int,
   type_byte: Int,
-) -> Result(String, ProtocolError) {
+) -> Result(value, ProtocolError) {
   key_find(fields, code)
   |> replace_error(MissingReportField(type_byte, code))
 }
 
-fn optional_field(fields: List(#(Int, String)), code: Int) -> Option(String) {
+/// A field that PostgreSQL writes in ASCII, always present.
+fn required_string(
+  fields: List(#(Int, BitArray)),
+  code: Int,
+  type_byte: Int,
+) -> Result(String, ProtocolError) {
+  use value <- try(required_field(fields, code, type_byte))
+  to_string(value) |> replace_error(InvalidUtf8(type_byte))
+}
+
+fn optional_field(fields: List(#(Int, value)), code: Int) -> Option(value) {
   key_find(fields, code) |> option.from_result
 }
 
 fn number_field(
-  fields: List(#(Int, String)),
+  fields: List(#(Int, BitArray)),
   code: Int,
   type_byte: Int,
 ) -> Result(Option(Int), ProtocolError) {
   case key_find(fields, code) {
-    Ok(text) -> parse_number(text, code, type_byte)
+    Ok(value) -> {
+      use text <- try(to_string(value) |> replace_error(InvalidUtf8(type_byte)))
+      parse_number(text, code, type_byte)
+    }
     Error(Nil) -> Ok(None)
   }
 }
@@ -617,15 +679,15 @@ fn parse_number(
 
 /// The fields that `ServerReport` has no field of its own for: each field
 /// of an unknown code, and each repeat of a known code after its first.
-fn other_fields(fields: List(#(Int, String))) -> List(#(Int, String)) {
+fn other_fields(fields: List(#(Int, text))) -> List(#(Int, text)) {
   let #(_seen, kept) = fold(fields, #(set.new(), []), keep_other_field)
   reverse(kept)
 }
 
 fn keep_other_field(
-  state: #(Set(Int), List(#(Int, String))),
-  field: #(Int, String),
-) -> #(Set(Int), List(#(Int, String))) {
+  state: #(Set(Int), List(#(Int, text))),
+  field: #(Int, text),
+) -> #(Set(Int), List(#(Int, text))) {
   let #(seen, kept) = state
   let #(code, _value) = field
   let first_named =
@@ -669,10 +731,37 @@ fn one_string(body: BitArray, type_byte: Int) -> Result(String, ProtocolError) {
 }
 
 /// Reads a string that a zero byte ends, and gives the bytes after it.
+/// The string is UTF-8, as the names and the tags that PostgreSQL writes
+/// in ASCII are.
 fn take_string(
   bytes: BitArray,
   type_byte: Int,
 ) -> Result(#(String, BitArray), ProtocolError) {
+  use #(text, rest) <- try(take_bytes(bytes, type_byte))
+  to_string(text)
+  |> map(pair.new(_, rest))
+  |> replace_error(InvalidUtf8(type_byte))
+}
+
+/// Reads a text of the session that a zero byte ends, and gives the bytes
+/// after it.
+fn take_text(
+  bytes: BitArray,
+  type_byte: Int,
+  session_text: SessionText(text),
+) -> Result(#(text, BitArray), ProtocolError) {
+  use #(text, rest) <- try(take_bytes(bytes, type_byte))
+  read(session_text, text)
+  |> map(pair.new(_, rest))
+  |> replace_error(InvalidUtf8(type_byte))
+}
+
+/// Splits the bytes at the first zero byte: the bytes before it, and the
+/// bytes after it.
+fn take_bytes(
+  bytes: BitArray,
+  type_byte: Int,
+) -> Result(#(BitArray, BitArray), ProtocolError) {
   find_zero_byte(bytes, 0, type_byte)
 }
 
@@ -680,24 +769,13 @@ fn find_zero_byte(
   bytes: BitArray,
   offset: Int,
   type_byte: Int,
-) -> Result(#(String, BitArray), ProtocolError) {
+) -> Result(#(BitArray, BitArray), ProtocolError) {
   case bytes {
-    <<text:bytes-size(offset), 0, rest:bytes>> ->
-      utf8_string(text, rest, type_byte)
+    <<text:bytes-size(offset), 0, rest:bytes>> -> Ok(#(text, rest))
     <<_:bytes-size(offset), _, _:bytes>> ->
       find_zero_byte(bytes, offset + 1, type_byte)
     _ -> Error(InvalidMessageBody(type_byte))
   }
-}
-
-fn utf8_string(
-  text: BitArray,
-  rest: BitArray,
-  type_byte: Int,
-) -> Result(#(String, BitArray), ProtocolError) {
-  to_string(text)
-  |> map(pair.new(_, rest))
-  |> replace_error(InvalidUtf8(type_byte))
 }
 
 // Endings ---------------------------------------------------------------------
@@ -705,8 +783,8 @@ fn utf8_string(
 fn no_body(
   body: BitArray,
   type_byte: Int,
-  message: BackendMessage,
-) -> Result(BackendMessage, ProtocolError) {
+  message: BackendMessage(text),
+) -> Result(BackendMessage(text), ProtocolError) {
   end_of_body(message, body, type_byte)
 }
 

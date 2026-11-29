@@ -12,7 +12,7 @@ import gleam/option.{None, Some}
 /// ```gleam
 /// connection.ServerEndedConnection(server_reports.administrator_shutdown())
 /// ```
-pub fn administrator_shutdown() -> ServerReport {
+pub fn administrator_shutdown() -> ServerReport(String) {
   report(
     severity: "FATAL",
     code: "57P01",
@@ -27,7 +27,7 @@ pub fn administrator_shutdown() -> ServerReport {
 /// ```gleam
 /// commit_answer(["ROLLBACK"], Some(server_reports.division_by_zero()))
 /// ```
-pub fn division_by_zero() -> ServerReport {
+pub fn division_by_zero() -> ServerReport(String) {
   report(severity: "ERROR", code: "22012", message: "division by zero")
 }
 
@@ -35,7 +35,7 @@ fn report(
   severity severity: String,
   code code: String,
   message message: String,
-) -> ServerReport {
+) -> ServerReport(String) {
   ServerReport(
     severity:,
     localized_severity: severity,
@@ -68,7 +68,7 @@ fn report(
 /// ```gleam
 /// error.server_error_from_report(server_reports.unique_violation("ERROR"))
 /// ```
-pub fn unique_violation(severity: String) -> ServerReport {
+pub fn unique_violation(severity: String) -> ServerReport(String) {
   ServerReport(
     severity:,
     localized_severity: "FEHLER",

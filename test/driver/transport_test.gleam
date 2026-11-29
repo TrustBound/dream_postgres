@@ -317,7 +317,7 @@ fn direct_tls_login_tests(server: Server) -> List(TestSuite) {
 fn login_test(
   name: String,
   config: fn() -> Result(TransportConfig, error),
-  answer: BackendMessage,
+  answer: BackendMessage(String),
   encrypted: Bool,
 ) -> TestSuite {
   let kind = case encrypted {

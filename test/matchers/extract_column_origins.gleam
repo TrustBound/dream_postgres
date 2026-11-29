@@ -17,7 +17,7 @@ import gleam/list.{map}
 /// |> or_fail_with("Expected the column of pg_class")
 /// ```
 pub fn extract_column_origins(
-  result: MatchResult(List(ColumnDescription)),
+  result: MatchResult(List(ColumnDescription(String))),
 ) -> MatchResult(List(#(String, Int, Int))) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -25,6 +25,6 @@ pub fn extract_column_origins(
   }
 }
 
-fn origin_of(column: ColumnDescription) -> #(String, Int, Int) {
+fn origin_of(column: ColumnDescription(String)) -> #(String, Int, Int) {
   #(column.name, column.table_id, column.column_number)
 }

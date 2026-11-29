@@ -19,7 +19,7 @@ import driver/server_prepare.{type StaleOutcome}
 /// ```
 pub fn extract_stale_prepared(
   result: MatchResult(StaleOutcome),
-) -> MatchResult(StatementDescription) {
+) -> MatchResult(StatementDescription(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(outcome) -> MatchOk(outcome.prepared)

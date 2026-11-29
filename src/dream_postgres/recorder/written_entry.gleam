@@ -253,7 +253,7 @@ pub fn recorded_request(
 fn recorded_statement(
   request: Request,
   types: List(TypeDescription),
-  description: StatementDescription,
+  description: StatementDescription(String),
   result: CommandResult,
 ) -> RecordedRequest {
   RecordedStatement(
@@ -267,7 +267,7 @@ fn recorded_statement(
 fn recorded_copy_to(
   request: Request,
   types: List(TypeDescription),
-  description: StatementDescription,
+  description: StatementDescription(String),
   rows: List(List(Cell)),
   ending: Result(Nil, Reason),
 ) -> Option(RecordedRequest) {

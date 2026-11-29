@@ -32,12 +32,13 @@ pub type Executor {
   Executor(
     /// Prepares the SQL, with the name of its query when it has one, and
     /// gives its description.
-    prepare: fn(String, Option(String)) -> Result(StatementDescription, Reason),
+    prepare: fn(String, Option(String)) ->
+      Result(StatementDescription(String), Reason),
     /// Prepares the SQL and gives the server's description of it now, also
     /// when the connection holds the statement in its cache. The checks of
     /// `verify_queries` use it, so a changed schema always shows.
     describe_current: fn(String, Option(String)) ->
-      Result(StatementDescription, Reason),
+      Result(StatementDescription(String), Reason),
     /// Gives what a type OID is.
     describe_type: fn(Int) -> Result(TypeDescription, Reason),
     /// Runs the SQL, with the name of its query when it has one, with the
@@ -62,7 +63,7 @@ pub type LowestLayer {
 pub type RunFailure {
   /// The server made the statement prepare again, and the description
   /// changed. The runner checks again and runs again.
-  StatementChanged(description: StatementDescription)
+  StatementChanged(description: StatementDescription(String))
   /// The run failed.
   RunFailed(reason: Reason)
 }
@@ -178,7 +179,7 @@ type Ran(checked) {
 // Checks the columns of a statement before the run, and gives what the
 // read needs and the format of each column.
 type ColumnCheck(checked) =
-  fn(List(ColumnDescription), TypeCache, TypeLookup) ->
+  fn(List(ColumnDescription(String)), TypeCache, TypeLookup) ->
     Result(#(checked, List(Format)), Reason)
 
 // Sends the request of the query through the interceptors, then checks the
@@ -226,7 +227,7 @@ fn run_command(
 fn statement_answer(
   answer: Answer,
 ) -> Result(
-  #(StatementDescription, List(TypeDescription), CommandResult),
+  #(StatementDescription(String), List(TypeDescription), CommandResult),
   Reason,
 ) {
   case answer {
@@ -308,7 +309,7 @@ fn answer_described(
   request: Request,
   executor: Executor,
   check_columns: ColumnCheck(checked),
-  description: StatementDescription,
+  description: StatementDescription(String),
   is_second_run: Bool,
 ) -> Outcome {
   use #(parameter_types, cache) <- result.try(describe_all(
@@ -345,7 +346,7 @@ fn answer_described(
 
 fn check_reader(
   reader: Row(a),
-  columns: List(ColumnDescription),
+  columns: List(ColumnDescription(String)),
   cache: TypeCache,
   lookup: TypeLookup,
 ) -> Result(#(CheckedRow(a), List(Format)), Reason) {
@@ -363,7 +364,7 @@ fn check_reader(
 }
 
 fn no_reader(
-  columns: List(ColumnDescription),
+  columns: List(ColumnDescription(String)),
   _cache: TypeCache,
   _lookup: TypeLookup,
 ) -> Result(#(Nil, List(Format)), Reason) {

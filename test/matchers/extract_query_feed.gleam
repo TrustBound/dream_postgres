@@ -29,9 +29,9 @@ pub type QueryFeed(state, outcome) {
 /// |> or_fail_with("Expected the statement description")
 /// ```
 pub fn extract_query_feed(
-  result: MatchResult(List(BackendMessage)),
+  result: MatchResult(List(BackendMessage(String))),
   state: state,
-  step: fn(state, BackendMessage) ->
+  step: fn(state, BackendMessage(String)) ->
     Result(Step(state, outcome), UnexpectedMessage),
 ) -> MatchResult(QueryFeed(state, outcome)) {
   case result {
@@ -47,8 +47,8 @@ pub fn extract_query_feed(
 
 fn feed_from(
   fed: QueryFeed(state, outcome),
-  messages: List(BackendMessage),
-  step: fn(state, BackendMessage) ->
+  messages: List(BackendMessage(String)),
+  step: fn(state, BackendMessage(String)) ->
     Result(Step(state, outcome), UnexpectedMessage),
 ) -> QueryFeed(state, outcome) {
   case fed.last, messages {

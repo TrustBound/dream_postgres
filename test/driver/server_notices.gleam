@@ -14,7 +14,7 @@ import gleam/result.{map, replace_error, try}
 /// `notices`.
 pub fn start_noticed_connection(
   port: Int,
-  notices: Subject(ServerReport),
+  notices: Subject(ServerReport(String)),
 ) -> Result(Connection, String) {
   connection_config(port)
   |> map(fn(config) {
@@ -25,8 +25,8 @@ pub fn start_noticed_connection(
 
 /// The next notice that `notices` gets, waiting at most 5 seconds.
 pub fn next_notice(
-  notices: Subject(ServerReport),
-) -> Result(ServerReport, String) {
+  notices: Subject(ServerReport(String)),
+) -> Result(ServerReport(String), String) {
   process.receive(notices, 5000)
   |> replace_error("no notice within 5 seconds")
 }

@@ -27,6 +27,7 @@ import dream_postgres/driver/message.{
   UnknownAuthenticationRequest, UnknownFormatCode, UnknownMessageType,
   UnknownTransactionStatus,
 }
+import dream_postgres/driver/session_text.{utf8_text}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
@@ -53,7 +54,7 @@ pub fn tests() -> TestSuite {
 }
 
 type MessageCase {
-  MessageCase(name: String, bytes: BitArray, message: BackendMessage)
+  MessageCase(name: String, bytes: BitArray, message: BackendMessage(String))
 }
 
 type ErrorCase {
@@ -63,7 +64,7 @@ type ErrorCase {
 fn message_test(test_case: MessageCase) {
   it(test_case.name, fn() {
     // Act
-    let step = decode_backend(test_case.bytes)
+    let step = decode_backend(test_case.bytes, utf8_text())
 
     // Assert
     step
@@ -93,7 +94,7 @@ fn rest_test() {
     let bytes = <<"1", 4:32, "2", 4:32, "Z">>
 
     // Act
-    let step = decode_backend(bytes)
+    let step = decode_backend(bytes, utf8_text())
 
     // Assert
     step
@@ -107,7 +108,7 @@ fn rest_test() {
 fn error_test(test_case: ErrorCase) {
   it(test_case.name, fn() {
     // Act
-    let step = decode_backend(test_case.bytes)
+    let step = decode_backend(test_case.bytes, utf8_text())
 
     // Assert
     step
@@ -434,7 +435,7 @@ fn minimal_report(
   severity: String,
   text: String,
   other_fields: List(#(Int, String)),
-) -> cell.ServerReport {
+) -> cell.ServerReport(String) {
   ServerReport(
     severity:,
     localized_severity: severity,

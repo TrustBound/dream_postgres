@@ -134,14 +134,17 @@ pub type WrittenRows {
 
 /// The answer to a statement: its description and its result.
 pub type StatementReply {
-  StatementReply(description: StatementDescription, result: CommandResult)
+  StatementReply(
+    description: StatementDescription(String),
+    result: CommandResult,
+  )
 }
 
 /// The answer to a `copy_to`: the description of the query, its rows, and
 /// how the stream of them ended.
 pub type RecordedStream {
   RecordedStream(
-    description: StatementDescription,
+    description: StatementDescription(String),
     rows: List(List(Cell)),
     ending: Result(Nil, RecordedFailure),
   )
@@ -484,7 +487,7 @@ fn severity_name(severity: Severity) -> String {
   }
 }
 
-fn description_json(description: StatementDescription) -> Json {
+fn description_json(description: StatementDescription(String)) -> Json {
   sorted_object([
     #(
       "parameter_type_ids",
@@ -496,7 +499,7 @@ fn description_json(description: StatementDescription) -> Json {
   ])
 }
 
-fn column_json(column: ColumnDescription) -> Json {
+fn column_json(column: ColumnDescription(String)) -> Json {
   sorted_object([
     #("name", json.string(column.name)),
     #("type_id", json.int(column.type_id)),
@@ -787,7 +790,7 @@ fn server_error_decoder() -> Decoder(ServerError) {
   )
 }
 
-fn description_decoder() -> Decoder(StatementDescription) {
+fn description_decoder() -> Decoder(StatementDescription(String)) {
   use parameter_type_ids <- decode.field(
     "parameter_type_ids",
     decode.list(decode.int),
@@ -799,7 +802,7 @@ fn description_decoder() -> Decoder(StatementDescription) {
   ))
 }
 
-fn column_decoder() -> Decoder(ColumnDescription) {
+fn column_decoder() -> Decoder(ColumnDescription(String)) {
   use name <- decode.field("name", decode.string)
   use type_id <- decode.field("type_id", decode.int)
   use type_modifier <- decode.field("type_modifier", decode.int)

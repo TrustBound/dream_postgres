@@ -40,12 +40,12 @@ pub opaque type StatementCache {
 }
 
 type Entry {
-  Entry(name: String, description: StatementDescription, last_used: Int)
+  Entry(name: String, description: StatementDescription(String), last_used: Int)
 }
 
 /// A statement of the cache: its name on the server and its description.
 pub type CachedStatement {
-  CachedStatement(name: String, description: StatementDescription)
+  CachedStatement(name: String, description: StatementDescription(String))
 }
 
 /// An empty cache.
@@ -131,7 +131,7 @@ pub fn insert(
   cache: StatementCache,
   sql: String,
   name: String,
-  description: StatementDescription,
+  description: StatementDescription(String),
 ) -> StatementCache {
   let entry = Entry(name:, description:, last_used: cache.clock)
   StatementCache(

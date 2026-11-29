@@ -80,7 +80,7 @@ fn simple_query_state() -> SimpleQueryState {
 ///   here
 pub fn step_simple_query(
   state: SimpleQueryState,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(
   Step(SimpleQueryState, Outcome(List(StatementResult), SimpleQueryFailure)),
   UnexpectedMessage,

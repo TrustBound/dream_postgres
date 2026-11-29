@@ -10,7 +10,7 @@ pub fn server_report(
   severity: String,
   code: String,
   text: String,
-) -> ServerReport {
+) -> ServerReport(String) {
   ServerReport(
     severity:,
     localized_severity: severity,

@@ -31,7 +31,10 @@ pub const select_all_sql = "SELECT * FROM prepared_after_change"
 pub fn prepare_around_change(
   port: Int,
   change_sql: String,
-) -> Result(#(StatementDescription, StatementDescription), String) {
+) -> Result(
+  #(StatementDescription(String), StatementDescription(String)),
+  String,
+) {
   use connection <- try(start_connection(port))
   let descriptions = {
     use Nil <- try(run_control_simple_query(connection, create_table_sql))
@@ -67,14 +70,14 @@ pub fn run_after_changed_prepare(
 
 fn prepare_select_all(
   connection: connection_call.Connection,
-) -> Result(StatementDescription, String) {
+) -> Result(StatementDescription(String), String) {
   prepare(connection, statement(select_all_sql), 5000)
   |> map_error(inspect)
 }
 
 fn describe_select_all(
   connection: connection_call.Connection,
-) -> Result(StatementDescription, String) {
+) -> Result(StatementDescription(String), String) {
   describe_current(connection, statement(select_all_sql), 5000)
   |> map_error(inspect)
 }
@@ -82,7 +85,10 @@ fn describe_select_all(
 /// What a prepare and a run of `select_all_sql` gave after a schema
 /// change, when the cache held the statement from before it.
 pub type StaleOutcome {
-  StaleOutcome(prepared: StatementDescription, ran: Result(Outcome, RunError))
+  StaleOutcome(
+    prepared: StatementDescription(String),
+    ran: Result(Outcome, RunError),
+  )
 }
 
 /// Makes the table on a connection to `port`, prepares `select_all_sql`,
@@ -109,7 +115,7 @@ pub fn prepare_and_run_after_change(
 /// description of `select_all_sql`.
 pub fn describe_on_stopped_connection(
   port: Int,
-) -> Result(Result(StatementDescription, PrepareError), String) {
+) -> Result(Result(StatementDescription(String), PrepareError), String) {
   use connection <- try(start_connection(port))
   stop(connection)
   Ok(describe_current(connection, statement(select_all_sql), 5000))

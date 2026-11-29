@@ -25,14 +25,14 @@ import gleam/string.{inspect}
 /// ```
 pub fn extract_unexpected_server_message(
   result: MatchResult(RequestFailure),
-) -> MatchResult(BackendMessage) {
+) -> MatchResult(BackendMessage(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(error) -> message_of(error)
   }
 }
 
-fn message_of(error: RequestFailure) -> MatchResult(BackendMessage) {
+fn message_of(error: RequestFailure) -> MatchResult(BackendMessage(String)) {
   case error {
     ConnectionEnded(ProtocolViolation(UnexpectedServerMessage(unexpected))) ->
       MatchOk(unexpected.message)

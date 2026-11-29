@@ -11,7 +11,7 @@ import dream_postgres/driver/query/step.{type UnexpectedMessage}
 
 pub fn simple_query_row_answer(
   machine: Machine,
-  message: BackendMessage,
+  message: BackendMessage(String),
 ) -> Result(Transition, UnexpectedMessage) {
   case message {
     DataRow(values:) -> add_row(machine, values)

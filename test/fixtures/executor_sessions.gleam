@@ -11,6 +11,7 @@ import dream_postgres/driver/connection/call.{type Connection}
 import dream_postgres/driver/connection/settings.{ConnectionConfig} as connection_settings
 import dream_postgres/driver/login/login_config.{PreferChannelBinding}
 import dream_postgres/driver/message
+import dream_postgres/driver/session_text.{utf8_text}
 import dream_postgres/driver/transport.{NoTls, TransportConfig}
 import driver/servers.{type Server, driver_servers}
 import gleam/int
@@ -116,6 +117,7 @@ fn start_session(server: Server) -> Result(ExecutorSession, String) {
       parameters: [],
       channel_binding: PreferChannelBinding,
       protocol_version: message.Protocol30,
+      text: utf8_text(),
     )
     |> result.map_error(string.inspect),
   )

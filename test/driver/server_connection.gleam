@@ -39,6 +39,7 @@ import dream_postgres/driver/login/login_config.{
   PreferChannelBinding, RequireChannelBinding,
 }
 import dream_postgres/driver/message.{type ProtocolVersion, Protocol30}
+import dream_postgres/driver/session_text.{utf8_text}
 import dream_postgres/driver/statement_cache.{default_limit}
 import dream_postgres/driver/transport.{
   type Address, type Tls, NoTls, TransportConfig, address,
@@ -317,6 +318,7 @@ fn login_settings_with(
     parameters:,
     channel_binding:,
     protocol_version:,
+    text: utf8_text(),
   )
   |> map_error(fn(error) {
     "could not build the login config: " <> inspect(error)

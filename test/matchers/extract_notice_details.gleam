@@ -28,6 +28,6 @@ pub fn extract_notice_details(
   }
 }
 
-fn detail_of(report: ServerReport) -> Option(String) {
+fn detail_of(report: ServerReport(String)) -> Option(String) {
   report.detail
 }

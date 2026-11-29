@@ -38,6 +38,7 @@ import dream_postgres/driver/message.{
 import dream_postgres/driver/scram.{
   InvalidServerFirstMessage, ServerNonceTooLong, ServerSignatureMismatch,
 }
+import dream_postgres/driver/session_text.{utf8_text}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
@@ -225,6 +226,7 @@ fn build(settings: Settings) -> Result(LoginConfig, ConfigError) {
     parameters: settings.parameters,
     channel_binding: settings.channel_binding,
     protocol_version: settings.protocol_version,
+    text: utf8_text(),
   )
 }
 
@@ -283,7 +285,7 @@ const proof_with_end_point = "Fx0VuA3kaR3WQ4pqLtQ5uy0fXOuvt6uaMPY0dBUxApk="
 
 const signature_with_end_point = "v=5RkvOJ60zJ/bG+wNLVBrZJn0Ezt116/vOqCHGUeseBs="
 
-fn ready_messages() -> List(BackendMessage) {
+fn ready_messages() -> List(BackendMessage(String)) {
   [
     AuthenticationOk,
     ParameterStatus("server_version", "17.0"),
@@ -307,7 +309,7 @@ fn ready_outcome() -> LoginOutcome {
   )
 }
 
-fn scram_messages(signature: String) -> List(BackendMessage) {
+fn scram_messages(signature: String) -> List(BackendMessage(String)) {
   [
     AuthenticationSaslContinue(<<server_first:utf8>>),
     AuthenticationSaslFinal(<<signature:utf8>>),
@@ -588,7 +590,7 @@ type LoginCase {
     name: String,
     settings: Settings,
     certificate_file: Option(String),
-    messages: List(BackendMessage),
+    messages: List(BackendMessage(String)),
     expected: Result(LoginRun, LoginError),
   )
 }
@@ -1094,7 +1096,7 @@ fn password_read_again_test() {
 // The password never prints ---------------------------------------------------
 
 type StateCase {
-  StateCase(name: String, messages: List(BackendMessage))
+  StateCase(name: String, messages: List(BackendMessage(String)))
 }
 
 fn printed_config_test() {
