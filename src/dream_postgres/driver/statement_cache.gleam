@@ -58,13 +58,7 @@ pub type CachedStatement(text) {
 ///
 /// A cache with no statements.
 pub fn new(limit: Int) -> StatementCache(text) {
-  StatementCache(
-    limit: int.max(limit, 1),
-    entries: dict.new(),
-    clock: 0,
-    next_name: 1,
-    stale: [],
-  )
+  StatementCache(limit:, entries: dict.new(), clock: 0, next_name: 1, stale: [])
 }
 
 /// Finds the statement of `sql`, and marks it as used now.

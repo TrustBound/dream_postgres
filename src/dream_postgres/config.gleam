@@ -490,7 +490,10 @@ pub fn tls(config: Config, tls: Tls) -> Config {
 pub type StatementCache {
   /// Each statement is prepared one time under a name, and runs again by
   /// that name. Each connection keeps at most `limit` statements, and
-  /// closes the one used least recently to make space.
+  /// closes the one used least recently to make space. A limit below 1 is
+  /// `InvalidConfig` at `start_pool` and at `supervised_pool`, with the
+  /// fault `InvalidStatementCacheLimit`. Use `NoStatementCache` to turn
+  /// the cache off.
   CacheStatements(limit: Int)
   /// Each statement is prepared again for each run, with no name. Use it
   /// behind a pooler such as PgBouncer in transaction mode, where the next
@@ -499,7 +502,10 @@ pub type StatementCache {
 }
 
 /// Sets how each connection keeps its prepared statements. The default is
-/// `CacheStatements(512)`.
+/// `CacheStatements(512)`. A `CacheStatements` limit below 1 is
+/// `InvalidConfig` at `start_pool` and at `supervised_pool`, with the fault
+/// `InvalidStatementCacheLimit`. `NoStatementCache` is the way to turn the
+/// cache off.
 ///
 /// ### Prepare each statement again for each run <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_pool_without_statement_cache.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
@@ -677,15 +683,31 @@ pub fn check_times(config: Config) -> Result(Nil, Error(PostgresError)) {
     config.return_rollback_timeout_milliseconds,
     error.InvalidReturnRollbackTimeout,
   )
-  refuse_reconnect_delays(
+  use <- refuse_reconnect_delays(
     config.reconnect_first_delay_milliseconds,
     config.reconnect_longest_delay_milliseconds,
   )
+  refuse_statement_cache_limit(config.statement_cache)
+}
+
+fn refuse_statement_cache_limit(
+  statement_cache: StatementCache,
+) -> Result(Nil, Error(PostgresError)) {
+  case statement_cache {
+    CacheStatements(limit:) if limit < 1 ->
+      Error(
+        failure_with_no_query(
+          InvalidConfig(error.InvalidStatementCacheLimit(limit:)),
+        ),
+      )
+    CacheStatements(..) | NoStatementCache -> Ok(Nil)
+  }
 }
 
 fn refuse_reconnect_delays(
   first: Int,
   longest: Int,
+  next: fn() -> Result(Nil, Error(PostgresError)),
 ) -> Result(Nil, Error(PostgresError)) {
   case first < 1 || longest < first {
     True ->
@@ -694,7 +716,7 @@ fn refuse_reconnect_delays(
           InvalidConfig(error.InvalidReconnectDelays(first:, longest:)),
         ),
       )
-    False -> Ok(Nil)
+    False -> next()
   }
 }
 
