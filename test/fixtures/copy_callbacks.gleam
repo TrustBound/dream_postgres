@@ -16,6 +16,7 @@ import dream_postgres/driver/connection/request_failure.{
 }
 import dream_postgres/driver/connection/simple_query.{run_simple_query}
 import dream_postgres/driver/connection/statement as connection_statement
+import dream_postgres/driver/deadline.{Within}
 import dream_postgres/driver/transport.{SocketClosed}
 import driver/proxy.{type Proxy, close_client, inject}
 import driver/server_connection.{
@@ -135,7 +136,7 @@ pub fn send_after_end(
   use Nil <- try(send_chunk(sender, <<"1\tone\n":utf8>>))
   let sql = "SELECT pg_terminate_backend(" <> pid <> ", 5000)"
   use _terminated <- try(
-    run_simple_query(control, connection_statement.statement(sql), 5000)
+    run_simple_query(control, connection_statement.statement(sql), Within(5000))
     |> result.replace_error(no_answer()),
   )
   send_chunk(sender, <<"2\ttwo\n":utf8>>)
@@ -213,12 +214,16 @@ pub fn copy_inside(
   ),
 ) {
   let inner_simple_query =
-    run_simple_query(connection, connection_statement.statement("SELECT 1"), 50)
+    run_simple_query(
+      connection,
+      connection_statement.statement("SELECT 1"),
+      Within(50),
+    )
   let inner_copy =
     copy_from(
       connection,
       connection_statement.statement("COPY waiting FROM STDIN"),
-      50,
+      Within(50),
       send_nothing,
     )
   Error(#(inner_simple_query, inner_copy))
@@ -489,7 +494,7 @@ pub fn hang_after_rows(
   copy_from(
     connection,
     connection_statement.statement("COPY hung FROM STDIN"),
-    5000,
+    Within(5000),
     send_and_hang(_, started),
   )
 }
@@ -512,7 +517,7 @@ pub fn hang_after_refusal(
   copy_from(
     connection,
     connection_statement.statement("COPY hung FROM STDIN"),
-    5000,
+    Within(5000),
     refuse_and_hang(_, started),
   )
 }
@@ -536,7 +541,7 @@ pub fn hang_at_first_row(
     connection_statement.statement(
       "COPY (SELECT n FROM generate_series(1, 1000000) n) TO STDOUT",
     ),
-    5000,
+    Within(5000),
     Nil,
     fn(value, row) { hang_at_row(value, row, started) },
   )
@@ -560,7 +565,12 @@ pub fn copy_rows_in(
   sql: String,
   produce: fn(CopySender(String)) -> Result(Nil, error),
 ) -> Result(Int, String) {
-  copy_from(connection, connection_statement.statement(sql), 5000, produce)
+  copy_from(
+    connection,
+    connection_statement.statement(sql),
+    Within(5000),
+    produce,
+  )
   |> result.map_error(fn(error) {
     "could not run " <> sql <> ": " <> string.inspect(error)
   })
@@ -582,7 +592,12 @@ pub fn failing_copy_in_setup(
   produce: fn(CopySender(String)) -> Result(Nil, error),
 ) -> fn(Connection(String)) -> Result(Connection(String), String) {
   fn(connection) {
-    copy_from(connection, connection_statement.statement(sql), 5000, produce)
+    copy_from(
+      connection,
+      connection_statement.statement(sql),
+      Within(5000),
+      produce,
+    )
     |> require_failure(connection, sql)
   }
 }
@@ -598,7 +613,7 @@ pub fn failing_copy_out_setup(
     copy_to(
       connection,
       connection_statement.statement(sql),
-      5000,
+      Within(5000),
       initial,
       fold,
     )

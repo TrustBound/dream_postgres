@@ -1,6 +1,7 @@
 //// The reply of a connection process to a caller: the alias that a caller waits
 //// on, and the call that waits for it.
 
+import dream_postgres/driver/deadline.{type RequestDeadline}
 import gleam/erlang/process.{type Pid}
 
 /// A reply target: an alias of the caller (see the FFI module).
@@ -11,11 +12,13 @@ pub type CallFailure {
   CallDeadlinePassed
 }
 
+/// Sends a request and waits for the answer of the process, for its end,
+/// or for the time of `wait`. An `Unbounded` wait has no time.
 @external(erlang, "dream_postgres_connection_ffi", "call")
 pub fn call_process(
   pid: Pid,
   send_request: fn(ReplyTo(reply)) -> Nil,
-  timeout: Int,
+  wait: RequestDeadline,
 ) -> Result(reply, CallFailure)
 
 /// Waits for the answer of the process, or for its end, with no timer.

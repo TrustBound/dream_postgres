@@ -13,6 +13,7 @@ import dream_postgres/driver/connection/request_failure.{type SimpleQueryError}
 import dream_postgres/driver/connection/settings.{ConnectionConfig}
 import dream_postgres/driver/connection/simple_query as connection_simple_query
 import dream_postgres/driver/connection/statement as connection_statement
+import dream_postgres/driver/deadline.{Within}
 import dream_test/context.{type Context}
 import driver/server_connection.{
   connection_config, next_event, start_watched, stop_connection,
@@ -145,7 +146,7 @@ fn watch_reconnect(
     connection_simple_query.run_simple_query(
       connection,
       connection_statement.statement("SELECT 1"),
-      5000,
+      Within(5000),
     )
     |> result.replace(Nil)
   use lost <- try(next_event(events) |> map_error(no_event))

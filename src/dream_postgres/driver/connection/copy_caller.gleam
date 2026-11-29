@@ -22,6 +22,7 @@ import dream_postgres/driver/connection/request_failure.{
 }
 import dream_postgres/driver/connection/statement.{type Statement, recorded_text}
 import dream_postgres/driver/connection/tracing.{copy_ending, traced}
+import dream_postgres/driver/deadline.{type RequestDeadline, extend}
 import dream_postgres/driver/query/step.{type CopyDirection, CopyFrom, CopyTo}
 import gleam/erlang/process
 import gleam/erlang/reference.{type Reference}
@@ -35,8 +36,10 @@ pub opaque type CopySender(text) {
     /// The COPY of this sender. The caller makes it, so it can end the
     /// COPY even before the connection process answered the start.
     id: Reference,
-    /// The longest time that the caller waits for each answer or push.
-    wait_milliseconds: Int,
+    /// How long the caller waits for each answer or push: the deadline of
+    /// the COPY and the reply margin, or until it comes when the COPY has
+    /// no deadline.
+    wait: RequestDeadline,
     /// Where the connection process pushes the rows and the end of the
     /// COPY: a monitor of the connection process that is also an alias of
     /// the caller. Only the process that made the sender waits on it.
@@ -57,9 +60,9 @@ pub opaque type CopySender(text) {
 /// - `connection`: the connection
 /// - `sql`: one `COPY ... FROM STDIN` statement, with the format of the
 ///   data (text, csv or binary)
-/// - `deadline_milliseconds`: the longest time for the whole COPY, from
+/// - `deadline`: the longest time for the whole COPY, from
 ///   the moment the connection process takes the request, with the time
-///   of `produce`. When it passes, the driver ends the COPY on the server,
+///   of `produce`; `Unbounded` for none. When it passes, the driver ends the COPY on the server,
 ///   and each `send_chunk` after it gives `ChunkFailed(DeadlinePassed)`. The driver
 ///   cannot stop `produce` itself, which runs in the caller's process:
 ///   `copy_from` returns when `produce` returns.
@@ -81,7 +84,7 @@ pub opaque type CopySender(text) {
 pub fn copy_from(
   connection: Connection(text),
   statement: Statement(text),
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
   produce: fn(CopySender(text)) -> Result(Nil, reason),
 ) -> Result(Int, CopyError(reason, text)) {
   {
@@ -93,13 +96,8 @@ pub fn copy_from(
         _,
         copy_ending,
       )
-    use sender <- with_sender(connection, deadline_milliseconds)
-    use Nil <- try(start_copy(
-      sender,
-      CopyFrom,
-      statement.sql,
-      deadline_milliseconds,
-    ))
+    use sender <- with_sender(connection, deadline)
+    use Nil <- try(start_copy(sender, CopyFrom, statement.sql, deadline))
     case produce(sender) {
       Ok(Nil) -> end_copy(sender, CompleteCopy)
       Error(reason) -> end_copy(sender, AbandonCopy) |> abandoned(reason)
@@ -133,11 +131,7 @@ pub fn send_chunk(
   sender: CopySender(text),
   chunk: BitArray,
 ) -> Result(Nil, ChunkError(text)) {
-  call(
-    sender.connection,
-    SendChunk(sender.id, chunk, _),
-    sender.wait_milliseconds,
-  )
+  call(sender.connection, SendChunk(sender.id, chunk, _), sender.wait)
   |> map_error(ChunkFailed)
   |> result.flatten
 }
@@ -156,10 +150,10 @@ pub fn send_chunk(
 /// - `connection`: the connection
 /// - `sql`: one `COPY ... TO STDOUT` statement, with the format of the
 ///   rows (text, csv or binary)
-/// - `deadline_milliseconds`: the longest time for the whole COPY, from
+/// - `deadline`: the longest time for the whole COPY, from
 ///   the moment the connection process takes the request, with the time
-///   of `fold` and of reading the rest after `fold` failed. When it
-///   passes, the driver cancels the COPY on the server, and the next row
+///   of `fold` and of reading the rest after `fold` failed; `Unbounded`
+///   for none. When it passes, the driver cancels the COPY on the server, and the next row
 ///   gives `CopyFailed(DeadlinePassed)`. The driver cannot stop `fold` itself, which
 ///   runs in the caller's process.
 /// - `initial`: the first value of the fold
@@ -181,7 +175,7 @@ pub fn send_chunk(
 pub fn copy_to(
   connection: Connection(text),
   statement: Statement(text),
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
   initial: value,
   fold: fn(value, BitArray) -> Result(value, reason),
 ) -> Result(value, CopyError(reason, text)) {
@@ -194,13 +188,8 @@ pub fn copy_to(
         _,
         copy_ending,
       )
-    use sender <- with_sender(connection, deadline_milliseconds)
-    use Nil <- try(start_copy(
-      sender,
-      CopyTo,
-      statement.sql,
-      deadline_milliseconds,
-    ))
+    use sender <- with_sender(connection, deadline)
+    use Nil <- try(start_copy(sender, CopyTo, statement.sql, deadline))
     read_rows(sender, initial, fold)
   }
   |> result.map(fn(done) { done.value })
@@ -210,15 +199,14 @@ pub fn copy_to(
 /// it, on every path, so no push stays in the caller's mailbox.
 fn with_sender(
   connection: Connection(text),
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
   copy: fn(CopySender(text)) -> Result(value, CopyError(reason, text)),
 ) -> Result(value, CopyError(reason, text)) {
   let sender =
     CopySender(
       connection:,
       id: reference.new(),
-      wait_milliseconds: deadline_milliseconds
-        + connection.reply_margin_milliseconds,
+      wait: extend(deadline, by: connection.reply_margin_milliseconds),
       pushes: open_pushes(connection.pid),
     )
   let copied = copy(sender)
@@ -230,17 +218,17 @@ fn start_copy(
   sender: CopySender(text),
   direction: CopyDirection,
   sql: text,
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
 ) -> Result(Nil, CopyError(reason, text)) {
   let caller = process.self()
   call(
     sender.connection,
     request_message(
       CopyRequest(sender.id, direction, sql, caller, sender.pushes, _),
-      deadline_milliseconds,
+      deadline,
       _,
     ),
-    deadline_milliseconds + sender.connection.reply_margin_milliseconds,
+    extend(deadline, by: sender.connection.reply_margin_milliseconds),
   )
   |> copy_started
   |> map_error(leave_copy(sender, _))
@@ -284,7 +272,7 @@ fn notify(sender: CopySender(text), notice: CopyNotice) -> Nil {
 fn next_push(
   sender: CopySender(text),
 ) -> Result(CopyPush(text), CopyError(reason, text)) {
-  receive_push(sender.pushes, sender.wait_milliseconds)
+  receive_push(sender.pushes, sender.wait)
   |> map_error(call_failure)
   |> map_error(CopyFailed)
 }
@@ -365,7 +353,7 @@ fn end_copy(
   ending: CopyEnding,
 ) -> Result(CopyDone(Int), CopyError(reason, text)) {
   notify(sender, Finish(ending))
-  case receive_end(sender.pushes, sender.wait_milliseconds) {
+  case receive_end(sender.pushes, sender.wait) {
     Ok(#(ended, warning_code)) ->
       ended
       |> result.map(CopyDone(_, warning_code))

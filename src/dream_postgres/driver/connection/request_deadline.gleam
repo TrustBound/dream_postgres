@@ -1,6 +1,7 @@
 //// The deadline of a request: what happens when it passes, and when its cancel
 //// ends.
 
+import dream_postgres/driver/connection/deadline_timer.{stop_timer}
 import dream_postgres/driver/connection/refusal.{refuse_running, refuse_ticket}
 import dream_postgres/driver/connection/request_failure.{
   DeadlinePassed, RefusedWithFailure,
@@ -8,7 +9,6 @@ import dream_postgres/driver/connection/request_failure.{
 import dream_postgres/driver/connection/state.{
   type Current, type Running, type State, type Ticket, Current, State,
 }
-import gleam/erlang/process
 import gleam/list
 import gleam/option.{None, Some}
 
@@ -50,11 +50,10 @@ fn has_id(ticket: Ticket(text), id: Int) -> Bool {
 }
 
 pub fn end_current(state: State(text)) -> State(text) {
-  option.map(state.current, stop_timer)
+  option.map(state.current, stop_current_timer)
   State(..state, current: None)
 }
 
-fn stop_timer(current: Current) -> Nil {
-  process.cancel_timer(current.timer)
-  Nil
+fn stop_current_timer(current: Current) -> Nil {
+  stop_timer(current.timer)
 }

@@ -17,6 +17,7 @@ import dream_postgres/driver/connection/request_failure.{
   type SimpleQueryError,
 } as connection_request_failure
 import dream_postgres/driver/connection/statement.{type Statement} as connection_statement
+import dream_postgres/driver/deadline.{Within}
 import dream_postgres/driver/listener.{type UnsubscribeError}
 import dream_postgres/driver/listener/process_message.{
   type ListenFailure, type ListenerError,
@@ -66,7 +67,7 @@ pub fn executor(
       connection_extended_query.prepare(
         connection,
         statement(sql, name, secrets),
-        remaining,
+        Within(remaining),
       )
       |> result.map_error(prepare_error_reason(_, endpoint))
     },
@@ -75,13 +76,13 @@ pub fn executor(
       connection_extended_query.describe_current(
         connection,
         statement(sql, name, secrets),
-        remaining,
+        Within(remaining),
       )
       |> result.map_error(prepare_error_reason(_, endpoint))
     },
     describe_type: fn(type_id) {
       use remaining <- result.try(remaining_milliseconds(deadline_at))
-      catalog.describe(catalog, connection, type_id, remaining)
+      catalog.describe(catalog, connection, type_id, Within(remaining))
       |> result.map_error(catalog_error_reason(_, endpoint))
     },
     run: fn(sql, name, parameters, result_formats) {
@@ -93,7 +94,7 @@ pub fn executor(
         statement(sql, name, secrets),
         parameters,
         result_formats,
-        remaining,
+        Within(remaining),
       )
       |> result.map(fn(outcome) { outcome.result })
       |> result.map_error(run_failure(_, endpoint))

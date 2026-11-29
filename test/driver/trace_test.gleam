@@ -11,6 +11,7 @@ import dream_postgres/driver/connection/copy_caller.{copy_from, copy_to}
 import dream_postgres/driver/connection/extended_query.{prepare, run}
 import dream_postgres/driver/connection/simple_query.{run_simple_query}
 import dream_postgres/driver/connection/statement.{named, statement}
+import dream_postgres/driver/deadline.{Within}
 import dream_postgres/driver/listener.{type Listener}
 import dream_postgres/driver/login/login_config.{PreferChannelBinding}
 import dream_postgres/driver/message.{Protocol30}
@@ -95,7 +96,12 @@ fn watch_housekeeping() -> Result(Housekeeping, String) {
   use Nil <- try(wait_for_member_free_count(proxied.pool_events, 3))
   use types <- try(pool_holds.catalog(proxied.pool) |> map_error(inspect))
   use _int4 <- try(
-    pool_holds.hold(proxied.pool, 5000, catalog.describe(types, _, 23, 5000))
+    pool_holds.hold(proxied.pool, 5000, catalog.describe(
+      types,
+      _,
+      23,
+      Within(5000),
+    ))
     |> map_error(inspect)
     |> result.map(map_error(_, inspect))
     |> result.flatten,
@@ -106,7 +112,7 @@ fn watch_housekeeping() -> Result(Housekeeping, String) {
       statement("SELECT 1"),
       [],
       [],
-      5000,
+      Within(5000),
     ))
     |> map_error(inspect)
     |> result.map(map_error(_, inspect))
@@ -197,7 +203,7 @@ fn statement_tests() -> TestSuite {
               statement("SELECT $1::text") |> named("greeting.read"),
               [Text(<<"hello">>)],
               [],
-              5000,
+              Within(5000),
             )
             |> map_error(inspect),
           )
@@ -229,7 +235,7 @@ fn statement_tests() -> TestSuite {
         {
           record_spans_here()
           use _outcome <- try(
-            run(connection, statement(warning_sql), [], [], 5000)
+            run(connection, statement(warning_sql), [], [], Within(5000))
             |> map_error(inspect),
           )
           next_span()
@@ -260,7 +266,13 @@ fn statement_tests() -> TestSuite {
         {
           record_spans_here()
           use _outcome <- try(
-            run(connection, statement(several_warnings_sql), [], [], 5000)
+            run(
+              connection,
+              statement(several_warnings_sql),
+              [],
+              [],
+              Within(5000),
+            )
             |> map_error(inspect),
           )
           next_span()
@@ -278,7 +290,7 @@ fn statement_tests() -> TestSuite {
         {
           record_spans_here()
           use _outcome <- try(
-            run(connection, statement(notice_sql), [], [], 5000)
+            run(connection, statement(notice_sql), [], [], Within(5000))
             |> map_error(inspect),
           )
           next_span()
@@ -301,11 +313,11 @@ fn statement_tests() -> TestSuite {
               statement(warns_then_fails_sql),
               [],
               [],
-              5000,
+              Within(5000),
             )),
           )
           use _outcome <- try(
-            run(connection, statement("SELECT 1"), [], [], 5000)
+            run(connection, statement("SELECT 1"), [], [], Within(5000))
             |> map_error(inspect),
           )
           use _failed_span <- try(next_span())
@@ -327,7 +339,7 @@ fn statement_tests() -> TestSuite {
             statement("SELECT $1::text"),
             [Text(<<"a-secret-value">>)],
             [],
-            5000,
+            Within(5000),
           )
           |> map_error(inspect),
         )
@@ -357,7 +369,11 @@ fn statement_tests() -> TestSuite {
         {
           record_spans_here()
           use _outcomes <- try(
-            run_simple_query(connection, statement("SELECT 'a-literal'"), 5000)
+            run_simple_query(
+              connection,
+              statement("SELECT 'a-literal'"),
+              Within(5000),
+            )
             |> map_error(inspect),
           )
           next_span()
@@ -386,7 +402,11 @@ fn statement_tests() -> TestSuite {
         {
           record_spans_here()
           use _outcomes <- try(
-            run_simple_query(connection, statement("SELECT 1; SELECT 2"), 5000)
+            run_simple_query(
+              connection,
+              statement("SELECT 1; SELECT 2"),
+              Within(5000),
+            )
             |> map_error(inspect),
           )
           next_span()
@@ -414,7 +434,7 @@ fn statement_tests() -> TestSuite {
         {
           record_spans_here()
           use _description <- try(
-            prepare(connection, statement("SELECT $1::int"), 5000)
+            prepare(connection, statement("SELECT $1::int"), Within(5000))
             |> map_error(inspect),
           )
           next_span()
@@ -448,7 +468,7 @@ fn statement_tests() -> TestSuite {
               statement("SELECT * FROM no_such_table"),
               [],
               [],
-              5000,
+              Within(5000),
             )),
           )
           next_span()
@@ -482,7 +502,7 @@ fn statement_tests() -> TestSuite {
             expect_failure(prepare(
               connection,
               statement("SELECT '\u{0000}'"),
-              5000,
+              Within(5000),
             )),
           )
           next_span()
@@ -516,7 +536,7 @@ fn statement_tests() -> TestSuite {
               statement("SELECT 'shared'") |> named("first.name"),
               [],
               [],
-              5000,
+              Within(5000),
             )
             |> map_error(inspect),
           )
@@ -526,7 +546,7 @@ fn statement_tests() -> TestSuite {
               statement("SELECT 'shared'") |> named("second.name"),
               [],
               [],
-              5000,
+              Within(5000),
             )
             |> map_error(inspect),
           )
@@ -537,7 +557,7 @@ fn statement_tests() -> TestSuite {
             ),
             [],
             [],
-            5000,
+            Within(5000),
           )
           |> map_error(inspect)
         }
@@ -571,7 +591,7 @@ fn prepare_warning_tests() -> TestSuite {
         )
         let span = {
           use _description <- try(
-            prepare(connection, statement("SELECT 1 WHERE false"), 5000)
+            prepare(connection, statement("SELECT 1 WHERE false"), Within(5000))
             |> map_error(inspect),
           )
           next_span()
@@ -604,7 +624,7 @@ fn copy_tests() -> TestSuite {
             copy_to(
               connection,
               statement(warning_copy_sql),
-              5000,
+              Within(5000),
               [],
               collect_row,
             )
@@ -632,14 +652,14 @@ fn copy_tests() -> TestSuite {
             copy_to(
               connection,
               statement(warning_copy_sql),
-              5000,
+              Within(5000),
               [],
               collect_row,
             )
             |> map_error(inspect),
           )
           use _outcome <- try(
-            run(connection, statement("SELECT 1"), [], [], 5000)
+            run(connection, statement("SELECT 1"), [], [], Within(5000))
             |> map_error(inspect),
           )
           use _copy_span <- try(next_span())
@@ -661,7 +681,7 @@ fn copy_tests() -> TestSuite {
             copy_to(
               connection,
               statement("COPY (SELECT 1) TO STDOUT"),
-              5000,
+              Within(5000),
               [],
               collect_row,
             )
@@ -696,7 +716,7 @@ fn copy_tests() -> TestSuite {
             run_simple_query(
               connection,
               statement("CREATE TEMP TABLE IF NOT EXISTS traced_rows (x text)"),
-              5000,
+              Within(5000),
             )
             |> map_error(inspect),
           )
@@ -705,7 +725,7 @@ fn copy_tests() -> TestSuite {
             expect_failure(copy_from(
               connection,
               statement("COPY traced_rows FROM STDIN"),
-              5000,
+              Within(5000),
               send_then_fail,
             )),
           )

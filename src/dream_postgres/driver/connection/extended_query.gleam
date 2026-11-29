@@ -19,6 +19,7 @@ import dream_postgres/driver/connection/statement.{type Statement, recorded_text
 import dream_postgres/driver/connection/tracing.{
   outcome_ending, prepare_ending, traced,
 }
+import dream_postgres/driver/deadline.{type RequestDeadline}
 import dream_postgres/driver/housekeeping_sql.{type HousekeepingSql}
 import gleam/result
 
@@ -34,7 +35,8 @@ import gleam/result
 ///
 /// - `connection`: the connection
 /// - `sql`: the statement
-/// - `deadline_milliseconds`: the longest time to wait for the answer
+/// - `deadline`: how long the request may take: `Within(milliseconds)`, or
+///   `Unbounded` to wait until the server answers
 ///
 /// ## Returns
 ///
@@ -47,7 +49,7 @@ import gleam/result
 pub fn prepare(
   connection: Connection(text),
   statement: Statement(text),
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
 ) -> Result(StatementDescription(text), PrepareError(text)) {
   {
     use <-
@@ -61,7 +63,7 @@ pub fn prepare(
     request(
       connection,
       prepare_request(statement.sql, CachedDescription, _),
-      deadline_milliseconds,
+      deadline,
       PrepareFailed,
     )
   }
@@ -80,7 +82,8 @@ pub fn prepare(
 ///
 /// - `connection`: the connection
 /// - `sql`: the statement
-/// - `deadline_milliseconds`: the longest time to wait for the answer
+/// - `deadline`: how long the request may take: `Within(milliseconds)`, or
+///   `Unbounded` to wait until the server answers
 ///
 /// ## Returns
 ///
@@ -94,7 +97,7 @@ pub fn prepare(
 pub fn describe_current(
   connection: Connection(text),
   statement: Statement(text),
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
 ) -> Result(StatementDescription(text), PrepareError(text)) {
   {
     use <-
@@ -108,7 +111,7 @@ pub fn describe_current(
     request(
       connection,
       prepare_request(statement.sql, ServerDescription, _),
-      deadline_milliseconds,
+      deadline,
       PrepareFailed,
     )
   }
@@ -124,7 +127,8 @@ pub fn describe_current(
 /// - `parameters`: one cell for each parameter
 /// - `result_formats`: the format of the result columns: none for text,
 ///   one for all, or one for each column
-/// - `deadline_milliseconds`: the longest time to wait for the result
+/// - `deadline`: how long the request may take: `Within(milliseconds)`, or
+///   `Unbounded` to wait until the server answers
 ///
 /// ## Returns
 ///
@@ -143,7 +147,7 @@ pub fn run(
   statement: Statement(text),
   parameters: List(Cell),
   result_formats: List(Format),
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
 ) -> Result(Outcome(text), RunError(text)) {
   use <-
     traced(
@@ -158,7 +162,7 @@ pub fn run(
     statement.sql,
     parameters,
     result_formats,
-    deadline_milliseconds,
+    deadline,
   )
 }
 
@@ -173,7 +177,8 @@ pub fn run(
 ///
 /// - `connection`: the connection
 /// - `sql`: the housekeeping statement
-/// - `deadline_milliseconds`: the longest time to wait for the result
+/// - `deadline`: how long the request may take: `Within(milliseconds)`, or
+///   `Unbounded` to wait until the server answers
 ///
 /// ## Returns
 ///
@@ -188,12 +193,12 @@ pub fn run(
 pub fn run_housekeeping(
   connection: Connection(text),
   sql: HousekeepingSql,
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
 ) -> Result(Outcome(text), HousekeepingError(text)) {
   request(
     connection,
     HousekeepingRunRequest(sql, _),
-    deadline_milliseconds,
+    deadline,
     HousekeepingFailed,
   )
 }
@@ -203,12 +208,12 @@ fn run_without_span(
   sql: text,
   parameters: List(Cell),
   result_formats: List(Format),
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
 ) -> Result(Outcome(text), RunError(text)) {
   request(
     connection,
     run_request(sql, parameters, result_formats, _),
-    deadline_milliseconds,
+    deadline,
     RunFailed,
   )
 }

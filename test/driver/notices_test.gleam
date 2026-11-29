@@ -10,6 +10,7 @@ import dream_postgres/driver/connection/simple_query.{
   run_housekeeping_simple_query,
 }
 import dream_postgres/driver/connection/statement.{statement}
+import dream_postgres/driver/deadline.{Within}
 import dream_postgres/driver/housekeeping_sql.{rollback}
 import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -121,7 +122,7 @@ fn subscriber_tests() {
             statement(warns_then_fails_sql),
             [],
             [],
-            5000,
+            Within(5000),
           )),
         )
         let notice = next_notice(notices)
@@ -150,7 +151,7 @@ fn subscriber_tests() {
           nonstandard_strings_sql,
         ))
         use _description <- try(
-          prepare(connection, statement(backslash_sql), 5000)
+          prepare(connection, statement(backslash_sql), Within(5000))
           |> map_error(inspect),
         )
         let notice = next_notice(notices)
@@ -182,7 +183,7 @@ fn subscriber_tests() {
           copy_to(
             connection,
             statement("COPY (SELECT pg_temp.warn()) TO STDOUT"),
-            5000,
+            Within(5000),
             [],
             collect_row,
           )
@@ -215,11 +216,11 @@ fn carry_over_tests() {
           nonstandard_strings_sql,
         ))
         use _description <- try(
-          prepare(connection, statement(backslash_sql), 5000)
+          prepare(connection, statement(backslash_sql), Within(5000))
           |> map_error(inspect),
         )
         let outcome =
-          run(connection, statement("SELECT 1"), [], [], 5000)
+          run(connection, statement("SELECT 1"), [], [], Within(5000))
           |> map_error(inspect)
         stop(connection)
         outcome
@@ -243,11 +244,11 @@ fn carry_over_tests() {
             statement(warns_then_fails_sql),
             [],
             [],
-            5000,
+            Within(5000),
           )),
         )
         let outcome =
-          run(connection, statement("SELECT 1"), [], [], 5000)
+          run(connection, statement("SELECT 1"), [], [], Within(5000))
           |> map_error(inspect)
         stop(connection)
         outcome
@@ -266,11 +267,11 @@ fn carry_over_tests() {
       let outcome = {
         use connection <- try(start_connection(first_driver_server.port))
         use _outcomes <- try(
-          run_housekeeping_simple_query(connection, rollback, 5000)
+          run_housekeeping_simple_query(connection, rollback, Within(5000))
           |> map_error(inspect),
         )
         let outcome =
-          run(connection, statement("SELECT 1"), [], [], 5000)
+          run(connection, statement("SELECT 1"), [], [], Within(5000))
           |> map_error(inspect)
         stop(connection)
         outcome

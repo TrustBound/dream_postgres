@@ -11,6 +11,7 @@ import dream_postgres/driver/connection/extended_query.{
 }
 import dream_postgres/driver/connection/simple_query.{run_simple_query}
 import dream_postgres/driver/connection/statement.{span_text, statement}
+import dream_postgres/driver/deadline.{Within}
 import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit_context.{describe, it}
@@ -38,7 +39,7 @@ pub fn tests() -> TestSuite {
           {
             record_spans_here()
             use _outcome <- try(
-              run(connection, secret_select(), [], [], 5000)
+              run(connection, secret_select(), [], [], Within(5000))
               |> map_error(inspect),
             )
             next_span()
@@ -53,7 +54,7 @@ pub fn tests() -> TestSuite {
       it(
         "leaves the real SQL to the server in a run",
         fn(connection: Connection(String)) {
-          run(connection, secret_select(), [], [], 5000)
+          run(connection, secret_select(), [], [], Within(5000))
           |> should
           |> be_ok
           |> extract_command_result
@@ -68,7 +69,8 @@ pub fn tests() -> TestSuite {
           {
             record_spans_here()
             use _description <- try(
-              prepare(connection, secret_select(), 5000) |> map_error(inspect),
+              prepare(connection, secret_select(), Within(5000))
+              |> map_error(inspect),
             )
             next_span()
           }
@@ -85,7 +87,7 @@ pub fn tests() -> TestSuite {
           {
             record_spans_here()
             use _description <- try(
-              describe_current(connection, secret_select(), 5000)
+              describe_current(connection, secret_select(), Within(5000))
               |> map_error(inspect),
             )
             next_span()
@@ -103,7 +105,7 @@ pub fn tests() -> TestSuite {
           {
             record_spans_here()
             use _outcomes <- try(
-              run_simple_query(connection, secret_select(), 5000)
+              run_simple_query(connection, secret_select(), Within(5000))
               |> map_error(inspect),
             )
             next_span()
@@ -125,7 +127,7 @@ pub fn tests() -> TestSuite {
                 connection,
                 statement("COPY (SELECT 'span-text-secret') TO STDOUT")
                   |> span_text(text: "COPY (?) TO STDOUT"),
-                5000,
+                Within(5000),
                 [],
                 collect_row,
               )
@@ -150,7 +152,7 @@ pub fn tests() -> TestSuite {
                 statement(
                   "CREATE TEMP TABLE IF NOT EXISTS span_text_rows (n int, w text)",
                 ),
-                5000,
+                Within(5000),
               )
               |> map_error(inspect),
             )
@@ -160,7 +162,7 @@ pub fn tests() -> TestSuite {
                 connection,
                 statement("COPY span_text_rows FROM STDIN")
                   |> span_text(text: "COPY ? FROM STDIN"),
-                5000,
+                Within(5000),
                 send_three_rows,
               )
               |> map_error(inspect),
@@ -184,7 +186,7 @@ pub fn tests() -> TestSuite {
                 statement(cache_key_sql) |> span_text(text: "first span text"),
                 [],
                 [],
-                5000,
+                Within(5000),
               )
               |> map_error(inspect),
             )
@@ -194,11 +196,17 @@ pub fn tests() -> TestSuite {
                 statement(cache_key_sql) |> span_text(text: "second span text"),
                 [],
                 [],
-                5000,
+                Within(5000),
               )
               |> map_error(inspect),
             )
-            run(connection, statement(count_cache_key_statements), [], [], 5000)
+            run(
+              connection,
+              statement(count_cache_key_statements),
+              [],
+              [],
+              Within(5000),
+            )
             |> map_error(inspect)
           }
           |> should

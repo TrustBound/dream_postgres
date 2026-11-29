@@ -11,6 +11,7 @@ import dream_postgres/driver/connection/request_failure.{
 }
 import dream_postgres/driver/connection/statement.{type Statement}
 import dream_postgres/driver/connection/tracing.{simple_query_ending, traced}
+import dream_postgres/driver/deadline.{type RequestDeadline}
 import dream_postgres/driver/housekeeping_sql.{type HousekeepingSql}
 
 /// Runs a simple query: one or more SQL statements in one Query message, for example
@@ -20,7 +21,8 @@ import dream_postgres/driver/housekeeping_sql.{type HousekeepingSql}
 ///
 /// - `connection`: the connection
 /// - `sql`: the simple query
-/// - `deadline_milliseconds`: the longest time to wait for all results
+/// - `deadline`: how long the request may take: `Within(milliseconds)`, or
+///   `Unbounded` to wait until the server answers
 ///
 /// ## Returns
 ///
@@ -38,7 +40,7 @@ import dream_postgres/driver/housekeeping_sql.{type HousekeepingSql}
 pub fn run_simple_query(
   connection: Connection(text),
   statement: Statement(text),
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
 ) -> Result(List(Outcome(text)), SimpleQueryError(text)) {
   // A simple query is not parameterized, so its SQL may hold values: it is not
   // recorded (OTel semantic conventions at commit 7c8eb86d04,
@@ -47,11 +49,7 @@ pub fn run_simple_query(
   // the caller's sanitized form, so the span records it (see `span_text`).
   use <-
     traced(connection, statement, statement.span_text, _, simple_query_ending)
-  run_simple_query_without_span(
-    connection,
-    statement.sql,
-    deadline_milliseconds,
-  )
+  run_simple_query_without_span(connection, statement.sql, deadline)
 }
 
 /// Runs a statement that the driver sends for its own housekeeping, from
@@ -62,7 +60,8 @@ pub fn run_simple_query(
 ///
 /// - `connection`: the connection
 /// - `sql`: the housekeeping statement
-/// - `deadline_milliseconds`: the longest time to wait for the result
+/// - `deadline`: how long the request may take: `Within(milliseconds)`, or
+///   `Unbounded` to wait until the server answers
 ///
 /// ## Returns
 ///
@@ -77,12 +76,12 @@ pub fn run_simple_query(
 pub fn run_housekeeping_simple_query(
   connection: Connection(text),
   sql: HousekeepingSql,
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
 ) -> Result(List(Outcome(text)), HousekeepingError(text)) {
   request(
     connection,
     HousekeepingSimpleQueryRequest(sql, _),
-    deadline_milliseconds,
+    deadline,
     HousekeepingFailed,
   )
 }
@@ -96,7 +95,8 @@ pub fn run_housekeeping_simple_query(
 ///
 /// - `connection`: the connection
 /// - `sql`: the LISTEN or UNLISTEN
-/// - `deadline_milliseconds`: the longest time to wait for all results
+/// - `deadline`: how long the request may take: `Within(milliseconds)`, or
+///   `Unbounded` to wait until the server answers
 ///
 /// ## Returns
 ///
@@ -104,20 +104,20 @@ pub fn run_housekeeping_simple_query(
 pub fn run_listener_simple_query(
   connection: Connection(text),
   sql: text,
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
 ) -> Result(List(Outcome(text)), SimpleQueryError(text)) {
-  run_simple_query_without_span(connection, sql, deadline_milliseconds)
+  run_simple_query_without_span(connection, sql, deadline)
 }
 
 fn run_simple_query_without_span(
   connection: Connection(text),
   sql: text,
-  deadline_milliseconds: Int,
+  deadline: RequestDeadline,
 ) -> Result(List(Outcome(text)), SimpleQueryError(text)) {
   request(
     connection,
     SimpleQueryRequest(sql, _),
-    deadline_milliseconds,
+    deadline,
     SimpleQueryRequestFailed,
   )
 }
