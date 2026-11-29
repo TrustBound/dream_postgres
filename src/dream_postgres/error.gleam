@@ -331,6 +331,9 @@ pub type ConfigFault {
   /// The first reconnect delay is below 1 millisecond, or the longest
   /// reconnect delay is below the first.
   InvalidReconnectDelays(first: Int, longest: Int)
+  /// The limit of `CacheStatements` is below 1. `NoStatementCache` turns
+  /// the cache off.
+  InvalidStatementCacheLimit(limit: Int)
   /// The user name is empty.
   EmptyUser
   /// The password holds a zero byte.
@@ -1186,6 +1189,8 @@ fn config_fault_message(fault: ConfigFault) -> String {
       <> " milliseconds, longest "
       <> int.to_string(longest)
       <> " milliseconds"
+    InvalidStatementCacheLimit(limit:) ->
+      "the statement cache limit " <> int.to_string(limit) <> " is below 1"
     EmptyUser -> "the user is empty"
     ZeroByteInPassword -> "the password holds a zero byte"
     ZeroByteInParameter(name:) ->

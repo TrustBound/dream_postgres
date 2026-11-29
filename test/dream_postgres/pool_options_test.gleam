@@ -9,7 +9,7 @@ import dream_postgres/config.{
   Returned, Stopping, SystemAuthorities, TlsOff, TlsPreferred, TlsRequired,
   Waiting, cancel_timeout, checkout_timeout, connect_timeout, default_config,
   health_check_interval, reconnect_delays, return_rollback_timeout,
-  setup_timeout,
+  setup_timeout, statement_cache,
 }
 import dream_postgres/driver/connection/event as connection_event
 import dream_postgres/driver/connection/settings as connection_settings
@@ -199,6 +199,31 @@ fn time_setting_tests() {
         |> have_reason()
         |> be_equal(error.InvalidConfig(error.InvalidReconnectDelays(500, 100)))
         |> or_fail_with("Expected the config to be refused at start")
+      },
+    ),
+    it("a statement cache limit of 0 stops the pool from starting", fn() {
+      // Act and assert
+      statement_cache(default_config(), CacheStatements(0))
+      |> start_pool
+      |> should
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(error.InvalidConfig(error.InvalidStatementCacheLimit(0)))
+      |> or_fail_with("Expected the config to be refused at start")
+    }),
+    it(
+      "a negative statement cache limit stops the supervised pool from starting",
+      fn() {
+        // Act and assert
+        statement_cache(default_config(), CacheStatements(-3))
+        |> supervised_pool(name: process.new_name("refused_time_setting"))
+        |> should
+        |> be_error()
+        |> have_cause()
+        |> have_reason()
+        |> be_equal(error.InvalidConfig(error.InvalidStatementCacheLimit(-3)))
+        |> or_fail_with("Expected the config to be refused when supervised")
       },
     ),
     it("a connect timeout below 1 stops the pool from starting", fn() {
