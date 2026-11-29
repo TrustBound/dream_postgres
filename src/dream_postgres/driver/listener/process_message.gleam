@@ -20,7 +20,7 @@ pub type ListenerConfig {
     /// The connection of the listener. The session sets its `events` and
     /// its `notifications` to sinks of its own subjects, and its `notices`
     /// to `None`.
-    connection: ConnectionConfig,
+    connection: ConnectionConfig(String),
     /// The longest time that each `LISTEN` and `UNLISTEN` can take.
     deadline_milliseconds: Int,
   )
@@ -29,7 +29,7 @@ pub type ListenerConfig {
 /// What a subscriber gets from the listener.
 pub type ListenerMessage {
   /// A notification on the channel of the subscription.
-  NotificationArrived(notification: Notification)
+  NotificationArrived(notification: Notification(String))
   /// The session does not listen on the channel of the subscription: the
   /// connection is not up yet, it is lost, or the session stopped.
   /// `Listening` or `ListenFailed` follows once the session sent `LISTEN`
@@ -113,9 +113,9 @@ pub type ListenerProcessMessage {
   /// The connection of the session lost its session.
   SessionLost
   /// An attempt of the connection to connect for the first time failed.
-  SessionConnectFailed(error: ConnectError)
+  SessionConnectFailed(error: ConnectError(String))
   /// A notification that the connection of the session got.
-  NotificationReceived(notification: Notification)
+  NotificationReceived(notification: Notification(String))
   /// A process that the registry monitors stopped: a subscriber's or the
   /// session.
   MonitoredProcessDown(monitor: Monitor)
@@ -128,8 +128,8 @@ pub type SessionMessage {
   UnlistenRequest(channel: String, reply: ReplyTo(Nil))
   /// Closes the connection, and stops the session.
   CloseRequest(reply: ReplyTo(Nil))
-  ConnectionNotified(notification: Notification)
-  ConnectionChanged(event: ConnectionEvent)
+  ConnectionNotified(notification: Notification(String))
+  ConnectionChanged(event: ConnectionEvent(String))
 }
 
 /// What a `LISTEN` gave.

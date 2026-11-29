@@ -78,8 +78,8 @@ pub fn start_forwarder(port: Int, server_port: Int) -> Result(Nil, String)
 
 /// The next event that is not a `ConnectFailed`.
 pub fn next_event_after_failed_connects(
-  events: Subject(ConnectionEvent),
-) -> Result(ConnectionEvent, Nil) {
+  events: Subject(ConnectionEvent(String)),
+) -> Result(ConnectionEvent(String), Nil) {
   case next_event(events) {
     Ok(ConnectFailed(_error)) -> next_event_after_failed_connects(events)
     other -> other
@@ -89,12 +89,12 @@ pub fn next_event_after_failed_connects(
 /// What a reconnect against the fake server gave.
 pub type BadReconnect {
   BadReconnect(
-    connection: Connection,
+    connection: Connection(String),
     /// The first two events: the loss of the first session, and the end
     /// of the reconnect.
-    events: List(ConnectionEvent),
+    events: List(ConnectionEvent(String)),
     /// The answer of a request that came while the reconnect ran.
-    waiting_answer: Result(Nil, SimpleQueryError),
+    waiting_answer: Result(Nil, SimpleQueryError(String)),
   )
 }
 
@@ -136,9 +136,9 @@ fn reconnect_badly(
 }
 
 fn watch_reconnect(
-  connection: Connection,
+  connection: Connection(String),
   server: ReconnectServer,
-  events: Subject(ConnectionEvent),
+  events: Subject(ConnectionEvent(String)),
 ) -> Result(BadReconnect, String) {
   use Nil <- try(wait_for_second_connection(server))
   let waiting_answer =

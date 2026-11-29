@@ -22,14 +22,16 @@ import gleam/string.{inspect}
 /// ```
 pub fn extract_load_failure(
   result: MatchResult(CatalogError),
-) -> MatchResult(HousekeepingError) {
+) -> MatchResult(HousekeepingError(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(error) -> load_failure_of(error)
   }
 }
 
-fn load_failure_of(error: CatalogError) -> MatchResult(HousekeepingError) {
+fn load_failure_of(
+  error: CatalogError,
+) -> MatchResult(HousekeepingError(String)) {
   case error {
     LoadFailed(driver_error) -> MatchOk(driver_error)
     _other ->

@@ -18,6 +18,6 @@ pub type PoolStatus {
     waiting: Int,
     /// The last connect error while no connection is connected, and
     /// `None` while one is, or while no connect has failed.
-    last_connect_error: Option(ConnectError),
+    last_connect_error: Option(ConnectError(String)),
   )
 }

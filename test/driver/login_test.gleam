@@ -214,7 +214,7 @@ type PasswordSetting {
   NoPasswordGiven
 }
 
-fn build(settings: Settings) -> Result(LoginConfig, ConfigError) {
+fn build(settings: Settings) -> Result(LoginConfig(String), ConfigError) {
   new(
     user: settings.user,
     database: settings.database,
@@ -295,7 +295,7 @@ fn ready_messages() -> List(BackendMessage(String)) {
   ]
 }
 
-fn ready_outcome() -> LoginOutcome {
+fn ready_outcome() -> LoginOutcome(String) {
   LoginOutcome(
     parameters: dict.from_list([
       #("server_version", "17.0"),
@@ -591,7 +591,7 @@ type LoginCase {
     settings: Settings,
     certificate_file: Option(String),
     messages: List(BackendMessage(String)),
-    expected: Result(LoginRun, LoginError),
+    expected: Result(LoginRun, LoginError(String)),
   )
 }
 
@@ -621,7 +621,7 @@ fn login_run_test(test_case: LoginCase, expected: LoginRun) {
   })
 }
 
-fn login_error_test(test_case: LoginCase, expected: LoginError) {
+fn login_error_test(test_case: LoginCase, expected: LoginError(String)) {
   it(test_case.name, fn() {
     // Arrange
     let config = build(test_case.settings)

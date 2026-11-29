@@ -3,8 +3,9 @@
 
 %% The process of a connection, so a test can send it a message that is
 %% not about its socket. A Connection is the record
-%% {connection, Subject, Pid, ReplyMargin, SpanTarget}.
-pid_of({connection, _Subject, Pid, _ReplyMargin, _SpanTarget}) -> Pid.
+%% {connection, Subject, Pid, ReplyMargin, SpanTarget, SessionText}.
+pid_of({connection, _Subject, Pid, _ReplyMargin, _SpanTarget, _SessionText}) ->
+    Pid.
 
 %% Sends the connection process a message that is not about its socket.
 send_stray_message(Connection) ->

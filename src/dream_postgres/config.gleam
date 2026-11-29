@@ -725,7 +725,7 @@ fn address_of(
 
 fn login_config_of(
   config: Config,
-) -> Result(login_config.LoginConfig, Error(PostgresError)) {
+) -> Result(login_config.LoginConfig(String), Error(PostgresError)) {
   login_config.new(
     user: config.user,
     database: config.database,
@@ -745,8 +745,8 @@ fn login_config_of(
 fn connection_config_of(
   config: Config,
   address: transport.Address,
-  login_config: login_config.LoginConfig,
-) -> connection_settings.ConnectionConfig {
+  login_config: login_config.LoginConfig(String),
+) -> connection_settings.ConnectionConfig(String) {
   connection_settings.ConnectionConfig(
     transport: transport.TransportConfig(
       address:,

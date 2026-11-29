@@ -117,7 +117,9 @@ fn serve(state: State(attachment)) -> State(attachment) {
   }
 }
 
-fn free_entry(entry: #(Int, Slot)) -> Result(#(Int, Slot, Connection), Nil) {
+fn free_entry(
+  entry: #(Int, Slot),
+) -> Result(#(Int, Slot, Connection(String)), Nil) {
   let #(slot_id, slot) = entry
   free_connection(slot) |> result.map(with_place(slot_id, slot, _))
 }
@@ -125,14 +127,14 @@ fn free_entry(entry: #(Int, Slot)) -> Result(#(Int, Slot, Connection), Nil) {
 fn with_place(
   slot_id: Int,
   slot: Slot,
-  connection: Connection,
-) -> #(Int, Slot, Connection) {
+  connection: Connection(String),
+) -> #(Int, Slot, Connection(String)) {
   #(slot_id, slot, connection)
 }
 
 /// The connection of a slot that a checkout can take: connected, and
 /// used by no one.
-pub fn free_connection(slot: Slot) -> Result(Connection, Nil) {
+pub fn free_connection(slot: Slot) -> Result(Connection(String), Nil) {
   case slot {
     Slot(connection: Some(connection), connected: True, usage: Free, ..) ->
       Ok(connection)
@@ -155,7 +157,7 @@ fn hand_out(
   waiter: Waiter,
   slot_id: Int,
   slot: Slot,
-  connection: Connection,
+  connection: Connection(String),
 ) -> State(attachment) {
   process.cancel_timer(waiter.timer)
   let lease_id = state.next_id
@@ -173,7 +175,7 @@ fn hand_out(
 }
 
 /// The last connect error, while no connection is connected.
-fn unreachable_error(state: State(attachment)) -> Option(ConnectError) {
+fn unreachable_error(state: State(attachment)) -> Option(ConnectError(String)) {
   case count(dict.values(state.slots), is_connected) {
     0 -> state.last_connect_error
     _connected -> None

@@ -20,9 +20,9 @@ import dream_postgres/driver/query/step.{
 import gleam/result
 
 pub fn parse_answer(
-  machine: Machine,
-  message: BackendMessage(String),
-) -> Result(Transition, UnexpectedMessage) {
+  machine: Machine(text),
+  message: BackendMessage(text),
+) -> Result(Transition(text), UnexpectedMessage(text)) {
   case message {
     ParseComplete -> Ok(wait_with(advance(machine)))
     _ -> unexpected(machine, message)
@@ -30,9 +30,9 @@ pub fn parse_answer(
 }
 
 pub fn parameter_answer(
-  machine: Machine,
-  message: BackendMessage(String),
-) -> Result(Transition, UnexpectedMessage) {
+  machine: Machine(text),
+  message: BackendMessage(text),
+) -> Result(Transition(text), UnexpectedMessage(text)) {
   case message {
     ParameterDescriptions(parameters:) ->
       Ok(wait_with(advance(Machine(..machine, parameters:))))
@@ -41,9 +41,9 @@ pub fn parameter_answer(
 }
 
 pub fn columns_answer(
-  machine: Machine,
-  message: BackendMessage(String),
-) -> Result(Transition, UnexpectedMessage) {
+  machine: Machine(text),
+  message: BackendMessage(text),
+) -> Result(Transition(text), UnexpectedMessage(text)) {
   case message {
     RowDescription(columns:) ->
       Ok(wait_with(advance(with_columns(machine, columns))))
@@ -53,9 +53,9 @@ pub fn columns_answer(
 }
 
 pub fn close_answer(
-  machine: Machine,
-  message: BackendMessage(String),
-) -> Result(Transition, UnexpectedMessage) {
+  machine: Machine(text),
+  message: BackendMessage(text),
+) -> Result(Transition(text), UnexpectedMessage(text)) {
   case message {
     CloseComplete -> Ok(wait_with(advance(machine)))
     _ -> unexpected(machine, message)
@@ -63,9 +63,9 @@ pub fn close_answer(
 }
 
 pub fn bind_answer(
-  machine: Machine,
-  message: BackendMessage(String),
-) -> Result(Transition, UnexpectedMessage) {
+  machine: Machine(text),
+  message: BackendMessage(text),
+) -> Result(Transition(text), UnexpectedMessage(text)) {
   case message {
     BindComplete -> Ok(wait_with(advance(machine)))
     _ -> unexpected(machine, message)
@@ -76,9 +76,9 @@ pub fn bind_answer(
 /// CommandComplete, EmptyQueryResponse, ErrorResponse or the start of a
 /// COPY. An empty query gives the empty tag and the count 0.
 pub fn execute_answer(
-  machine: Machine,
-  message: BackendMessage(String),
-) -> Result(Transition, UnexpectedMessage) {
+  machine: Machine(text),
+  message: BackendMessage(text),
+) -> Result(Transition(text), UnexpectedMessage(text)) {
   case message {
     DataRow(values:) -> add_row(machine, values)
     CommandComplete(tag:) ->
@@ -91,9 +91,9 @@ pub fn execute_answer(
 }
 
 pub fn statement_answer(
-  machine: Machine,
-  message: BackendMessage(String),
-) -> Result(Transition, UnexpectedMessage) {
+  machine: Machine(text),
+  message: BackendMessage(text),
+) -> Result(Transition(text), UnexpectedMessage(text)) {
   case message {
     RowDescription(columns:) -> {
       let described = with_columns(machine, columns)

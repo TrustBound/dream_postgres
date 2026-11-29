@@ -24,7 +24,7 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected a BindComplete that broke the protocol")
 /// ```
 pub fn extract_unexpected_server_message(
-  result: MatchResult(RequestFailure),
+  result: MatchResult(RequestFailure(String)),
 ) -> MatchResult(BackendMessage(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -32,7 +32,9 @@ pub fn extract_unexpected_server_message(
   }
 }
 
-fn message_of(error: RequestFailure) -> MatchResult(BackendMessage(String)) {
+fn message_of(
+  error: RequestFailure(String),
+) -> MatchResult(BackendMessage(String)) {
   case error {
     ConnectionEnded(ProtocolViolation(UnexpectedServerMessage(unexpected))) ->
       MatchOk(unexpected.message)

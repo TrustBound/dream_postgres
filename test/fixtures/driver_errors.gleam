@@ -14,7 +14,9 @@ import dream_postgres/driver/query/step.{type Phase} as query_step
 /// ```gleam
 /// driver_errors.undecodable_message(message.UnknownMessageType(33))
 /// ```
-pub fn undecodable_message(protocol_error: ProtocolError) -> RequestFailure {
+pub fn undecodable_message(
+  protocol_error: ProtocolError,
+) -> RequestFailure(String) {
   connection_request_failure.ConnectionEnded(
     connection_event.ProtocolViolation(connection_outcome.UndecodableMessage(
       protocol_error,
@@ -32,7 +34,7 @@ pub fn undecodable_message(protocol_error: ProtocolError) -> RequestFailure {
 /// ```
 pub fn unexpected_message(
   backend_message: BackendMessage(String),
-) -> RequestFailure {
+) -> RequestFailure(String) {
   unexpected(backend_message, query_step.ReadingExecuteRows)
 }
 
@@ -44,14 +46,14 @@ pub fn unexpected_message(
 /// ```gleam
 /// driver_errors.unexpected_message_in_phase(query_step.AwaitingBindComplete)
 /// ```
-pub fn unexpected_message_in_phase(phase: Phase) -> RequestFailure {
+pub fn unexpected_message_in_phase(phase: Phase) -> RequestFailure(String) {
   unexpected(message.NoData, phase)
 }
 
 fn unexpected(
   backend_message: BackendMessage(String),
   phase: Phase,
-) -> RequestFailure {
+) -> RequestFailure(String) {
   connection_request_failure.ConnectionEnded(
     connection_event.ProtocolViolation(
       connection_outcome.UnexpectedServerMessage(

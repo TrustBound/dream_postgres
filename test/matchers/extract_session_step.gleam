@@ -27,7 +27,7 @@ import gleam/string.{inspect}
 /// ```
 pub fn extract_session_step(
   result: MatchResult(Session),
-  start: Start(state),
+  start: Start(state, String),
   step: StepFunction(state, outcome),
 ) -> MatchResult(#(outcome, Session)) {
   case result {

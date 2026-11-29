@@ -23,9 +23,9 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected no password text")
 /// ```
 pub fn extract_state_after(
-  result: MatchResult(LoginState),
+  result: MatchResult(LoginState(String)),
   messages: List(BackendMessage(String)),
-) -> MatchResult(LoginState) {
+) -> MatchResult(LoginState(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(state) -> state_after(state, messages)
@@ -33,9 +33,9 @@ pub fn extract_state_after(
 }
 
 fn state_after(
-  state: LoginState,
+  state: LoginState(String),
   messages: List(BackendMessage(String)),
-) -> MatchResult(LoginState) {
+) -> MatchResult(LoginState(String)) {
   case messages {
     [] -> MatchOk(state)
     [message, ..rest] -> next_state(step(state, message), rest)
@@ -43,9 +43,9 @@ fn state_after(
 }
 
 fn next_state(
-  stepped: Result(LoginStep, LoginError),
+  stepped: Result(LoginStep(String), LoginError(String)),
   rest: List(BackendMessage(String)),
-) -> MatchResult(LoginState) {
+) -> MatchResult(LoginState(String)) {
   case stepped {
     Ok(Continue(state:, reply: _)) -> state_after(state, rest)
     Ok(LoggedIn(outcome:)) ->
@@ -54,7 +54,10 @@ fn next_state(
   }
 }
 
-fn failure(actual: String, description: String) -> MatchResult(LoginState) {
+fn failure(
+  actual: String,
+  description: String,
+) -> MatchResult(LoginState(String)) {
   MatchFailed(AssertionFailure(
     operator: "extract_state_after",
     message: "",

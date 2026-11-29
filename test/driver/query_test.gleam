@@ -1242,7 +1242,7 @@ fn count_test(test_case: CountCase) {
 fn prepare_unexpected_test(
   name: String,
   messages: List(BackendMessage(String)),
-  error: UnexpectedMessage,
+  error: UnexpectedMessage(String),
 ) {
   it(name, fn() {
     // Arrange
@@ -1263,7 +1263,7 @@ fn run_unexpected_test(
   name: String,
   result_formats: List(Format),
   messages: List(BackendMessage(String)),
-  error: UnexpectedMessage,
+  error: UnexpectedMessage(String),
 ) {
   it(name, fn() {
     // Arrange
@@ -1283,7 +1283,7 @@ fn run_unexpected_test(
 fn prepare_and_run_unexpected_test(
   name: String,
   messages: List(BackendMessage(String)),
-  error: UnexpectedMessage,
+  error: UnexpectedMessage(String),
 ) {
   it(name, fn() {
     // Arrange
@@ -1303,7 +1303,7 @@ fn prepare_and_run_unexpected_test(
 fn simple_query_unexpected_test(
   name: String,
   messages: List(BackendMessage(String)),
-  error: UnexpectedMessage,
+  error: UnexpectedMessage(String),
 ) {
   it(name, fn() {
     // Arrange

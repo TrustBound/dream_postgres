@@ -16,7 +16,7 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 /// |> or_fail_with("Expected the row 2")
 /// ```
 pub fn extract_command_result(
-  result: MatchResult(Outcome),
+  result: MatchResult(Outcome(String)),
 ) -> MatchResult(CommandResult) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)

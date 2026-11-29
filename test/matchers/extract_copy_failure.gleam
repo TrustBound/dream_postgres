@@ -20,15 +20,17 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected ConnectionProcessDown")
 /// ```
 pub fn extract_copy_failure(
-  result: MatchResult(CopyError(reason)),
-) -> MatchResult(RequestFailure) {
+  result: MatchResult(CopyError(reason, String)),
+) -> MatchResult(RequestFailure(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(error) -> failure_of(error)
   }
 }
 
-fn failure_of(error: CopyError(reason)) -> MatchResult(RequestFailure) {
+fn failure_of(
+  error: CopyError(reason, String),
+) -> MatchResult(RequestFailure(String)) {
   case error {
     CopyFailed(failure) -> MatchOk(failure)
     _other ->

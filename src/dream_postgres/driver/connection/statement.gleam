@@ -1,11 +1,13 @@
 //// A statement, and the names that a caller gives it for its span.
 
+import dream_postgres/driver/session_text.{type SessionText, span_sql}
 import gleam/option.{type Option, None, Some}
 
 /// The text of a statement, and the caller's name of it for its span.
-pub type Statement {
+/// The SQL is a `text` of the session: a `String` for `utf8_text`.
+pub type Statement(text) {
   Statement(
-    sql: String,
+    sql: text,
     name: Option(String),
     /// The text that the span records as `db.query.text` in place of the
     /// SQL. It never goes to the server.
@@ -24,7 +26,7 @@ pub type Statement {
 /// ## Returns
 ///
 /// The statement.
-pub fn statement(sql: String) -> Statement {
+pub fn statement(sql: text) -> Statement(text) {
   Statement(sql:, name: None, span_text: None)
 }
 
@@ -45,7 +47,7 @@ pub fn statement(sql: String) -> Statement {
 /// ## Returns
 ///
 /// The statement with the name.
-pub fn named(statement: Statement, name: String) -> Statement {
+pub fn named(statement: Statement(text), name: String) -> Statement(text) {
   Statement(..statement, name: Some(name))
 }
 
@@ -70,12 +72,22 @@ pub fn named(statement: Statement, name: String) -> Statement {
 /// ## Returns
 ///
 /// The statement with the span text.
-pub fn span_text(statement: Statement, text text: String) -> Statement {
+pub fn span_text(
+  statement: Statement(text),
+  text text: String,
+) -> Statement(text) {
   Statement(..statement, span_text: Some(text))
 }
 
 /// The text that the span of a statement records: its span text when the
-/// caller set one, else its SQL.
-pub fn recorded_text(statement: Statement) -> Option(String) {
-  option.or(statement.span_text, Some(statement.sql))
+/// caller set one, else the SQL as the session's text lets a span record
+/// it (the SQL itself for `utf8_text`).
+pub fn recorded_text(
+  statement: Statement(text),
+  session_text: SessionText(text),
+) -> Option(String) {
+  case statement.span_text {
+    Some(span) -> Some(span)
+    None -> span_sql(session_text, statement.sql)
+  }
 }

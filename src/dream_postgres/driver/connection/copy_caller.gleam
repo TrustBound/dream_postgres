@@ -29,9 +29,9 @@ import gleam/result.{map_error, try}
 
 /// What the function of `copy_from` sends its chunks with, while its COPY
 /// runs.
-pub opaque type CopySender {
+pub opaque type CopySender(text) {
   CopySender(
-    connection: Connection,
+    connection: Connection(text),
     /// The COPY of this sender. The caller makes it, so it can end the
     /// COPY even before the connection process answered the start.
     id: Reference,
@@ -40,7 +40,7 @@ pub opaque type CopySender {
     /// Where the connection process pushes the rows and the end of the
     /// COPY: a monitor of the connection process that is also an alias of
     /// the caller. Only the process that made the sender waits on it.
-    pushes: ReplyTo(CopyPush),
+    pushes: ReplyTo(CopyPush(text)),
   )
 }
 
@@ -79,14 +79,20 @@ pub opaque type CopySender {
 /// - `Error(CopyFailed(failure))`: the deadline passed, or the request
 ///   failed on its connection
 pub fn copy_from(
-  connection: Connection,
-  statement: Statement,
+  connection: Connection(text),
+  statement: Statement(text),
   deadline_milliseconds: Int,
-  produce: fn(CopySender) -> Result(Nil, reason),
-) -> Result(Int, CopyError(reason)) {
+  produce: fn(CopySender(text)) -> Result(Nil, reason),
+) -> Result(Int, CopyError(reason, text)) {
   {
     use <-
-      traced(connection, statement, recorded_text(statement), _, copy_ending)
+      traced(
+        connection,
+        statement,
+        recorded_text(statement, connection.session_text),
+        _,
+        copy_ending,
+      )
     use sender <- with_sender(connection, deadline_milliseconds)
     use Nil <- try(start_copy(
       sender,
@@ -124,9 +130,9 @@ pub fn copy_from(
 /// After an error the server takes no more data: give `Error` from
 /// `produce`.
 pub fn send_chunk(
-  sender: CopySender,
+  sender: CopySender(text),
   chunk: BitArray,
-) -> Result(Nil, ChunkError) {
+) -> Result(Nil, ChunkError(text)) {
   call(
     sender.connection,
     SendChunk(sender.id, chunk, _),
@@ -173,15 +179,21 @@ pub fn send_chunk(
 /// - `Error(CopyFailed(failure))`: the deadline passed, or the request
 ///   failed on its connection
 pub fn copy_to(
-  connection: Connection,
-  statement: Statement,
+  connection: Connection(text),
+  statement: Statement(text),
   deadline_milliseconds: Int,
   initial: value,
   fold: fn(value, BitArray) -> Result(value, reason),
-) -> Result(value, CopyError(reason)) {
+) -> Result(value, CopyError(reason, text)) {
   {
     use <-
-      traced(connection, statement, recorded_text(statement), _, copy_ending)
+      traced(
+        connection,
+        statement,
+        recorded_text(statement, connection.session_text),
+        _,
+        copy_ending,
+      )
     use sender <- with_sender(connection, deadline_milliseconds)
     use Nil <- try(start_copy(
       sender,
@@ -197,10 +209,10 @@ pub fn copy_to(
 /// Runs `copy` with a new sender, and turns the sender's pushes off after
 /// it, on every path, so no push stays in the caller's mailbox.
 fn with_sender(
-  connection: Connection,
+  connection: Connection(text),
   deadline_milliseconds: Int,
-  copy: fn(CopySender) -> Result(value, CopyError(reason)),
-) -> Result(value, CopyError(reason)) {
+  copy: fn(CopySender(text)) -> Result(value, CopyError(reason, text)),
+) -> Result(value, CopyError(reason, text)) {
   let sender =
     CopySender(
       connection:,
@@ -215,11 +227,11 @@ fn with_sender(
 }
 
 fn start_copy(
-  sender: CopySender,
+  sender: CopySender(text),
   direction: CopyDirection,
-  sql: String,
+  sql: text,
   deadline_milliseconds: Int,
-) -> Result(Nil, CopyError(reason)) {
+) -> Result(Nil, CopyError(reason, text)) {
   let caller = process.self()
   call(
     sender.connection,
@@ -235,15 +247,15 @@ fn start_copy(
 }
 
 fn copy_started(
-  called: Result(Result(Nil, CopyStartError), RequestFailure),
-) -> Result(Nil, CopyError(reason)) {
+  called: Result(Result(Nil, CopyStartError(text)), RequestFailure(text)),
+) -> Result(Nil, CopyError(reason, text)) {
   case called {
     Ok(started) -> map_error(started, copy_start_error)
     Error(failure) -> Error(CopyFailed(failure))
   }
 }
 
-fn copy_start_error(error: CopyStartError) -> CopyError(reason) {
+fn copy_start_error(error: CopyStartError(text)) -> CopyError(reason, text) {
   case error {
     StartRefused(RefusedWithFailure(failure)) -> CopyFailed(failure)
     StartRefused(RefusedNotConnected(error)) -> CopyNotConnected(error)
@@ -252,7 +264,7 @@ fn copy_start_error(error: CopyStartError) -> CopyError(reason) {
   }
 }
 
-fn copy_fault_error(fault: CopyFault) -> CopyError(reason) {
+fn copy_fault_error(fault: CopyFault(text)) -> CopyError(reason, text) {
   case fault {
     CopyFaultFailed(failure) -> CopyFailed(failure)
     CopyFaultRefused(report, status) -> CopyRefused(report, status)
@@ -262,14 +274,16 @@ fn copy_fault_error(fault: CopyFault) -> CopyError(reason) {
 
 /// Tells the connection process of the COPY of `sender`. A notice needs
 /// no answer.
-fn notify(sender: CopySender, notice: CopyNotice) -> Nil {
+fn notify(sender: CopySender(text), notice: CopyNotice) -> Nil {
   process.send(sender.connection.subject, CopyNotice(sender.id, notice))
 }
 
 /// Waits for the next push of the COPY of `sender`. The wait ends with a
 /// push, with the end of the connection process, or after the wait of the
 /// sender.
-fn next_push(sender: CopySender) -> Result(CopyPush, CopyError(reason)) {
+fn next_push(
+  sender: CopySender(text),
+) -> Result(CopyPush(text), CopyError(reason, text)) {
   receive_push(sender.pushes, sender.wait_milliseconds)
   |> map_error(call_failure)
   |> map_error(CopyFailed)
@@ -278,19 +292,19 @@ fn next_push(sender: CopySender) -> Result(CopyPush, CopyError(reason)) {
 /// The caller stops: the connection process ends the COPY, if it still
 /// runs, and drops its end.
 fn leave_copy(
-  sender: CopySender,
-  error: CopyError(reason),
-) -> CopyError(reason) {
+  sender: CopySender(text),
+  error: CopyError(reason, text),
+) -> CopyError(reason, text) {
   notify(sender, CallerLeft)
   error
 }
 
 /// Folds each row that the process pushes, up to the end of the COPY.
 fn read_rows(
-  sender: CopySender,
+  sender: CopySender(text),
   accumulator: value,
   fold: fn(value, BitArray) -> Result(value, reason),
-) -> Result(CopyDone(value), CopyError(reason)) {
+) -> Result(CopyDone(value), CopyError(reason, text)) {
   case next_push(sender) {
     Ok(PushedRow(row:)) -> fold_row(sender, fold(accumulator, row), fold)
     Ok(PushedEnd(result:, warning_code:)) ->
@@ -303,10 +317,10 @@ fn read_rows(
 /// A fold that took its row tells the process, which reads the next row
 /// only then. A fold that failed ends the COPY.
 fn fold_row(
-  sender: CopySender,
+  sender: CopySender(text),
   folded: Result(value, reason),
   fold: fn(value, BitArray) -> Result(value, reason),
-) -> Result(CopyDone(value), CopyError(reason)) {
+) -> Result(CopyDone(value), CopyError(reason, text)) {
   case folded {
     Ok(accumulator) -> {
       notify(sender, RowTaken)
@@ -319,9 +333,9 @@ fn fold_row(
 /// The caller of a `COPY ... TO STDOUT` has the end: it finishes its side,
 /// so the connection serves the next request.
 fn take_end(
-  sender: CopySender,
-  ended: Result(Int, CopyFault),
-) -> Result(Int, CopyError(reason)) {
+  sender: CopySender(text),
+  ended: Result(Int, CopyFault(text)),
+) -> Result(Int, CopyError(reason, text)) {
   notify(sender, Finish(CompleteCopy))
   map_error(ended, copy_fault_error)
 }
@@ -330,9 +344,9 @@ fn take_end(
 /// refusal is the server's answer to the CopyFail, or the error that made
 /// the function fail; any other error is a failure of the connection.
 fn abandoned(
-  ended: Result(CopyDone(Int), CopyError(reason)),
+  ended: Result(CopyDone(Int), CopyError(reason, text)),
   reason: reason,
-) -> Result(CopyDone(value), CopyError(reason)) {
+) -> Result(CopyDone(value), CopyError(reason, text)) {
   case ended {
     Ok(_count) | Error(CopyRefused(..)) -> Error(AppFailed(reason))
     Error(AppFailed(..) as error)
@@ -347,9 +361,9 @@ fn abandoned(
 /// process pushes. The wait ends with the end, with the end of the
 /// connection process, or after the wait of the sender.
 fn end_copy(
-  sender: CopySender,
+  sender: CopySender(text),
   ending: CopyEnding,
-) -> Result(CopyDone(Int), CopyError(reason)) {
+) -> Result(CopyDone(Int), CopyError(reason, text)) {
   notify(sender, Finish(ending))
   case receive_end(sender.pushes, sender.wait_milliseconds) {
     Ok(#(ended, warning_code)) ->

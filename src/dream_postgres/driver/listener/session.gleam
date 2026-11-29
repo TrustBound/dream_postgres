@@ -36,7 +36,7 @@ import gleam/string.{replace as replace_text}
 
 type SessionState {
   SessionState(
-    connection: Connection,
+    connection: Connection(String),
     /// The process ID of the registry, looked up once when the session
     /// started.
     registry: Pid,
@@ -91,9 +91,9 @@ fn session_initialised(
   subject: Subject(SessionMessage),
   config: ListenerConfig,
   registry: Pid,
-  started: actor.Started(Connection),
-  notifications: Subject(Notification),
-  events: Subject(ConnectionEvent),
+  started: actor.Started(Connection(String)),
+  notifications: Subject(Notification(String)),
+  events: Subject(ConnectionEvent(String)),
 ) -> actor.Initialised(SessionState, SessionMessage, Subject(SessionMessage)) {
   send_to_registry(registry, SessionStarted(subject, process.self()))
   let state =
@@ -145,7 +145,7 @@ fn handle_session_message(
 /// Tells the registry what changed. A failed reconnect needs nothing: the
 /// connection process tries again by itself, and the registry told each
 /// subscriber at the loss.
-fn report(state: SessionState, event: ConnectionEvent) -> Nil {
+fn report(state: SessionState, event: ConnectionEvent(String)) -> Nil {
   case event {
     Connected | Reconnected -> send_to_registry(state.registry, SessionUp)
     connection_event.ConnectFailed(error) ->
@@ -171,7 +171,7 @@ fn run_listen(state: SessionState, channel: String) -> Listened {
 /// the channel has at most 63 bytes. A PostgreSQL server answers it with
 /// one result or one error, so `SimpleQueryFailed` and `SimpleQueryCopyRefused` come
 /// only from a server that breaks the protocol.
-fn listened(result: Result(Nil, SimpleQueryError)) -> Listened {
+fn listened(result: Result(Nil, SimpleQueryError(String))) -> Listened {
   case result {
     Ok(Nil) -> ListenWorked
     Error(SimpleQueryRequestFailed(ConnectionEnded(_)))
@@ -189,7 +189,10 @@ fn listened(result: Result(Nil, SimpleQueryError)) -> Listened {
   }
 }
 
-fn run(state: SessionState, sql: String) -> Result(Nil, SimpleQueryError) {
+fn run(
+  state: SessionState,
+  sql: String,
+) -> Result(Nil, SimpleQueryError(String)) {
   connection_simple_query.run_listener_simple_query(
     state.connection,
     sql,

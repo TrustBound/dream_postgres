@@ -22,14 +22,14 @@ import gleam/string.{inspect}
 /// ```
 pub fn extract_connect_failure(
   result: MatchResult(HoldError),
-) -> MatchResult(ConnectError) {
+) -> MatchResult(ConnectError(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(error) -> connect_error_of(error)
   }
 }
 
-fn connect_error_of(error: HoldError) -> MatchResult(ConnectError) {
+fn connect_error_of(error: HoldError) -> MatchResult(ConnectError(String)) {
   case error {
     ConnectFailed(connect_error) -> MatchOk(connect_error)
     _other ->

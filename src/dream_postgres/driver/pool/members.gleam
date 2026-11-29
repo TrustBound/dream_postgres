@@ -98,7 +98,7 @@ fn member_started(
   State(..state, slots: dict.insert(state.slots, slot_id, slot))
 }
 
-fn connected(slot: Slot, connection: Connection) -> Slot {
+fn connected(slot: Slot, connection: Connection(String)) -> Slot {
   Slot(
     ..slot,
     connection: Some(connection),

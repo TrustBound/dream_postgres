@@ -26,9 +26,9 @@ import gleam/result
 /// both directions it sends CopyDone. The server ignores a Sync during a
 /// copy, so in the extended protocol a new Sync follows.
 pub fn copy_answer(
-  machine: Machine,
-  message: BackendMessage(String),
-) -> Result(Transition, UnexpectedMessage) {
+  machine: Machine(text),
+  message: BackendMessage(text),
+) -> Result(Transition(text), UnexpectedMessage(text)) {
   case message {
     CopyInResponse(..) -> Ok(copy_in_started(machine))
     CopyOutResponse(..) -> Ok(copy_out_started(machine))
@@ -40,7 +40,7 @@ pub fn copy_answer(
 
 /// The copy step's `COPY ... FROM STDIN` reads data now, unless the app
 /// abandoned it before it started: then it gets CopyFail and Sync at once.
-fn copy_in_started(machine: Machine) -> Transition {
+fn copy_in_started(machine: Machine(text)) -> Transition(text) {
   let began = Machine(..machine, phase: CopyingIn, copy_began: True)
   case machine.copy_mode, machine.copy_abandoned {
     ExpectCopy(CopyFrom), False ->
@@ -56,7 +56,7 @@ fn copy_in_started(machine: Machine) -> Transition {
 
 /// The rows of the copy step's `COPY ... TO STDOUT` follow now. The step
 /// tells the start only when the app did not abandon the COPY before.
-fn copy_out_started(machine: Machine) -> Transition {
+fn copy_out_started(machine: Machine(text)) -> Transition(text) {
   let signal = case machine.copy_abandoned {
     True -> NoCopySignal
     False -> CopyBeganSignal
@@ -74,7 +74,11 @@ fn copy_out_started(machine: Machine) -> Transition {
   }
 }
 
-fn refuse_copy(machine: Machine, answer: BitArray, phase: Phase) -> Transition {
+fn refuse_copy(
+  machine: Machine(text),
+  answer: BitArray,
+  phase: Phase,
+) -> Transition(text) {
   let send = case machine.protocol {
     ExtendedProtocol -> <<answer:bits, sync():bits>>
     SimpleProtocol -> answer
@@ -84,14 +88,14 @@ fn refuse_copy(machine: Machine, answer: BitArray, phase: Phase) -> Transition {
 
 /// The server sends a `COPY ... TO STDOUT` to its end without an answer,
 /// so the step only reads it.
-fn refuse_copy_out(machine: Machine) -> Transition {
+fn refuse_copy_out(machine: Machine(text)) -> Transition(text) {
   wait_with(Machine(..machine, phase: ReadingCopyOut, copy_refused: True))
 }
 
 pub fn copy_out_answer(
-  machine: Machine,
-  message: BackendMessage(String),
-) -> Result(Transition, UnexpectedMessage) {
+  machine: Machine(text),
+  message: BackendMessage(text),
+) -> Result(Transition(text), UnexpectedMessage(text)) {
   case message {
     CopyDataFromServer(data:) -> Ok(wait_with(copied_row(machine, data)))
     CopyDoneFromServer ->
@@ -103,7 +107,7 @@ pub fn copy_out_answer(
 /// A row of the copy step's own `COPY ... TO STDOUT` goes to the app,
 /// unless the app abandoned the COPY. The rows of a refused COPY are
 /// dropped.
-fn copied_row(machine: Machine, row: BitArray) -> Machine {
+fn copied_row(machine: Machine(text), row: BitArray) -> Machine(text) {
   case machine.copy_began && !machine.copy_abandoned {
     True -> Machine(..machine, copy_signal: CopyRowSignal(row))
     False -> machine
@@ -112,9 +116,9 @@ fn copied_row(machine: Machine, row: BitArray) -> Machine {
 
 /// The CommandComplete that ends a COPY, with the row count of its tag.
 pub fn copy_end_answer(
-  machine: Machine,
-  message: BackendMessage(String),
-) -> Result(Transition, UnexpectedMessage) {
+  machine: Machine(text),
+  message: BackendMessage(text),
+) -> Result(Transition(text), UnexpectedMessage(text)) {
   let phase = case machine.protocol {
     ExtendedProtocol -> AwaitingReadyForQuery
     SimpleProtocol -> AwaitingStatementResult

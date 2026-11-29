@@ -32,10 +32,12 @@ fn read_certificate(name: String) -> Result(BitArray, String)
 /// |> or_fail_with("Expected the StartupMessage")
 /// ```
 pub fn extract_login_start(
-  result: MatchResult(LoginConfig),
+  result: MatchResult(LoginConfig(String)),
   nonce nonce: BitArray,
   certificate_file certificate_file: Option(String),
-) -> MatchResult(Result(#(LoginState, LoginMessage), LoginStartError)) {
+) -> MatchResult(
+  Result(#(LoginState(String), LoginMessage(String)), LoginStartError),
+) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(config) ->
@@ -44,10 +46,12 @@ pub fn extract_login_start(
 }
 
 fn start_with_nonce(
-  config: LoginConfig,
+  config: LoginConfig(String),
   nonce: Result(ClientNonce, a),
   certificate_file: Option(String),
-) -> MatchResult(Result(#(LoginState, LoginMessage), LoginStartError)) {
+) -> MatchResult(
+  Result(#(LoginState(String), LoginMessage(String)), LoginStartError),
+) {
   case nonce {
     Ok(nonce) -> start_with(config, nonce, certificate_file)
     Error(_refused) ->
@@ -63,10 +67,12 @@ fn start_with_nonce(
 }
 
 fn start_with(
-  config: LoginConfig,
+  config: LoginConfig(String),
   nonce: ClientNonce,
   certificate_file: Option(String),
-) -> MatchResult(Result(#(LoginState, LoginMessage), LoginStartError)) {
+) -> MatchResult(
+  Result(#(LoginState(String), LoginMessage(String)), LoginStartError),
+) {
   case certificate_file {
     None -> MatchOk(start(config, nonce, None))
     Some(name) -> start_with_file(config, nonce, read_certificate(name))
@@ -74,10 +80,12 @@ fn start_with(
 }
 
 fn start_with_file(
-  config: LoginConfig,
+  config: LoginConfig(String),
   nonce: ClientNonce,
   certificate: Result(BitArray, String),
-) -> MatchResult(Result(#(LoginState, LoginMessage), LoginStartError)) {
+) -> MatchResult(
+  Result(#(LoginState(String), LoginMessage(String)), LoginStartError),
+) {
   case certificate {
     Ok(bytes) -> MatchOk(start(config, nonce, Some(bytes)))
     Error(reason) ->

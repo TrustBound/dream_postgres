@@ -58,7 +58,7 @@ pub type ChannelBindingSetting {
 }
 
 /// The checked settings of a login. Only `new` makes one.
-pub opaque type LoginConfig {
+pub opaque type LoginConfig(text) {
   LoginConfig(
     user: String,
     database: String,
@@ -66,6 +66,7 @@ pub opaque type LoginConfig {
     parameters: List(#(String, String)),
     channel_binding: ChannelBindingSetting,
     protocol_version: ProtocolVersion,
+    session_text: SessionText(text),
   )
 }
 
@@ -139,7 +140,7 @@ pub fn no_password() -> Password {
 /// The database of the settings, or the user's name for an empty one: the
 /// server opens the database with the user's name then (PostgreSQL docs,
 /// protocol-message-formats, StartupMessage `database`).
-pub fn database(config: LoginConfig) -> String {
+pub fn database(config: LoginConfig(text)) -> String {
   case config.database {
     "" -> config.user
     database_name -> database_name
@@ -147,30 +148,35 @@ pub fn database(config: LoginConfig) -> String {
 }
 
 /// The user that logs in.
-pub fn user(config: LoginConfig) -> String {
+pub fn user(config: LoginConfig(text)) -> String {
   config.user
 }
 
 /// The password of the settings.
-pub fn login_password(config: LoginConfig) -> Password {
+pub fn login_password(config: LoginConfig(text)) -> Password {
   config.password
 }
 
 /// The startup parameters in the order of the StartupMessage: `database`,
 /// each parameter of the caller, `application_name`, then
 /// `client_encoding`. `user` is not one of them.
-pub fn parameters(config: LoginConfig) -> List(#(String, String)) {
+pub fn parameters(config: LoginConfig(text)) -> List(#(String, String)) {
   config.parameters
 }
 
 /// When the login binds SCRAM to the TLS connection.
-pub fn channel_binding(config: LoginConfig) -> ChannelBindingSetting {
+pub fn channel_binding(config: LoginConfig(text)) -> ChannelBindingSetting {
   config.channel_binding
 }
 
 /// The protocol version that the login asks for.
-pub fn protocol_version(config: LoginConfig) -> ProtocolVersion {
+pub fn protocol_version(config: LoginConfig(text)) -> ProtocolVersion {
   config.protocol_version
+}
+
+/// How the session of the login reads and writes its texts.
+pub fn session_text(config: LoginConfig(text)) -> SessionText(text) {
+  config.session_text
 }
 
 /// Reads the password now, from its function.
@@ -208,7 +214,8 @@ pub fn password_text(given_password: Password) -> Option(String) {
 ///
 /// ## Returns
 ///
-/// - `Ok(LoginConfig)`: the checked settings
+/// - `Ok(LoginConfig(text))`: the checked settings, whose session reads
+///   and writes texts of the type of `text`
 /// - `Error(ConfigError)`: a value that the StartupMessage cannot hold, a
 ///   parameter given two times, an encoding other than UTF-8, or a
 ///   StartupMessage longer than its length field can hold
@@ -220,7 +227,7 @@ pub fn new(
   channel_binding binding_setting: ChannelBindingSetting,
   protocol_version requested_version: ProtocolVersion,
   text session_text: SessionText(text),
-) -> Result(LoginConfig, ConfigError) {
+) -> Result(LoginConfig(text), ConfigError) {
   use <- guard(user_name == "", Error(EmptyUser))
   use _ <- try(check_password(given_password))
   let given = [
@@ -241,6 +248,7 @@ pub fn new(
     parameters: startup,
     channel_binding: binding_setting,
     protocol_version: requested_version,
+    session_text:,
   ))
 }
 

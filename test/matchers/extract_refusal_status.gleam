@@ -22,7 +22,7 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected a failed transaction")
 /// ```
 pub fn extract_refusal_status(
-  result: MatchResult(RunError),
+  result: MatchResult(RunError(String)),
 ) -> MatchResult(TransactionStatus) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -30,7 +30,9 @@ pub fn extract_refusal_status(
   }
 }
 
-fn refusal_status_of(error: RunError) -> MatchResult(TransactionStatus) {
+fn refusal_status_of(
+  error: RunError(String),
+) -> MatchResult(TransactionStatus) {
   case error {
     RunRefused(_report, status) -> MatchOk(status)
     _other ->

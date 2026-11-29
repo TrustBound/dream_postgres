@@ -117,7 +117,7 @@ pub fn tests() -> TestSuite {
 fn dream_connection(
   server: Server,
   caching: StatementCaching,
-) -> fn(Connection) -> Result(Connection, String) {
+) -> fn(Connection(String)) -> Result(Connection(String), String) {
   start_test_configured(
     parameter_config(server.port, "TimeZone", "UTC")
     |> result.map(caching_config(_, caching)),
@@ -127,7 +127,7 @@ fn dream_connection(
 /// The user `dream_md5` logs in with the password `dream`. Its own name
 /// prints as `<<"dream_md5">>`, so only the password prints as
 /// `<<"dream">>`.
-fn md5_config() -> Result(ConnectionConfig, String) {
+fn md5_config() -> Result(ConnectionConfig(String), String) {
   user_config(first_driver_server.port, "dream_md5", servers.password)
 }
 
@@ -154,7 +154,7 @@ fn connection_tests() -> TestSuite {
   )
 }
 
-fn server_tests(server: Server) -> ContextNode(Connection) {
+fn server_tests(server: Server) -> ContextNode(Connection(String)) {
   group("PostgreSQL " <> to_string(server.version), [
     group("login errors", [
       before_each(start_test_configured(password_function_config(server.port))),
@@ -298,7 +298,7 @@ const three_settings_rows = [
 fn setting_test(
   server: Server,
   test_case: SettingCase,
-) -> ContextNode(Connection) {
+) -> ContextNode(Connection(String)) {
   group(test_case.setup, [
     before_each(
       start_test_configured(parameters_config(server.port, test_case.parameters)),
@@ -342,7 +342,7 @@ const insert_update_statements = [
   "SELECT * FROM parity_rows WHERE id = 3",
 ]
 
-fn request_tests(server: Server) -> List(ContextNode(Connection)) {
+fn request_tests(server: Server) -> List(ContextNode(Connection(String))) {
   [
     before_each(dream_connection(server, CacheStatements(512))),
     it("gives the tag SET for a SET of a reported parameter", fn(connection) {
@@ -391,7 +391,7 @@ fn request_tests(server: Server) -> List(ContextNode(Connection)) {
   ]
 }
 
-fn set_tests() -> List(ContextNode(Connection)) {
+fn set_tests() -> List(ContextNode(Connection(String))) {
   [
     before_each(run_setup_simple_query(set_application_name)),
     it(
@@ -432,7 +432,7 @@ fn set_tests() -> List(ContextNode(Connection)) {
   ]
 }
 
-fn parameter_count_tests() -> List(ContextNode(Connection)) {
+fn parameter_count_tests() -> List(ContextNode(Connection(String))) {
   [
     it(
       "gives the 08P01 of the server for a wrong number of parameters",
@@ -501,7 +501,7 @@ fn parameter_count_tests() -> List(ContextNode(Connection)) {
   ]
 }
 
-fn refusal_tests() -> List(ContextNode(Connection)) {
+fn refusal_tests() -> List(ContextNode(Connection(String))) {
   [
     it(
       "gives the 08P01 of the server for a parameter it cannot read",
@@ -557,7 +557,7 @@ fn refusal_tests() -> List(ContextNode(Connection)) {
   ]
 }
 
-fn insert_update_tests() -> List(ContextNode(Connection)) {
+fn insert_update_tests() -> List(ContextNode(Connection(String))) {
   [
     it(
       "gives the tag and the rows of inserts, updates and selects",
@@ -641,7 +641,7 @@ fn insert_update_tests() -> List(ContextNode(Connection)) {
 
 // Formats -----------------------------------------------------------------------
 
-fn format_tests(server: Server) -> List(ContextNode(Connection)) {
+fn format_tests(server: Server) -> List(ContextNode(Connection(String))) {
   [
     before_each(dream_connection(server, CacheStatements(512))),
     it("gives each column in the format the caller asks for it", fn(connection) {
@@ -812,7 +812,7 @@ const changing_select = "SELECT c FROM parity_change"
 
 /// The hooks that make the table, run the select two times, and alter the
 /// column.
-fn change_hooks(change: TypeChange) -> List(ContextNode(Connection)) {
+fn change_hooks(change: TypeChange) -> List(ContextNode(Connection(String))) {
   [
     before_each(run_setup_simple_query(
       "CREATE TEMP TABLE parity_change (c "
@@ -832,7 +832,7 @@ fn change_hooks(change: TypeChange) -> List(ContextNode(Connection)) {
   ]
 }
 
-fn cached_change_tests(change: TypeChange) -> ContextNode(Connection) {
+fn cached_change_tests(change: TypeChange) -> ContextNode(Connection(String)) {
   group(
     "from " <> change_name(change),
     append(change_hooks(change), [
@@ -886,7 +886,7 @@ fn cached_change_tests(change: TypeChange) -> ContextNode(Connection) {
   )
 }
 
-fn unnamed_change_tests(change: TypeChange) -> ContextNode(Connection) {
+fn unnamed_change_tests(change: TypeChange) -> ContextNode(Connection(String)) {
   group(
     "from " <> change_name(change),
     append(change_hooks(change), [
@@ -919,7 +919,7 @@ fn unnamed_change_tests(change: TypeChange) -> ContextNode(Connection) {
 
 // Schema changes ------------------------------------------------------------------
 
-fn schema_tests(server: Server) -> List(ContextNode(Connection)) {
+fn schema_tests(server: Server) -> List(ContextNode(Connection(String))) {
   [
     group("with a cache of 512 statements", [
       before_each(dream_connection(server, CacheStatements(512))),
@@ -981,7 +981,7 @@ const returning_change =
 
 const returning_count = "SELECT count(*) FROM parity_returning"
 
-fn cached_returning_tests() -> List(ContextNode(Connection)) {
+fn cached_returning_tests() -> List(ContextNode(Connection(String))) {
   [
     before_each(run_setup_simple_query(returning_table)),
     it(
@@ -1049,7 +1049,7 @@ fn cached_returning_tests() -> List(ContextNode(Connection)) {
   ]
 }
 
-fn unnamed_returning_tests() -> List(ContextNode(Connection)) {
+fn unnamed_returning_tests() -> List(ContextNode(Connection(String))) {
   [
     before_each(run_setup_simple_query(returning_table)),
     it(
@@ -1155,7 +1155,7 @@ fn added_columns() -> List(AddedColumn) {
   ]
 }
 
-fn added_column_tests(change: AddedColumn) -> ContextNode(Connection) {
+fn added_column_tests(change: AddedColumn) -> ContextNode(Connection(String)) {
   group(change.setup, [
     before_each(run_setup_simple_query(
       "CREATE TEMP TABLE parity_added ("
@@ -1205,7 +1205,7 @@ fn added_column_tests(change: AddedColumn) -> ContextNode(Connection) {
 
 const transaction_select = "SELECT c FROM parity_in_transaction"
 
-fn transaction_tests() -> List(ContextNode(Connection)) {
+fn transaction_tests() -> List(ContextNode(Connection(String))) {
   [
     before_each(run_setup_simple_query(
       "CREATE TEMP TABLE parity_in_transaction (c int8); "

@@ -15,7 +15,7 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 /// |> or_fail_with("Expected the transaction_status")
 /// ```
 pub fn extract_transaction_status(
-  result: MatchResult(LoginOutcome),
+  result: MatchResult(LoginOutcome(String)),
 ) -> MatchResult(TransactionStatus) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)

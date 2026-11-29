@@ -51,7 +51,7 @@ import gleam/string
 /// The name of a query goes to the driver with its SQL, so the span of
 /// the statement carries it.
 pub fn executor(
-  connection: Connection,
+  connection: Connection(String),
   catalog: Catalog,
   endpoint: Endpoint,
   secrets: Secrets,
@@ -110,7 +110,7 @@ pub fn statement(
   sql: String,
   name: Option(String),
   secrets: Secrets,
-) -> Statement {
+) -> Statement(String) {
   let spanned =
     connection_statement.statement(sql)
     |> connection_statement.span_text(text: secrets.replace_text(secrets, sql))
@@ -122,7 +122,10 @@ pub fn statement(
 
 // A changed statement goes back to the runner, which checks it again.
 @internal
-pub fn run_failure(run_error: RunError, endpoint: Endpoint) -> RunFailure {
+pub fn run_failure(
+  run_error: RunError(String),
+  endpoint: Endpoint,
+) -> RunFailure {
   case run_error {
     connection_request_failure.RunStatementChanged(description:) ->
       StatementChanged(description:)
@@ -156,7 +159,7 @@ pub type Endpoint {
 
 /// The client reason of a request that failed on its connection.
 @internal
-pub fn request_failure_reason(failure: RequestFailure) -> Reason {
+pub fn request_failure_reason(failure: RequestFailure(String)) -> Reason {
   case failure {
     connection_request_failure.ConnectionProcessDown ->
       error.ConnectionProcessDown
@@ -169,7 +172,7 @@ pub fn request_failure_reason(failure: RequestFailure) -> Reason {
 
 /// The client reason of a connection that ended.
 @internal
-pub fn connection_end_reason(end: ConnectionEnd) -> Reason {
+pub fn connection_end_reason(end: ConnectionEnd(String)) -> Reason {
   case end {
     connection_event.ConnectionLost(reason:) ->
       error.ConnectionLost(loss_reason(reason))
@@ -183,7 +186,7 @@ pub fn connection_end_reason(end: ConnectionEnd) -> Reason {
 /// The client reason of a failed `prepare`.
 @internal
 pub fn prepare_error_reason(
-  prepare_error: PrepareError,
+  prepare_error: PrepareError(String),
   endpoint: Endpoint,
 ) -> Reason {
   case prepare_error {
@@ -200,7 +203,10 @@ pub fn prepare_error_reason(
 
 /// The client reason of a failed `run`.
 @internal
-pub fn run_error_reason(run_error: RunError, endpoint: Endpoint) -> Reason {
+pub fn run_error_reason(
+  run_error: RunError(String),
+  endpoint: Endpoint,
+) -> Reason {
   case run_error {
     connection_request_failure.RunFailed(failure:) ->
       request_failure_reason(failure)
@@ -220,7 +226,7 @@ pub fn run_error_reason(run_error: RunError, endpoint: Endpoint) -> Reason {
 /// The client reason of a failed `run_simple_query`.
 @internal
 pub fn simple_query_error_reason(
-  simple_query_error: SimpleQueryError,
+  simple_query_error: SimpleQueryError(String),
   endpoint: Endpoint,
 ) -> Reason {
   case simple_query_error {
@@ -253,7 +259,7 @@ pub fn simple_query_error_reason(
 /// says the same thing.
 @internal
 pub fn copy_error_reason(
-  copy_error: CopyError(Reason),
+  copy_error: CopyError(Reason, String),
   endpoint: Endpoint,
 ) -> Reason {
   case copy_error {
@@ -273,7 +279,7 @@ pub fn copy_error_reason(
 
 /// The client reason of a chunk that the COPY did not take.
 @internal
-pub fn chunk_error_reason(chunk_error: ChunkError) -> Reason {
+pub fn chunk_error_reason(chunk_error: ChunkError(String)) -> Reason {
   case chunk_error {
     connection_request_failure.ChunkFailed(failure:) ->
       request_failure_reason(failure)
@@ -297,7 +303,7 @@ pub fn connection_state_error_reason(
 }
 
 fn not_connected_reason(
-  connect_error: ConnectError,
+  connect_error: ConnectError(String),
   endpoint: Endpoint,
 ) -> Reason {
   error.ConnectFailed(connect_failure(
@@ -310,7 +316,7 @@ fn not_connected_reason(
 /// The client reason of a failed catalog query.
 @internal
 pub fn housekeeping_error_reason(
-  housekeeping_error: HousekeepingError,
+  housekeeping_error: HousekeepingError(String),
   endpoint: Endpoint,
 ) -> Reason {
   case housekeeping_error {
@@ -390,7 +396,7 @@ fn tls_failure(failure: TlsFailure) -> error.TlsFailure {
   }
 }
 
-fn violation_reason(violation: Violation) -> Reason {
+fn violation_reason(violation: Violation(String)) -> Reason {
   case violation {
     connection_outcome.UndecodableMessage(error: protocol_error) ->
       error.UndecodableServerMessage(message_fault(protocol_error))
@@ -657,7 +663,7 @@ pub fn login_config_fault(config_error: ConfigError) -> error.ConfigFault {
 /// and `port` are the server that the connection asked for.
 @internal
 pub fn connect_failure(
-  connect_error: ConnectError,
+  connect_error: ConnectError(String),
   host: String,
   port: Int,
 ) -> error.ConnectFailure {
@@ -701,7 +707,7 @@ fn transport_connect_failure(
   }
 }
 
-fn login_failure(login_error: LoginError) -> error.ConnectFailure {
+fn login_failure(login_error: LoginError(String)) -> error.ConnectFailure {
   case login_error {
     login.ServerRejectedLogin(report:) ->
       error.LoginRefused(error.report_to_server_error(report))

@@ -22,7 +22,11 @@ import gleam/string
 
 /// One connection and one type catalog for one driver server.
 pub type ExecutorSession {
-  ExecutorSession(version: Int, connection: Connection, catalog: Catalog)
+  ExecutorSession(
+    version: Int,
+    connection: Connection(String),
+    catalog: Catalog,
+  )
 }
 
 /// The session of each driver server, and the version that the tests of a

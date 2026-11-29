@@ -17,7 +17,7 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 /// |> or_fail_with("Expected the StartupMessage")
 /// ```
 pub fn extract_startup_message(
-  result: MatchResult(#(LoginState, LoginMessage)),
+  result: MatchResult(#(LoginState(String), LoginMessage(String))),
 ) -> MatchResult(BitArray) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)

@@ -15,7 +15,10 @@ import gleam/bool.{guard}
 import gleam/dynamic.{type Dynamic}
 import gleam/result.{map_error}
 
-pub fn socket_message_received(state: State, socket_message: Dynamic) -> State {
+pub fn socket_message_received(
+  state: State(text),
+  socket_message: Dynamic,
+) -> State(text) {
   case state.link {
     Open(socket:, bytes:) ->
       socket_event(
@@ -29,11 +32,11 @@ pub fn socket_message_received(state: State, socket_message: Dynamic) -> State {
 }
 
 fn socket_event(
-  state: State,
+  state: State(text),
   socket: transport.Connection,
   bytes: BitArray,
   event: transport.SocketEvent,
-) -> State {
+) -> State(text) {
   case event {
     BytesReceived(more) ->
       State(..state, link: Open(socket, <<bytes:bits, more:bits>>))
@@ -47,7 +50,7 @@ fn socket_event(
   }
 }
 
-pub fn receive_next(state: State) -> State {
+pub fn receive_next(state: State(text)) -> State(text) {
   use <- guard(paused(state), state)
   case state.link {
     Open(socket:, ..) ->

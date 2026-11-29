@@ -16,7 +16,9 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 /// |> be_equal(error.CopyNotRunning)
 /// |> or_fail_with("Expected CopyNotRunning")
 /// ```
-pub fn map_chunk_error(result: MatchResult(ChunkError)) -> MatchResult(Reason) {
+pub fn map_chunk_error(
+  result: MatchResult(ChunkError(String)),
+) -> MatchResult(Reason) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(chunk_error) ->

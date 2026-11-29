@@ -1237,7 +1237,7 @@ type Drain {
   Drain(
     refused: Result(Result(String, String), HoldError),
     finished: Result(
-      Result(Result(List(Outcome), SimpleQueryError), HoldError),
+      Result(Result(List(Outcome(String)), SimpleQueryError(String)), HoldError),
       String,
     ),
     stopped: Result(Nil, String),
@@ -1310,7 +1310,7 @@ type Replacement {
   Replacement(
     start_events: Result(List(PoolEvent), String),
     replace_events: Result(List(PoolEvent), String),
-    connection_events: Result(List(ConnectionEvent), String),
+    connection_events: Result(List(ConnectionEvent(String)), String),
     backends: Result(#(String, String), String),
   )
 }
@@ -1318,7 +1318,7 @@ type Replacement {
 /// The backend of the held connection, and the connection events up to
 /// its `Disconnected`, after the proxy closed its socket.
 type LostInHold {
-  LostInHold(backend: String, events: List(ConnectionEvent))
+  LostInHold(backend: String, events: List(ConnectionEvent(String)))
 }
 
 fn replace_lost_connection(

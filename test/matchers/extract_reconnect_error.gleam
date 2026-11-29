@@ -21,15 +21,17 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected a refused login")
 /// ```
 pub fn extract_reconnect_error(
-  result: MatchResult(ConnectionEvent),
-) -> MatchResult(ConnectError) {
+  result: MatchResult(ConnectionEvent(String)),
+) -> MatchResult(ConnectError(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(event) -> error_of(event)
   }
 }
 
-fn error_of(event: ConnectionEvent) -> MatchResult(ConnectError) {
+fn error_of(
+  event: ConnectionEvent(String),
+) -> MatchResult(ConnectError(String)) {
   case event {
     ReconnectFailed(error) -> MatchOk(error)
     _other ->

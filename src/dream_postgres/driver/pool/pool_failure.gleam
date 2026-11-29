@@ -20,7 +20,7 @@ pub type HoldError {
   HoldDeadlinePassed
   /// No connection is connected, and the last connect failed with this
   /// error.
-  ConnectFailed(error: ConnectError)
+  ConnectFailed(error: ConnectError(String))
   /// The pool stops, or it is gone.
   PoolStopped
   /// The pool has no database: it started with

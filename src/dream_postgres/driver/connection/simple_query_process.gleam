@@ -17,16 +17,30 @@ import dream_postgres/driver/query/step.{
 import dream_postgres/driver/transaction.{track_simple_query}
 
 pub fn simple_query_finisher(
-  reply_to: ReplyTo(Result(List(Outcome), SimpleQueryError)),
-) -> Finisher(query_step.Outcome(List(StatementResult), SimpleQueryFailure)) {
+  reply_to: ReplyTo(Result(List(Outcome(text)), SimpleQueryError(text))),
+) -> Finisher(
+  query_step.Outcome(
+    List(StatementResult(text)),
+    SimpleQueryFailure(text),
+    text,
+  ),
+  text,
+) {
   fn(state, _socket, outcome) {
     finish_simple_query(state, outcome, reply_to, simple_query_failure)
   }
 }
 
 pub fn housekeeping_simple_query_finisher(
-  reply_to: ReplyTo(Result(List(Outcome), HousekeepingError)),
-) -> Finisher(query_step.Outcome(List(StatementResult), SimpleQueryFailure)) {
+  reply_to: ReplyTo(Result(List(Outcome(text)), HousekeepingError(text))),
+) -> Finisher(
+  query_step.Outcome(
+    List(StatementResult(text)),
+    SimpleQueryFailure(text),
+    text,
+  ),
+  text,
+) {
   fn(state, _socket, outcome) {
     finish_simple_query(
       state,
@@ -38,11 +52,15 @@ pub fn housekeeping_simple_query_finisher(
 }
 
 fn finish_simple_query(
-  state: State,
-  outcome: query_step.Outcome(List(StatementResult), SimpleQueryFailure),
-  reply_to: ReplyTo(Result(List(Outcome), error)),
-  failing: fn(Failure, TransactionStatus, List(Outcome)) -> error,
-) -> State {
+  state: State(text),
+  outcome: query_step.Outcome(
+    List(StatementResult(text)),
+    SimpleQueryFailure(text),
+    text,
+  ),
+  reply_to: ReplyTo(Result(List(Outcome(text)), error)),
+  failing: fn(Failure(text), TransactionStatus, List(Outcome(text))) -> error,
+) -> State(text) {
   let state = after_step(state, outcome.asynchronous_messages)
   let tracker = track_simple_query(state.tracker, outcome)
   let #(state, result) = simple_query_result(state, outcome, failing)
@@ -51,10 +69,14 @@ fn finish_simple_query(
 }
 
 fn simple_query_result(
-  state: State,
-  outcome: query_step.Outcome(List(StatementResult), SimpleQueryFailure),
-  failing: fn(Failure, TransactionStatus, List(Outcome)) -> error,
-) -> #(State, Result(List(Outcome), error)) {
+  state: State(text),
+  outcome: query_step.Outcome(
+    List(StatementResult(text)),
+    SimpleQueryFailure(text),
+    text,
+  ),
+  failing: fn(Failure(text), TransactionStatus, List(Outcome(text))) -> error,
+) -> #(State(text), Result(List(Outcome(text)), error)) {
   case outcome.result {
     Ok(statements) -> {
       let #(state, outcomes) = outcomes_of(state, statements, outcome.status)
@@ -70,10 +92,10 @@ fn simple_query_result(
 /// A housekeeping statement is one statement that is not a COPY, so an
 /// error after a result and a COPY answer break the protocol.
 fn housekeeping_simple_query_failure(
-  failure: Failure,
+  failure: Failure(text),
   status: TransactionStatus,
-  completed: List(Outcome),
-) -> HousekeepingError {
+  completed: List(Outcome(text)),
+) -> HousekeepingError(text) {
   case failure, completed {
     ServerError(report), [] -> HousekeepingRefused(report, status)
     ServerError(_report), [_ran, ..] | CopyNotSupported(_report), _ran ->
@@ -84,10 +106,10 @@ fn housekeeping_simple_query_failure(
 /// The first statement of a simple query that fails is refused; a later one
 /// fails the simple query after the ones that ran.
 fn simple_query_failure(
-  failure: Failure,
+  failure: Failure(text),
   status: TransactionStatus,
-  completed: List(Outcome),
-) -> SimpleQueryError {
+  completed: List(Outcome(text)),
+) -> SimpleQueryError(text) {
   case failure, completed {
     ServerError(report), [] -> SimpleQueryRefused(report, status)
     ServerError(report), _ran -> SimpleQueryFailed(completed, report, status)

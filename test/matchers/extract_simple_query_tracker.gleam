@@ -31,7 +31,7 @@ import gleam/string.{inspect}
 pub fn extract_simple_query_tracker(
   result: MatchResult(Session),
   simple_queries: List(String),
-) -> MatchResult(TransactionTracker) {
+) -> MatchResult(TransactionTracker(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(session) -> track_each(session, new_tracker(), simple_queries)
@@ -40,9 +40,9 @@ pub fn extract_simple_query_tracker(
 
 fn track_each(
   session: Session,
-  tracker: TransactionTracker,
+  tracker: TransactionTracker(String),
   simple_queries: List(String),
-) -> MatchResult(TransactionTracker) {
+) -> MatchResult(TransactionTracker(String)) {
   case simple_queries {
     [] -> MatchOk(tracker)
     [sql, ..rest] ->
@@ -56,12 +56,15 @@ fn track_each(
 
 fn track_next(
   stepped: Result(
-    #(Outcome(List(StatementResult), SimpleQueryFailure), Session),
+    #(
+      Outcome(List(StatementResult(String)), SimpleQueryFailure(String), String),
+      Session,
+    ),
     QueryFailure,
   ),
-  tracker: TransactionTracker,
+  tracker: TransactionTracker(String),
   rest: List(String),
-) -> MatchResult(TransactionTracker) {
+) -> MatchResult(TransactionTracker(String)) {
   case stepped {
     Ok(#(outcome, session)) ->
       track_each(session, track_simple_query(tracker, outcome), rest)

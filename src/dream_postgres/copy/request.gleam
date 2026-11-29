@@ -106,7 +106,7 @@ pub type RowSource {
   /// in the monotonic milliseconds of the driver. `host` and `port` name
   /// the server in errors.
   DatabaseRows(
-    connection: Connection,
+    connection: Connection(String),
     sql: String,
     name: Option(String),
     deadline_at: Int,

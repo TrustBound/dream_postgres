@@ -116,7 +116,7 @@ pub fn receive_message(
 pub type ListenerSession {
   ListenerSession(
     listener: Listener,
-    control: Connection,
+    control: Connection(String),
     control_process_id: Int,
     application_name: String,
     channel: String,
@@ -143,7 +143,7 @@ pub fn start_listener_session(
 
 fn session_of(
   listener: Listener,
-  control: Connection,
+  control: Connection(String),
   application_name: String,
   number: String,
 ) -> Result(ListenerSession, String) {
@@ -612,7 +612,9 @@ pub fn stop_listener_connection(listener: Listener) -> Nil
 
 /// The backend process ID of the connection, as the number that a
 /// notification carries.
-pub fn backend_process_id(connection: Connection) -> Result(Int, String) {
+pub fn backend_process_id(
+  connection: Connection(String),
+) -> Result(Int, String) {
   use text <- try(backend_pid(connection))
   parse(text)
   |> map_error(fn(_nil) { "expected a backend process ID, got " <> text })
@@ -620,7 +622,7 @@ pub fn backend_process_id(connection: Connection) -> Result(Int, String) {
 
 /// Sends a notification on `channel` from the control connection.
 pub fn send_notification(
-  control: Connection,
+  control: Connection(String),
   channel: String,
   payload: String,
 ) -> Result(Nil, String) {
@@ -638,7 +640,7 @@ pub fn send_notification(
 /// The last statement of the session with the application name
 /// `application_name`.
 pub fn listener_statement(
-  control: Connection,
+  control: Connection(String),
   application_name: String,
 ) -> Result(String, String) {
   query_text(
@@ -651,7 +653,7 @@ pub fn listener_statement(
 /// Asks the control connection again and again, without a sleep, until the
 /// listener's last statement is `expected`, and gives the last statement.
 pub fn wait_for_statement(
-  control: Connection,
+  control: Connection(String),
   application_name: String,
   expected: String,
 ) -> Result(String, String) {
@@ -664,7 +666,7 @@ pub fn wait_for_statement(
 }
 
 fn wait_for_expected_statement(
-  control: Connection,
+  control: Connection(String),
   application_name: String,
   expected: String,
   deadline: Int,
@@ -683,7 +685,7 @@ fn wait_for_expected_statement(
 /// Ends the listener's backend from the control connection, and waits
 /// until the server has no backend of the listener left.
 pub fn end_listener_backend(
-  control: Connection,
+  control: Connection(String),
   application_name: String,
 ) -> Result(Nil, String) {
   use _ended <- try(query_text(
@@ -696,7 +698,7 @@ pub fn end_listener_backend(
 }
 
 fn wait_for_no_backend(
-  control: Connection,
+  control: Connection(String),
   application_name: String,
   deadline: Int,
 ) -> Result(Nil, String) {

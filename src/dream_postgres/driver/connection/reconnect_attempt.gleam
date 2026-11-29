@@ -11,10 +11,10 @@ import dream_postgres/driver/connection/state.{type State}
 /// Each `ReconnectNow` comes from one loss or one failed attempt, while
 /// the link is lost, so the process connects only when it has no socket.
 pub fn reconnect(
-  state: State,
+  state: State(text),
   attempt: Int,
   previous_wait_milliseconds: Int,
-) -> State {
+) -> State(text) {
   case open_session(state.config) {
     Ok(session) ->
       tell(state, Reconnected) |> connected_state(session) |> read_messages

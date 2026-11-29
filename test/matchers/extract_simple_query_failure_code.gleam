@@ -20,7 +20,7 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected 22012")
 /// ```
 pub fn extract_simple_query_failure_code(
-  result: MatchResult(SimpleQueryError),
+  result: MatchResult(SimpleQueryError(String)),
 ) -> MatchResult(String) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -28,7 +28,7 @@ pub fn extract_simple_query_failure_code(
   }
 }
 
-fn code_of(error: SimpleQueryError) -> MatchResult(String) {
+fn code_of(error: SimpleQueryError(String)) -> MatchResult(String) {
   case error {
     SimpleQueryFailed(_completed, report, _status) -> MatchOk(report.code)
     _other ->

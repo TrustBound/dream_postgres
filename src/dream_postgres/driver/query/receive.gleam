@@ -25,9 +25,9 @@ import dream_postgres/driver/query/step.{
 }
 
 fn ready_answer(
-  machine: Machine,
-  message: BackendMessage(String),
-) -> Result(Transition, UnexpectedMessage) {
+  machine: Machine(text),
+  message: BackendMessage(text),
+) -> Result(Transition(text), UnexpectedMessage(text)) {
   case message {
     ReadyForQuery(status:) -> Ok(Ready(status:, machine:))
     _ -> unexpected(machine, message)
@@ -37,9 +37,9 @@ fn ready_answer(
 /// Takes the messages that every phase allows, then gives the others to
 /// the handler of the phase.
 pub fn receive(
-  machine: Machine,
-  message: BackendMessage(String),
-) -> Result(Transition, UnexpectedMessage) {
+  machine: Machine(text),
+  message: BackendMessage(text),
+) -> Result(Transition(text), UnexpectedMessage(text)) {
   case message {
     ParameterStatus(name:, value:) ->
       Ok(keep(machine, ParameterChanged(name:, value:)))
@@ -52,9 +52,9 @@ pub fn receive(
 }
 
 fn receive_in_phase(
-  machine: Machine,
-  message: BackendMessage(String),
-) -> Result(Transition, UnexpectedMessage) {
+  machine: Machine(text),
+  message: BackendMessage(text),
+) -> Result(Transition(text), UnexpectedMessage(text)) {
   case machine.phase {
     AwaitingParseComplete -> parse_answer(machine, message)
     AwaitingParameterDescription -> parameter_answer(machine, message)

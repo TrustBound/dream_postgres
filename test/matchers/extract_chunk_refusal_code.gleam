@@ -20,7 +20,7 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected 22P02")
 /// ```
 pub fn extract_chunk_refusal_code(
-  result: MatchResult(ChunkError),
+  result: MatchResult(ChunkError(String)),
 ) -> MatchResult(String) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -28,7 +28,7 @@ pub fn extract_chunk_refusal_code(
   }
 }
 
-fn code_of(error: ChunkError) -> MatchResult(String) {
+fn code_of(error: ChunkError(String)) -> MatchResult(String) {
   case error {
     ChunkRefused(report, _status) -> MatchOk(report.code)
     _other ->

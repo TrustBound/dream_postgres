@@ -82,7 +82,7 @@ pub opaque type HeldConnection {
 pub opaque type Session {
   /// A connection of a pool, with the settings of the pool.
   DatabaseSession(
-    connection: connection_call.Connection,
+    connection: connection_call.Connection(String),
     catalog: Catalog,
     settings: Settings,
   )

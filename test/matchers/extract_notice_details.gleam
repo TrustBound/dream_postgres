@@ -20,7 +20,7 @@ import gleam/option.{type Option}
 /// |> or_fail_with("Expected the query tree in the detail")
 /// ```
 pub fn extract_notice_details(
-  result: MatchResult(Outcome),
+  result: MatchResult(Outcome(String)),
 ) -> MatchResult(List(Option(String))) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)

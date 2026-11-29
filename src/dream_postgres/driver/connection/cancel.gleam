@@ -28,10 +28,10 @@ import gleam/result.{map_error, try}
 /// Acts on the request `id` while it is the current one of a connected
 /// session. A message about a request that ended already changes nothing.
 pub fn for_current(
-  state: State,
+  state: State(text),
   id: Int,
-  action: fn(State, transport.Connection, Current) -> State,
-) -> State {
+  action: fn(State(text), transport.Connection, Current) -> State(text),
+) -> State(text) {
   case state.current, state.link {
     Some(current), Open(socket:, ..) if current.id == id ->
       action(state, socket, current)
@@ -42,10 +42,10 @@ pub fn for_current(
 /// The request whose deadline passed fails with `DeadlinePassed`. The
 /// others fail because the process closed the connection after it.
 pub fn lose_at_deadline(
-  state: State,
+  state: State(text),
   socket: transport.Connection,
   _current: Current,
-) -> State {
+) -> State(text) {
   end_link(
     state,
     socket,
@@ -58,16 +58,16 @@ pub fn lose_at_deadline(
 /// and waits until the server closes it, which it does after the cancel.
 /// It runs in its own process, so the connection process goes on reading.
 fn cancel(
-  config: ConnectionConfig,
+  config: ConnectionConfig(text),
   key: CancelKey,
-  owner: Subject(Message),
+  owner: Subject(Message(text)),
   id: Int,
 ) -> Nil {
   process.send(owner, CancelFinished(id, send_cancel(config, key)))
 }
 
 fn send_cancel(
-  config: ConnectionConfig,
+  config: ConnectionConfig(text),
   key: CancelKey,
 ) -> Result(Nil, CancelFailure) {
   use request <- try(
@@ -96,10 +96,10 @@ fn send_cancel(
 }
 
 pub fn start_cancel(
-  state: State,
+  state: State(text),
   socket: transport.Connection,
   current: Current,
-) -> State {
+) -> State(text) {
   let state =
     State(..state, current: Some(Current(..current, deadline_passed: True)))
   case state.cancel_key {
@@ -116,7 +116,10 @@ pub fn start_cancel(
 }
 
 /// The server confirms a cancel with the error 57014.
-pub fn confirm_cancel(state: State, message: BackendMessage(String)) -> State {
+pub fn confirm_cancel(
+  state: State(text),
+  message: BackendMessage(text),
+) -> State(text) {
   case message, state.current {
     ErrorResponse(report), Some(current) if current.deadline_passed ->
       State(

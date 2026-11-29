@@ -27,18 +27,18 @@ import gleam/option.{None, Some}
 import gleam/result
 
 /// The state of a prepare step.
-pub opaque type PrepareState {
-  PrepareState(machine: Machine)
+pub opaque type PrepareState(text) {
+  PrepareState(machine: Machine(text))
 }
 
 /// The state of a run step.
-pub opaque type RunState {
-  RunState(machine: Machine)
+pub opaque type RunState(text) {
+  RunState(machine: Machine(text))
 }
 
 /// The state of a step that prepares and runs in one round trip.
-pub opaque type PrepareAndRunState {
-  PrepareAndRunState(machine: Machine)
+pub opaque type PrepareAndRunState(text) {
+  PrepareAndRunState(machine: Machine(text))
 }
 
 /// Starts to prepare a statement: Parse, Describe of the statement, and
@@ -58,9 +58,9 @@ pub opaque type PrepareAndRunState {
 /// The messages to send and the state for `step_prepare`.
 pub fn start_prepare(
   statement: String,
-  query: String,
+  query: text,
   parameter_type_ids: List(Int),
-) -> Start(PrepareState) {
+) -> Start(PrepareState(text), text) {
   start_prepare_closing([], statement, query, parameter_type_ids)
 }
 
@@ -83,9 +83,9 @@ pub fn start_prepare(
 pub fn start_prepare_closing(
   closing: List(String),
   statement: String,
-  query: String,
+  query: text,
   parameter_type_ids: List(Int),
-) -> Start(PrepareState) {
+) -> Start(PrepareState(text), text) {
   let #(first_phase, next_phases) = case closing {
     [] -> #(AwaitingParseComplete, [
       AwaitingParameterDescription,
@@ -117,7 +117,7 @@ fn close_phase(_name: String) -> Phase {
   AwaitingCloseComplete
 }
 
-fn close_message(name: String) -> FrontendMessage(String) {
+fn close_message(name: String) -> FrontendMessage(text) {
   Close(Statement(name))
 }
 
@@ -135,14 +135,15 @@ fn close_message(name: String) -> FrontendMessage(String) {
 /// - `Error(UnexpectedMessage)`: the protocol does not allow the message
 ///   here
 pub fn step_prepare(
-  state: PrepareState,
-  message: BackendMessage(String),
+  state: PrepareState(text),
+  message: BackendMessage(text),
 ) -> Result(
   Step(
-    PrepareState,
-    Outcome(StatementDescription(String), ServerReport(String)),
+    PrepareState(text),
+    Outcome(StatementDescription(text), ServerReport(text), text),
+    text,
   ),
-  UnexpectedMessage,
+  UnexpectedMessage(text),
 ) {
   receive(state.machine, message)
   |> result.map(to_step(_, PrepareState, prepare_outcome))
@@ -167,7 +168,7 @@ pub fn start_run(
   statement: String,
   parameters: List(Cell),
   result_formats: List(Format),
-) -> Start(RunState) {
+) -> Start(RunState(text), text) {
   let machine =
     new_machine(
       ExtendedProtocol,
@@ -199,9 +200,12 @@ pub fn start_run(
 /// - `Error(UnexpectedMessage)`: the protocol does not allow the message
 ///   here
 pub fn step_run(
-  state: RunState,
-  message: BackendMessage(String),
-) -> Result(Step(RunState, Outcome(CommandResult, Failure)), UnexpectedMessage) {
+  state: RunState(text),
+  message: BackendMessage(text),
+) -> Result(
+  Step(RunState(text), Outcome(CommandResult, Failure(text), text), text),
+  UnexpectedMessage(text),
+) {
   receive(state.machine, message)
   |> result.map(to_step(_, RunState, run_outcome))
 }
@@ -223,11 +227,11 @@ pub fn step_run(
 ///
 /// The messages to send and the state for `step_prepare_and_run`.
 pub fn start_prepare_and_run(
-  query: String,
+  query: text,
   parameter_type_ids: List(Int),
   parameters: List(Cell),
   result_formats: List(Format),
-) -> Start(PrepareAndRunState) {
+) -> Start(PrepareAndRunState(text), text) {
   Start(
     messages: [
       Parse(statement: "", query:, parameter_type_ids:),
@@ -252,14 +256,16 @@ pub fn start_prepare_and_run(
 /// The bytes to send and the state for `step_prepare_and_run`.
 pub fn start_housekeeping_run(
   sql: HousekeepingSql,
-) -> HousekeepingStart(PrepareAndRunState) {
+) -> HousekeepingStart(PrepareAndRunState(text)) {
   HousekeepingStart(
     bytes: housekeeping_sql.prepare_and_run_messages(sql),
     state: prepare_and_run_state([]),
   )
 }
 
-fn prepare_and_run_state(result_formats: List(Format)) -> PrepareAndRunState {
+fn prepare_and_run_state(
+  result_formats: List(Format),
+) -> PrepareAndRunState(text) {
   let next_phases = [
     AwaitingBindComplete,
     AwaitingPortalColumns,
@@ -290,21 +296,25 @@ fn prepare_and_run_state(result_formats: List(Format)) -> PrepareAndRunState {
 /// - `Error(UnexpectedMessage)`: the protocol does not allow the message
 ///   here
 pub fn step_prepare_and_run(
-  state: PrepareAndRunState,
-  message: BackendMessage(String),
+  state: PrepareAndRunState(text),
+  message: BackendMessage(text),
 ) -> Result(
-  Step(PrepareAndRunState, Outcome(StatementResult, Failure)),
-  UnexpectedMessage,
+  Step(
+    PrepareAndRunState(text),
+    Outcome(StatementResult(text), Failure(text), text),
+    text,
+  ),
+  UnexpectedMessage(text),
 ) {
   receive(state.machine, message)
   |> result.map(to_step(_, PrepareAndRunState, prepare_and_run_outcome))
 }
 
 pub fn to_step(
-  transition: Transition,
-  wrap_state: fn(Machine) -> state,
-  build_outcome: fn(Machine, TransactionStatus) -> outcome,
-) -> Step(state, outcome) {
+  transition: Transition(text),
+  wrap_state: fn(Machine(text)) -> state,
+  build_outcome: fn(Machine(text), TransactionStatus) -> outcome,
+) -> Step(state, outcome, text) {
   case transition {
     Continue(send: <<>>, machine:) -> Wait(wrap_state(machine))
     Continue(send:, machine:) -> Send(send, wrap_state(machine))
@@ -317,9 +327,9 @@ pub fn to_step(
 /// A prepare step fails only with the server's error: none of its phases
 /// takes the start of a COPY, so it never refuses one.
 fn prepare_outcome(
-  machine: Machine,
+  machine: Machine(text),
   status: TransactionStatus,
-) -> Outcome(StatementDescription(String), ServerReport(String)) {
+) -> Outcome(StatementDescription(text), ServerReport(text), text) {
   let description =
     StatementDescription(
       parameters: machine.parameters,
@@ -333,18 +343,18 @@ fn prepare_outcome(
 }
 
 fn run_outcome(
-  machine: Machine,
+  machine: Machine(text),
   status: TransactionStatus,
-) -> Outcome(CommandResult, Failure) {
+) -> Outcome(CommandResult, Failure(text), text) {
   command_result(machine)
   |> step_result(machine, _)
   |> outcome(machine, status, _)
 }
 
 fn prepare_and_run_outcome(
-  machine: Machine,
+  machine: Machine(text),
   status: TransactionStatus,
-) -> Outcome(StatementResult, Failure) {
+) -> Outcome(StatementResult(text), Failure(text), text) {
   StatementResult(columns: machine.columns, result: command_result(machine))
   |> step_result(machine, _)
   |> outcome(machine, status, _)

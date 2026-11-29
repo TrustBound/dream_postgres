@@ -201,16 +201,16 @@ pub fn tests() -> TestSuite {
 }
 
 fn step_outcome(
-  result: Result(Nil, Failure),
+  result: Result(Nil, Failure(String)),
   status: TransactionStatus,
-) -> Outcome(Nil, Failure) {
+) -> Outcome(Nil, Failure(String), String) {
   Outcome(result:, status:, asynchronous_messages: [])
 }
 
 fn simple_query_outcome(
-  result: Result(Nil, SimpleQueryFailure),
+  result: Result(Nil, SimpleQueryFailure(String)),
   status: TransactionStatus,
-) -> Outcome(Nil, SimpleQueryFailure) {
+) -> Outcome(Nil, SimpleQueryFailure(String), String) {
   Outcome(result:, status:, asynchronous_messages: [])
 }
 

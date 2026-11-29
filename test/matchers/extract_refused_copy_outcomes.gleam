@@ -23,15 +23,17 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected the statement before the COPY")
 /// ```
 pub fn extract_refused_copy_outcomes(
-  result: MatchResult(SimpleQueryError),
-) -> MatchResult(List(Outcome)) {
+  result: MatchResult(SimpleQueryError(String)),
+) -> MatchResult(List(Outcome(String))) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(error) -> completed_of(error)
   }
 }
 
-fn completed_of(error: SimpleQueryError) -> MatchResult(List(Outcome)) {
+fn completed_of(
+  error: SimpleQueryError(String),
+) -> MatchResult(List(Outcome(String))) {
   case error {
     SimpleQueryCopyRefused(completed) -> MatchOk(completed)
     _other ->

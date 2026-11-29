@@ -27,21 +27,21 @@ import gleam/option.{type Option, None, Some}
 import gleam/result.{map_error}
 
 pub fn running_copy(
-  state: State,
-  copy_state: CopyState,
-  session: CopySession,
-) -> State {
+  state: State(text),
+  copy_state: CopyState(text),
+  session: CopySession(text),
+) -> State(text) {
   State(..state, running: Some(RunningCopy(copy_state, session)))
 }
 
 /// A row goes to the caller. The process reads nothing more from the
 /// socket until the caller took it.
 pub fn copy_row(
-  state: State,
-  copy_state: CopyState,
-  session: CopySession,
+  state: State(text),
+  copy_state: CopyState(text),
+  session: CopySession(text),
   row: BitArray,
-) -> State {
+) -> State(text) {
   reply(session.pushes, PushedRow(row))
   running_copy(state, copy_state, CopySession(..session, row_pushed: True))
 }
@@ -50,9 +50,9 @@ pub fn copy_row(
 /// in place of the COPY gives its outcome, with the pending notices and
 /// notifications.
 pub fn copy_result(
-  state: State,
-  outcome: query_step.Outcome(CopyResult, Failure),
-) -> #(State, Result(Int, CopyFault)) {
+  state: State(text),
+  outcome: query_step.Outcome(CopyResult, Failure(text), text),
+) -> #(State(text), Result(Int, CopyFault(text))) {
   case outcome.result {
     Ok(CopyCompleted(count:)) -> #(state, Ok(count))
     Ok(NoCopyStarted(result:)) -> {
@@ -69,9 +69,9 @@ pub fn copy_result(
 }
 
 pub fn deadline_result(
-  state: State,
-  ended: Result(Int, CopyFault),
-) -> Result(Int, CopyFault) {
+  state: State(text),
+  ended: Result(Int, CopyFault(text)),
+) -> Result(Int, CopyFault(text)) {
   case state.current {
     Some(Current(deadline_passed: True, cancel_confirmed:, ..)) ->
       Error(CopyFaultFailed(DeadlinePassed(cancelled: cancel_confirmed)))
@@ -82,10 +82,10 @@ pub fn deadline_result(
 /// Gives the end of the COPY to its caller, and keeps the end while the
 /// caller did not finish its side yet.
 pub fn settle_copy(
-  session: CopySession,
-  ended: Result(Int, CopyFault),
+  session: CopySession(text),
+  ended: Result(Int, CopyFault(text)),
   warning_code: Option(String),
-) -> Option(EndedCopy) {
+) -> Option(EndedCopy(text)) {
   answer_session(session, ended, warning_code)
   close_session(session, ended)
 }
@@ -94,8 +94,8 @@ pub fn settle_copy(
 /// caller: to its start, when it still waits for the start, else as a
 /// push.
 pub fn answer_session(
-  session: CopySession,
-  ended: Result(Int, CopyFault),
+  session: CopySession(text),
+  ended: Result(Int, CopyFault(text)),
   warning_code: Option(String),
 ) -> Nil {
   list.each(session.waiting_chunks, reply(_, chunk_answer(ended)))
@@ -110,9 +110,9 @@ pub fn answer_session(
 /// already, needs the COPY no more, and the process watches it no more.
 /// Else the end waits until the caller finishes its side.
 fn close_session(
-  session: CopySession,
-  ended: Result(Int, CopyFault),
-) -> Option(EndedCopy) {
+  session: CopySession(text),
+  ended: Result(Int, CopyFault(text)),
+) -> Option(EndedCopy(text)) {
   case session.start, session.finished {
     None, False -> Some(EndedCopy(session.id, session.monitor, ended))
     Some(_start), _ | None, True -> {
@@ -124,7 +124,9 @@ fn close_session(
 
 /// A chunk that met the end of its COPY: the failure or the refusal that
 /// ended it. A COPY that ended with no failure takes no more data.
-pub fn chunk_answer(ended: Result(Int, CopyFault)) -> Result(Nil, ChunkError) {
+pub fn chunk_answer(
+  ended: Result(Int, CopyFault(text)),
+) -> Result(Nil, ChunkError(text)) {
   case ended {
     Error(CopyFaultFailed(failure)) -> Error(ChunkFailed(failure))
     Error(CopyFaultRefused(report, status)) ->
@@ -135,13 +137,13 @@ pub fn chunk_answer(ended: Result(Int, CopyFault)) -> Result(Nil, ChunkError) {
 
 /// A chunk for a COPY that does not run, and that did not end with a
 /// failure that the process keeps: it gets `ChunkCopyNotRunning`.
-pub fn refuse_chunk(reply_to: ReplyTo(Result(Nil, ChunkError))) -> Nil {
+pub fn refuse_chunk(reply_to: ReplyTo(Result(Nil, ChunkError(text)))) -> Nil {
   reply(reply_to, Error(ChunkCopyNotRunning))
 }
 
 /// The process pushed a row that the caller did not take yet, so it reads
 /// nothing more from the socket.
-pub fn paused(state: State) -> Bool {
+pub fn paused(state: State(text)) -> Bool {
   case state.running {
     Some(RunningCopy(session: CopySession(row_pushed: True, ..), ..)) -> True
     _ -> False
@@ -150,7 +152,10 @@ pub fn paused(state: State) -> Bool {
 
 /// A COPY that runs when the connection is lost ends with the loss. One
 /// that ended before keeps its own result.
-pub fn lost_copy(state: State, failure: RequestFailure) -> Option(EndedCopy) {
+pub fn lost_copy(
+  state: State(text),
+  failure: RequestFailure(text),
+) -> Option(EndedCopy(text)) {
   case state.running {
     Some(RunningCopy(session:, ..)) ->
       close_session(session, Error(CopyFaultFailed(failure)))

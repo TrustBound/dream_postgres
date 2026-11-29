@@ -40,14 +40,14 @@ import gleam/option.{type Option, Some}
 
 /// A message that the server can send at any time, and that a step gives
 /// back with its outcome (docs, "Asynchronous Operations").
-pub type AsynchronousMessage {
+pub type AsynchronousMessage(text) {
   /// A ParameterStatus: a run-time parameter has this value now.
-  ParameterChanged(name: String, value: String)
+  ParameterChanged(name: String, value: text)
   /// A NoticeResponse, with every field the server sent.
-  Notice(report: ServerReport(String))
+  Notice(report: ServerReport(text))
   /// A NotificationResponse: a `NOTIFY` on a channel that the connection
   /// listens to.
-  Notification(process_id: Int, channel: String, payload: String)
+  Notification(process_id: Int, channel: text, payload: text)
 }
 
 /// What a step waits for next. An `UnexpectedMessage` names it.
@@ -92,35 +92,35 @@ pub type Phase {
 
 /// A message that the protocol does not allow in the phase where it came.
 /// The connection is not in a known state after it.
-pub type UnexpectedMessage {
+pub type UnexpectedMessage(text) {
   UnexpectedMessage(
     /// The message, as it came.
-    message: BackendMessage(String),
+    message: BackendMessage(text),
     /// What the step waited for.
     phase: Phase,
     /// The asynchronous messages that came before it, in order.
-    asynchronous_messages: List(AsynchronousMessage),
+    asynchronous_messages: List(AsynchronousMessage(text)),
   )
 }
 
 /// Why a step that read up to ReadyForQuery did not succeed.
-pub type Failure {
+pub type Failure(text) {
   /// The server sent an ErrorResponse, with every field.
-  ServerError(report: ServerReport(String))
+  ServerError(report: ServerReport(text))
   /// The server started a COPY, which a query step does not do, or a COPY
   /// of the other direction than the copy step's. The step refused it and
   /// read up to ReadyForQuery. The error is the ErrorResponse that came
   /// after the COPY started, if one came: for a `COPY ... FROM STDIN` it is
   /// the server's answer to the CopyFail.
-  CopyNotSupported(error: Option(ServerReport(String)))
+  CopyNotSupported(error: Option(ServerReport(text)))
 }
 
 /// The result of one statement: its result columns and its command result.
-pub type StatementResult {
+pub type StatementResult(text) {
   StatementResult(
     /// The columns of the RowDescription, or none for a statement that
     /// returns no rows.
-    columns: List(ColumnDescription(String)),
+    columns: List(ColumnDescription(text)),
     /// The rows, the command tag and the row count of the tag.
     result: CommandResult,
   )
@@ -128,24 +128,27 @@ pub type StatementResult {
 
 /// Why a simple query did not succeed, with the results of the statements that
 /// were done before.
-pub type SimpleQueryFailure {
-  SimpleQueryFailure(completed: List(StatementResult), failure: Failure)
+pub type SimpleQueryFailure(text) {
+  SimpleQueryFailure(
+    completed: List(StatementResult(text)),
+    failure: Failure(text),
+  )
 }
 
 /// The finished outcome of a step: what it gave, the transaction status of
 /// its ReadyForQuery, and the asynchronous messages that came during it.
-pub type Outcome(value, failure) {
+pub type Outcome(value, failure, text) {
   Outcome(
     result: Result(value, failure),
     status: TransactionStatus,
-    asynchronous_messages: List(AsynchronousMessage),
+    asynchronous_messages: List(AsynchronousMessage(text)),
   )
 }
 
 /// The start of a step: the messages to send, in order, and the first
 /// state.
-pub type Start(state) {
-  Start(messages: List(FrontendMessage(String)), state: state)
+pub type Start(state, text) {
+  Start(messages: List(FrontendMessage(text)), state: state)
 }
 
 /// The start of a step of a driver housekeeping statement: its bytes,
@@ -155,7 +158,7 @@ pub type HousekeepingStart(state) {
 }
 
 /// What a step gives after one message from the server.
-pub type Step(state, outcome) {
+pub type Step(state, outcome, text) {
   /// Send these bytes, then wait for the next message. A step sends only
   /// messages that the driver writes itself (CopyFail, CopyDone, Sync), so
   /// they come as bytes that cannot fail to encode.
@@ -167,8 +170,8 @@ pub type Step(state, outcome) {
   /// The server sent an ErrorResponse with the severity `FATAL` or `PANIC`
   /// and closes the connection.
   ConnectionEnded(
-    report: ServerReport(String),
-    asynchronous_messages: List(AsynchronousMessage),
+    report: ServerReport(text),
+    asynchronous_messages: List(AsynchronousMessage(text)),
   )
 }
 
@@ -202,7 +205,7 @@ pub type CopyResult {
 ///
 /// - `Some(report)`: the ErrorResponse that ended the step
 /// - `None`: a refused COPY that ended without an error
-pub fn failure_report(failure: Failure) -> Option(ServerReport(String)) {
+pub fn failure_report(failure: Failure(text)) -> Option(ServerReport(text)) {
   case failure {
     ServerError(report:) -> Some(report)
     CopyNotSupported(error:) -> error

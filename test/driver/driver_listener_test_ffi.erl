@@ -27,8 +27,9 @@ registry_session({registry_state, {some, {session_link, _Subject, Pid, _Monitor}
 
 %% The session state is {session_state, Connection, Registry, Deadline},
 %% with Connection the record {connection, Subject, Pid, ReplyMargin,
-%% SpanTarget}.
-session_connection({session_state, {connection, _Subject, Pid, _Margin, _Target},
+%% SpanTarget, SessionText}.
+session_connection({session_state,
+                    {connection, _Subject, Pid, _Margin, _Target, _SessionText},
                     _Registry, _Deadline}) ->
     Pid.
 

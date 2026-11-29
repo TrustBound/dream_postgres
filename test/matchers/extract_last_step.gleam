@@ -18,7 +18,9 @@ import matchers/extract_query_feed.{type QueryFeed}
 /// ```
 pub fn extract_last_step(
   result: MatchResult(QueryFeed(state, outcome)),
-) -> MatchResult(Result(Step(state, outcome), UnexpectedMessage)) {
+) -> MatchResult(
+  Result(Step(state, outcome, String), UnexpectedMessage(String)),
+) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(fed) -> MatchOk(fed.last)

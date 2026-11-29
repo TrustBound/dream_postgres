@@ -32,23 +32,27 @@ pub fn tests() -> TestSuite {
     "the span text of a statement",
     connection_setup(first_driver_server),
     [
-      it("is the query text of the span of a run", fn(connection: Connection) {
-        {
-          record_spans_here()
-          use _outcome <- try(
-            run(connection, secret_select(), [], [], 5000) |> map_error(inspect),
-          )
-          next_span()
-        }
-        |> should
-        |> be_ok
-        |> extract_span_attribute(key: "db.query.text")
-        |> be_equal(Some("SELECT ?"))
-        |> or_fail_with("Expected the span text, not the SQL")
-      }),
+      it(
+        "is the query text of the span of a run",
+        fn(connection: Connection(String)) {
+          {
+            record_spans_here()
+            use _outcome <- try(
+              run(connection, secret_select(), [], [], 5000)
+              |> map_error(inspect),
+            )
+            next_span()
+          }
+          |> should
+          |> be_ok
+          |> extract_span_attribute(key: "db.query.text")
+          |> be_equal(Some("SELECT ?"))
+          |> or_fail_with("Expected the span text, not the SQL")
+        },
+      ),
       it(
         "leaves the real SQL to the server in a run",
-        fn(connection: Connection) {
+        fn(connection: Connection(String)) {
           run(connection, secret_select(), [], [], 5000)
           |> should
           |> be_ok
@@ -60,7 +64,7 @@ pub fn tests() -> TestSuite {
       ),
       it(
         "is the query text of the span of a prepare",
-        fn(connection: Connection) {
+        fn(connection: Connection(String)) {
           {
             record_spans_here()
             use _description <- try(
@@ -77,7 +81,7 @@ pub fn tests() -> TestSuite {
       ),
       it(
         "is the query text of the span of a describe_current",
-        fn(connection: Connection) {
+        fn(connection: Connection(String)) {
           {
             record_spans_here()
             use _description <- try(
@@ -95,7 +99,7 @@ pub fn tests() -> TestSuite {
       ),
       it(
         "is the query text of the span of a simple query",
-        fn(connection: Connection) {
+        fn(connection: Connection(String)) {
           {
             record_spans_here()
             use _outcomes <- try(
@@ -113,7 +117,7 @@ pub fn tests() -> TestSuite {
       ),
       it(
         "is the query text of the span of a COPY TO",
-        fn(connection: Connection) {
+        fn(connection: Connection(String)) {
           {
             record_spans_here()
             use _rows <- try(
@@ -138,7 +142,7 @@ pub fn tests() -> TestSuite {
       ),
       it(
         "is the query text of the span of a COPY FROM",
-        fn(connection: Connection) {
+        fn(connection: Connection(String)) {
           {
             use _created <- try(
               run_simple_query(
@@ -170,38 +174,41 @@ pub fn tests() -> TestSuite {
           |> or_fail_with("Expected the span text on the COPY FROM")
         },
       ),
-      it("keys the statement cache by the real SQL", fn(connection: Connection) {
-        {
-          use _first <- try(
-            run(
-              connection,
-              statement(cache_key_sql) |> span_text(text: "first span text"),
-              [],
-              [],
-              5000,
+      it(
+        "keys the statement cache by the real SQL",
+        fn(connection: Connection(String)) {
+          {
+            use _first <- try(
+              run(
+                connection,
+                statement(cache_key_sql) |> span_text(text: "first span text"),
+                [],
+                [],
+                5000,
+              )
+              |> map_error(inspect),
             )
-            |> map_error(inspect),
-          )
-          use _second <- try(
-            run(
-              connection,
-              statement(cache_key_sql) |> span_text(text: "second span text"),
-              [],
-              [],
-              5000,
+            use _second <- try(
+              run(
+                connection,
+                statement(cache_key_sql) |> span_text(text: "second span text"),
+                [],
+                [],
+                5000,
+              )
+              |> map_error(inspect),
             )
-            |> map_error(inspect),
-          )
-          run(connection, statement(count_cache_key_statements), [], [], 5000)
-          |> map_error(inspect)
-        }
-        |> should
-        |> be_ok
-        |> extract_command_result
-        |> extract_command_rows
-        |> be_equal([[Text(<<"1":utf8>>)]])
-        |> or_fail_with("Expected one server statement for both span texts")
-      }),
+            run(connection, statement(count_cache_key_statements), [], [], 5000)
+            |> map_error(inspect)
+          }
+          |> should
+          |> be_ok
+          |> extract_command_result
+          |> extract_command_rows
+          |> be_equal([[Text(<<"1":utf8>>)]])
+          |> or_fail_with("Expected one server statement for both span texts")
+        },
+      ),
     ],
   )
 }

@@ -20,15 +20,15 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected ConnectionProcessDown")
 /// ```
 pub fn extract_run_failure(
-  result: MatchResult(RunError),
-) -> MatchResult(RequestFailure) {
+  result: MatchResult(RunError(String)),
+) -> MatchResult(RequestFailure(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(error) -> failure_of(error)
   }
 }
 
-fn failure_of(error: RunError) -> MatchResult(RequestFailure) {
+fn failure_of(error: RunError(String)) -> MatchResult(RequestFailure(String)) {
   case error {
     RunFailed(failure) -> MatchOk(failure)
     _other ->
