@@ -11,6 +11,7 @@ This guide explains how the pool hands out connections, and how the pool size an
 - [The query timeout](#the-query-timeout)
 - [What the pool does between calls](#what-the-pool-does-between-calls)
 - [Set the other times](#set-the-other-times)
+- [The reconnect delays](#the-reconnect-delays)
 - [Fixed times](#fixed-times)
 - [Watch the pool](#watch-the-pool)
 
@@ -125,6 +126,10 @@ pub fn distant_server(config: Config) -> Config {
   |> return_rollback_timeout(5000)
 }
 ```
+
+## The reconnect delays
+
+`reconnect_delays` sets the delay of the first reconnect and the longest delay. The first delay doubles for each attempt up to the longest delay. The default is 100 ms, up to 10_000 ms. A first delay below 1, or a longest delay below the first, is an `InvalidConfig` error at `start_pool` and at `supervised_pool`, with the fault `InvalidReconnectDelays`. Nothing starts.
 
 ## Fixed times
 
