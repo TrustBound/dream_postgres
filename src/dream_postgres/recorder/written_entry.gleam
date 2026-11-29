@@ -1,7 +1,10 @@
 //// The entry that the recorder writes for a request that went to the server:
 //// its SQL, its parameters, its rows and its ending.
 
-import dream_postgres/copy/request.{type RowFeed, CopyRows, RecordedRows}
+import dream_postgres/copy/request.{
+  type CopyRows, type RowFeed, RecordedRows, copy_rows, on_recorded,
+  rows_watchers,
+}
 import dream_postgres/error.{type Reason}
 import dream_postgres/interceptor.{
   type Outcome, type Request, CopyFrom, CopyFromAnswer, CopyTo, CopyToAnswer,
@@ -193,24 +196,52 @@ pub fn secret_free_outcome(
           result: CommandResult(..result, rows:),
         ))
       })
+    Ok(CopyToAnswer(description:, types:, rows:)) ->
+      secret_free_copy_to(secrets, outcome, description, types, rows)
+    Ok(SqlAnswer(..)) | Ok(CopyFromAnswer(..)) | Error(_) -> Ok(outcome)
+  }
+}
+
+fn secret_free_copy_to(
+  secrets: Secrets,
+  outcome: Outcome,
+  description: StatementDescription(String),
+  types: List(TypeDescription),
+  rows: CopyRows,
+) -> Result(Outcome, Reason) {
+  on_recorded(
+    rows,
+    fn(recorded, ending) {
+      secret_free_recording(secrets, description, types, rows, recorded, ending)
+    },
+    Ok(outcome),
+  )
+}
+
+fn secret_free_recording(
+  secrets: Secrets,
+  description: StatementDescription(String),
+  types: List(TypeDescription),
+  rows: CopyRows,
+  recorded: List(List(Cell)),
+  ending: Result(Nil, Reason),
+) -> Result(Outcome, Reason) {
+  secrets.replace_columns(secrets, description, types, recorded)
+  |> result.map(fn(replaced) {
     Ok(CopyToAnswer(
       description:,
       types:,
-      rows: CopyRows(source: RecordedRows(rows:, ending:), watchers:),
-    )) ->
-      secrets.replace_columns(secrets, description, types, rows)
-      |> result.map(fn(rows) {
-        Ok(CopyToAnswer(
-          description:,
-          types:,
-          rows: CopyRows(source: RecordedRows(rows:, ending:), watchers:),
-        ))
-      })
-    Ok(CopyToAnswer(..))
-    | Ok(SqlAnswer(..))
-    | Ok(CopyFromAnswer(..))
-    | Error(_) -> Ok(outcome)
-  }
+      rows: recorded_copy_rows(replaced, ending, rows),
+    ))
+  })
+}
+
+fn recorded_copy_rows(
+  recorded: List(List(Cell)),
+  ending: Result(Nil, Reason),
+  rows: CopyRows,
+) -> CopyRows {
+  copy_rows(RecordedRows(rows: recorded, ending:), rows_watchers(rows))
 }
 
 pub fn recorded_request(
@@ -230,13 +261,8 @@ pub fn recorded_request(
         types:,
         outcome: Ok(count),
       ))
-    CopyTo,
-      Ok(CopyToAnswer(
-        description:,
-        rows: CopyRows(source: RecordedRows(rows:, ending:), ..),
-        ..,
-      ))
-    -> recorded_copy_to(request, types, description, rows, ending)
+    CopyTo, Ok(CopyToAnswer(description:, rows:, ..)) ->
+      recorded_copy_to_request(request, types, description, rows)
     // An answer of another kind than the request: it is not one that
     // PostgreSQL gave, so it is not saved.
     Statement, Ok(_) | Sql, Ok(_) | CopyFrom(..), Ok(_) | CopyTo, Ok(_) -> None
@@ -248,6 +274,21 @@ pub fn recorded_request(
       recording.recorded_failure(reason)
       |> option.map(failed_request(request, _, types))
   }
+}
+
+fn recorded_copy_to_request(
+  request: Request,
+  types: List(TypeDescription),
+  description: StatementDescription(String),
+  rows: CopyRows,
+) -> Option(RecordedRequest) {
+  on_recorded(
+    rows,
+    fn(recorded, ending) {
+      recorded_copy_to(request, types, description, recorded, ending)
+    },
+    None,
+  )
 }
 
 fn recorded_statement(
@@ -395,12 +436,12 @@ pub fn recorded_outcome(recorded: RecordedRequest) -> Outcome {
         CopyToAnswer(
           description: stream.description,
           types:,
-          rows: CopyRows(
-            source: RecordedRows(
+          rows: copy_rows(
+            RecordedRows(
               rows: stream.rows,
               ending: result.map_error(stream.ending, recording.failure_reason),
             ),
-            watchers: [],
+            [],
           ),
         )
       })

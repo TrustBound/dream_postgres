@@ -4,7 +4,7 @@
 import dream_postgres/recorder.{sql_and_parameters}
 
 import dream_postgres/codec
-import dream_postgres/copy/request.{CopyRows, RecordedRows}
+import dream_postgres/copy/request.{RecordedRows, copy_rows}
 import dream_postgres/error.{InterceptorFailed}
 import dream_postgres/interceptor.{
   type Outcome, type Request, CopyFrom, CopyToAnswer, Request, SqlAnswer,
@@ -113,7 +113,7 @@ pub fn copied_rows_of(type_name: String, rows: List(List(Cell))) -> Outcome {
       column_description.new("value", 1),
     ]),
     types: [type_named(type_name)],
-    rows: CopyRows(source: RecordedRows(rows:, ending: Ok(Nil)), watchers: []),
+    rows: copy_rows(RecordedRows(rows:, ending: Ok(Nil)), []),
   ))
 }
 

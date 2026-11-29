@@ -96,8 +96,38 @@ fn map_rows_from(
 
 /// The rows of the answer to a `copy_to`: where they come from, and the
 /// watchers that see each of them.
-pub type CopyRows {
+pub opaque type CopyRows {
   CopyRows(source: RowSource, watchers: List(RowWatcher))
+}
+
+/// The rows that come from the source, with the watchers that see each
+/// of them.
+pub fn copy_rows(source: RowSource, watchers: List(RowWatcher)) -> CopyRows {
+  CopyRows(source:, watchers:)
+}
+
+/// Where the rows come from.
+pub fn rows_source(rows: CopyRows) -> RowSource {
+  rows.source
+}
+
+/// The watchers of the rows, in the order they see each row.
+pub fn rows_watchers(rows: CopyRows) -> List(RowWatcher) {
+  rows.watchers
+}
+
+/// What `recorded` makes from the rows and the ending of a recording, or
+/// `database` when the rows come from a database.
+pub fn on_recorded(
+  rows: CopyRows,
+  recorded: fn(List(List(Cell)), Result(Nil, Reason)) -> a,
+  database: a,
+) -> a {
+  case rows.source {
+    RecordedRows(rows: recorded_rows, ending:) ->
+      recorded(recorded_rows, ending)
+    DatabaseRows(..) -> database
+  }
 }
 
 /// Where the rows of a `copy_to` come from.
@@ -143,9 +173,18 @@ pub fn change_recorded_rows(
   rows: CopyRows,
   change: fn(List(List(Cell))) -> List(List(Cell)),
 ) -> CopyRows {
-  case rows.source {
-    RecordedRows(rows: recorded, ending:) ->
-      CopyRows(..rows, source: RecordedRows(rows: change(recorded), ending:))
-    DatabaseRows(..) -> rows
-  }
+  on_recorded(
+    rows,
+    fn(recorded, ending) { changed_recording(rows, change, recorded, ending) },
+    rows,
+  )
+}
+
+fn changed_recording(
+  rows: CopyRows,
+  change: fn(List(List(Cell))) -> List(List(Cell)),
+  recorded: List(List(Cell)),
+  ending: Result(Nil, Reason),
+) -> CopyRows {
+  CopyRows(..rows, source: RecordedRows(rows: change(recorded), ending:))
 }
