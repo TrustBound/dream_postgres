@@ -733,6 +733,7 @@ pub type LostReason {
 /// Every reason has its own clause. A server error maps by its SQLSTATE
 /// class: every class has its own clause, so a new class of a newer server
 /// is `Failed` only because `UnlistedClass` says so.
+@internal
 pub fn postgres_error_to_dream_error(
   error: PostgresError,
 ) -> Error(PostgresError) {
@@ -1452,6 +1453,7 @@ pub fn reason_message(reason: Reason) -> String {
 
 /// The dream_errors value for a query that `one` expected one row from,
 /// and that returned none.
+@internal
 pub fn no_rows_error(query_name: Option(String)) -> Error(PostgresError) {
   case query_name {
     Some(name) -> NotFound(name <> ": the query returned no row")
