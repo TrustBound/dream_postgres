@@ -4,7 +4,7 @@
 //// lifecycle hooks of a suite, and pick the version of a group with
 //// `choose_version` in its `before_all`.
 
-import dream_postgres/codec/codec_type.{type DecodeIssue}
+import dream_postgres/codec/value_reading.{type DecodeIssue}
 import dream_postgres/driver/connection
 import dream_postgres/driver/connection/backoff.{Backoff} as connection_backoff
 import dream_postgres/driver/connection/call.{type Connection}

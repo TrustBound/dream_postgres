@@ -12,11 +12,10 @@
 ////   byte. An operator is 2, then 1 for NOT, 2 for AND, 3 for OR or 4 for
 ////   a phrase, and for a phrase its distance (16 bits).
 
-import dream_postgres/codec/codec_type.{
-  type DecodeIssue, type TypeLookup, Codec, Malformed, binary_bytes, is_base,
+import dream_postgres/codec/value_reading.{
+  type DecodeIssue, type TypeLookup, Malformed, binary_bytes, is_base,
   utf8_bytes,
 }
-import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
 import dream_postgres/text_search.{
   type Lexeme, type TsQuery, type TsVector, type Weight, And, EmptyQuery, Lexeme,
@@ -39,25 +38,14 @@ const max_phrase_distance = 16_384
 
 // --- tsvector -------------------------------------------------------------------
 
-pub const text_search_vector =
-  Codec(
-    name: "text search vector",
-    gleam_type: "TsVector",
-    format: BinaryFormat,
-    accepts: accepts_text_search_vector,
-    encode: encode_text_search_vector,
-    decode: decode_text_search_vector,
-    placeholder: [],
-  )
-
-fn accepts_text_search_vector(
+pub fn accepts_text_search_vector(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Bool {
   is_base(description, ["tsvector"])
 }
 
-fn encode_text_search_vector(
+pub fn encode_text_search_vector(
   value: TsVector,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -144,7 +132,7 @@ fn position_weight(weight: Weight) -> Int {
   }
 }
 
-fn decode_text_search_vector(
+pub fn decode_text_search_vector(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,
@@ -152,7 +140,7 @@ fn decode_text_search_vector(
   use bytes <- result.try(binary_bytes(value))
   case bytes {
     <<count:size(32), rest:bits>> -> decode_lexemes(rest, count, [])
-    _ -> Error(codec_type.wrong_size(description, bytes))
+    _ -> Error(value_reading.wrong_size(description, bytes))
   }
 }
 
@@ -209,25 +197,14 @@ fn weight_of_position(bits: Int) -> Weight {
 
 // --- tsquery --------------------------------------------------------------------
 
-pub const text_search_query =
-  Codec(
-    name: "text search query",
-    gleam_type: "TsQuery",
-    format: BinaryFormat,
-    accepts: accepts_text_search_query,
-    encode: encode_text_search_query,
-    decode: decode_text_search_query,
-    placeholder: EmptyQuery,
-  )
-
-fn accepts_text_search_query(
+pub fn accepts_text_search_query(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Bool {
   is_base(description, ["tsquery"])
 }
 
-fn encode_text_search_query(
+pub fn encode_text_search_query(
   value: TsQuery,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -326,7 +303,7 @@ fn decode_whole_query(items: BitArray) -> Result(TsQuery, DecodeIssue) {
   }
 }
 
-fn decode_text_search_query(
+pub fn decode_text_search_query(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,
@@ -335,7 +312,7 @@ fn decode_text_search_query(
   case bytes {
     <<0:size(32)>> -> Ok(EmptyQuery)
     <<_count:size(32), items:bits>> -> decode_whole_query(items)
-    _ -> Error(codec_type.wrong_size(description, bytes))
+    _ -> Error(value_reading.wrong_size(description, bytes))
   }
 }
 

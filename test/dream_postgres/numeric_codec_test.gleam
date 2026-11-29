@@ -3,7 +3,8 @@
 //// the text that numeric_recv and numeric_out give for the bytes.
 
 import dream_postgres/codec
-import dream_postgres/codec/codec_type.{Malformed, NullValue}
+import dream_postgres/codec/codec_type
+import dream_postgres/codec/value_reading.{Malformed, NullValue}
 import dream_postgres/driver/message.{BinaryFormat}
 import dream_postgres/raw.{Binary, Null}
 import dream_test/matchers.{
