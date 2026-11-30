@@ -34,6 +34,7 @@
 //// }
 //// ```
 
+import dream_postgres/codec.{type Field, field_to_hidden, hidden_to_field}
 import dream_postgres/interceptor.{
   type Answer, type Interceptor, type Request, CopyFrom, CopyFromAnswer, CopyTo,
   CopyToAnswer, Request, Sql, SqlAnswer, Statement, StatementAnswer,
@@ -164,7 +165,7 @@ fn changing_cells(
       Request(
         ..request,
         sql: change_text(request.sql),
-        parameters: list.map(request.parameters, definition.change_cell(
+        parameters: list.map(request.parameters, change_parameter(
           _,
           typed_change,
         )),
@@ -489,4 +490,15 @@ fn now_microseconds() -> Int {
   let #(seconds, nanoseconds) =
     timestamp.to_unix_seconds_and_nanoseconds(timestamp.system_time())
   seconds * 1_000_000 + nanoseconds / 1000 - postgres_epoch_microseconds
+}
+
+/// The parameter with each cell changed.
+fn change_parameter(
+  parameter: Field,
+  change: fn(TypeDescription, Cell) -> Cell,
+) -> Field {
+  parameter
+  |> field_to_hidden
+  |> definition.change_cell(change)
+  |> hidden_to_field
 }

@@ -1,7 +1,8 @@
 //// A matcher that tells if the codec of the chain takes a type of the test
 //// catalog (`fixtures/type_catalog`).
 
-import dream_postgres/internal/codec/codec_type.{type Codec}
+import dream_postgres/codec.{type Codec, codec_to_hidden}
+import dream_postgres/internal/codec/codec_type
 import dream_postgres/raw.{type TypeDescription}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import fixtures/type_catalog
@@ -25,6 +26,10 @@ pub fn accept_type(
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(codec) ->
-      MatchOk(codec_type.accepts(codec, description, type_catalog.lookup))
+      MatchOk(codec_type.accepts(
+        codec_to_hidden(codec),
+        description,
+        type_catalog.lookup,
+      ))
   }
 }

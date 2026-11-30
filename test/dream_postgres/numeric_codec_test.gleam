@@ -50,7 +50,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.numeric
 
         // Act
-        let format = codec_type.format(subject)
+        let format = codec_type.format(codec.codec_to_hidden(subject))
 
         // Assert
         format
@@ -63,7 +63,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.numeric
 
         // Act
-        let placeholder = codec_type.placeholder(subject)
+        let placeholder = codec.codec_placeholder(subject)
 
         // Assert
         placeholder

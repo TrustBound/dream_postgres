@@ -55,8 +55,15 @@ import gleam/string
 
 /// A codec of the Gleam type `a`: it writes `a` as a PostgreSQL value, and
 /// reads it back.
-pub type Codec(a) =
-  codec_type.Codec(a)
+pub opaque type Codec(a) {
+  Codec(hidden: codec_type.Codec(a))
+}
+
+/// The hidden codec inside the codec, for the modules of this package.
+@internal
+pub fn codec_to_hidden(codec: Codec(a)) -> codec_type.Codec(a) {
+  codec.hidden
+}
 
 /// A value of the codec's type, for a query that is built only to be
 /// checked, such as a query of `boot_check.query_check`. A check uses the
@@ -90,20 +97,21 @@ pub type Codec(a) =
 /// }
 /// ```
 pub fn codec_placeholder(codec: Codec(a)) -> a {
-  codec_type.placeholder(codec)
+  codec_type.placeholder(codec.hidden)
 }
 
 // --- Combinators -------------------------------------------------------------
 
 /// A codec that also takes NULL, as `None`.
 pub fn nullable(inner: Codec(a)) -> Codec(Option(a)) {
-  let inner_encode = encode_function(inner)
-  let inner_decode = decode_function(inner)
+  let hidden_inner = inner.hidden
+  let inner_encode = encode_function(hidden_inner)
+  let inner_decode = decode_function(hidden_inner)
   new(
-    name: "nullable " <> codec_type.name(inner),
-    gleam_type: "Option(" <> codec_type.gleam_type(inner) <> ")",
-    format: codec_type.format(inner),
-    accepts: accepts_function(inner),
+    name: "nullable " <> codec_type.name(hidden_inner),
+    gleam_type: "Option(" <> codec_type.gleam_type(hidden_inner) <> ")",
+    format: codec_type.format(hidden_inner),
+    accepts: accepts_function(hidden_inner),
     encode: fn(value, description, lookup) {
       case value {
         Some(present) -> inner_encode(present, description, lookup)
@@ -119,6 +127,7 @@ pub fn nullable(inner: Codec(a)) -> Codec(Option(a)) {
     },
     placeholder: None,
   )
+  |> Codec
 }
 
 /// A codec of a one-dimensional array, as a `List`. An element that is NULL
@@ -136,7 +145,9 @@ pub fn nullable(inner: Codec(a)) -> Codec(Option(a)) {
 /// }
 /// ```
 pub fn array(element: Codec(a)) -> Codec(List(a)) {
-  array.array(element)
+  element.hidden
+  |> array.array
+  |> Codec
 }
 
 /// A codec of a PostgreSQL enum. The labels must be the labels of the
@@ -183,6 +194,7 @@ pub fn enum(
     },
     placeholder: first.0,
   )
+  |> Codec
 }
 
 fn accepts_enum(
@@ -283,116 +295,119 @@ pub fn custom(
     },
     placeholder:,
   )
+  |> Codec
 }
 
 // --- Built-in codecs ----------------------------------------------------------
 
 /// `int2`, `int4`, `int8` and `oid`, as `Int`. A value that does not fit
 /// the parameter's type is refused before the query is sent.
-pub const int = codec_type.int
+pub const int = Codec(hidden: codec_type.int)
 
 /// `float4` and `float8`, as `Float`. `NaN` and the infinities, which a
 /// `Float` cannot hold, give `OutOfRange`.
-pub const float = codec_type.float
+pub const float = Codec(hidden: codec_type.float)
 
 /// `bool`, as `Bool`.
-pub const bool = codec_type.bool
+pub const bool = Codec(hidden: codec_type.bool)
 
 /// `text`, `varchar`, `bpchar`, `char`, `name` and the extension type
 /// `citext`, as `String`.
-pub const text = codec_type.text
+pub const text = Codec(hidden: codec_type.text)
 
 /// `bytea`, as `BitArray`.
-pub const bytea = codec_type.bytea
+pub const bytea = Codec(hidden: codec_type.bytea)
 
 /// `uuid`, as `dream_uuid.Uuid`.
-pub const uuid = codec_type.uuid
+pub const uuid = Codec(hidden: codec_type.uuid)
 
 /// `numeric`, as its exact text, for example `"1234.5600"`, `"NaN"` or
 /// `"Infinity"`. No digit is lost, and no float rounding happens. It uses
 /// the binary format, so it also reads a numeric field of a composite.
-pub const numeric = codec_type.numeric
+pub const numeric = Codec(hidden: codec_type.numeric)
 
 /// `json`, as a valid `Json` document.
-pub const json = codec_type.json
+pub const json = Codec(hidden: codec_type.json)
 
 /// `jsonb`, as a valid `Json` document.
-pub const jsonb = codec_type.jsonb
+pub const jsonb = Codec(hidden: codec_type.jsonb)
 
 /// `date`, as `gleam_time`'s `Date`. `infinity` and `-infinity` give
 /// `OutOfRange`: read them with `date_or_infinite`.
-pub const date = codec_type.date
+pub const date = Codec(hidden: codec_type.date)
 
 /// `date`, as a `MaybeInfinite(Date)`, which holds `infinity` too.
-pub const date_or_infinite = codec_type.date_or_infinite
+pub const date_or_infinite = Codec(hidden: codec_type.date_or_infinite)
 
 /// `time`, as `gleam_time`'s `TimeOfDay`, to the microsecond.
-pub const time = codec_type.time
+pub const time = Codec(hidden: codec_type.time)
 
 /// `timetz`, as a `TimeWithOffset`.
-pub const time_with_offset = codec_type.time_with_offset
+pub const time_with_offset = Codec(hidden: codec_type.time_with_offset)
 
 /// `timestamp`, as `gleam_time`'s `Timestamp`, read as UTC. A value is
 /// rounded to the nearest microsecond, as PostgreSQL stores it.
-pub const timestamp = codec_type.timestamp_codec
+pub const timestamp = Codec(hidden: codec_type.timestamp_codec)
 
 /// `timestamp`, as a `MaybeInfinite(Timestamp)`, which holds `infinity` too.
-pub const timestamp_or_infinite = codec_type.timestamp_or_infinite
+pub const timestamp_or_infinite = Codec(hidden: codec_type.timestamp_or_infinite)
 
 /// `timestamptz`, as `gleam_time`'s `Timestamp`.
-pub const timestamp_with_time_zone = codec_type.timestamp_with_time_zone
+pub const timestamp_with_time_zone =
+  Codec(hidden: codec_type.timestamp_with_time_zone)
 
 /// `timestamptz`, as a `MaybeInfinite(Timestamp)`.
 pub const timestamp_with_time_zone_or_infinite =
-  codec_type.timestamp_with_time_zone_or_infinite
+  Codec(hidden: codec_type.timestamp_with_time_zone_or_infinite)
 
 /// `interval`, as an `Interval` of months, days and microseconds.
-pub const interval = codec_type.interval
+pub const interval = Codec(hidden: codec_type.interval)
 
 /// `interval`, as a `MaybeInfinite(Interval)`, for the infinite intervals of
 /// PostgreSQL 17 and later. PostgreSQL 16 has no infinite interval: it
 /// reads `PositiveInfinity` as the largest finite interval.
-pub const interval_or_infinite = codec_type.interval_or_infinite
+pub const interval_or_infinite = Codec(hidden: codec_type.interval_or_infinite)
 
 /// `inet` and `cidr`, as an `IpNetwork`. A `cidr` parameter with bits set
 /// right of its prefix is refused before the query is sent.
-pub const ip_network = codec_type.ip_network
+pub const ip_network = Codec(hidden: codec_type.ip_network)
 
 /// `macaddr` and `macaddr8`, as a `MacAddress`.
-pub const mac_address = codec_type.mac_address
+pub const mac_address = Codec(hidden: codec_type.mac_address)
 
 /// `bit` and `varbit`, as a `BitArray` of exactly their bits.
-pub const bit_string = codec_type.bit_string
+pub const bit_string = Codec(hidden: codec_type.bit_string)
 
 /// `tid`, as a `Tid`.
-pub const tid = codec_type.tid_codec
+pub const tid = Codec(hidden: codec_type.tid_codec)
 
 /// The extension type `hstore`, as a `Dict` of keys to values that can be
 /// NULL. A function, because a constant cannot hold a `Dict`.
 pub fn hstore() -> Codec(Dict(String, Option(String))) {
   hstore.hstore()
+  |> Codec
 }
 
 /// `point`, as a `Point`.
-pub const point = codec_type.point
+pub const point = Codec(hidden: codec_type.point)
 
 /// `line`, as a `Line`.
-pub const line = codec_type.line
+pub const line = Codec(hidden: codec_type.line)
 
 /// `lseg`, as a `LineSegment`.
-pub const line_segment = codec_type.line_segment
+pub const line_segment = Codec(hidden: codec_type.line_segment)
 
 /// `box`, as a `Box`.
-pub const box = codec_type.box
+pub const box = Codec(hidden: codec_type.box)
 
 /// `path`, as a `Path`.
-pub const path = codec_type.path
+pub const path = Codec(hidden: codec_type.path)
 
 /// `polygon`, as a `Polygon`.
-pub const polygon = codec_type.polygon
+pub const polygon = Codec(hidden: codec_type.polygon)
 
 /// `circle`, as a `Circle`.
-pub const circle = codec_type.circle
+pub const circle = Codec(hidden: codec_type.circle)
 
 /// A codec of a range of the element codec's type, for any range type
 /// whose element the element codec takes:
@@ -410,38 +425,56 @@ pub const circle = codec_type.circle
 /// }
 /// ```
 pub fn range(element: Codec(a)) -> Codec(Range(a)) {
-  range_codecs.range(element)
+  element.hidden
+  |> range_codecs.range
+  |> Codec
 }
 
 /// A codec of a multirange, as a list of ranges.
 pub fn multirange(element: Codec(a)) -> Codec(List(Range(a))) {
-  range_codecs.multirange(element)
+  element.hidden
+  |> range_codecs.multirange
+  |> Codec
 }
 
 /// `tsvector`, as a list of lexemes.
-pub const text_search_vector = codec_type.text_search_vector
+pub const text_search_vector = Codec(hidden: codec_type.text_search_vector)
 
 /// `tsquery`, as a `TsQuery`.
-pub const text_search_query = codec_type.text_search_query
+pub const text_search_query = Codec(hidden: codec_type.text_search_query)
 
 /// The pgvector type `vector`, as a `Vector`.
-pub const vector = codec_type.vector
+pub const vector = Codec(hidden: codec_type.vector)
 
 /// The pgvector type `halfvec`, as a `HalfVector`.
-pub const half_vector = codec_type.half_vector
+pub const half_vector = Codec(hidden: codec_type.half_vector)
 
 /// The pgvector type `sparsevec`, as a `SparseVector`.
-pub const sparse_vector = codec_type.sparse_vector
+pub const sparse_vector = Codec(hidden: codec_type.sparse_vector)
 
 /// A field of a composite value, with its codec, for the `write` function
 /// of `composite`.
-pub type Field =
-  definition.Value
+pub opaque type Field {
+  Field(hidden: definition.Value)
+}
+
+/// The hidden value inside the field, for the modules of this package.
+@internal
+pub fn field_to_hidden(field: Field) -> definition.Value {
+  field.hidden
+}
+
+/// The field of a hidden value, for the modules of this package.
+@internal
+pub fn hidden_to_field(hidden: definition.Value) -> Field {
+  Field(hidden:)
+}
 
 /// A field of a composite value: its codec and its value. The fields go in
 /// the order of the type's fields.
 pub fn field(codec: Codec(a), value: a) -> Field {
-  definition.value_of(codec, value)
+  definition.value_of(codec.hidden, value)
+  |> Field
 }
 
 /// A codec of a composite type. It reads a value with a row reader, the
@@ -489,5 +522,23 @@ pub fn composite(
   write to_fields: fn(a) -> List(Field),
   placeholder placeholder: a,
 ) -> Codec(a) {
-  composite.composite(type_name:, read: reader, write: to_fields, placeholder:)
+  composite.composite(
+    type_name:,
+    read: reader,
+    write: write_hidden_fields(_, to_fields),
+    placeholder:,
+  )
+  |> Codec
+}
+
+/// The fields of a value, as the hidden values that hidden code writes,
+/// for the modules of this package.
+@internal
+pub fn write_hidden_fields(
+  value: a,
+  to_fields: fn(a) -> List(Field),
+) -> List(definition.Value) {
+  value
+  |> to_fields
+  |> list.map(field_to_hidden)
 }
