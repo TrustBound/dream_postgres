@@ -9,7 +9,7 @@ import dream_postgres/codec.{
 import dream_postgres/error.{InterceptorFailed}
 import dream_postgres/interceptor.{
   type Outcome, type Request, CopyFrom, CopyToAnswer, Request, SqlAnswer,
-  Statement, StatementAnswer,
+  Statement, StatementAnswer, hidden_to_copy_rows, hidden_to_row_feed,
 }
 import dream_postgres/internal/copy/request.{RecordedRows, copy_rows}
 import dream_postgres/internal/query/definition
@@ -17,6 +17,7 @@ import dream_postgres/raw.{
   type Cell, type TypeDescription, Base, Binary, CommandResult,
   StatementDescription, TypeDescription,
 }
+import dream_postgres/table.{table}
 import fixtures/column_description
 import gleam/list
 import gleam/option.{None}
@@ -115,7 +116,9 @@ pub fn copied_rows_of(type_name: String, rows: List(List(Cell))) -> Outcome {
       column_description.new("value", 1),
     ]),
     types: [type_named(type_name)],
-    rows: copy_rows(RecordedRows(rows:, ending: Ok(Nil)), []),
+    rows: hidden_to_copy_rows(
+      copy_rows(RecordedRows(rows:, ending: Ok(Nil)), []),
+    ),
   ))
 }
 
@@ -189,9 +192,9 @@ pub fn copy_from(rows: List(List(Field))) -> Request {
     name: None,
     parameters: [],
     kind: CopyFrom(
-      table: request.table("items"),
+      table: table("items"),
       columns: ["value"],
-      rows: request.feed(rows, list.map(_, field_to_hidden)),
+      rows: hidden_to_row_feed(request.feed(rows, list.map(_, field_to_hidden))),
     ),
   )
 }

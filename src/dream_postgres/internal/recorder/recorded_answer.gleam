@@ -5,7 +5,7 @@ import dream_postgres/codec.{field_to_hidden, hidden_to_field}
 import dream_postgres/error.{type Reason, RequestNotMatched, RequestNotRecorded}
 import dream_postgres/interceptor.{
   type Interceptor, type Outcome, type Request, CopyFrom, CopyTo, Request, Sql,
-  Statement,
+  Statement, hidden_to_row_feed, row_feed_to_hidden,
 }
 import dream_postgres/internal/copy/executor
 import dream_postgres/internal/copy/request.{type RowFeed}
@@ -144,9 +144,12 @@ fn written_like(
 ) -> Result(Request, Reason) {
   case request.kind {
     CopyFrom(table:, columns:, rows:) ->
-      rows_written_like(rows, columns, recorded)
+      rows_written_like(row_feed_to_hidden(rows), columns, recorded)
       |> result.map(fn(rows) {
-        Request(..request, kind: CopyFrom(table:, columns:, rows:))
+        Request(
+          ..request,
+          kind: CopyFrom(table:, columns:, rows: hidden_to_row_feed(rows)),
+        )
       })
     Statement | Sql | CopyTo ->
       request.parameters
