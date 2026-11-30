@@ -1,12 +1,12 @@
-//// Tests for `dream_postgres/driver/transport`: each TLS setting against the
+//// Tests for `dream_postgres/internal/driver/transport`: each TLS setting against the
 //// driver servers of PostgreSQL 16 to 19, each failure against a fake
 //// server or a port with no listener, and the mapping of each OS and TLS
 //// error.
 
-import dream_postgres/driver/message.{
+import dream_postgres/internal/driver/message.{
   type BackendMessage, AuthenticationOk, AuthenticationSasl,
 }
-import dream_postgres/driver/transport.{
+import dream_postgres/internal/driver/transport.{
   type AddressError, type SocketError, type SocketFailure, type Tls,
   type TransportConfig, type TransportError, AuthorityFile, AuthorityFileEmpty,
   AuthorityFileUnreadable, BytesBeforeTls, CertificateExpired, CheckAuthority,
@@ -61,7 +61,7 @@ import matchers/extract_startup_answer.{extract_startup_answer}
 
 /// The tests of the transport.
 pub fn tests() -> TestSuite {
-  suite.group("dream_postgres/driver/transport", [
+  suite.group("dream_postgres/internal/driver/transport", [
     describe("the transport", [
       group("addresses", address_tests()),
       group(

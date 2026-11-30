@@ -1,6 +1,6 @@
 //// Extracts the bytes of the StartupMessage of a started login.
 
-import dream_postgres/driver/login.{
+import dream_postgres/internal/driver/login.{
   type LoginMessage, type LoginState, encode_login_message,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}

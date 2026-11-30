@@ -1,7 +1,7 @@
-//// Tests for `dream_postgres/driver/saslprep`: the examples of RFC 4013
+//// Tests for `dream_postgres/internal/driver/saslprep`: the examples of RFC 4013
 //// section 3, and each rule of the profile.
 
-import dream_postgres/driver/saslprep.{
+import dream_postgres/internal/driver/saslprep.{
   type SaslprepError, EmptyAfterMapping, InvalidBidirectionalText,
   ProhibitedCodePoint, saslprep,
 }
@@ -11,7 +11,7 @@ import dream_test/unit.{describe, group, it}
 
 /// The tests of SASLprep.
 pub fn tests() -> TestSuite {
-  describe("dream_postgres/driver/saslprep", [
+  describe("dream_postgres/internal/driver/saslprep", [
     group("the examples of RFC 4013 section 3", rfc_tests()),
     group("each rule of the profile", rule_tests()),
   ])

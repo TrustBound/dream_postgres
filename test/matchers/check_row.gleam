@@ -1,9 +1,9 @@
 //// A matcher that checks the row reader of the chain against the columns
 //// of a result.
 
-import dream_postgres/driver/message.{type Format}
 import dream_postgres/error.{type Reason}
-import dream_postgres/row/reader.{type DescribedColumn, type Row}
+import dream_postgres/internal/driver/message.{type Format}
+import dream_postgres/internal/row/reader.{type DescribedColumn, type Row}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import fixtures/type_catalog
 import gleam/result

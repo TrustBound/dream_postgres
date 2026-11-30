@@ -1,10 +1,10 @@
-//// Tests for the steps of `dream_postgres/driver/query/extended_query` and
-//// `dream_postgres/driver/query/simple_query`: each query step fed with the
+//// Tests for the steps of `dream_postgres/internal/driver/query/extended_query` and
+//// `dream_postgres/internal/driver/query/simple_query`: each query step fed with the
 //// messages of the flows of the PostgreSQL documentation ("Message Flow"),
 //// one message at a time, with no server. Some flows come as bytes through
 //// `decode_backend`.
 
-import dream_postgres/driver/message.{
+import dream_postgres/internal/driver/message.{
   type BackendMessage, type Format, type ResultColumn, type ServerReport,
   BinaryFormat, Bind, BindComplete, Close, CloseComplete, CommandComplete,
   CopyBothResponse, CopyDataFromServer, CopyDoneFromServer, CopyInResponse,
@@ -14,14 +14,14 @@ import dream_postgres/driver/message.{
   ParseComplete, Portal, PortalSuspended, Query, ReadyForQuery, ResultColumn,
   RowDescription, Statement, Sync, TextFormat,
 }
-import dream_postgres/driver/query/extended_query.{
+import dream_postgres/internal/driver/query/extended_query.{
   start_prepare, start_prepare_and_run, start_prepare_closing, start_run,
   step_prepare, step_prepare_and_run, step_run,
 }
-import dream_postgres/driver/query/simple_query.{
+import dream_postgres/internal/driver/query/simple_query.{
   start_simple_query, step_simple_query,
 }
-import dream_postgres/driver/query/step.{
+import dream_postgres/internal/driver/query/step.{
   type UnexpectedMessage, AwaitingBindComplete, AwaitingCloseComplete,
   AwaitingCopyComplete, AwaitingParameterDescription, AwaitingParseComplete,
   AwaitingPortalColumns, AwaitingReadyForQuery, AwaitingReadyForQueryAfterError,
@@ -51,7 +51,7 @@ import matchers/extract_sent_messages.{extract_sent_messages}
 
 /// The tests of the query steps.
 pub fn tests() -> TestSuite {
-  describe("dream_postgres/driver/query", [
+  describe("dream_postgres/internal/driver/query", [
     group("prepare", prepare_tests()),
     group("run a prepared statement", run_tests()),
     group("prepare and run in one round trip", prepare_and_run_tests()),

@@ -1,9 +1,9 @@
 //// A matcher that gives the client failure of an error of a connect to a
 //// server at a host and port.
 
-import dream_postgres/driver/connection/event.{type ConnectError}
 import dream_postgres/error.{type ConnectFailure}
-import dream_postgres/query/driver_executor
+import dream_postgres/internal/driver/connection/event.{type ConnectError}
+import dream_postgres/internal/query/driver_executor
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Give the client failure of an error of a connect to the server at

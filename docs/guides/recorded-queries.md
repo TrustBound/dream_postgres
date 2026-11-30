@@ -287,7 +287,7 @@ The recorder saves the key with each request. Record and play back with the same
 
 `recorder.intercept` adds an interceptor that runs only on the copy that the recorder keeps. In `Record` mode it changes what the recorder saves: the request and the answer. In `Playback` mode it changes the request before its key is made, and the app gets the saved answer. The database and the app never see these changes in `Record` mode.
 
-`dream_postgres/recorder/normalize` has two of them:
+`dream_postgres/normalize` has two of them:
 
 | Interceptor | What it changes |
 |---|---|

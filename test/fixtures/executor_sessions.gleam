@@ -4,15 +4,15 @@
 //// the lifecycle hooks of a suite, and pick the version of a group with
 //// `choose_version` in its `before_all`.
 
-import dream_postgres/driver/catalog.{type Catalog}
-import dream_postgres/driver/connection
-import dream_postgres/driver/connection/backoff.{Backoff} as connection_backoff
-import dream_postgres/driver/connection/call.{type Connection}
-import dream_postgres/driver/connection/settings.{ConnectionConfig} as connection_settings
-import dream_postgres/driver/login/login_config.{PreferChannelBinding}
-import dream_postgres/driver/message
-import dream_postgres/driver/session_text.{utf8_text}
-import dream_postgres/driver/transport.{NoTls, TransportConfig}
+import dream_postgres/internal/driver/catalog.{type Catalog}
+import dream_postgres/internal/driver/connection
+import dream_postgres/internal/driver/connection/backoff.{Backoff} as connection_backoff
+import dream_postgres/internal/driver/connection/call.{type Connection}
+import dream_postgres/internal/driver/connection/settings.{ConnectionConfig} as connection_settings
+import dream_postgres/internal/driver/login/login_config.{PreferChannelBinding}
+import dream_postgres/internal/driver/message
+import dream_postgres/internal/driver/session_text.{utf8_text}
+import dream_postgres/internal/driver/transport.{NoTls, TransportConfig}
 import driver/servers.{type Server, driver_servers}
 import gleam/int
 import gleam/list

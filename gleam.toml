@@ -3,20 +3,8 @@ version = "3.0.0"
 description = "Type-safe PostgreSQL for Gleam. Checked before it runs."
 licences = ["MIT"]
 repository = { type = "github", user = "TrustBound", repo = "dream_postgres" }
-# The modules that are not part of the public API. Each sits in the folder
-# of the public module that it serves.
-internal_modules = [
-    "dream_postgres/codec/*",
-    "dream_postgres/copy/*",
-    "dream_postgres/driver/*",
-    "dream_postgres/error/*",
-    "dream_postgres/pool/*",
-    "dream_postgres/query/*",
-    "dream_postgres/recorder/*",
-    "dream_postgres/row/*",
-    "dream_postgres/secrets",
-    "dream_postgres/url/*",
-]
+# The modules that are not part of the public API live under
+# src/dream_postgres/internal/, which Gleam treats as internal by default.
 links = [
     { title = "Documentation", href = "https://hexdocs.pm/dream_postgres" },
     { title = "GitHub", href = "https://github.com/TrustBound/dream_postgres" },

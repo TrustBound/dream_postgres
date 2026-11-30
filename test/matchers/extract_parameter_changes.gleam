@@ -1,6 +1,6 @@
 //// Extracts `#(name, value)` of each parameter change from asynchronous messages.
 
-import dream_postgres/driver/query/step.{
+import dream_postgres/internal/driver/query/step.{
   type AsynchronousMessage, ParameterChanged,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}

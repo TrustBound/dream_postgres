@@ -3,21 +3,23 @@
 //// COPY and never end by themselves, and the setup hooks that run a COPY
 //// before a test.
 
-import dream_postgres/driver/connection
-import dream_postgres/driver/connection/call.{type Connection}
-import dream_postgres/driver/connection/copy_caller.{
+import dream_postgres/internal/driver/connection
+import dream_postgres/internal/driver/connection/call.{type Connection}
+import dream_postgres/internal/driver/connection/copy_caller.{
   type CopySender, copy_from, copy_to, send_chunk,
 }
-import dream_postgres/driver/connection/event.{ConnectionLost, SocketFailed}
-import dream_postgres/driver/connection/outcome.{type Outcome}
-import dream_postgres/driver/connection/request_failure.{
+import dream_postgres/internal/driver/connection/event.{
+  ConnectionLost, SocketFailed,
+}
+import dream_postgres/internal/driver/connection/outcome.{type Outcome}
+import dream_postgres/internal/driver/connection/request_failure.{
   type ChunkError, type CopyError, type SimpleQueryError, ChunkFailed,
   ConnectionEnded,
 }
-import dream_postgres/driver/connection/simple_query.{run_simple_query}
-import dream_postgres/driver/connection/statement as connection_statement
-import dream_postgres/driver/deadline.{Within}
-import dream_postgres/driver/transport.{SocketClosed}
+import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
+import dream_postgres/internal/driver/connection/statement as connection_statement
+import dream_postgres/internal/driver/deadline.{Within}
+import dream_postgres/internal/driver/transport.{SocketClosed}
 import driver/proxy.{type Proxy, close_client, inject}
 import driver/server_connection.{
   memory_of, require_failure, setup_step, suspend_connection,

@@ -1,10 +1,10 @@
 //// Decodes bytes into the backend messages they hold.
 
-import dream_postgres/driver/decode.{decode_backend}
-import dream_postgres/driver/message.{
+import dream_postgres/internal/driver/decode.{decode_backend}
+import dream_postgres/internal/driver/message.{
   type BackendMessage, type ProtocolError, Decoded, NeedMoreBytes,
 }
-import dream_postgres/driver/session_text.{utf8_text}
+import dream_postgres/internal/driver/session_text.{utf8_text}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }

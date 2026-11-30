@@ -5,7 +5,7 @@
 //// description, and the run after it gives `RunStatementChanged`. On each
 //// driver server.
 
-import dream_postgres/driver/connection/request_failure.{
+import dream_postgres/internal/driver/connection/request_failure.{
   ConnectionProcessDown, PrepareFailed,
 }
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}

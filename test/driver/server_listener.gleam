@@ -12,15 +12,15 @@
 //// The shared servers keep a session open until it ends, so every start
 //// has a stop.
 
-import dream_postgres/driver/connection
-import dream_postgres/driver/connection/backoff.{type Backoff, Backoff}
-import dream_postgres/driver/connection/call.{type Connection}
-import dream_postgres/driver/connection/settings.{ConnectionConfig}
-import dream_postgres/driver/deadline.{Within}
-import dream_postgres/driver/listener.{
+import dream_postgres/internal/driver/connection
+import dream_postgres/internal/driver/connection/backoff.{type Backoff, Backoff}
+import dream_postgres/internal/driver/connection/call.{type Connection}
+import dream_postgres/internal/driver/connection/settings.{ConnectionConfig}
+import dream_postgres/internal/driver/deadline.{Within}
+import dream_postgres/internal/driver/listener.{
   type Listener, start, stop, subscribe, unsubscribe,
 }
-import dream_postgres/driver/listener/process_message.{
+import dream_postgres/internal/driver/listener/process_message.{
   type ListenerConfig, type ListenerMessage, type Subscription, ListenerConfig,
 }
 import dream_test/context.{type Context}

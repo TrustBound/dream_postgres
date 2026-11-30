@@ -1,6 +1,6 @@
 //// Looks up a type in a table of type descriptions.
 
-import dream_postgres/driver/catalog_table.{type CatalogTable, find}
+import dream_postgres/internal/driver/catalog_table.{type CatalogTable, find}
 import dream_postgres/raw.{type TypeDescription}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/option.{type Option}

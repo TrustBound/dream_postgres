@@ -1,8 +1,8 @@
 //// A matcher that gives the config fault of an error of a server address.
 
-import dream_postgres/driver/transport.{type AddressError}
 import dream_postgres/error.{type ConfigFault}
-import dream_postgres/query/driver_executor
+import dream_postgres/internal/driver/transport.{type AddressError}
+import dream_postgres/internal/query/driver_executor
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Give the config fault of an error of a server address, as the client

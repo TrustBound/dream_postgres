@@ -1,6 +1,6 @@
 //// Extracts the columns of each RowDescription message.
 
-import dream_postgres/driver/message.{
+import dream_postgres/internal/driver/message.{
   type BackendMessage, type ResultColumn, RowDescription,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}

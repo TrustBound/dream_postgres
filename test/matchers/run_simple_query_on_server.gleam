@@ -1,9 +1,9 @@
 //// A matcher that runs a simple query of SQL statements on the driver connection
 //// of the chosen version, and goes on with the same sessions.
 
-import dream_postgres/driver/connection/simple_query as connection_simple_query
-import dream_postgres/driver/connection/statement as connection_statement
-import dream_postgres/driver/deadline.{Within}
+import dream_postgres/internal/driver/connection/simple_query as connection_simple_query
+import dream_postgres/internal/driver/connection/statement as connection_statement
+import dream_postgres/internal/driver/deadline.{Within}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }

@@ -2,9 +2,9 @@
 //// answers `attachment`, `status` and `catalog`, refuses each hold with
 //// `NoDatabase` at once, dials nothing, and is a transient child.
 
-import dream_postgres/driver/pool/holds as pool_holds
-import dream_postgres/driver/pool/pool_failure.{NoDatabase}
-import dream_postgres/driver/pool/pool_status.{PoolStatus}
+import dream_postgres/internal/driver/pool/holds as pool_holds
+import dream_postgres/internal/driver/pool/pool_failure.{NoDatabase}
+import dream_postgres/internal/driver/pool/pool_status.{PoolStatus}
 import dream_test/context
 import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}

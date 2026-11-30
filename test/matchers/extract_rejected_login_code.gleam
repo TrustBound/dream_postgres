@@ -1,6 +1,6 @@
 //// Extracts the SQLSTATE code of a login that the server refused.
 
-import dream_postgres/driver/login.{ServerRejectedLogin}
+import dream_postgres/internal/driver/login.{ServerRejectedLogin}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }

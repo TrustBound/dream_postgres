@@ -1,6 +1,6 @@
 //// Extracts the host and the port of a transport address.
 
-import dream_postgres/driver/transport.{type Address, host, port}
+import dream_postgres/internal/driver/transport.{type Address, host, port}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Gives `#(host, port)` of the address.

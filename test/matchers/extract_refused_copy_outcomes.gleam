@@ -1,7 +1,7 @@
 //// Extracts the outcomes of the statements that ran before a refused COPY.
 
-import dream_postgres/driver/connection/outcome.{type Outcome}
-import dream_postgres/driver/connection/request_failure.{
+import dream_postgres/internal/driver/connection/outcome.{type Outcome}
+import dream_postgres/internal/driver/connection/request_failure.{
   type SimpleQueryError, SimpleQueryCopyRefused,
 }
 import dream_test/types.{

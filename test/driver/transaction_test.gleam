@@ -1,15 +1,15 @@
-//// Tests for `dream_postgres/driver/transaction`: the transaction status
+//// Tests for `dream_postgres/internal/driver/transaction`: the transaction status
 //// and the error that aborted a failed transaction, after each outcome.
 
-import dream_postgres/driver/message.{
+import dream_postgres/internal/driver/message.{
   type ServerReport, type TransactionStatus, Idle, InFailedTransaction,
   InTransaction,
 }
-import dream_postgres/driver/query/step.{
+import dream_postgres/internal/driver/query/step.{
   type Failure, type Outcome, type SimpleQueryFailure, CopyNotSupported, Outcome,
   ServerError, SimpleQueryFailure,
 }
-import dream_postgres/driver/transaction.{
+import dream_postgres/internal/driver/transaction.{
   aborting_error, new_tracker, track, track_simple_query, track_step,
   transaction_status,
 }
@@ -21,7 +21,7 @@ import gleam/option.{None, Some}
 
 /// The tests of the transaction tracker.
 pub fn tests() -> TestSuite {
-  describe("dream_postgres/driver/transaction", [
+  describe("dream_postgres/internal/driver/transaction", [
     it("starts with the status Idle", fn() {
       // Act
       let status = transaction_status(new_tracker())

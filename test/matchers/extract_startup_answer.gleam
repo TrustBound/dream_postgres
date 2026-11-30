@@ -1,7 +1,9 @@
 //// Logs in as dream_trust on a transport connection, and gives the first
 //// answer of the server.
 
-import dream_postgres/driver/transport.{type Connection, type TransportError}
+import dream_postgres/internal/driver/transport.{
+  type Connection, type TransportError,
+}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }

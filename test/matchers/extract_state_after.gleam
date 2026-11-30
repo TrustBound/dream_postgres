@@ -1,9 +1,9 @@
 //// Gives a login state to the login steps, and extracts the state after.
 
-import dream_postgres/driver/login.{
+import dream_postgres/internal/driver/login.{
   type LoginError, type LoginState, type LoginStep, Continue, LoggedIn, step,
 }
-import dream_postgres/driver/message.{type BackendMessage}
+import dream_postgres/internal/driver/message.{type BackendMessage}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }

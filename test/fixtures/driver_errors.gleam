@@ -1,11 +1,15 @@
 //// Request failures of a driver connection that need more than one
 //// constructor, for the tests of the client reason of each driver error.
 
-import dream_postgres/driver/connection/event as connection_event
-import dream_postgres/driver/connection/outcome as connection_outcome
-import dream_postgres/driver/connection/request_failure.{type RequestFailure} as connection_request_failure
-import dream_postgres/driver/message.{type BackendMessage, type ProtocolError}
-import dream_postgres/driver/query/step.{type Phase} as query_step
+import dream_postgres/internal/driver/connection/event as connection_event
+import dream_postgres/internal/driver/connection/outcome as connection_outcome
+import dream_postgres/internal/driver/connection/request_failure.{
+  type RequestFailure,
+} as connection_request_failure
+import dream_postgres/internal/driver/message.{
+  type BackendMessage, type ProtocolError,
+}
+import dream_postgres/internal/driver/query/step.{type Phase} as query_step
 
 /// A message from the server that the driver cannot decode.
 ///

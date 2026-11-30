@@ -1,10 +1,10 @@
 //// Decodes each cut of one backend message, and keeps the wrong answers.
 
-import dream_postgres/driver/decode.{decode_backend}
-import dream_postgres/driver/message.{
+import dream_postgres/internal/driver/decode.{decode_backend}
+import dream_postgres/internal/driver/message.{
   type BackendMessage, type DecodeStep, type ProtocolError, NeedMoreBytes,
 }
-import dream_postgres/driver/session_text.{utf8_text}
+import dream_postgres/internal/driver/session_text.{utf8_text}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/bit_array.{byte_size, slice}
 import gleam/int.{range}

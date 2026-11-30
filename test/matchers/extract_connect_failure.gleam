@@ -1,7 +1,9 @@
 //// Extracts the connect error of a hold that got no connection.
 
-import dream_postgres/driver/connection/event.{type ConnectError}
-import dream_postgres/driver/pool/pool_failure.{type HoldError, ConnectFailed}
+import dream_postgres/internal/driver/connection/event.{type ConnectError}
+import dream_postgres/internal/driver/pool/pool_failure.{
+  type HoldError, ConnectFailed,
+}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }

@@ -2,11 +2,11 @@
 //// and gives the server's text of it.
 
 import dream_postgres/codec.{type Codec}
-import dream_postgres/codec/codec_type
-import dream_postgres/driver/connection/extended_query as connection_extended_query
-import dream_postgres/driver/connection/statement as connection_statement
-import dream_postgres/driver/deadline.{Within}
-import dream_postgres/driver/message.{TextFormat}
+import dream_postgres/internal/codec/codec_type
+import dream_postgres/internal/driver/connection/extended_query as connection_extended_query
+import dream_postgres/internal/driver/connection/statement as connection_statement
+import dream_postgres/internal/driver/deadline.{Within}
+import dream_postgres/internal/driver/message.{TextFormat}
 import dream_postgres/raw.{type TypeDescription, Binary, Null, Text}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
