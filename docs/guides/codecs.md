@@ -66,7 +66,7 @@ A value that does not fit is refused before the query goes to the server. For ex
 | `codec.array(element)` | a one-dimensional array of the element type | `List(a)` |
 | `codec.enum(..)` | one enum type | your own type |
 | `codec.custom(..)` | one type, in its text form | your own type |
-| `codec.composite(..)` | one composite type | your own type |
+| `row.composite(..)` | one composite type | your own type |
 
 Some values need care:
 
@@ -236,15 +236,13 @@ A custom codec uses the text format, so a composite type cannot hold it.
 
 ## Composite types
 
-`codec.composite` makes a codec of a composite type. It reads a value with a row reader, the same as a row of a query. It writes a value as a list of `codec.field` values, in the order of the fields of the type:
+`row.composite` makes a codec of a composite type. It reads a value with a row reader, the same as a row of a query. It writes a value as a list of `codec.field` values, in the order of the fields of the type:
 
 ### A composite codec <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/address_codec.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-import dream_postgres/codec.{
-  type Codec, type Field, composite, field, nullable, text,
-}
-import dream_postgres/row.{column, row}
+import dream_postgres/codec.{type Codec, type Field, field, nullable, text}
+import dream_postgres/row.{column, composite, row}
 import gleam/option.{type Option, None}
 
 /// The values of the PostgreSQL composite type
@@ -275,4 +273,4 @@ fn address_fields(address: Address) -> List(Field) {
 
 ## Placeholders
 
-Each codec has a placeholder: a value of its type for a query that only gets checked and never runs, such as a query of the boot check. `codec.codec_placeholder(codec)` gives it. `codec.custom` and `codec.composite` take the placeholder as an argument. The placeholder of `codec.enum` is its first value. The [boot check guide](boot-check.md) shows its use.
+Each codec has a placeholder: a value of its type for a query that only gets checked and never runs, such as a query of the boot check. `codec.codec_placeholder(codec)` gives it. `codec.custom` and `row.composite` take the placeholder as an argument. The placeholder of `codec.enum` is its first value. The [boot check guide](boot-check.md) shows its use.

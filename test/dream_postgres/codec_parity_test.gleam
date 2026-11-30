@@ -7,7 +7,7 @@ import dream_postgres/geometry.{type Point}
 import dream_postgres/internal/codec/value_reading.{OutOfRange}
 import dream_postgres/range.{Inclusive, Unbounded}
 import dream_postgres/raw.{Binary}
-import dream_postgres/row.{column, row}
+import dream_postgres/row.{column, composite, row}
 import dream_test/matchers.{
   be_equal, be_error, be_false, be_ok, be_true, or_fail_with, should,
 }
@@ -240,7 +240,7 @@ pub fn tests() -> TestSuite {
       it("a composite does not take the anonymous record", fn() {
         // Arrange
         let subject =
-          codec.composite(
+          composite(
             "record",
             read: {
               use first <- column(codec.int)
