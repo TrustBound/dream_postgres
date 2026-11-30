@@ -2,6 +2,7 @@
 //// search path or named in a schema.
 
 import dream_postgres/internal/copy/request
+import gleam/option.{type Option}
 
 /// The table that `copy.copy_from` stores its rows in.
 pub opaque type Table {
@@ -20,6 +21,19 @@ pub fn table(name: String) -> Table {
 pub fn table_in_schema(schema: String, name: String) -> Table {
   request.table_in_schema(schema, name)
   |> Table
+}
+
+/// The name of the table, without its schema: `"invoices"` for
+/// `table_in_schema("billing", "invoices")`.
+pub fn table_name(table: Table) -> String {
+  request.table_name(table.hidden)
+}
+
+/// The schema of the table: `Some("billing")` for
+/// `table_in_schema("billing", "invoices")`, and `None` for a table found
+/// through the search path.
+pub fn table_schema(table: Table) -> Option(String) {
+  request.table_schema(table.hidden)
 }
 
 /// The hidden table inside the table, for the modules of this package.

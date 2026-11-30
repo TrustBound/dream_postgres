@@ -38,13 +38,26 @@ pub fn tests() -> TestSuite {
         let subject = codec.array(codec.int)
 
         // Act
-        let name = codec_type.name(codec.codec_to_hidden(subject))
+        let name = codec.codec_name(subject)
 
         // Assert
         name
         |> should
         |> be_equal("array of int")
         |> or_fail_with("Expected the name array of int")
+      }),
+      it("names a nullable codec the way errors name it", fn() {
+        // Arrange
+        let subject = codec.nullable(codec.text)
+
+        // Act
+        let name = codec.codec_name(subject)
+
+        // Assert
+        name
+        |> should
+        |> be_equal("nullable text")
+        |> or_fail_with("Expected the name nullable text")
       }),
       it("gives the Gleam type", fn() {
         // Arrange

@@ -40,6 +40,7 @@ import snippets/category_path_codec.{CategoryPath, category_path_codec}
 import snippets/connect.{connect}
 import snippets/count_users.{count_users}
 import snippets/create_user.{create_user}
+import snippets/database_target.{database_target}
 import snippets/database_url.{connect_with_url}
 import snippets/distant_server.{distant_server}
 import snippets/dropped_error.{create_user_and_drop_error}
@@ -108,6 +109,17 @@ fn connecting_tests() {
       |> be_equal(1)
       |> or_fail_with("Expected the pool of connect to answer 1")
     }),
+    it(
+      "database_target.gleam names the database of a URL without its password",
+      fn(_pools) {
+        // Act and assert
+        database_target("postgres://ada:fake-password@db.example.com:6000/app")
+        |> should
+        |> be_ok()
+        |> be_equal("ada@db.example.com:6000/app")
+        |> or_fail_with("Expected the target ada@db.example.com:6000/app")
+      },
+    ),
     it("database_url.gleam starts a pool that answers", fn(_pools) {
       // Act and assert
       connect_with_url(

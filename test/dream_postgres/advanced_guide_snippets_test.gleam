@@ -8,6 +8,7 @@
 
 import dream_postgres/codec
 import dream_postgres/config.{type PoolEvent, type ServerNotice, Connected}
+import dream_postgres/copy.{copy_from}
 import dream_postgres/error
 import dream_postgres/listener.{
   type ListenMessage, create_listener_name, named_listener, stop_listener,
@@ -19,6 +20,7 @@ import dream_postgres/recorder
 import dream_postgres/recording
 import dream_postgres/row.{single}
 import dream_postgres/sql_state
+import dream_postgres/table.{table}
 import dream_test/context
 import dream_test/matchers.{
   be_equal, be_error, be_ok, be_true, contain, or_fail_with, should,
@@ -58,10 +60,12 @@ import matchers/stop_pool.{stop_pool}
 import simplifile
 import snippets/address_codec.{Address, address_codec}
 import snippets/answer_three_updates.{answer_three_updates}
+import snippets/answer_user_export.{answer_user_export}
 import snippets/answer_with_two_posts.{answer_with_two_posts}
 import snippets/booking_period_codec.{booking_period_codec}
 import snippets/check_database.{check_database}
-import snippets/copy_users.{User, load_users}
+import snippets/copy_users.{User, load_users, user_fields}
+import snippets/count_copied_rows.{count_copied_rows}
 import snippets/count_invoices.{count_invoices}
 import snippets/create_api_key.{create_api_key}
 import snippets/empty_recording_text.{empty_recording_text}
@@ -78,6 +82,7 @@ import snippets/named_query.{find_user_id}
 import snippets/next_job.{next_job}
 import snippets/posts.{Post, create}
 import snippets/read_recording.{read_recording}
+import snippets/refuse_audit_copies.{refuse_audit_copies}
 import snippets/refuse_deletes.{refuse_deletes}
 import snippets/replay_server_error.{replay_server_error}
 import snippets/run_create_api_key.{run_create_api_key}
@@ -817,6 +822,78 @@ pub fn unit_tests() -> TestSuite {
       |> have_kind_name()
       |> be_equal("failed")
       |> or_fail_with("Expected the kind failed")
+    }),
+    unit.it("refuse_audit_copies.gleam refuses a COPY into audit_log", fn() {
+      // Act
+      let outcome =
+        copy_from(
+          pool.with_interceptor(no_database.connection(), refuse_audit_copies),
+          into: table("audit_log"),
+          columns: ["id", "email"],
+          rows: [User(id: 1, email: None)],
+          write: user_fields,
+        )
+
+      // Assert
+      outcome
+      |> should
+      |> be_error()
+      |> have_kind_name()
+      |> be_equal("failed")
+      |> or_fail_with("Expected the kind failed")
+    }),
+    unit.it("refuse_audit_copies.gleam lets a COPY into users through", fn() {
+      // Act
+      let count =
+        load_users(
+          pool.with_interceptor(
+            pool.with_interceptor(no_database.connection(), count_copied_rows),
+            refuse_audit_copies,
+          ),
+          [User(id: 1, email: None)],
+        )
+
+      // Assert
+      count
+      |> should
+      |> be_ok()
+      |> be_equal(1)
+      |> or_fail_with(
+        "Expected the COPY into users to reach the next interceptor",
+      )
+    }),
+    unit.it("count_copied_rows.gleam counts the rows of a copy_from", fn() {
+      // Act
+      let count =
+        load_users(
+          pool.with_interceptor(no_database.connection(), count_copied_rows),
+          [User(id: 1, email: None), User(id: 2, email: None)],
+        )
+
+      // Assert
+      count
+      |> should
+      |> be_ok()
+      |> be_equal(2)
+      |> or_fail_with("Expected the two rows counted")
+    }),
+    unit.it("answer_user_export.gleam answers a COPY TO with two users", fn() {
+      // Act
+      let users =
+        export_users(pool.with_interceptor(
+          no_database.connection(),
+          answer_user_export,
+        ))
+
+      // Assert
+      users
+      |> should
+      |> be_ok()
+      |> be_equal([
+        User(id: 1, email: Some("ada@example.com")),
+        User(id: 2, email: None),
+      ])
+      |> or_fail_with("Expected the two users of the interceptor")
     }),
     unit.it("replay_server_error.gleam replays a server error", fn() {
       // Arrange

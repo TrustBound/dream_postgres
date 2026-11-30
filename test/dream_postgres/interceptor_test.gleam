@@ -3,12 +3,13 @@
 
 import dream_postgres/codec
 import dream_postgres/config
+import dream_postgres/copy.{copy_from}
 import dream_postgres/error.{
   ColumnTypeMismatch, InterceptorFailed, ParameterTypeMismatch, UnknownType,
 }
 import dream_postgres/interceptor.{
-  SqlAnswer, StatementAnswer, column, command, connection_lost, refuse, rows,
-  server_error, timeout,
+  SqlAnswer, StatementAnswer, column, command, connection_lost, copy_to_rows,
+  refuse, rows, server_error, timeout,
 }
 import dream_postgres/internal/query/runner
 import dream_postgres/pool.{with_interceptor}
@@ -18,6 +19,7 @@ import dream_postgres/query.{
 import dream_postgres/raw.{CommandResult, StatementDescription, TypeDescription}
 import dream_postgres/row.{row_to_hidden, single}
 import dream_postgres/sql_state.{DeadlockDetected}
+import dream_postgres/table.{table}
 import dream_postgres/transaction.{commit, keep_both_errors, step, transaction}
 import dream_test/context
 import dream_test/matchers.{
@@ -28,6 +30,7 @@ import dream_test/unit
 import dream_test/unit_context.{before_all, describe, group, it}
 import fixtures/client_statements
 import fixtures/column_description
+import fixtures/copy_users
 import fixtures/fake_executor
 import fixtures/interceptors
 import fixtures/no_database
@@ -62,6 +65,84 @@ pub fn unit_tests() -> TestSuite {
         codec: "int",
       ))
       |> or_fail_with("Expected the int field to be refused for text")
+    }),
+    unit.it(
+      "copy_to_rows refuses a field that its column type does not take",
+      fn() {
+        // Act and assert
+        copy_to_rows([column("id", "text")], [[codec.field(codec.int, 1)]])
+        |> should
+        |> be_error()
+        |> be_equal(ParameterTypeMismatch(
+          position: 1,
+          database_type: "text",
+          codec: "int",
+        ))
+        |> or_fail_with("Expected the int field to be refused for text")
+      },
+    ),
+    unit.it("an interceptor can read the rows of a copy_from twice", fn() {
+      // Act
+      let count =
+        copy_from(
+          with_interceptor(
+            no_database.connection(),
+            interceptors.count_copy_rows_twice,
+          ),
+          into: table("users"),
+          columns: ["id", "email"],
+          rows: copy_users.users(),
+          write: copy_users.user_fields,
+        )
+
+      // Assert
+      count
+      |> should
+      |> be_ok()
+      |> be_equal(6)
+      |> or_fail_with("Expected the three rows counted on each read")
+    }),
+    unit.it("an interceptor reads each field of a copy_from row", fn() {
+      // Act
+      let count =
+        copy_from(
+          with_interceptor(
+            no_database.connection(),
+            interceptors.count_first_row_fields,
+          ),
+          into: table("users"),
+          columns: ["id", "email"],
+          rows: copy_users.users(),
+          write: copy_users.user_fields,
+        )
+
+      // Assert
+      count
+      |> should
+      |> be_ok()
+      |> be_equal(2)
+      |> or_fail_with("Expected the id and email fields of the first row")
+    }),
+    unit.it("an interceptor reads no row of an empty copy_from", fn() {
+      // Act
+      let count =
+        copy_from(
+          with_interceptor(
+            no_database.connection(),
+            interceptors.count_first_row_fields,
+          ),
+          into: table("users"),
+          columns: ["id", "email"],
+          rows: [],
+          write: copy_users.user_fields,
+        )
+
+      // Assert
+      count
+      |> should
+      |> be_ok()
+      |> be_equal(0)
+      |> or_fail_with("Expected no row to read")
     }),
     unit.it("command gives the row count of its tag to affected", fn() {
       // Act and assert
