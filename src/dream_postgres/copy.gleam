@@ -11,7 +11,7 @@ import dream_postgres/internal/pool/connection_state.{
   chain_of, copy_from_end, copy_to_end, hold, secret_free_error,
 }
 import dream_postgres/internal/query/definition
-import dream_postgres/pool.{type Connection}
+import dream_postgres/pool.{type Connection, connection_to_hidden}
 import dream_postgres/query.{type Query, query_to_hidden}
 import dream_postgres/row.{type Row, row_to_hidden}
 import gleam/option.{None, Some}
@@ -81,7 +81,7 @@ pub fn copy_from(
   rows rows: List(a),
   write write: fn(a) -> List(codec.Field),
 ) -> Result(Int, Error(PostgresError)) {
-  hold(connection, fn(held) {
+  hold(connection_to_hidden(connection), fn(held) {
     executor.copy_from(
       chain_of(held),
       copy_from_end(held),
@@ -97,7 +97,7 @@ pub fn copy_from(
     Some(executor.copy_from_sql(table, columns)),
     _,
   ))
-  |> result.map_error(secret_free_error(connection, _))
+  |> result.map_error(secret_free_error(connection_to_hidden(connection), _))
 }
 
 /// The table that `copy_from` stores its rows in.
@@ -160,7 +160,7 @@ pub fn copy_to(
   from initial: accumulator,
   with fold: fn(accumulator, a) -> accumulator,
 ) -> Result(accumulator, Error(PostgresError)) {
-  hold(connection, fn(held) {
+  hold(connection_to_hidden(connection), fn(held) {
     executor.copy_to(
       chain_of(held),
       copy_to_end(held),
@@ -176,5 +176,5 @@ pub fn copy_to(
     Some(definition.sql(query_to_hidden(query))),
     _,
   ))
-  |> result.map_error(secret_free_error(connection, _))
+  |> result.map_error(secret_free_error(connection_to_hidden(connection), _))
 }

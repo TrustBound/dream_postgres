@@ -7,7 +7,7 @@ import dream_postgres/internal/pool/connection_state.{
   type HeldConnection, hold, lowest_layer,
 }
 import dream_postgres/internal/query/runner
-import dream_postgres/pool.{type Connection}
+import dream_postgres/pool.{type Connection, connection_to_hidden}
 import dream_postgres/query.{type Query, query_to_hidden}
 import dream_postgres/row.{type Row, row_to_hidden}
 import gleam/list
@@ -135,7 +135,12 @@ pub fn verify_queries(
   connection: Connection,
   checks: List(List(QueryCheck)),
 ) -> Result(Nil, List(Error(PostgresError))) {
-  case hold(connection, check_on_held(_, list.flatten(checks))) {
+  case
+    hold(connection_to_hidden(connection), check_on_held(
+      _,
+      list.flatten(checks),
+    ))
+  {
     Ok(outcome) -> outcome
     Error(reason) -> Error([failure(None, None, reason)])
   }

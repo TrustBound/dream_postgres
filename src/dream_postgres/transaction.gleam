@@ -50,7 +50,9 @@ import dream_postgres/internal/pool/connection_state.{
   failed_statement, hold, in_open_transaction, placement, run_held_sql,
   run_held_sql_with_postgres_error,
 }
-import dream_postgres/pool.{type Connection}
+import dream_postgres/pool.{
+  type Connection, connection_to_hidden, hidden_to_connection,
+}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -272,9 +274,9 @@ fn execute(
   plan: Transaction(planned, cause, steps),
   body: fn(Connection) -> Result(value, Error(cause)),
 ) -> Result(value, Error(cause)) {
-  case placement(plan.connection) {
+  case placement(connection_to_hidden(plan.connection)) {
     NotHeld ->
-      hold(plan.connection, run_outermost(_, plan, body))
+      hold(connection_to_hidden(plan.connection), run_outermost(_, plan, body))
       |> result.map_error(fn(reason) {
         plan_error(plan, failure(None, None, reason))
       })
@@ -302,7 +304,7 @@ fn run_outermost(
   use _begun <- result.try(
     run_held_sql(held, begin_sql(plan)) |> result.map_error(plan_error(plan, _)),
   )
-  case body(in_open_transaction(held, 0)) {
+  case body(hidden_to_connection(in_open_transaction(held, 0))) {
     Ok(value) ->
       commit_held(held)
       |> result.replace(value)
@@ -404,7 +406,7 @@ fn run_nested(
     run_held_sql(held, "SAVEPOINT " <> name)
     |> result.map_error(plan_error(plan, _)),
   )
-  case body(in_open_transaction(held, savepoints + 1)) {
+  case body(hidden_to_connection(in_open_transaction(held, savepoints + 1))) {
     Ok(value) ->
       release_savepoint(held, plan, name)
       |> result.replace(value)

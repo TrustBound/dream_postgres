@@ -646,10 +646,6 @@ pub fn pool_events(config: Config, subject: Subject(PoolEvent)) -> Config {
   Config(..config, pool_events: Some(subject))
 }
 
-/// The settings that each call on a pool needs. The pool carries them.
-pub type Settings =
-  connection_state.Settings
-
 /// The most connections the pool of the config holds.
 @internal
 pub fn connection_count(config: Config) -> Int {
@@ -758,7 +754,7 @@ pub fn pool_settings(
   config: Config,
   lowest_interceptors: List(Interceptor),
   replay: Option(Replay),
-) -> Settings {
+) -> connection_state.Settings {
   connection_state.new_settings(
     host: config.host,
     port: config.port,
@@ -787,7 +783,7 @@ pub fn pool_config(
   config: Config,
   lowest_interceptors: List(Interceptor),
   replay: Option(Replay),
-) -> Result(PoolConfig(Settings), Error(PostgresError)) {
+) -> Result(PoolConfig(connection_state.Settings), Error(PostgresError)) {
   pool_settings(config, lowest_interceptors, replay)
   |> driver_pool_config(config, _)
 }
