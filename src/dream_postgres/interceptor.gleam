@@ -49,7 +49,7 @@
 //// reader and the same error mapping as a real one: a simulated deadlock
 //// is `Retry`, and in a transaction it rolls the transaction back.
 
-import dream_postgres/codec.{type Field, field_to_hidden}
+import dream_postgres/codec.{type Field, field_to_hidden, hidden_to_field}
 import dream_postgres/error.{
   type Reason, ClosedByServer, ConnectionLost, ErrorSeverity, InterceptorFailed,
   QueryTimeout, Server, ServerError,
@@ -57,14 +57,15 @@ import dream_postgres/error.{
 import dream_postgres/internal/copy/request
 import dream_postgres/internal/query/definition
 import dream_postgres/raw.{
-  type CommandResult, type StatementDescription, type TypeDescription, Base,
-  ColumnDescription, CommandResult, StatementDescription, TypeDescription,
+  type Cell, type ColumnDescription, type CommandResult,
+  type StatementDescription, type TypeDescription, Base, ColumnDescription,
+  CommandResult, StatementDescription, TypeDescription,
 }
 import dream_postgres/sql_state.{type SqlState}
 import dream_postgres/table.{type Table}
 import gleam/int
 import gleam/list
-import gleam/option.{type Option, None}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
@@ -124,6 +125,18 @@ pub fn row_feed_to_hidden(rows: RowFeed) -> request.RowFeed {
 @internal
 pub fn hidden_to_row_feed(hidden: request.RowFeed) -> RowFeed {
   RowFeed(hidden:)
+}
+
+/// The fields of the next row of a `CopyFrom` and the feed of the rows
+/// after it, or `None` after the last row. Each read makes the rows again
+/// from the rows of the app, so reading the rows does not use them up: the
+/// COPY still sends every row.
+pub fn next_copy_row(rows: RowFeed) -> Option(#(List(Field), RowFeed)) {
+  case request.next_row(rows.hidden) {
+    Some(#(values, rest)) ->
+      Some(#(list.map(values, hidden_to_field), RowFeed(hidden: rest)))
+    None -> None
+  }
 }
 
 /// The rows of a `CopyToAnswer`: where they come from, and the watchers
@@ -238,46 +251,129 @@ pub fn column(name: String, type_name: String) -> Column {
 /// }
 /// ```
 pub fn rows(columns: List(Column), values: List(List(Field))) -> Outcome {
-  let types =
-    list.index_map(columns, fn(result_column, index) {
-      TypeDescription(
-        id: index + 1,
-        schema: "pg_catalog",
-        name: result_column.type_name,
-        kind: Base,
-      )
-    })
-  // Each column type is a base type, which has no parts to look up.
-  let lookup = fn(_type_id) { Error(Nil) }
-  use cells <- result.try(
-    list.try_map(values, fn(row_values) {
-      row_values
-      |> list.map(field_to_hidden)
-      |> definition.write_values(types, lookup)
-      |> result.map(fn(written) { written.values })
-    }),
-  )
-  let count = list.length(cells)
-  Ok(StatementAnswer(
-    description: StatementDescription(
-      parameters: [],
-      columns: list.map2(columns, types, fn(result_column, description) {
-        ColumnDescription(
-          name: result_column.name,
-          type_id: description.id,
-          type_modifier: -1,
-          table_id: 0,
-          column_number: 0,
-        )
-      }),
-    ),
-    types:,
+  use written <- result.map(write_answer_rows(columns, values))
+  let count = list.length(written.rows)
+  StatementAnswer(
+    description: written.description,
+    types: written.types,
     result: CommandResult(
-      rows: cells,
+      rows: written.rows,
       tag: "SELECT " <> int.to_string(count),
       count:,
     ),
-  ))
+  )
+}
+
+/// An answer to a `CopyTo` with these rows, with no database: the COPY TO
+/// twin of `rows`. Each row gives one field for each column, in order, and
+/// each field is checked against the type of its column and written with
+/// its codec.
+///
+/// ### Answer a COPY TO with rows <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/answer_user_export.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/codec.{field, int, nullable, text}
+/// import dream_postgres/interceptor.{
+///   type Outcome, type Request, CopyFrom, CopyTo, Sql, Statement, column,
+///   copy_to_rows,
+/// }
+/// import gleam/option.{None, Some}
+///
+/// pub fn answer_user_export(
+///   request: Request,
+///   next: fn(Request) -> Outcome,
+/// ) -> Outcome {
+///   case request.kind {
+///     CopyTo ->
+///       copy_to_rows([column("id", "int4"), column("email", "text")], [
+///         [field(int, 1), field(nullable(text), Some("ada@example.com"))],
+///         [field(int, 2), field(nullable(text), None)],
+///       ])
+///     Statement | Sql | CopyFrom(..) -> next(request)
+///   }
+/// }
+/// ```
+pub fn copy_to_rows(
+  columns: List(Column),
+  values: List(List(Field)),
+) -> Outcome {
+  use written <- result.map(write_answer_rows(columns, values))
+  CopyToAnswer(
+    description: written.description,
+    types: written.types,
+    rows: request.copy_rows(
+      request.RecordedRows(rows: written.rows, ending: Ok(Nil)),
+      [],
+    )
+      |> hidden_to_copy_rows,
+  )
+}
+
+/// The description, the types and the written cells of the rows of an
+/// answer that `rows` or `copy_to_rows` makes.
+type WrittenAnswer {
+  WrittenAnswer(
+    description: StatementDescription(String),
+    types: List(TypeDescription),
+    rows: List(List(Cell)),
+  )
+}
+
+/// Writes each row of an answer with the codecs of its fields, checked
+/// against the base type of each column.
+fn write_answer_rows(
+  columns: List(Column),
+  values: List(List(Field)),
+) -> Result(WrittenAnswer, Reason) {
+  let types = list.index_map(columns, column_type)
+  use rows <- result.map(
+    list.try_map(values, fn(row_values) { write_answer_row(row_values, types) }),
+  )
+  WrittenAnswer(
+    description: StatementDescription(
+      parameters: [],
+      columns: list.map2(columns, types, column_description),
+    ),
+    types:,
+    rows:,
+  )
+}
+
+/// The base type of the column at `index`, numbered from 1.
+fn column_type(result_column: Column, index: Int) -> TypeDescription {
+  TypeDescription(
+    id: index + 1,
+    schema: "pg_catalog",
+    name: result_column.type_name,
+    kind: Base,
+  )
+}
+
+/// The description of a column of an answer, with its type.
+fn column_description(
+  result_column: Column,
+  description: TypeDescription,
+) -> ColumnDescription(String) {
+  ColumnDescription(
+    name: result_column.name,
+    type_id: description.id,
+    type_modifier: -1,
+    table_id: 0,
+    column_number: 0,
+  )
+}
+
+/// The cells of one row of an answer, each field written for the type of
+/// its column. Each column type is a base type, which has no parts to look
+/// up.
+fn write_answer_row(
+  row_values: List(Field),
+  types: List(TypeDescription),
+) -> Result(List(Cell), Reason) {
+  row_values
+  |> list.map(field_to_hidden)
+  |> definition.write_values(types, fn(_type_id) { Error(Nil) })
+  |> result.map(fn(written) { written.values })
 }
 
 /// An answer of a command with no rows and its tag, with no database. The

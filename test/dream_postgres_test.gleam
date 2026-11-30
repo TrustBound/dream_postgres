@@ -32,6 +32,7 @@ import dream_postgres/runner_test
 import dream_postgres/secrets_test
 import dream_postgres/sql_state_test
 import dream_postgres/supervision_test
+import dream_postgres/table_test
 import dream_postgres/text_search_vector_codecs_test
 import dream_postgres/time_codecs_test
 import dream_postgres/verify_test
@@ -72,6 +73,7 @@ pub fn main() {
     raw_test.tests(),
     copy_stream_test.tests(),
     copy_test.tests(),
+    table_test.tests(),
     recording_test.tests(),
     secrets_test.unit_tests(),
     secrets_test.tests(),

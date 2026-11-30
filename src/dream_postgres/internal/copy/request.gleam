@@ -35,6 +35,23 @@ pub fn table_in_schema(schema: String, name: String) -> Table {
   TableInSchema(schema:, name:)
 }
 
+/// The name of the table, without its schema.
+pub fn table_name(table: Table) -> String {
+  case table {
+    Table(name:) -> name
+    TableInSchema(name:, ..) -> name
+  }
+}
+
+/// The schema of the table, or `None` for a table found through the
+/// search path.
+pub fn table_schema(table: Table) -> Option(String) {
+  case table {
+    Table(..) -> None
+    TableInSchema(schema:, ..) -> Some(schema)
+  }
+}
+
 /// The table as SQL, each part quoted as an identifier.
 pub fn table_sql(table: Table) -> String {
   case table {
