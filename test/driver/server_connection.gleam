@@ -14,34 +14,36 @@
 //// servers keep a connection open until it ends, so every start has a
 //// stop.
 
-import dream_postgres/driver/connection.{start, stop, supervised}
-import dream_postgres/driver/connection/backoff.{Backoff}
-import dream_postgres/driver/connection/call.{type Connection}
-import dream_postgres/driver/connection/event.{
+import dream_postgres/internal/driver/connection.{start, stop, supervised}
+import dream_postgres/internal/driver/connection/backoff.{Backoff}
+import dream_postgres/internal/driver/connection/call.{type Connection}
+import dream_postgres/internal/driver/connection/event.{
   type ConnectionEvent, Connected, LoginRefused, ReconnectFailed, Reconnected,
 }
-import dream_postgres/driver/connection/extended_query.{run}
-import dream_postgres/driver/connection/outcome.{type Outcome, Outcome}
-import dream_postgres/driver/connection/request_failure.{type SimpleQueryError}
-import dream_postgres/driver/connection/settings.{
+import dream_postgres/internal/driver/connection/extended_query.{run}
+import dream_postgres/internal/driver/connection/outcome.{type Outcome, Outcome}
+import dream_postgres/internal/driver/connection/request_failure.{
+  type SimpleQueryError,
+}
+import dream_postgres/internal/driver/connection/settings.{
   type ConnectionConfig, type StatementCaching, CacheStatements,
   ConnectionConfig,
 }
-import dream_postgres/driver/connection/simple_query.{run_simple_query}
-import dream_postgres/driver/connection/statement as connection_statement
-import dream_postgres/driver/connection/status.{
+import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
+import dream_postgres/internal/driver/connection/statement as connection_statement
+import dream_postgres/internal/driver/connection/status.{
   server_parameter, transaction_status,
 }
-import dream_postgres/driver/deadline.{Within}
-import dream_postgres/driver/login.{ServerRejectedLogin}
-import dream_postgres/driver/login/login_config.{
+import dream_postgres/internal/driver/deadline.{Within}
+import dream_postgres/internal/driver/login.{ServerRejectedLogin}
+import dream_postgres/internal/driver/login/login_config.{
   type ChannelBindingSetting, type LoginConfig, type Password,
   PreferChannelBinding, RequireChannelBinding,
 }
-import dream_postgres/driver/message.{type ProtocolVersion, Protocol30}
-import dream_postgres/driver/session_text.{utf8_text}
-import dream_postgres/driver/statement_cache.{default_limit}
-import dream_postgres/driver/transport.{
+import dream_postgres/internal/driver/message.{type ProtocolVersion, Protocol30}
+import dream_postgres/internal/driver/session_text.{utf8_text}
+import dream_postgres/internal/driver/statement_cache.{default_limit}
+import dream_postgres/internal/driver/transport.{
   type Address, type Tls, NoTls, TransportConfig, address,
 }
 import dream_postgres/raw.{type Cell, CommandResult, Text}

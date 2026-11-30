@@ -12,27 +12,35 @@
 //// connections open on the shared servers until it stops, so every start
 //// has a stop.
 
-import dream_postgres/driver/connection.{stop}
-import dream_postgres/driver/connection/backoff.{Backoff}
-import dream_postgres/driver/connection/call.{type Connection}
-import dream_postgres/driver/connection/event.{
+import dream_postgres/internal/driver/connection.{stop}
+import dream_postgres/internal/driver/connection/backoff.{Backoff}
+import dream_postgres/internal/driver/connection/call.{type Connection}
+import dream_postgres/internal/driver/connection/event.{
   type ConnectionEvent, Connected, Disconnected, ReconnectFailed,
 }
-import dream_postgres/driver/connection/outcome.{type Outcome}
-import dream_postgres/driver/connection/request_failure.{type SimpleQueryError}
-import dream_postgres/driver/connection/settings.{ConnectionConfig} as connection_settings
-import dream_postgres/driver/connection/simple_query.{run_simple_query}
-import dream_postgres/driver/connection/statement as connection_statement
-import dream_postgres/driver/connection/status.{transaction_status}
-import dream_postgres/driver/deadline.{Within}
-import dream_postgres/driver/message.{type TransactionStatus}
-import dream_postgres/driver/pool
-import dream_postgres/driver/pool/holds as pool_holds
-import dream_postgres/driver/pool/pool_event.{type PoolEvent, MemberFree}
-import dream_postgres/driver/pool/pool_failure.{type HoldError}
-import dream_postgres/driver/pool/pool_message.{type Pool, type PoolMessage}
-import dream_postgres/driver/pool/pool_settings.{type PoolConfig, PoolConfig}
-import dream_postgres/driver/pool/pool_status.{type PoolStatus}
+import dream_postgres/internal/driver/connection/outcome.{type Outcome}
+import dream_postgres/internal/driver/connection/request_failure.{
+  type SimpleQueryError,
+}
+import dream_postgres/internal/driver/connection/settings.{ConnectionConfig} as connection_settings
+import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
+import dream_postgres/internal/driver/connection/statement as connection_statement
+import dream_postgres/internal/driver/connection/status.{transaction_status}
+import dream_postgres/internal/driver/deadline.{Within}
+import dream_postgres/internal/driver/message.{type TransactionStatus}
+import dream_postgres/internal/driver/pool
+import dream_postgres/internal/driver/pool/holds as pool_holds
+import dream_postgres/internal/driver/pool/pool_event.{
+  type PoolEvent, MemberFree,
+}
+import dream_postgres/internal/driver/pool/pool_failure.{type HoldError}
+import dream_postgres/internal/driver/pool/pool_message.{
+  type Pool, type PoolMessage,
+}
+import dream_postgres/internal/driver/pool/pool_settings.{
+  type PoolConfig, PoolConfig,
+}
+import dream_postgres/internal/driver/pool/pool_status.{type PoolStatus}
 import dream_test/context.{type Context}
 import driver/proxy.{type Proxy, start_proxy, stop_proxy}
 import driver/server_connection.{

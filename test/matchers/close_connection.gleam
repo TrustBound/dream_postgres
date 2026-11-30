@@ -1,6 +1,6 @@
 //// Closes a transport connection in a matcher chain.
 
-import dream_postgres/driver/transport.{type Connection, close}
+import dream_postgres/internal/driver/transport.{type Connection, close}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Closes the connection, and gives the closed connection to the next

@@ -4,9 +4,11 @@
 //// `positive_int` and `pair`. A type it does not know fails with
 //// `QueryTimeout(stopped_on_server: True)`.
 
-import dream_postgres/driver/message.{type Format}
 import dream_postgres/error.{type Reason, QueryTimeout}
-import dream_postgres/query/runner.{type Executor, type RunFailure, Executor}
+import dream_postgres/internal/driver/message.{type Format}
+import dream_postgres/internal/query/runner.{
+  type Executor, type RunFailure, Executor,
+}
 import dream_postgres/raw.{
   type Cell, type CommandResult, type StatementDescription, type TypeDescription,
   CommandResult,

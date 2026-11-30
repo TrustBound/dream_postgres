@@ -6,29 +6,29 @@
 //// table stays on the server.
 
 import dream_postgres/codec
-import dream_postgres/driver/catalog
-import dream_postgres/driver/catalog_table
-import dream_postgres/driver/channel_binding
-import dream_postgres/driver/connection/event as connection_event
-import dream_postgres/driver/connection/outcome as connection_outcome
-import dream_postgres/driver/connection/request_failure as connection_request_failure
-import dream_postgres/driver/deadline.{Unbounded, Within}
-import dream_postgres/driver/login
-import dream_postgres/driver/login/login_config
-import dream_postgres/driver/message.{BinaryFormat, Idle}
-import dream_postgres/driver/pool/pool_failure
-import dream_postgres/driver/query/step as query_step
-import dream_postgres/driver/scram
-import dream_postgres/driver/transport
 import dream_postgres/error.{PostgresError}
-import dream_postgres/posix
-import dream_postgres/query/definition
-import dream_postgres/query/query_end.{
+import dream_postgres/internal/driver/catalog
+import dream_postgres/internal/driver/catalog_table
+import dream_postgres/internal/driver/channel_binding
+import dream_postgres/internal/driver/connection/event as connection_event
+import dream_postgres/internal/driver/connection/outcome as connection_outcome
+import dream_postgres/internal/driver/connection/request_failure as connection_request_failure
+import dream_postgres/internal/driver/deadline.{Unbounded, Within}
+import dream_postgres/internal/driver/login
+import dream_postgres/internal/driver/login/login_config
+import dream_postgres/internal/driver/message.{BinaryFormat, Idle}
+import dream_postgres/internal/driver/pool/pool_failure
+import dream_postgres/internal/driver/query/step as query_step
+import dream_postgres/internal/driver/scram
+import dream_postgres/internal/driver/transport
+import dream_postgres/internal/query/definition
+import dream_postgres/internal/query/query_end.{
   EndsAt, NoEnd, monotonic_milliseconds, next_call_deadline,
 }
-import dream_postgres/query/runner
+import dream_postgres/internal/query/runner
+import dream_postgres/internal/row/reader.{column, row, single}
+import dream_postgres/posix
 import dream_postgres/raw.{Text}
-import dream_postgres/row/reader.{column, row, single}
 import dream_postgres/sql_state.{SyntaxError, UniqueViolation}
 import dream_test/context
 import dream_test/matchers.{
@@ -2001,11 +2001,11 @@ pub fn mapping_tests() -> TestSuite {
         |> or_fail_with("Expected UnknownType(90000)")
       }),
       unit.it(
-        "LoadFailed(HousekeepingFailed(DeadlinePassed(False))) maps",
+        "LoadFailed(FixedStatementFailed(DeadlinePassed(False))) maps",
         fn() {
           // Act and assert
           catalog.LoadFailed(
-            connection_request_failure.HousekeepingFailed(
+            connection_request_failure.FixedStatementFailed(
               connection_request_failure.DeadlinePassed(False),
             ),
           )
@@ -2016,11 +2016,11 @@ pub fn mapping_tests() -> TestSuite {
         },
       ),
       unit.it(
-        "LoadFailed(HousekeepingNotConnected(TransportRefused(ConnectRefused))) maps",
+        "LoadFailed(FixedStatementNotConnected(TransportRefused(ConnectRefused))) maps",
         fn() {
           // Act and assert
           catalog.LoadFailed(
-            connection_request_failure.HousekeepingNotConnected(
+            connection_request_failure.FixedStatementNotConnected(
               connection_event.TransportRefused(transport.ConnectRefused),
             ),
           )
@@ -2037,9 +2037,9 @@ pub fn mapping_tests() -> TestSuite {
           )
         },
       ),
-      unit.it("LoadFailed(HousekeepingRefused(report, Idle)) maps", fn() {
+      unit.it("LoadFailed(FixedStatementRefused(report, Idle)) maps", fn() {
         // Act and assert
-        catalog.LoadFailed(connection_request_failure.HousekeepingRefused(
+        catalog.LoadFailed(connection_request_failure.FixedStatementRefused(
           server_reports.administrator_shutdown(),
           Idle,
         ))
@@ -2054,10 +2054,10 @@ pub fn mapping_tests() -> TestSuite {
         )
         |> or_fail_with("Expected the report as a Server reason")
       }),
-      unit.it("LoadFailed(HousekeepingAnswerUnexpected) maps", fn() {
+      unit.it("LoadFailed(FixedStatementAnswerUnexpected) maps", fn() {
         // Act and assert
         catalog.LoadFailed(
-          connection_request_failure.HousekeepingAnswerUnexpected,
+          connection_request_failure.FixedStatementAnswerUnexpected,
         )
         |> should
         |> map_catalog_error()

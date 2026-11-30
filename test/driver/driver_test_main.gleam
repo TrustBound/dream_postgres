@@ -14,11 +14,11 @@ import driver/catalog_test
 import driver/channel_binding_test
 import driver/connection_copy_test
 import driver/connection_events_test
-import driver/connection_housekeeping_test
+import driver/connection_fixed_statement_test
 import driver/connection_test
 import driver/decode_test
 import driver/encode_test
-import driver/housekeeping_sql_test
+import driver/fixed_statement_test
 import driver/listener_name_test
 import driver/listener_test
 import driver/login_server_test
@@ -49,7 +49,7 @@ pub fn suites() -> List(TestSuite) {
   [
     bit_array_test.tests(),
     encode_test.tests(),
-    housekeeping_sql_test.tests(),
+    fixed_statement_test.tests(),
     decode_test.tests(),
     query_test.tests(),
     query_copy_test.tests(),
@@ -67,7 +67,7 @@ pub fn suites() -> List(TestSuite) {
     connection_test.tests(),
     prepare_refresh_test.tests(),
     connection_copy_test.tests(),
-    connection_housekeeping_test.tests(),
+    connection_fixed_statement_test.tests(),
     pool_test.tests(),
     pool_without_database_test.tests(),
     catalog_table_test.tests(),
@@ -87,14 +87,14 @@ pub fn suites() -> List(TestSuite) {
 }
 
 /// Runs the driver tests, and fails below 100% line coverage of
-/// `src/dream_postgres/driver`.
+/// `src/dream_postgres/internal/driver`.
 pub fn main() -> Nil {
   runner.new(suites())
   |> runner.progress_reporter(progress.new())
   |> runner.results_reporters([bdd.new()])
   |> runner.coverage(
     coverage.new()
-    |> source_directory("src/dream_postgres/driver")
+    |> source_directory("src/dream_postgres/internal/driver")
     |> show_missing()
     |> minimum_percent(100.0),
   )

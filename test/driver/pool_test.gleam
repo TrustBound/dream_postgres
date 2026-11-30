@@ -1,4 +1,4 @@
-//// Tests for `dream_postgres/driver/pool`, the pool and its holds, on the
+//// Tests for `dream_postgres/internal/driver/pool`, the pool and its holds, on the
 //// driver servers of PostgreSQL 16 to 19. A test proxy between the pool
 //// and the server breaks a connection on purpose, and a control
 //// connection straight to the server watches and controls the server, so
@@ -10,33 +10,35 @@
 //// teardowns of `driver/server_pool` start and stop every pool, connection
 //// and proxy.
 
-import dream_postgres/driver/catalog.{CatalogProcessDown}
-import dream_postgres/driver/connection/event.{
+import dream_postgres/internal/driver/catalog.{CatalogProcessDown}
+import dream_postgres/internal/driver/connection/event.{
   type ConnectionEvent, Connected, ConnectionLost, Disconnected, SocketFailed,
   TransportRefused,
 }
-import dream_postgres/driver/connection/outcome.{type Outcome}
-import dream_postgres/driver/connection/request_failure.{
+import dream_postgres/internal/driver/connection/outcome.{type Outcome}
+import dream_postgres/internal/driver/connection/request_failure.{
   type SimpleQueryError, ConnectionProcessDown, SimpleQueryRequestFailed,
 }
-import dream_postgres/driver/deadline.{Within}
-import dream_postgres/driver/message.{
+import dream_postgres/internal/driver/deadline.{Within}
+import dream_postgres/internal/driver/message.{
   type TransactionStatus, Idle, InTransaction,
 }
-import dream_postgres/driver/pool
-import dream_postgres/driver/pool/holds as pool_holds
-import dream_postgres/driver/pool/pool_event.{
+import dream_postgres/internal/driver/pool
+import dream_postgres/internal/driver/pool/holds as pool_holds
+import dream_postgres/internal/driver/pool/pool_event.{
   type PoolEvent, HoldRefused, HoldWaiting, MemberConnected, MemberDisconnected,
   MemberFree, MemberHeld, MemberReplacing, MemberReturned, PoolStopping,
 }
-import dream_postgres/driver/pool/pool_failure.{
+import dream_postgres/internal/driver/pool/pool_failure.{
   type HoldError, type PoolNotRunning, ConnectFailed, HoldDeadlinePassed,
   InvalidHealthCheckInterval, InvalidSize, PoolNotRunning, PoolStopped,
 }
-import dream_postgres/driver/pool/pool_message.{type Pool}
-import dream_postgres/driver/pool/pool_settings.{type PoolConfig}
-import dream_postgres/driver/pool/pool_status.{type PoolStatus, PoolStatus}
-import dream_postgres/driver/transport.{ConnectRefused, SocketClosed}
+import dream_postgres/internal/driver/pool/pool_message.{type Pool}
+import dream_postgres/internal/driver/pool/pool_settings.{type PoolConfig}
+import dream_postgres/internal/driver/pool/pool_status.{
+  type PoolStatus, PoolStatus,
+}
+import dream_postgres/internal/driver/transport.{ConnectRefused, SocketClosed}
 import dream_test/context
 import dream_test/matchers.{
   be_equal, be_error, be_ok, be_some, have_length, or_fail_with, should,
@@ -94,7 +96,7 @@ import matchers/extract_type_name.{extract_type_name}
 /// The tests of the pool. The describes run one after the other; the
 /// tests of one describe run at the same time.
 pub fn tests() -> TestSuite {
-  suite.group("dream_postgres/driver/pool", [
+  suite.group("dream_postgres/internal/driver/pool", [
     pool_tests(),
     proxied_tests(),
     start_tests(),

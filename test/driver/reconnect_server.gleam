@@ -3,17 +3,19 @@
 //// `driver_reconnect_server_ffi.erl`), for the tests of the setup
 //// deadline on a reconnect.
 
-import dream_postgres/driver/connection
-import dream_postgres/driver/connection/backoff.{Backoff}
-import dream_postgres/driver/connection/call.{type Connection}
-import dream_postgres/driver/connection/event.{
+import dream_postgres/internal/driver/connection
+import dream_postgres/internal/driver/connection/backoff.{Backoff}
+import dream_postgres/internal/driver/connection/call.{type Connection}
+import dream_postgres/internal/driver/connection/event.{
   type ConnectionEvent, ConnectFailed,
 }
-import dream_postgres/driver/connection/request_failure.{type SimpleQueryError}
-import dream_postgres/driver/connection/settings.{ConnectionConfig}
-import dream_postgres/driver/connection/simple_query as connection_simple_query
-import dream_postgres/driver/connection/statement as connection_statement
-import dream_postgres/driver/deadline.{Within}
+import dream_postgres/internal/driver/connection/request_failure.{
+  type SimpleQueryError,
+}
+import dream_postgres/internal/driver/connection/settings.{ConnectionConfig}
+import dream_postgres/internal/driver/connection/simple_query as connection_simple_query
+import dream_postgres/internal/driver/connection/statement as connection_statement
+import dream_postgres/internal/driver/deadline.{Within}
 import dream_test/context.{type Context}
 import driver/server_connection.{
   connection_config, next_event, start_watched, stop_connection,

@@ -1,17 +1,17 @@
-//// Tests for `dream_postgres/driver/encode`: the exact bytes of every
+//// Tests for `dream_postgres/internal/driver/encode`: the exact bytes of every
 //// frontend message, written out from the layouts of the PostgreSQL
 //// documentation ("Message Formats"), and each value that a layout cannot
 //// hold.
 
-import dream_postgres/driver/encode.{encode, length_field}
-import dream_postgres/driver/message.{
+import dream_postgres/internal/driver/encode.{encode, length_field}
+import dream_postgres/internal/driver/message.{
   type EncodeError, type FrontendMessage, BinaryFormat, Bind, CancelRequest,
   Close, CopyData, CopyDone, CopyFail, Describe, Execute, Flush, FunctionCall,
   GssEncryptionRequest, GssResponse, NumberOutOfRange, Parse, Portal, Query,
   SecretKeyLengthOutOfRange, SslRequest, Statement, Sync, Terminate, TextFormat,
   TooManyItems, ZeroByteInString,
 }
-import dream_postgres/driver/session_text.{utf8_text}
+import dream_postgres/internal/driver/session_text.{utf8_text}
 import dream_postgres/raw.{Binary, Null, Text}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -20,7 +20,7 @@ import gleam/list.{map, repeat}
 
 /// The tests of the encoder.
 pub fn tests() -> TestSuite {
-  describe("dream_postgres/driver/encode", [
+  describe("dream_postgres/internal/driver/encode", [
     group(
       "the bytes of each frontend message",
       map(message_cases(), bytes_test),

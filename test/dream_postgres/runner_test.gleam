@@ -2,15 +2,15 @@
 //// and the read of the rows.
 
 import dream_postgres/codec
-import dream_postgres/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/error.{
   ColumnCountMismatch, DecodeFailed, ParameterCountMismatch, PostgresError,
   QueryTimeout, StatementChangedDuringRun, TooManyRows,
 }
-import dream_postgres/query/definition
-import dream_postgres/query/runner.{RunFailed, StatementChanged}
+import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
+import dream_postgres/internal/query/definition
+import dream_postgres/internal/query/runner.{RunFailed, StatementChanged}
+import dream_postgres/internal/row/reader.{single}
 import dream_postgres/raw.{Binary, ParameterDescription, StatementDescription}
-import dream_postgres/row/reader.{single}
 import dream_test/matchers.{
   be_equal, be_error, be_none, be_ok, be_some, or_fail_with, should,
 }

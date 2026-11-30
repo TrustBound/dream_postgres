@@ -1,14 +1,14 @@
-//// Inputs of the copy step of `dream_postgres/driver/query/copy_step` for its
+//// Inputs of the copy step of `dream_postgres/internal/driver/query/copy_step` for its
 //// tests: messages of the server and calls of the app, in the flows of the
 //// PostgreSQL documentation ("Message Flow", "COPY Operations"), and what
 //// the step gives back for each.
 
-import dream_postgres/driver/message.{
+import dream_postgres/internal/driver/message.{
   type BackendMessage, type ServerReport, type TransactionStatus, BindComplete,
   CopyInResponse, CopyOutResponse, ParseComplete, ServerReport, TextFormat,
 }
-import dream_postgres/driver/query/copy_step.{type CopyState} as query_copy_step
-import dream_postgres/driver/query/step.{
+import dream_postgres/internal/driver/query/copy_step.{type CopyState} as query_copy_step
+import dream_postgres/internal/driver/query/step.{
   type CopyResult, type Failure, type Outcome, type Phase, CopyFrom, Outcome,
 } as query_step
 import gleam/bit_array

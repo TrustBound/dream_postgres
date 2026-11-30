@@ -1,6 +1,6 @@
 //// Extracts the SQLSTATE code of a run that the server refused.
 
-import dream_postgres/driver/connection/request_failure.{
+import dream_postgres/internal/driver/connection/request_failure.{
   type RunError, RunRefused,
 }
 import dream_test/types.{

@@ -1,11 +1,13 @@
 //// Extracts the message of a protocol violation during a request.
 
-import dream_postgres/driver/connection/event.{ProtocolViolation}
-import dream_postgres/driver/connection/outcome.{UnexpectedServerMessage}
-import dream_postgres/driver/connection/request_failure.{
+import dream_postgres/internal/driver/connection/event.{ProtocolViolation}
+import dream_postgres/internal/driver/connection/outcome.{
+  UnexpectedServerMessage,
+}
+import dream_postgres/internal/driver/connection/request_failure.{
   type RequestFailure, ConnectionEnded,
 }
-import dream_postgres/driver/message.{type BackendMessage}
+import dream_postgres/internal/driver/message.{type BackendMessage}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }

@@ -1,4 +1,4 @@
-//// Tests for `dream_postgres/driver/login`: the checks of the settings, the
+//// Tests for `dream_postgres/internal/driver/login`: the checks of the settings, the
 //// StartupMessage, and the login state machine for each method, with the
 //// messages of a server written out by hand. No test needs a server.
 ////
@@ -8,8 +8,10 @@
 //// 17 and the server nonce suffix `server-nonce`. The MD5 value is
 //// `"md5" + md5(md5("pencil" + "ada").hexdigest() + "\x01\x02\x03\x04")`.
 
-import dream_postgres/driver/channel_binding.{UnsupportedSignatureAlgorithm}
-import dream_postgres/driver/login.{
+import dream_postgres/internal/driver/channel_binding.{
+  UnsupportedSignatureAlgorithm,
+}
+import dream_postgres/internal/driver/login.{
   type LoginError, type LoginOutcome, type LoginStartError, CancelKey,
   CertificateHashFailed, ChannelBindingNotOffered,
   ChannelBindingOfferedWithoutTls, ChannelBindingRequiresTls, CleartextLogin,
@@ -19,14 +21,14 @@ import dream_postgres/driver/login.{
   ServerRejectedLogin, SspiLogin, TrustLogin, UnexpectedMessage,
   UnsupportedLoginMethod, UnsupportedProtocolVersion, client_nonce,
 }
-import dream_postgres/driver/login/login_config.{
+import dream_postgres/internal/driver/login/login_config.{
   type ChannelBindingSetting, type ConfigError, type LoginConfig,
   DisableChannelBinding, DuplicateParameter, EmptyParameterName, EmptyUser,
   PreferChannelBinding, RequireChannelBinding, StartupMessageTooLong,
   UnsupportedClientEncoding, ZeroByteInParameter, ZeroByteInPassword, new,
   no_password, password, password_function,
 }
-import dream_postgres/driver/message.{
+import dream_postgres/internal/driver/message.{
   type BackendMessage, type ProtocolVersion, AuthenticationCleartextPassword,
   AuthenticationGss, AuthenticationKerberosV5, AuthenticationMd5Password,
   AuthenticationOk, AuthenticationSasl, AuthenticationSaslContinue,
@@ -34,10 +36,10 @@ import dream_postgres/driver/message.{
   Idle, NegotiateProtocolVersion, NoticeResponse, ParameterStatus, Protocol30,
   Protocol32, ReadyForQuery, ServerReport,
 }
-import dream_postgres/driver/scram.{
+import dream_postgres/internal/driver/scram.{
   InvalidServerFirstMessage, ServerNonceTooLong, ServerSignatureMismatch,
 }
-import dream_postgres/driver/session_text.{utf8_text}
+import dream_postgres/internal/driver/session_text.{utf8_text}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
@@ -61,7 +63,7 @@ import matchers/not_contain_text.{not_contain_text}
 
 /// The tests of the login.
 pub fn tests() -> TestSuite {
-  describe("dream_postgres/driver/login", [
+  describe("dream_postgres/internal/driver/login", [
     group("the StartupMessage", map(startup_cases(), startup_test)),
     group("settings that new refuses", map(config_error_cases(), config_test)),
     group("client_nonce", [

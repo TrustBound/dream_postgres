@@ -4,8 +4,10 @@
 //// session keeps the subscriptions, and a crash of the registry reaches a
 //// monitor of it.
 
-import dream_postgres/driver/listener.{from_name, monitor_registry, subscribe}
-import dream_postgres/driver/listener/process_message.{
+import dream_postgres/internal/driver/listener.{
+  from_name, monitor_registry, subscribe,
+}
+import dream_postgres/internal/driver/listener/process_message.{
   ListenerProcessDown, Listening, NotListening,
 }
 import dream_test/context

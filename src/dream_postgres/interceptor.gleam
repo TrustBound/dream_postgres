@@ -50,12 +50,12 @@
 //// is `Retry`, and in a transaction it rolls the transaction back.
 
 import dream_postgres/codec.{type Field}
-import dream_postgres/copy/request
 import dream_postgres/error.{
   type Reason, ClosedByServer, ConnectionLost, ErrorSeverity, InterceptorFailed,
   QueryTimeout, Server, ServerError,
 }
-import dream_postgres/query/definition
+import dream_postgres/internal/copy/request
+import dream_postgres/internal/query/definition
 import dream_postgres/raw.{
   type CommandResult, type StatementDescription, type TypeDescription, Base,
   ColumnDescription, CommandResult, StatementDescription, TypeDescription,

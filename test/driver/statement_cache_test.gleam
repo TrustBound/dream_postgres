@@ -1,7 +1,7 @@
-//// Tests for `dream_postgres/driver/statement_cache`, the pure cache of
+//// Tests for `dream_postgres/internal/driver/statement_cache`, the pure cache of
 //// named statements of one connection.
 
-import dream_postgres/driver/statement_cache.{
+import dream_postgres/internal/driver/statement_cache.{
   CachedStatement, forget, insert, lookup, make_room, new, new_name, take_stale,
 }
 import dream_postgres/raw.{StatementDescription}
@@ -13,7 +13,7 @@ const description = StatementDescription(parameters: [], columns: [])
 
 /// The tests of the statement cache.
 pub fn tests() -> TestSuite {
-  describe("dream_postgres/driver/statement_cache", [
+  describe("dream_postgres/internal/driver/statement_cache", [
     it("finds a statement by its SQL", fn() {
       // Arrange
       let cache = new(2) |> insert("SELECT 1", "s1", description)

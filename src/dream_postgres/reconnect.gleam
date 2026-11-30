@@ -1,7 +1,7 @@
 //// One wait before a connection tries to connect again, and the default
 //// strategy that picks it.
 
-import dream_postgres/driver/connection/backoff as connection_backoff
+import dream_postgres/internal/driver/connection/backoff as connection_backoff
 
 /// One wait before a connection tries to connect again.
 pub type ReconnectStep {

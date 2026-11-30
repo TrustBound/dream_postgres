@@ -1,10 +1,10 @@
 //// A matcher that gives the cells of the rows of an outcome of an
 //// interceptor.
 
-import dream_postgres/copy/request.{type CopyRows, on_recorded}
 import dream_postgres/interceptor.{
   type Outcome, CopyFromAnswer, CopyToAnswer, SqlAnswer, StatementAnswer,
 }
+import dream_postgres/internal/copy/request.{type CopyRows, on_recorded}
 import dream_postgres/raw.{type Cell}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,

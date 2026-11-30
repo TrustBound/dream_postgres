@@ -24,7 +24,6 @@
 //// }
 //// ```
 
-import dream_postgres/driver/message.{ServerReport}
 import dream_postgres/error.{
   type Reason, type ServerError, type Severity, AmbiguousColumnName,
   CatalogProcessDown, ChannelTooLong, ColumnCountMismatch, ColumnReadTwice,
@@ -46,6 +45,7 @@ import dream_postgres/error.{
   UnexpectedListenAnswer, UnexpectedNull, UnexpectedServerMessage, UnknownType,
   UnlistedSeverity, UnreadableCatalog, ValueOutOfRange, WarningSeverity,
 }
+import dream_postgres/internal/driver/message.{ServerReport}
 import dream_postgres/raw.{
   type Cell, type ColumnDescription, type CommandResult,
   type StatementDescription, type TypeDescription, type TypeKind, Array, Base,

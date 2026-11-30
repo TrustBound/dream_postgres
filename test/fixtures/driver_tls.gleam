@@ -2,7 +2,7 @@
 //// host and a port. The driver servers have the certificate
 //// `test/fixtures/ssl/server.crt`, which the test CA signs.
 
-import dream_postgres/driver/transport.{
+import dream_postgres/internal/driver/transport.{
   type Tls, type TransportConfig, type TransportError, AuthorityCertificates,
   AuthorityFile, CheckAuthorityAndHost, ConnectUnlisted, PostgresNegotiation,
   RequireTls, TransportConfig, address,

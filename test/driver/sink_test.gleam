@@ -1,15 +1,17 @@
-//// Tests for `dream_postgres/driver/sink`: a connection, a pool and a
+//// Tests for `dream_postgres/internal/driver/sink`: a connection, a pool and a
 //// listener send each event through a sink that maps it, and drop a sink
 //// whose map crashes while they keep working. The tests run on the first
 //// driver server. Each test waits for the message it expects, and no test
 //// sleeps.
 
-import dream_postgres/driver/connection.{stop}
-import dream_postgres/driver/connection/event.{Connected}
-import dream_postgres/driver/pool
-import dream_postgres/driver/pool/holds as pool_holds
-import dream_postgres/driver/pool/pool_event.{type PoolEvent, MemberConnected}
-import dream_postgres/driver/sink
+import dream_postgres/internal/driver/connection.{stop}
+import dream_postgres/internal/driver/connection/event.{Connected}
+import dream_postgres/internal/driver/pool
+import dream_postgres/internal/driver/pool/holds as pool_holds
+import dream_postgres/internal/driver/pool/pool_event.{
+  type PoolEvent, MemberConnected,
+}
+import dream_postgres/internal/driver/sink
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit
@@ -40,7 +42,7 @@ import matchers/extract_replaced_answers.{extract_replaced_answers}
 
 /// The tests of the sinks.
 pub fn tests() -> TestSuite {
-  suite.group("dream_postgres/driver/sink", [
+  suite.group("dream_postgres/internal/driver/sink", [
     connection_tests(),
     pool_tests(),
     listener_tests(),

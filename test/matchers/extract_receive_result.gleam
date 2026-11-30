@@ -1,6 +1,6 @@
 //// Receives bytes on a transport connection, and gives the result.
 
-import dream_postgres/driver/transport.{
+import dream_postgres/internal/driver/transport.{
   type Connection, type ReceiveError, receive,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}

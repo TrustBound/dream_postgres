@@ -28,24 +28,24 @@
 //// that PostgreSQL gives the parameter or the column. A codec that does not
 //// take that type stops the query before anything runs.
 
-import dream_postgres/codec/array
-import dream_postgres/codec/codec_type.{
+import dream_postgres/internal/codec/array
+import dream_postgres/internal/codec/codec_type.{
   accepts_function, decode_function, encode_function, new,
 }
-import dream_postgres/codec/composite
-import dream_postgres/codec/hstore
-import dream_postgres/codec/range as range_codecs
-import dream_postgres/codec/value_reading.{
+import dream_postgres/internal/codec/composite
+import dream_postgres/internal/codec/hstore
+import dream_postgres/internal/codec/range as range_codecs
+import dream_postgres/internal/codec/value_reading.{
   type DecodeIssue, Malformed, utf8_text,
 }
-import dream_postgres/driver/message.{BinaryFormat, TextFormat}
-import dream_postgres/query/definition
+import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
+import dream_postgres/internal/query/definition
+import dream_postgres/internal/row/reader.{type Row}
 import dream_postgres/range.{type Range}
 import dream_postgres/raw.{
   type Cell, type TypeDescription, Array, Base, Binary, Composite, Domain, Enum,
   Multirange, Null, Pseudo, Range, Text,
 }
-import dream_postgres/row/reader.{type Row}
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/list

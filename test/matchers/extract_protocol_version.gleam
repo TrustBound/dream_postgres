@@ -1,7 +1,7 @@
 //// Extracts the protocol_version of a login outcome.
 
-import dream_postgres/driver/login.{type LoginOutcome}
-import dream_postgres/driver/message.{type ProtocolVersion}
+import dream_postgres/internal/driver/login.{type LoginOutcome}
+import dream_postgres/internal/driver/message.{type ProtocolVersion}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Gives the `protocol_version` field of the outcome of a login.

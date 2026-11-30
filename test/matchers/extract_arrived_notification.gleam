@@ -1,7 +1,7 @@
 //// Extracts the notification of a listener message.
 
-import dream_postgres/driver/connection/outcome.{type Notification}
-import dream_postgres/driver/listener/process_message.{
+import dream_postgres/internal/driver/connection/outcome.{type Notification}
+import dream_postgres/internal/driver/listener/process_message.{
   type ListenerMessage, NotificationArrived,
 }
 import dream_test/types.{

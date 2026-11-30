@@ -1,8 +1,10 @@
 //// A matcher that gives the client reason of a failed prepare.
 
-import dream_postgres/driver/connection/request_failure.{type PrepareError}
 import dream_postgres/error.{type Reason}
-import dream_postgres/query/driver_executor
+import dream_postgres/internal/driver/connection/request_failure.{
+  type PrepareError,
+}
+import dream_postgres/internal/query/driver_executor
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import fixtures/endpoints
 

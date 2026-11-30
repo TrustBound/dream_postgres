@@ -7,13 +7,13 @@ import dream_postgres/config.{
   type Config, type Settings, check_times, connection_count, pool_config,
   pool_settings, recorder_attachment,
 }
-import dream_postgres/driver/pool as driver_pool
-import dream_postgres/driver/pool/pool_message
 import dream_postgres/error.{type PostgresError}
-import dream_postgres/error/failure.{failure_with_no_query}
 import dream_postgres/interceptor.{type Interceptor}
-import dream_postgres/pool/connection_state
-import dream_postgres/query/driver_executor
+import dream_postgres/internal/driver/pool as driver_pool
+import dream_postgres/internal/driver/pool/pool_message
+import dream_postgres/internal/error/failure.{failure_with_no_query}
+import dream_postgres/internal/pool/connection_state
+import dream_postgres/internal/query/driver_executor
 import dream_postgres/recorder
 import gleam/erlang/process
 import gleam/option.{None, Some}

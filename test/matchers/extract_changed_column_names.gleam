@@ -1,6 +1,6 @@
 //// Extracts the column names of the new description of a changed statement.
 
-import dream_postgres/driver/connection/request_failure.{
+import dream_postgres/internal/driver/connection/request_failure.{
   type RunError, RunStatementChanged,
 }
 import dream_postgres/raw.{type ColumnDescription}

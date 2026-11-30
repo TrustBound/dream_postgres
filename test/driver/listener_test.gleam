@@ -1,4 +1,4 @@
-//// Tests for `dream_postgres/driver/listener`, LISTEN and NOTIFY, on the
+//// Tests for `dream_postgres/internal/driver/listener`, LISTEN and NOTIFY, on the
 //// driver servers of PostgreSQL 16 to 19. A second connection controls
 //// the server: it sends the notifications, ends the listener's backend,
 //// and reads the listener's last statement from `pg_stat_activity`. A gate
@@ -8,21 +8,21 @@
 //// test sleeps. Setup hooks start each listener and stop it after the
 //// test.
 
-import dream_postgres/driver/connection/backoff.{Backoff}
-import dream_postgres/driver/connection/event.{TransportRefused}
-import dream_postgres/driver/connection/outcome.{Notification}
-import dream_postgres/driver/listener.{
+import dream_postgres/internal/driver/connection/backoff.{Backoff}
+import dream_postgres/internal/driver/connection/event.{TransportRefused}
+import dream_postgres/internal/driver/connection/outcome.{Notification}
+import dream_postgres/internal/driver/listener.{
   ConnectFailed, ListenerGone, ListenerNotStarted, start, stop, subscribe,
   supervised, unsubscribe,
 }
-import dream_postgres/driver/listener/process_message.{
+import dream_postgres/internal/driver/listener/process_message.{
   type ListenerConfig, type ListenerMessage, ChannelHasZeroByte, ChannelTooLong,
   ListenAnswerUnexpected, ListenDeadlinePassed, ListenFailed, ListenRefused,
   ListenerConnectionDown, ListenerProcessDown, Listening, NotListening,
   NotificationArrived, SubscribeFailed, SubscriberHasNoProcess,
 }
-import dream_postgres/driver/message.{Idle}
-import dream_postgres/driver/transport.{ConnectRefused}
+import dream_postgres/internal/driver/message.{Idle}
+import dream_postgres/internal/driver/transport.{ConnectRefused}
 import dream_test/context
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -78,7 +78,7 @@ import matchers/extract_channel_and_payload.{extract_channel_and_payload}
 /// The tests of the listener. The describes run one after the other; the
 /// tests of one group run at the same time.
 pub fn tests() -> TestSuite {
-  suite.group("dream_postgres/driver/listener", [
+  suite.group("dream_postgres/internal/driver/listener", [
     session_tests(),
     suite.group(
       "listening again after the backend ends",

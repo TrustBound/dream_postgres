@@ -1,8 +1,10 @@
 //// Extracts the report of a login that the server refused.
 
-import dream_postgres/driver/connection/event.{type ConnectError, LoginRefused}
-import dream_postgres/driver/login.{ServerRejectedLogin}
-import dream_postgres/driver/message.{type ServerReport}
+import dream_postgres/internal/driver/connection/event.{
+  type ConnectError, LoginRefused,
+}
+import dream_postgres/internal/driver/login.{ServerRejectedLogin}
+import dream_postgres/internal/driver/message.{type ServerReport}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }

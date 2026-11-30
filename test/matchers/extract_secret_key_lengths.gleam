@@ -1,6 +1,8 @@
 //// Extracts the secret key length of each BackendKeyData message.
 
-import dream_postgres/driver/message.{type BackendMessage, BackendKeyData}
+import dream_postgres/internal/driver/message.{
+  type BackendMessage, BackendKeyData,
+}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/bit_array.{byte_size}
 import gleam/list.{filter_map}

@@ -1,7 +1,7 @@
 //// A matcher that maps a statement cache of the client to the statement setting of the driver.
 
 import dream_postgres/config.{type StatementCache}
-import dream_postgres/driver/connection/settings as connection_settings
+import dream_postgres/internal/driver/connection/settings as connection_settings
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Map a statement cache of the client to the statement setting of the driver. The chain goes on with the result.
