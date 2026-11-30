@@ -8,10 +8,8 @@ import dream_postgres/error.{
   ProtocolViolation, ReaderDependsOnValue, UnexpectedNull, ValueOutOfRange,
 }
 import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
-import dream_postgres/internal/row/reader.{
-  column, column_at, column_named, row, single,
-}
 import dream_postgres/raw.{Binary, Null}
+import dream_postgres/row.{column, column_at, column_named, row, single}
 import dream_test/matchers.{
   be_equal, be_error, be_none, be_ok, or_fail_with, should,
 }

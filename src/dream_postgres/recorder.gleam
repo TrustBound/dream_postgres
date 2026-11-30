@@ -47,14 +47,14 @@
 //// mode, and the saved answer in `Playback` mode.
 
 import dream_errors.{type Error}
+import dream_postgres/codec.{type Field, field_to_hidden}
 import dream_postgres/error.{
   type PostgresError, type Reason, RecorderNotStarted, RecordingInUse,
   RecordingNotFound, RecordingNotWritten,
 }
 import dream_postgres/interceptor.{
-  type Interceptor, type Outcome, type Parameter, type Request, CopyFrom,
-  CopyFromAnswer, CopyTo, CopyToAnswer, Sql, SqlAnswer, Statement,
-  StatementAnswer,
+  type Interceptor, type Outcome, type Request, CopyFrom, CopyFromAnswer, CopyTo,
+  CopyToAnswer, Sql, SqlAnswer, Statement, StatementAnswer,
 }
 import dream_postgres/internal/copy/request.{
   type RowFeed, type RowWatcher, RecordedRows, RowWatcher, copy_rows,
@@ -400,7 +400,7 @@ pub fn stop(active_recorder: Recorder) -> Nil {
 pub fn sql_and_parameters(request: Request) -> String {
   let parameter_lines =
     list.index_map(request.parameters, fn(parameter, position) {
-      "$" <> int.to_string(position + 1) <> " " <> parameter_text(parameter)
+      "$" <> int.to_string(position + 1) <> " " <> field_text(parameter)
     })
   let row_lines = case request.kind {
     CopyFrom(rows:, ..) ->
@@ -455,7 +455,13 @@ fn kind_name(request: Request) -> String {
   }
 }
 
-fn parameter_text(parameter: Parameter) -> String {
+fn field_text(field: Field) -> String {
+  field
+  |> field_to_hidden
+  |> parameter_text
+}
+
+fn parameter_text(parameter: definition.Value) -> String {
   case definition.written(parameter) {
     Some(WrittenCell(type_description:, cell:)) ->
       type_description.name <> " " <> cell_text(cell)
@@ -474,8 +480,8 @@ fn cell_text(cell: Cell) -> String {
 
 fn feed_rows(
   rows: RowFeed,
-  read: List(List(Parameter)),
-) -> List(List(Parameter)) {
+  read: List(List(definition.Value)),
+) -> List(List(definition.Value)) {
   case request.next_row(rows) {
     Some(#(values, rest)) -> feed_rows(rest, [values, ..read])
     None -> list.reverse(read)

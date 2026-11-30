@@ -9,8 +9,9 @@ import dream_postgres/error.{
 import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/internal/query/definition
 import dream_postgres/internal/query/runner.{RunFailed, StatementChanged}
-import dream_postgres/internal/row/reader.{single}
+import dream_postgres/query.{parameter}
 import dream_postgres/raw.{Binary, ParameterDescription, StatementDescription}
+import dream_postgres/row.{single}
 import dream_test/matchers.{
   be_equal, be_error, be_none, be_ok, be_some, or_fail_with, should,
 }
@@ -211,7 +212,7 @@ pub fn tests() -> TestSuite {
       // Arrange
       let subject =
         definition.query("UPDATE posts SET title = title WHERE user_id = $1")
-        |> definition.parameter(codec.int, 7)
+        |> parameter(codec.int, 7)
       let executor =
         fake_executor.returning(
           StatementDescription(

@@ -3,14 +3,15 @@
 
 import dream_postgres/recorder.{sql_and_parameters}
 
-import dream_postgres/codec
+import dream_postgres/codec.{type Field, field_to_hidden, hidden_to_field}
 import dream_postgres/error.{InterceptorFailed}
 import dream_postgres/interceptor.{
   type Outcome, type Request, CopyFrom, CopyToAnswer, Request, SqlAnswer,
   Statement, StatementAnswer,
 }
 import dream_postgres/internal/copy/request.{RecordedRows, copy_rows}
-import dream_postgres/internal/query/definition.{type Value}
+import dream_postgres/internal/query/definition
+import dream_postgres/query.{secret_parameter}
 import dream_postgres/raw.{
   type Cell, type TypeDescription, Base, Binary, CommandResult,
   StatementDescription, TypeDescription,
@@ -125,12 +126,11 @@ pub fn copied_rows_of(type_name: String, rows: List(List(Cell))) -> Outcome {
 /// ```gleam
 /// normalize_inputs.written("uuid", Binary(normalize_inputs.uuid_bytes()))
 /// ```
-pub fn written(type_name: String, cell: Cell) -> Value {
-  definition.written_as(
-    codec.field(codec.bytea, <<>>),
-    type_named(type_name),
-    cell,
-  )
+pub fn written(type_name: String, cell: Cell) -> Field {
+  codec.field(codec.bytea, <<>>)
+  |> field_to_hidden
+  |> definition.written_as(type_named(type_name), cell)
+  |> hidden_to_field
 }
 
 /// The parameters of a query with one secret value of the codec `text`,
@@ -141,15 +141,16 @@ pub fn written(type_name: String, cell: Cell) -> Value {
 /// ```gleam
 /// normalize_inputs.statement("SELECT $1", normalize_inputs.written_secret())
 /// ```
-pub fn written_secret() -> List(Value) {
+pub fn written_secret() -> List(Field) {
   definition.query("SELECT $1")
-  |> definition.secret_parameter(codec.text, "hunter2")
+  |> secret_parameter(codec.text, "hunter2")
   |> definition.values
   |> list.map(definition.written_as(
     _,
     type_named("text"),
     Binary(<<"hunter2":utf8>>),
   ))
+  |> list.map(hidden_to_field)
 }
 
 /// A value of the codec `int` that was not written.
@@ -159,7 +160,7 @@ pub fn written_secret() -> List(Value) {
 /// ```gleam
 /// normalize_inputs.not_written()
 /// ```
-pub fn not_written() -> Value {
+pub fn not_written() -> Field {
   codec.field(codec.int, 1)
 }
 
@@ -170,7 +171,7 @@ pub fn not_written() -> Value {
 /// ```gleam
 /// normalize_inputs.statement("SELECT $1", [normalize_inputs.not_written()])
 /// ```
-pub fn statement(sql: String, parameters: List(Value)) -> Request {
+pub fn statement(sql: String, parameters: List(Field)) -> Request {
   Request(sql:, name: None, parameters:, kind: Statement)
 }
 
@@ -181,7 +182,7 @@ pub fn statement(sql: String, parameters: List(Value)) -> Request {
 /// ```gleam
 /// normalize_inputs.copy_from([[normalize_inputs.not_written()]])
 /// ```
-pub fn copy_from(rows: List(List(Value))) -> Request {
+pub fn copy_from(rows: List(List(Field))) -> Request {
   Request(
     sql: "COPY items FROM STDIN",
     name: None,
@@ -189,7 +190,7 @@ pub fn copy_from(rows: List(List(Value))) -> Request {
     kind: CopyFrom(
       table: request.table("items"),
       columns: ["value"],
-      rows: request.feed(rows, fn(row) { row }),
+      rows: request.feed(rows, list.map(_, field_to_hidden)),
     ),
   )
 }

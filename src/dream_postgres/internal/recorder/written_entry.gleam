@@ -1,6 +1,7 @@
 //// The entry that the recorder writes for a request that went to the server:
 //// its SQL, its parameters, its rows and its ending.
 
+import dream_postgres/codec.{field_to_hidden, hidden_to_field}
 import dream_postgres/error.{type Reason}
 import dream_postgres/interceptor.{
   type Outcome, type Request, CopyFrom, CopyFromAnswer, CopyTo, CopyToAnswer,
@@ -50,7 +51,10 @@ pub fn watched_request(request: Request, seen: Subject(WriteSeen)) -> Request {
     Statement | Sql | CopyTo ->
       Request(
         ..request,
-        parameters: watched_values(request.parameters, 0, seen),
+        parameters: request.parameters
+          |> list.map(field_to_hidden)
+          |> watched_values(0, seen)
+          |> list.map(hidden_to_field),
       )
   }
 }
@@ -97,7 +101,10 @@ pub fn written_request(request: Request, events: List(WriteSeen)) -> Request {
     Statement | Sql | CopyTo ->
       Request(
         ..request,
-        parameters: written_values(request.parameters, events, 0),
+        parameters: request.parameters
+          |> list.map(field_to_hidden)
+          |> written_values(events, 0)
+          |> list.map(hidden_to_field),
       )
   }
 }
@@ -301,7 +308,9 @@ fn recorded_statement(
 ) -> RecordedRequest {
   RecordedStatement(
     sql: request.sql,
-    parameters: written_parameters(request.parameters),
+    parameters: request.parameters
+      |> list.map(field_to_hidden)
+      |> written_parameters,
     types:,
     outcome: Ok(StatementReply(description:, result:)),
   )
@@ -333,7 +342,9 @@ fn failed_request(
     Statement ->
       RecordedStatement(
         sql: request.sql,
-        parameters: written_parameters(request.parameters),
+        parameters: request.parameters
+          |> list.map(field_to_hidden)
+          |> written_parameters,
         types:,
         outcome: Error(failure),
       )
