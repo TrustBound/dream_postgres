@@ -40,6 +40,7 @@ import matchers/map_listen_message.{map_listen_message}
 import matchers/map_listener_error.{map_listener_error}
 import matchers/map_listener_start_error.{map_listener_start_error}
 import matchers/map_unsubscribe_error.{map_unsubscribe_error}
+import matchers/read_subscription_channel.{read_subscription_channel}
 import matchers/run_with_listener.{run_with_listener}
 import matchers/run_with_supervised_listener.{run_with_supervised_listener}
 
@@ -223,6 +224,21 @@ pub fn tests() -> TestSuite {
           |> have_reason()
           |> be_equal(error.ChannelTooLong(too_long_channel))
           |> or_fail_with("Expected ChannelTooLong")
+        }),
+        it("a subscription gives back the channel it listens on", fn(pools) {
+          // Arrange
+          let messages = process.new_subject()
+
+          // Act and assert
+          pools
+          |> should
+          |> run_with_listener(fn(listener, _connection) {
+            listen(listener, "named_channel_jobs", messages)
+          })
+          |> be_ok()
+          |> read_subscription_channel()
+          |> be_equal("named_channel_jobs")
+          |> or_fail_with("Expected the channel named_channel_jobs")
         }),
         it("a subject with no process is SubscriberHasNoProcess", fn(pools) {
           // Arrange

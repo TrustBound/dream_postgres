@@ -38,7 +38,9 @@
 //// ```
 
 import dream_errors.{type Error}
-import dream_postgres/codec.{type Codec, codec_to_hidden}
+import dream_postgres/codec.{
+  type Codec, type Field, codec_to_hidden, hidden_to_field,
+}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/interceptor.{type Interceptor}
 import dream_postgres/internal/error/failure.{failure}
@@ -49,12 +51,30 @@ import dream_postgres/internal/query/definition
 import dream_postgres/internal/query/runner.{type LowestLayer}
 import dream_postgres/pool.{type Connection, connection_to_hidden}
 import dream_postgres/row.{type Row, row_to_hidden}
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 
 /// A query: the SQL, its parameters, and an optional name.
 pub opaque type Query {
   Query(hidden: definition.Query)
+}
+
+/// The SQL of the query, as `query` was given it.
+pub fn statement_sql(query: Query) -> String {
+  definition.sql(query.hidden)
+}
+
+/// The name of the query that `named` gave it, or `None`.
+pub fn statement_name(query: Query) -> Option(String) {
+  definition.name(query.hidden)
+}
+
+/// The parameters of the query, `$1` first.
+pub fn statement_parameters(query: Query) -> List(Field) {
+  query.hidden
+  |> definition.values
+  |> list.map(hidden_to_field)
 }
 
 /// The hidden query inside the query, for the modules of this package.

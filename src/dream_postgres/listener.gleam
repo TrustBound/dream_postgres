@@ -34,7 +34,12 @@ pub opaque type Listener {
 
 /// One subscription of a subject to a channel. `unlisten` ends it.
 pub opaque type Subscription {
-  Subscription(subscription: process_message.Subscription)
+  Subscription(subscription: process_message.Subscription, channel: String)
+}
+
+/// The channel of the subscription, as `listen` was given it.
+pub fn subscription_channel(subscription: Subscription) -> String {
+  subscription.channel
 }
 
 /// The name of a listener that runs under a supervisor. Make it one time
@@ -314,7 +319,7 @@ pub fn listen(
     channel,
     sink.to(subject, listen_message),
   )
-  |> result.map(Subscription)
+  |> result.map(Subscription(_, channel:))
   |> result.map_error(fn(listener_error) {
     failure_with_no_query(driver_executor.listener_error_reason(listener_error))
   })
