@@ -11,7 +11,7 @@ import dream_postgres/error.{
 }
 import dream_postgres/interceptor.{SqlAnswer, command}
 import dream_postgres/normalize
-import dream_postgres/pool.{with_interceptor}
+import dream_postgres/pool.{create_pool_name, with_interceptor}
 import dream_postgres/posix
 import dream_postgres/query.{affected, query}
 import dream_postgres/recorder
@@ -29,7 +29,6 @@ import fixtures/recorded_scenarios.{type RecordedRuns}
 import fixtures/server_pools
 import fixtures/supervisors
 import gleam/bit_array
-import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/otp/static_supervisor
@@ -920,7 +919,7 @@ pub fn tests() -> TestSuite {
         fn(runs: RecordedRuns) {
           // Arrange
           let path = recorded_scenarios.new_path(runs, "supervised")
-          let pool_name = process.new_name("recorded_pool")
+          let pool_name = create_pool_name("recorded_pool")
 
           // Act and assert
           {
@@ -957,7 +956,7 @@ pub fn tests() -> TestSuite {
         "a supervised Playback pool answers through its name with no database",
         fn(runs: RecordedRuns) {
           // Arrange
-          let pool_name = process.new_name("played_pool")
+          let pool_name = create_pool_name("played_pool")
 
           // Act and assert
           recorded_scenarios.start_supervised_playback(runs, "all", pool_name)
@@ -975,7 +974,7 @@ pub fn tests() -> TestSuite {
         "a supervised Playback pool answers again after its supervisor restarts it",
         fn(runs: RecordedRuns) {
           // Arrange
-          let pool_name = process.new_name("restarted_pool")
+          let pool_name = create_pool_name("restarted_pool")
           let connection = pool.named_connection(pool_name)
 
           // Act and assert
@@ -991,7 +990,9 @@ pub fn tests() -> TestSuite {
               recorded_scenarios.select_series(connection)
               |> result.map_error(string.inspect),
             )
-            use Nil <- result.try(supervisors.restart_named_pool(pool_name))
+            use Nil <- result.try(
+              supervisors.restart_named_pool(pool.pool_name_to_hidden(pool_name)),
+            )
             recorded_scenarios.count_array(connection)
             |> result.map_error(string.inspect)
           })

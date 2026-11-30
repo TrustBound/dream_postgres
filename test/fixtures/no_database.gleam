@@ -2,11 +2,10 @@
 //// playback mode on an empty recording.
 
 import dream_postgres/config
-import dream_postgres/pool.{type Connection}
+import dream_postgres/pool.{type Connection, create_pool_name}
 import dream_postgres/recorder
 import dream_postgres/recording.{Recording}
 import fixtures/recording_paths
-import gleam/erlang/process
 import gleam/result
 import gleam/string
 import simplifile
@@ -48,6 +47,6 @@ pub fn connection() -> Connection {
     |> result.map_error(string.inspect)
   }
   |> result.lazy_unwrap(fn() {
-    pool.named_connection(process.new_name("no_database"))
+    pool.named_connection(create_pool_name("no_database"))
   })
 }

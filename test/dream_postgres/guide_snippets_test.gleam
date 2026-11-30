@@ -7,6 +7,7 @@ import dream_errors.{Failed, Invalid, NotFound, Retry, Timeout, Unavailable}
 import dream_postgres/codec
 import dream_postgres/config.{TimeoutAfter, query_timeout}
 import dream_postgres/error
+import dream_postgres/pool.{create_pool_name}
 import dream_postgres/query.{one, parameter, query, run_sql}
 import dream_postgres/reconnect.{ReconnectStep}
 import dream_postgres/row.{single}
@@ -251,7 +252,7 @@ fn connecting_tests() {
     }),
     it("supervised_pool.gleam reaches the pool by its name", fn(_pools) {
       // Arrange
-      let pool_name = process.new_name("guide_database")
+      let pool_name = create_pool_name("guide_database")
 
       // Act and assert
       server_pools.config(first_driver_server.port)

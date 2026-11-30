@@ -28,12 +28,14 @@ build:
 format:
 	@gleam format src test
 
-# Run everything CI runs: format check, build, tests and docs build
+# Run everything CI runs: format check, build, tests, docs build and the
+# docs checks
 check:
 	@gleam format --check src test
 	@gleam build
 	@gleam test
 	@gleam docs build
+	@sh .github/scripts/check-docs-internal.sh
 	@gleam run -m dream_snippets
 
 # Check that each code block in the docs matches a tested snippet

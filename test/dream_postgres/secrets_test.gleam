@@ -4,7 +4,7 @@
 import dream_postgres/codec
 import dream_postgres/error.{SecretColumnNotReplaced}
 import dream_postgres/internal/secrets.{secrets}
-import dream_postgres/pool.{named_connection}
+import dream_postgres/pool.{create_pool_name, named_connection}
 import dream_postgres/query.{one, query}
 import dream_postgres/raw.{Binary, Null, StatementDescription}
 import dream_postgres/row.{single}
@@ -18,7 +18,6 @@ import fixtures/column_description
 import fixtures/normalize_inputs
 import fixtures/server_pools
 import fixtures/server_versions
-import gleam/erlang/process
 import gleam/list
 import gleam/option.{None, Some}
 import matchers/extract_span_attributes.{extract_span_attributes}
@@ -33,7 +32,7 @@ pub fn unit_tests() -> TestSuite {
     unit.it("an error of a name that no pool has keeps no SQL", fn() {
       // Act and assert
       query("SELECT 'sk_live_1'")
-      |> one(single(codec.text), named_connection(process.new_name("no_pool")))
+      |> one(single(codec.text), named_connection(create_pool_name("no_pool")))
       |> should
       |> be_error()
       |> have_cause()

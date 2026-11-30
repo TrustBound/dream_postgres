@@ -251,7 +251,7 @@ pub fn current_database(
 }
 ```
 
-Make the name one time when the program starts, with `process.new_name("database")`. Each name is an atom, and the Erlang VM never frees an atom.
+Make the name one time when the program starts, with `create_pool_name("database")`. Each name is an atom, and the Erlang VM never frees an atom.
 
 `supervised_pool` checks the config, so a wrong config is an error before the supervisor starts. After a restart, the new pool runs under the same name, so a connection from `named_connection` keeps working. While no pool runs under the name, each call fails with `PoolStopped`, an `Unavailable` error.
 
