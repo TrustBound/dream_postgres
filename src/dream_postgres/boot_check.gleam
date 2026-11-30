@@ -8,7 +8,7 @@ import dream_postgres/internal/pool/connection_state.{
 }
 import dream_postgres/internal/query/runner
 import dream_postgres/pool.{type Connection}
-import dream_postgres/query.{type Query}
+import dream_postgres/query.{type Query, query_to_hidden}
 import dream_postgres/row.{type Row, row_to_hidden}
 import gleam/list
 import gleam/option.{None}
@@ -56,7 +56,11 @@ pub opaque type QueryCheck {
 /// }
 /// ```
 pub fn query_check(query: Query, reader: Row(a)) -> QueryCheck {
-  QueryCheck(check: runner.check_rows(query, row_to_hidden(reader), _))
+  QueryCheck(check: runner.check_rows(
+    query_to_hidden(query),
+    row_to_hidden(reader),
+    _,
+  ))
 }
 
 /// The check of a command whose rows are not read, as `affected` runs it.
@@ -89,7 +93,7 @@ pub fn query_check(query: Query, reader: Row(a)) -> QueryCheck {
 /// }
 /// ```
 pub fn command_check(query: Query) -> QueryCheck {
-  QueryCheck(check: runner.check_command(query, _))
+  QueryCheck(check: runner.check_command(query_to_hidden(query), _))
 }
 
 /// Checks each query against the live database, as a run of the query
