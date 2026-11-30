@@ -19,7 +19,7 @@ import dream_postgres/internal/driver/connection/event.{
   SocketFailed, TransportRefused,
 }
 import dream_postgres/internal/driver/connection/extended_query.{
-  load_type_catalog, prepare, run,
+  load_built_in_types, prepare, run,
 }
 import dream_postgres/internal/driver/connection/outcome.{
   type Outcome, UndecodableMessage, UnexpectedIdleMessage,
@@ -614,7 +614,7 @@ fn first_server_tests() -> List(ContextNode(Connection(String))) {
       fn(connection) {
         // Act
         stop(connection)
-        let loaded = load_type_catalog(connection, Within(5000))
+        let loaded = load_built_in_types(connection, Within(5000))
 
         // Assert
         loaded

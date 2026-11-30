@@ -245,20 +245,22 @@ pub fn start_prepare_and_run(
 }
 
 /// Starts to prepare and run a fixed statement in one round
-/// trip, as `start_prepare_and_run` with no parameter and text results.
+/// trip, as `start_prepare_and_run` with text parameters and text results.
 ///
 /// ## Parameters
 ///
 /// - `sql`: the fixed statement
+/// - `parameters`: the value of each `$n` of the statement, in order
 ///
 /// ## Returns
 ///
 /// The bytes to send and the state for `step_prepare_and_run`.
 pub fn start_fixed_statement_run(
   sql: FixedStatement,
+  parameters: List(Int),
 ) -> FixedStatementStart(PrepareAndRunState(text)) {
   FixedStatementStart(
-    bytes: fixed_statement.prepare_and_run_messages(sql),
+    bytes: fixed_statement.prepare_and_run_messages(sql, parameters),
     state: prepare_and_run_state([]),
   )
 }

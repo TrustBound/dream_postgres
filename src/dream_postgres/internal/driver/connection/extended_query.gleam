@@ -19,7 +19,9 @@ import dream_postgres/internal/driver/connection/tracing.{
   outcome_ending, prepare_ending, traced,
 }
 import dream_postgres/internal/driver/deadline.{type RequestDeadline}
-import dream_postgres/internal/driver/fixed_statement.{catalog_load}
+import dream_postgres/internal/driver/fixed_statement.{
+  type FixedStatement, built_in_types_load, type_lookup,
+}
 import dream_postgres/internal/driver/message.{type Format}
 import dream_postgres/raw.{type Cell, type StatementDescription}
 import gleam/result
@@ -167,12 +169,12 @@ pub fn run(
   )
 }
 
-/// Loads the type catalog: runs the fixed statement `catalog_load`, from
-/// the driver's own processes, with no span. A span records a
-/// call that the app made; a statement of the driver's own has no caller
-/// span to nest under. It runs on the unnamed statement in one round
-/// trip, with no parameter and text results, and never enters the
-/// statement cache.
+/// Loads the built-in types: runs the fixed statement
+/// `built_in_types_load`, from the driver's own processes, with no span. A
+/// span records a call that the app made; a statement of the driver's own
+/// has no caller span to nest under. It runs on the unnamed statement in
+/// one round trip, with text results, and never enters the statement
+/// cache.
 ///
 /// ## Parameters
 ///
@@ -190,13 +192,52 @@ pub fn run(
 ///   not connected yet
 /// - `Error(FixedStatementFailed(failure))`: the request failed on its
 ///   connection
-pub fn load_type_catalog(
+pub fn load_built_in_types(
   connection: Connection(text),
+  deadline: RequestDeadline,
+) -> Result(Outcome(text), FixedStatementError(text)) {
+  run_fixed_statement(connection, built_in_types_load, [], deadline)
+}
+
+/// Looks up one type and the types it is made of: runs the fixed statement
+/// `type_lookup` on this connection, in its transaction when it has one, as
+/// `load_built_in_types` does.
+///
+/// ## Parameters
+///
+/// - `connection`: the connection
+/// - `type_id`: the type OID
+/// - `deadline`: how long the request may take: `Within(milliseconds)`, or
+///   `Unbounded` to wait until the server answers
+///
+/// ## Returns
+///
+/// - `Ok(Outcome)`: the columns, the rows of cells, the tag and the count; no
+///   row when the server has no type with this OID
+/// - `Error(FixedStatementRefused(report, status))`: the server refused it
+/// - `Error(FixedStatementAnswerUnexpected)`: the server answered with a
+///   COPY
+/// - `Error(FixedStatementNotConnected(error))`: a supervised process has
+///   not connected yet
+/// - `Error(FixedStatementFailed(failure))`: the request failed on its
+///   connection
+pub fn look_up_type(
+  connection: Connection(text),
+  type_id: Int,
+  deadline: RequestDeadline,
+) -> Result(Outcome(text), FixedStatementError(text)) {
+  run_fixed_statement(connection, type_lookup, [type_id], deadline)
+}
+
+fn run_fixed_statement(
+  connection: Connection(text),
+  sql: FixedStatement,
+  parameters: List(Int),
   deadline: RequestDeadline,
 ) -> Result(Outcome(text), FixedStatementError(text)) {
   request(
     connection,
-    FixedStatementRunRequest(catalog_load, _),
+    FixedStatementRunRequest(sql, parameters, _),
     deadline,
     FixedStatementFailed,
   )

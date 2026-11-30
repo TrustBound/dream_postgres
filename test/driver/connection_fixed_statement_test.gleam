@@ -1,4 +1,4 @@
-//// Proves the errors of `load_type_catalog` and `check_connection_works`
+//// Proves the errors of `load_built_in_types` and `check_connection_works`
 //// on a proxied connection to the first driver server. The proxy answers
 //// in place of the server, as no PostgreSQL server answers a fixed
 //// statement, or breaks the connection.
@@ -7,7 +7,7 @@ import dream_postgres/internal/driver/connection/event.{
   ConnectionLost, SocketFailed,
 }
 import dream_postgres/internal/driver/connection/extended_query.{
-  load_type_catalog,
+  load_built_in_types,
 }
 import dream_postgres/internal/driver/connection/request_failure.{
   ConnectionEnded, FixedStatementAnswerUnexpected, FixedStatementFailed,
@@ -49,7 +49,7 @@ pub fn tests() -> TestSuite {
           >>)
 
           // Act
-          let answer = load_type_catalog(proxied.connection, Within(5000))
+          let answer = load_built_in_types(proxied.connection, Within(5000))
 
           // Assert
           answer
@@ -84,7 +84,7 @@ pub fn tests() -> TestSuite {
             let kept = freeze(proxied.proxy)
             let running =
               start_caller(fn() {
-                load_type_catalog(proxied.connection, Within(5000))
+                load_built_in_types(proxied.connection, Within(5000))
               })
             use _run <- try(next_kept(kept))
             close_client(proxied.proxy)

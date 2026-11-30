@@ -1,9 +1,9 @@
 //// The table of type descriptions: what each type OID of a server is.
 ////
-//// The catalog load (`catalog_load` of `driver/fixed_statement`) reads
-//// `pg_type`, `pg_namespace`, `pg_range`, `pg_enum` and `pg_attribute` in
-//// one statement, so all its rows come from one snapshot of the server's
-//// catalog. `from_rows` turns those rows into a table. It is pure: it
+//// The catalog's statements (`built_in_types_load` and `type_lookup` of
+//// `driver/fixed_statement`) each read `pg_type`, `pg_namespace`,
+//// `pg_range`, `pg_enum` and `pg_attribute` in one statement, so the rows
+//// of each come from one snapshot of the server's catalog. `from_rows` turns those rows into a table. It is pure: it
 //// reads no socket and starts no process.
 ////
 //// A table is complete by construction. Each part of a type, such as the
@@ -159,6 +159,25 @@ pub fn find_underlying(
   type_id: Int,
 ) -> Option(TypeDescription) {
   find(table, dict.get(table.underlying, type_id) |> unwrap(type_id))
+}
+
+/// One table with the types of both tables. Each table is complete, so the
+/// merged table is complete too. A type of `more` replaces the same type of
+/// `table`.
+///
+/// ## Parameters
+///
+/// - `table`: the table so far
+/// - `more`: the table of a later lookup
+///
+/// ## Returns
+///
+/// The table with every type of both.
+pub fn merge(table: CatalogTable, more: CatalogTable) -> CatalogTable {
+  CatalogTable(
+    types: dict.merge(table.types, more.types),
+    underlying: dict.merge(table.underlying, more.underlying),
+  )
 }
 
 // Reading the rows ------------------------------------------------------------
