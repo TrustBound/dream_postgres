@@ -10,9 +10,9 @@ import dream_postgres/codec
 import dream_postgres/config.{type PoolEvent, type ServerNotice, Connected}
 import dream_postgres/error
 import dream_postgres/listener.{
-  type ListenMessage, named_listener, stop_listener,
+  type ListenMessage, create_listener_name, named_listener, stop_listener,
 }
-import dream_postgres/pool.{with_connection}
+import dream_postgres/pool.{create_pool_name, with_connection}
 import dream_postgres/query.{affected, named, one, parameter, query, run_sql}
 import dream_postgres/range.{Exclusive, Inclusive, Range}
 import dream_postgres/recorder
@@ -509,7 +509,7 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
           "start_app_supervisor.gleam plays back under a supervisor through the pool name",
           fn(_pools) {
             // Arrange
-            let pool_name = process.new_name("played_app_pool")
+            let pool_name = create_pool_name("played_app_pool")
             let path =
               recording_paths.unique(
                 in: "build/snippet_recordings",
@@ -564,7 +564,7 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
         ),
         it("start_listener_supervisor.gleam names the listener", fn(_pools) {
           // Arrange
-          let notifications = process.new_name("snippet_listener")
+          let notifications = create_listener_name("snippet_listener")
           let jobs: process.Subject(ListenMessage) = process.new_subject()
 
           // Act and assert
@@ -665,7 +665,7 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
         before_all(server_pools.choose_version(17)),
         it("job_events.gleam follows a listener through its name", fn(pools) {
           // Arrange
-          let notifications = process.new_name("snippet_notifications")
+          let notifications = create_listener_name("snippet_notifications")
           let jobs: process.Subject(ListenMessage) = process.new_subject()
 
           // Act and assert

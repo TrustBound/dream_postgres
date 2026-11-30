@@ -127,7 +127,7 @@ pub fn stop_listening(
 
 ## Run a listener under a supervisor
 
-`supervised_listener` gives the child specification of a listener under a name. Make the name one time when the program starts, with `process.new_name`: each name is an atom.
+`supervised_listener` gives the child specification of a listener under a name. Make the name one time when the program starts, with `create_listener_name`: each name is an atom.
 
 ### Start a listener under a supervisor <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_listener_supervisor.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 

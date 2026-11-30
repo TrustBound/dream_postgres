@@ -18,7 +18,8 @@ import dream_postgres/internal/driver/pool/pool_event
 import dream_postgres/internal/driver/pool/pool_failure
 import dream_postgres/internal/driver/transport
 import dream_postgres/pool.{
-  named_connection, start_pool, supervised_pool, with_connection,
+  create_pool_name, named_connection, start_pool, supervised_pool,
+  with_connection,
 } as postgres_pool
 import dream_postgres/query.{all, one, query, run_sql}
 import dream_postgres/row.{single}
@@ -139,7 +140,7 @@ fn time_setting_tests() {
       fn() {
         // Act and assert
         checkout_timeout(default_config(), -5)
-        |> supervised_pool(name: process.new_name("refused_time_setting"))
+        |> supervised_pool(name: create_pool_name("refused_time_setting"))
         |> should
         |> be_error()
         |> have_cause()
@@ -172,7 +173,7 @@ fn time_setting_tests() {
           first_delay_milliseconds: -5,
           longest_delay_milliseconds: 10_000,
         )
-        |> supervised_pool(name: process.new_name("refused_time_setting"))
+        |> supervised_pool(name: create_pool_name("refused_time_setting"))
         |> should
         |> be_error()
         |> have_cause()
@@ -217,7 +218,7 @@ fn time_setting_tests() {
       fn() {
         // Act and assert
         statement_cache(default_config(), CacheStatements(-3))
-        |> supervised_pool(name: process.new_name("refused_time_setting"))
+        |> supervised_pool(name: create_pool_name("refused_time_setting"))
         |> should
         |> be_error()
         |> have_cause()
@@ -242,7 +243,7 @@ fn time_setting_tests() {
       fn() {
         // Act and assert
         connect_timeout(default_config(), 0)
-        |> supervised_pool(name: process.new_name("refused_time_setting"))
+        |> supervised_pool(name: create_pool_name("refused_time_setting"))
         |> should
         |> be_error()
         |> have_cause()
@@ -265,7 +266,7 @@ fn time_setting_tests() {
     it("a setup timeout below 1 stops the supervised pool from starting", fn() {
       // Act and assert
       setup_timeout(default_config(), 0)
-      |> supervised_pool(name: process.new_name("refused_time_setting"))
+      |> supervised_pool(name: create_pool_name("refused_time_setting"))
       |> should
       |> be_error()
       |> have_cause()
@@ -287,7 +288,7 @@ fn time_setting_tests() {
     it("a cancel timeout below 1 stops the supervised pool from starting", fn() {
       // Act and assert
       cancel_timeout(default_config(), -5)
-      |> supervised_pool(name: process.new_name("refused_time_setting"))
+      |> supervised_pool(name: create_pool_name("refused_time_setting"))
       |> should
       |> be_error()
       |> have_cause()
@@ -311,7 +312,7 @@ fn time_setting_tests() {
       fn() {
         // Act and assert
         health_check_interval(default_config(), 0)
-        |> supervised_pool(name: process.new_name("refused_time_setting"))
+        |> supervised_pool(name: create_pool_name("refused_time_setting"))
         |> should
         |> be_error()
         |> have_cause()
@@ -336,7 +337,7 @@ fn time_setting_tests() {
       fn() {
         // Act and assert
         return_rollback_timeout(default_config(), 0)
-        |> supervised_pool(name: process.new_name("refused_time_setting"))
+        |> supervised_pool(name: create_pool_name("refused_time_setting"))
         |> should
         |> be_error()
         |> have_cause()
@@ -741,7 +742,7 @@ fn pool_event_tests() {
     it("a supervised pool sends its events", fn() {
       // Arrange
       let events = process.new_subject()
-      let name = process.new_name("supervised_pool_events")
+      let name = create_pool_name("supervised_pool_events")
 
       // Act and assert
       server_pools.config(first_driver_server.port)

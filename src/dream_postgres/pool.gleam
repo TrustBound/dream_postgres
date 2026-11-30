@@ -71,10 +71,29 @@ fn start_driver_pool(
 }
 
 /// The name of a pool that runs under a supervisor. Make it one time when
-/// the program starts, with `process.new_name("database")`: each name is
+/// the program starts, with `create_pool_name("database")`: each name is
 /// an atom.
-pub type PoolName =
-  process.Name(pool_message.PoolMessage(connection_state.Settings))
+pub opaque type PoolName {
+  PoolName(
+    hidden: process.Name(pool_message.PoolMessage(connection_state.Settings)),
+  )
+}
+
+/// A new pool name, made from the prefix and a unique number. Each name is
+/// an atom, and the Erlang VM never frees an atom, so make it one time when
+/// the program starts.
+pub fn create_pool_name(prefix: String) -> PoolName {
+  process.new_name(prefix)
+  |> PoolName
+}
+
+/// The process name inside the pool name, for the modules of this package.
+@internal
+pub fn pool_name_to_hidden(
+  name: PoolName,
+) -> process.Name(pool_message.PoolMessage(connection_state.Settings)) {
+  name.hidden
+}
 
 /// The child specification of a pool under the app's supervisor, under
 /// the name. After a restart the new pool takes the same name, so a
@@ -128,13 +147,21 @@ pub fn supervised_pool(
   case recorder_attachment(config) {
     recorder.RecordingPool(interceptor:) ->
       pool_config(config, [interceptor], None)
-      |> result.map(driver_pool.supervised(_, connection_count(config), name))
+      |> result.map(driver_pool.supervised(
+        _,
+        connection_count(config),
+        name.hidden,
+      ))
     recorder.PlainPool ->
       pool_config(config, [], None)
-      |> result.map(driver_pool.supervised(_, connection_count(config), name))
+      |> result.map(driver_pool.supervised(
+        _,
+        connection_count(config),
+        name.hidden,
+      ))
     recorder.NoPool(replay:, ..) ->
       pool_config(config, [], Some(replay))
-      |> result.map(driver_pool.supervised_without_database(_, name))
+      |> result.map(driver_pool.supervised_without_database(_, name.hidden))
   }
   |> result.map(supervision.map_data(_, pooled_connection))
 }
@@ -152,7 +179,7 @@ fn pooled_connection(
 /// name, so it stays valid when the supervisor restarts the pool. While
 /// no pool runs under the name, each call fails with `PoolStopped`.
 pub fn named_connection(name: PoolName) -> Connection {
-  name
+  name.hidden
   |> driver_pool.from_name
   |> pooled_connection
 }

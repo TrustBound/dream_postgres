@@ -38,10 +38,28 @@ pub opaque type Subscription {
 }
 
 /// The name of a listener that runs under a supervisor. Make it one time
-/// when the program starts, with `process.new_name("notifications")`:
+/// when the program starts, with `create_listener_name("notifications")`:
 /// each name is an atom.
-pub type ListenerName =
-  process.Name(process_message.ListenerProcessMessage)
+pub opaque type ListenerName {
+  ListenerName(hidden: process.Name(process_message.ListenerProcessMessage))
+}
+
+/// A new listener name, made from the prefix and a unique number. Each name
+/// is an atom, and the Erlang VM never frees an atom, so make it one time
+/// when the program starts.
+pub fn create_listener_name(prefix: String) -> ListenerName {
+  process.new_name(prefix)
+  |> ListenerName
+}
+
+/// The process name inside the listener name, for the modules of this
+/// package.
+@internal
+pub fn listener_name_to_hidden(
+  name: ListenerName,
+) -> process.Name(process_message.ListenerProcessMessage) {
+  name.hidden
+}
 
 /// What the subject of a subscription gets.
 pub type ListenMessage {
@@ -148,7 +166,7 @@ pub fn supervised_listener(
       connection: checked.connection,
       deadline: settings_query_deadline(checked.attachment),
     ),
-    name,
+    name.hidden,
   )
   |> supervision.map_data(Listener)
   |> Ok
@@ -180,7 +198,7 @@ pub fn supervised_listener(
 /// }
 /// ```
 pub fn named_listener(name: ListenerName) -> Listener {
-  Listener(driver_listener.from_name(name))
+  Listener(driver_listener.from_name(name.hidden))
 }
 
 /// A monitor of the listener's registry, owned by the calling process.
