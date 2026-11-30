@@ -11,7 +11,8 @@ import dream_postgres/error.{
 import dream_postgres/interceptor.{
   type Answer, type Interceptor, type Outcome, type Request, CopyFrom,
   CopyFromAnswer, CopyTo, CopyToAnswer, Request, Sql, SqlAnswer, Statement,
-  StatementAnswer,
+  StatementAnswer, copy_rows_to_hidden, hidden_to_copy_rows, hidden_to_row_feed,
+  row_feed_to_hidden,
 }
 import dream_postgres/internal/codec/value_reading.{type TypeLookup}
 import dream_postgres/internal/copy/binary_format.{type StreamReader}
@@ -37,6 +38,7 @@ import dream_postgres/internal/secrets.{type Secrets}
 import dream_postgres/raw.{
   type Cell, type StatementDescription, type TypeDescription, Binary, Null, Text,
 }
+import dream_postgres/table.{hidden_to_table, table_to_hidden}
 import gleam/bit_array
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -101,7 +103,11 @@ pub fn copy_from(
       sql: copy_from_sql(table, columns),
       name: None,
       parameters: [],
-      kind: CopyFrom(table:, columns:, rows: request.feed(rows, write)),
+      kind: CopyFrom(
+        table: hidden_to_table(table),
+        columns:,
+        rows: hidden_to_row_feed(request.feed(rows, write)),
+      ),
     )
   use answer <- result.try(runner.intercept(interceptors, request, last))
   case answer {
@@ -136,9 +142,9 @@ pub fn copy_from_database(
           secrets,
           deadline,
           request.sql,
-          table,
+          table_to_hidden(table),
           columns,
-          rows,
+          row_feed_to_hidden(rows),
         )
         |> result.map(CopyFromAnswer)
       Statement | Sql | CopyTo ->
@@ -353,7 +359,8 @@ fn copy_to_answer(
   Reason,
 ) {
   case answer {
-    CopyToAnswer(description:, types:, rows:) -> Ok(#(description, types, rows))
+    CopyToAnswer(description:, types:, rows:) ->
+      Ok(#(description, types, copy_rows_to_hidden(rows)))
     StatementAnswer(..) | SqlAnswer(..) | CopyFromAnswer(..) ->
       Error(InterceptorFailed(
         reason: "an interceptor answered a COPY TO with the answer of another kind of request",
@@ -401,17 +408,19 @@ pub fn copy_to_database(
     Ok(CopyToAnswer(
       description:,
       types:,
-      rows: copy_rows(
-        DatabaseRows(
-          connection:,
-          sql: request.sql,
-          name: request.name,
-          query_end:,
-          host: endpoint.host,
-          port: endpoint.port,
-          secrets:,
+      rows: hidden_to_copy_rows(
+        copy_rows(
+          DatabaseRows(
+            connection:,
+            sql: request.sql,
+            name: request.name,
+            query_end:,
+            host: endpoint.host,
+            port: endpoint.port,
+            secrets:,
+          ),
+          [],
         ),
-        [],
       ),
     ))
   }

@@ -5,7 +5,6 @@ import dream_errors.{type Error}
 import dream_postgres/codec.{write_hidden_fields}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/internal/copy/executor
-import dream_postgres/internal/copy/request
 import dream_postgres/internal/error/failure.{failure}
 import dream_postgres/internal/pool/connection_state.{
   chain_of, copy_from_end, copy_to_end, hold, secret_free_error,
@@ -14,6 +13,7 @@ import dream_postgres/internal/query/definition
 import dream_postgres/pool.{type Connection, connection_to_hidden}
 import dream_postgres/query.{type Query, query_to_hidden}
 import dream_postgres/row.{type Row, row_to_hidden}
+import dream_postgres/table.{type Table, table_to_hidden}
 import gleam/option.{None, Some}
 import gleam/result
 
@@ -39,10 +39,11 @@ import gleam/result
 /// ```gleam
 /// import dream_errors.{type Error}
 /// import dream_postgres/codec.{type Field, field, int, nullable, text}
-/// import dream_postgres/copy.{copy_from, table}
+/// import dream_postgres/copy.{copy_from}
 /// import dream_postgres/error.{type PostgresError}
 /// import dream_postgres/pool.{type Connection}
 /// import dream_postgres/row.{type Row, column, row}
+/// import dream_postgres/table.{table}
 /// import gleam/option.{type Option}
 ///
 /// pub type User {
@@ -85,7 +86,7 @@ pub fn copy_from(
     executor.copy_from(
       chain_of(held),
       copy_from_end(held),
-      table,
+      table_to_hidden(table),
       columns,
       rows,
       write_hidden_fields(_, write),
@@ -94,26 +95,10 @@ pub fn copy_from(
   |> result.flatten
   |> result.map_error(failure(
     None,
-    Some(executor.copy_from_sql(table, columns)),
+    Some(executor.copy_from_sql(table_to_hidden(table), columns)),
     _,
   ))
   |> result.map_error(secret_free_error(connection_to_hidden(connection), _))
-}
-
-/// The table that `copy_from` stores its rows in.
-pub type Table =
-  request.Table
-
-/// A table found through the search path, such as `table("users")`. The
-/// name is one identifier: a dot in it is part of the name, not a schema.
-pub fn table(name: String) -> Table {
-  request.table(name)
-}
-
-/// A table in a schema, such as `table_in_schema("billing", "invoices")`.
-/// The schema and the name are each quoted on their own.
-pub fn table_in_schema(schema: String, name: String) -> Table {
-  request.table_in_schema(schema, name)
 }
 
 /// Reads the rows of a query with one binary `COPY (...) TO STDOUT`, and

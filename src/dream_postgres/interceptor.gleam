@@ -61,6 +61,7 @@ import dream_postgres/raw.{
   ColumnDescription, CommandResult, StatementDescription, TypeDescription,
 }
 import dream_postgres/sql_state.{type SqlState}
+import dream_postgres/table.{type Table}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None}
@@ -108,18 +109,40 @@ pub type RequestKind {
   CopyTo
 }
 
-/// The table of a `CopyFrom` request.
-pub type Table =
-  request.Table
-
 /// The rows of a `CopyFrom` request.
-pub type RowFeed =
-  request.RowFeed
+pub opaque type RowFeed {
+  RowFeed(hidden: request.RowFeed)
+}
+
+/// The hidden rows inside the row feed, for the modules of this package.
+@internal
+pub fn row_feed_to_hidden(rows: RowFeed) -> request.RowFeed {
+  rows.hidden
+}
+
+/// The row feed of hidden rows, for the modules of this package.
+@internal
+pub fn hidden_to_row_feed(hidden: request.RowFeed) -> RowFeed {
+  RowFeed(hidden:)
+}
 
 /// The rows of a `CopyToAnswer`: where they come from, and the watchers
 /// that see each of them.
-pub type CopyRows =
-  request.CopyRows
+pub opaque type CopyRows {
+  CopyRows(hidden: request.CopyRows)
+}
+
+/// The hidden rows inside the copy rows, for the modules of this package.
+@internal
+pub fn copy_rows_to_hidden(rows: CopyRows) -> request.CopyRows {
+  rows.hidden
+}
+
+/// The copy rows of hidden rows, for the modules of this package.
+@internal
+pub fn hidden_to_copy_rows(hidden: request.CopyRows) -> CopyRows {
+  CopyRows(hidden:)
+}
 
 /// The outcome of a request: the answer, or why there is none.
 pub type Outcome =

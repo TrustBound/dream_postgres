@@ -3,6 +3,7 @@
 
 import dream_postgres/interceptor.{
   type Outcome, CopyFromAnswer, CopyToAnswer, SqlAnswer, StatementAnswer,
+  copy_rows_to_hidden,
 }
 import dream_postgres/internal/copy/request.{type CopyRows, on_recorded}
 import dream_postgres/raw.{type Cell}
@@ -40,7 +41,8 @@ fn rows_of(outcome: Outcome) -> MatchResult(List(List(Cell))) {
     Ok(StatementAnswer(result:, ..)) -> MatchOk(result.rows)
     Ok(SqlAnswer(results:)) ->
       MatchOk(list.flat_map(results, fn(sql_result) { sql_result.rows }))
-    Ok(CopyToAnswer(rows:, ..)) -> recorded_rows_of(outcome, rows)
+    Ok(CopyToAnswer(rows:, ..)) ->
+      recorded_rows_of(outcome, copy_rows_to_hidden(rows))
     Ok(CopyFromAnswer(..)) | Error(_) -> no_rows(outcome)
   }
 }
