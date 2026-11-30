@@ -8,8 +8,9 @@ import dream_postgres/internal/driver/listener
 import dream_postgres/internal/driver/listener/process_message
 import dream_postgres/internal/driver/message.{Idle}
 import dream_postgres/listener.{
-  ListenFailed, Listening, NotListening, NotificationArrived, listen,
-  monitor_listener, named_listener, stop_listener, unlisten,
+  ListenFailed, Listening, NotListening, NotificationArrived,
+  create_listener_name, listen, listener_name_to_hidden, monitor_listener,
+  named_listener, stop_listener, unlisten,
 } as postgres_listener
 import dream_postgres/query.{run_sql}
 import dream_test/context
@@ -106,7 +107,7 @@ pub fn tests() -> TestSuite {
           fn(pools) {
             // Arrange
             let messages = process.new_subject()
-            let name = process.new_name("supervised_listener")
+            let name = create_listener_name("supervised_listener")
 
             // Act and assert
             pools
@@ -145,7 +146,7 @@ pub fn tests() -> TestSuite {
           fn(pools) {
             // Arrange
             let messages = process.new_subject()
-            let name = process.new_name("crashed_session_listener")
+            let name = create_listener_name("crashed_session_listener")
 
             // Act and assert
             pools
@@ -162,9 +163,9 @@ pub fn tests() -> TestSuite {
                 within: 5000,
               ))
               process.kill(
-                server_named_listener.listener_session_pid(listener.from_name(
-                  name,
-                )),
+                server_named_listener.listener_session_pid(
+                  listener.from_name(listener_name_to_hidden(name)),
+                ),
               )
               use crash_states <- result.try(listen_messages.receive_messages(
                 messages,
@@ -285,7 +286,7 @@ pub fn mapping_tests() -> TestSuite {
     unit.group("a listener that does not run", [
       unit.it("gives ListenerStopped to monitor_listener", fn() {
         // Act and assert
-        named_listener(process.new_name("no_listener_runs"))
+        named_listener(create_listener_name("no_listener_runs"))
         |> monitor_listener
         |> should
         |> be_error()
@@ -297,7 +298,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("refuses a config that cannot start, before any supervisor", fn() {
         // Act and assert
         server_pools.config(70_000)
-        |> postgres_listener.supervised_listener(name: process.new_name(
+        |> postgres_listener.supervised_listener(name: create_listener_name(
           "supervised_listener_bad_port",
         ))
         |> should

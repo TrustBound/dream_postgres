@@ -30,6 +30,7 @@ Dream Postgres 3.0 is a new client. Version 2.x wrapped `dream_postgres_client`,
 | `client.connect(config)` | `start_pool(config)` |
 | `dream_postgres_client.supervised(config)` | `supervised_pool(config, name:)` |
 | `dream_postgres_client.named_connection(name)` | `named_connection(name)` |
+| `process.new_name("database")` for the pool name | `create_pool_name("database")` |
 | `client.from_url(url)`, `client.parse_config(name, url)` | `parse_database_url(url)` in `dream_postgres/url`, which reads the URL as libpq does |
 | `client.check(connection)` | none. To check the queries against the schema at boot, use `verify_queries`. |
 | `dream_postgres_client.query(sql)` | `query(sql)` |

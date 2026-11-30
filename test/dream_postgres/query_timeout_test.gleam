@@ -6,7 +6,7 @@ import dream_postgres/codec
 import dream_postgres/config.{NoTimeout, TimeoutAfter, query_timeout}
 import dream_postgres/error
 import dream_postgres/listener.{listen}
-import dream_postgres/pool.{start_pool, supervised_pool}
+import dream_postgres/pool.{create_pool_name, start_pool, supervised_pool}
 import dream_postgres/query.{one, query, run_sql}
 import dream_postgres/row.{single}
 import dream_postgres/transaction.{commit, keep_both_errors, step, transaction}
@@ -153,7 +153,7 @@ fn refused_timeout_tests() {
       // Act and assert
       server_pools.config(first_driver_server.port)
       |> query_timeout(TimeoutAfter(milliseconds: 0))
-      |> supervised_pool(name: process.new_name("refused_query_timeout"))
+      |> supervised_pool(name: create_pool_name("refused_query_timeout"))
       |> should
       |> be_error()
       |> have_cause()
