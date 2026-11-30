@@ -38,7 +38,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.array(codec.int)
 
         // Act
-        let name = codec_type.name(subject)
+        let name = codec_type.name(codec.codec_to_hidden(subject))
 
         // Assert
         name
@@ -51,7 +51,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.nullable(codec.text)
 
         // Act
-        let gleam_type = codec_type.gleam_type(subject)
+        let gleam_type = codec_type.gleam_type(codec.codec_to_hidden(subject))
 
         // Assert
         gleam_type
@@ -64,7 +64,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.int
 
         // Act
-        let format = codec_type.format(subject)
+        let format = codec_type.format(codec.codec_to_hidden(subject))
 
         // Assert
         format
@@ -77,7 +77,7 @@ pub fn tests() -> TestSuite {
         let subject = ltree_codec()
 
         // Act
-        let format = codec_type.format(subject)
+        let format = codec_type.format(codec.codec_to_hidden(subject))
 
         // Assert
         format
@@ -90,7 +90,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.bool
 
         // Act
-        let placeholder = codec_type.placeholder(subject)
+        let placeholder = codec.codec_placeholder(subject)
 
         // Assert
         placeholder
@@ -707,7 +707,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.uuid
 
         // Act
-        let placeholder = codec_type.placeholder(subject)
+        let placeholder = codec.codec_placeholder(subject)
 
         // Assert
         placeholder
@@ -844,7 +844,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.json
 
         // Act
-        let placeholder = codec_type.placeholder(subject)
+        let placeholder = codec.codec_placeholder(subject)
 
         // Assert
         placeholder
@@ -919,7 +919,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.nullable(codec.int)
 
         // Act
-        let placeholder = codec_type.placeholder(subject)
+        let placeholder = codec.codec_placeholder(subject)
 
         // Assert
         placeholder
@@ -1222,7 +1222,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.array(codec.int)
 
         // Act
-        let placeholder = codec_type.placeholder(subject)
+        let placeholder = codec.codec_placeholder(subject)
 
         // Assert
         placeholder
@@ -1512,7 +1512,7 @@ pub fn tests() -> TestSuite {
         let subject = mood_codec()
 
         // Act
-        let placeholder = codec_type.placeholder(subject)
+        let placeholder = codec.codec_placeholder(subject)
 
         // Assert
         placeholder
@@ -1525,7 +1525,7 @@ pub fn tests() -> TestSuite {
         let subject = mood_codec()
 
         // Act
-        let name = codec_type.name(subject)
+        let name = codec_type.name(codec.codec_to_hidden(subject))
 
         // Assert
         name

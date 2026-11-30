@@ -2,7 +2,7 @@
 //// one at a time.
 
 import dream_errors.{type Error}
-import dream_postgres/codec
+import dream_postgres/codec.{write_hidden_fields}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/internal/copy/executor
 import dream_postgres/internal/copy/request
@@ -88,7 +88,7 @@ pub fn copy_from(
       table,
       columns,
       rows,
-      write,
+      write_hidden_fields(_, write),
     )
   })
   |> result.flatten

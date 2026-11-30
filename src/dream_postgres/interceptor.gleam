@@ -49,7 +49,7 @@
 //// reader and the same error mapping as a real one: a simulated deadlock
 //// is `Retry`, and in a transaction it rolls the transaction back.
 
-import dream_postgres/codec.{type Field}
+import dream_postgres/codec.{type Field, field_to_hidden}
 import dream_postgres/error.{
   type Reason, ClosedByServer, ConnectionLost, ErrorSeverity, InterceptorFailed,
   QueryTimeout, Server, ServerError,
@@ -228,7 +228,9 @@ pub fn rows(columns: List(Column), values: List(List(Field))) -> Outcome {
   let lookup = fn(_type_id) { Error(Nil) }
   use cells <- result.try(
     list.try_map(values, fn(row_values) {
-      definition.write_values(row_values, types, lookup)
+      row_values
+      |> list.map(field_to_hidden)
+      |> definition.write_values(types, lookup)
       |> result.map(fn(written) { written.values })
     }),
   )

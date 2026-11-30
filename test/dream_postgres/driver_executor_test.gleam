@@ -26,9 +26,10 @@ import dream_postgres/internal/query/query_end.{
   EndsAt, NoEnd, monotonic_milliseconds, next_call_deadline,
 }
 import dream_postgres/internal/query/runner
-import dream_postgres/internal/row/reader.{column, row, single}
 import dream_postgres/posix
+import dream_postgres/query.{parameter}
 import dream_postgres/raw.{Text}
+import dream_postgres/row.{column, row, single}
 import dream_postgres/sql_state.{SyntaxError, UniqueViolation}
 import dream_test/context
 import dream_test/matchers.{
@@ -119,7 +120,7 @@ pub fn tests() -> TestSuite {
           |> run_on_executor(fn(executor) {
             runner.one(
               definition.query("SELECT 41 + $1")
-                |> definition.parameter(codec.int, 1),
+                |> parameter(codec.int, 1),
               single(codec.int),
               runner.DatabaseLayer(executor),
               [],
@@ -136,7 +137,7 @@ pub fn tests() -> TestSuite {
           |> run_on_executor(fn(executor) {
             runner.maybe_one(
               definition.query("SELECT generate_series(1, $1)")
-                |> definition.parameter(codec.int, 0),
+                |> parameter(codec.int, 0),
               single(codec.int),
               runner.DatabaseLayer(executor),
               [],
@@ -153,7 +154,7 @@ pub fn tests() -> TestSuite {
           |> run_on_executor(fn(executor) {
             runner.maybe_one(
               definition.query("SELECT generate_series(1, $1)")
-                |> definition.parameter(codec.int, 1),
+                |> parameter(codec.int, 1),
               single(codec.int),
               runner.DatabaseLayer(executor),
               [],
@@ -171,7 +172,7 @@ pub fn tests() -> TestSuite {
           |> run_on_executor(fn(executor) {
             runner.maybe_one(
               definition.query("SELECT generate_series(1, $1)")
-                |> definition.parameter(codec.int, 2),
+                |> parameter(codec.int, 2),
               single(codec.int),
               runner.DatabaseLayer(executor),
               [],
@@ -205,7 +206,7 @@ pub fn tests() -> TestSuite {
                 definition.query(
                   "UPDATE executor_counts SET id = id + 10 WHERE id > $1",
                 )
-                  |> definition.parameter(codec.int, 1),
+                  |> parameter(codec.int, 1),
                 runner.DatabaseLayer(executor),
                 [],
               ),
@@ -229,7 +230,7 @@ pub fn tests() -> TestSuite {
               let inserted =
                 runner.affected(
                   definition.query("INSERT INTO executor_mismatch VALUES ($1)")
-                    |> definition.parameter(codec.text, "1"),
+                    |> parameter(codec.text, "1"),
                   runner.DatabaseLayer(executor),
                   [],
                 )
@@ -346,7 +347,7 @@ pub fn tests() -> TestSuite {
             |> run_on_executor(fn(executor) {
               runner.affected(
                 definition.query("INSERT INTO executor_unique VALUES ($1)")
-                  |> definition.parameter(codec.int, 1),
+                  |> parameter(codec.int, 1),
                 runner.DatabaseLayer(executor),
                 [],
               )

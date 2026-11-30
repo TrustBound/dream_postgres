@@ -1,7 +1,7 @@
 //// A matcher that runs `SELECT <expression>` on a probe server, with the
 //// expression of the chain, and reads the value with a codec.
 
-import dream_postgres/codec.{type Codec}
+import dream_postgres/codec.{type Codec, codec_to_hidden}
 import dream_postgres/internal/codec/codec_type
 import dream_postgres/internal/driver/connection/extended_query as connection_extended_query
 import dream_postgres/internal/driver/connection/statement as connection_statement
@@ -73,7 +73,7 @@ fn read_value(
       session.connection,
       connection_statement.statement(sql),
       [],
-      [codec_type.format(codec)],
+      [codec_type.format(codec_to_hidden(codec))],
       Within(probe_sessions.deadline_milliseconds),
     )
     |> result.map_error(fn(error) { ReadRefused(string.inspect(error)) }),
@@ -91,12 +91,25 @@ fn read_value(
   )
   use _ <- result.try(
     case
-      codec_type.accepts(codec, column_type, probe_sessions.lookup(session))
+      codec_type.accepts(
+        codec_to_hidden(codec),
+        column_type,
+        probe_sessions.lookup(session),
+      )
     {
       True -> Ok(Nil)
-      False -> Error(ReadNotAccepted(codec_type.name(codec), column_type.name))
+      False ->
+        Error(ReadNotAccepted(
+          codec_type.name(codec_to_hidden(codec)),
+          column_type.name,
+        ))
     },
   )
-  codec_type.decode(codec, first, column_type, probe_sessions.lookup(session))
+  codec_type.decode(
+    codec_to_hidden(codec),
+    first,
+    column_type,
+    probe_sessions.lookup(session),
+  )
   |> result.map_error(ReadDecodeFailed)
 }

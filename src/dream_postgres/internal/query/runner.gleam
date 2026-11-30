@@ -6,6 +6,7 @@
 //// last step of the chain prepares, checks and runs it.
 
 import dream_errors.{type Error}
+import dream_postgres/codec.{field_to_hidden, hidden_to_field}
 import dream_postgres/error.{
   type PostgresError, type Reason, InterceptorFailed, PostgresError, TooManyRows,
   UnknownType,
@@ -198,7 +199,7 @@ fn run_command(
     Request(
       sql: definition.sql(query),
       name: definition.name(query),
-      parameters: definition.values(query),
+      parameters: definition.values(query) |> list.map(hidden_to_field),
       kind: Statement,
     )
   use answer <- result.try(
@@ -325,7 +326,7 @@ fn answer_described(
   ))
   let lookup = lookup_of(cache)
   use written <- result.try(definition.write_values(
-    request.parameters,
+    request.parameters |> list.map(field_to_hidden),
     parameter_types,
     lookup,
   ))

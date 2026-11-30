@@ -6,6 +6,7 @@ import dream_postgres/error.{
 }
 import dream_postgres/internal/driver/message.{BinaryFormat}
 import dream_postgres/internal/query/definition.{WrittenParameters}
+import dream_postgres/query.{parameter}
 import dream_postgres/raw.{Binary, Null}
 import dream_test/matchers.{
   be_equal, be_error, be_none, be_ok, be_some, or_fail_with, should,
@@ -66,9 +67,9 @@ pub fn tests() -> TestSuite {
           definition.query(
             "INSERT INTO posts (user_id, body, score) VALUES ($1, $2, $3)",
           )
-          |> definition.parameter(codec.int, 7)
-          |> definition.parameter(codec.nullable(codec.text), None)
-          |> definition.parameter(codec.numeric, "9.5")
+          |> parameter(codec.int, 7)
+          |> parameter(codec.nullable(codec.text), None)
+          |> parameter(codec.numeric, "9.5")
 
         // Act
         let count = definition.parameter_count(subject)
@@ -89,9 +90,9 @@ pub fn tests() -> TestSuite {
             definition.query(
               "INSERT INTO posts (user_id, body, score) VALUES ($1, $2, $3)",
             )
-            |> definition.parameter(codec.int, 7)
-            |> definition.parameter(codec.nullable(codec.text), None)
-            |> definition.parameter(codec.numeric, "9.5")
+            |> parameter(codec.int, 7)
+            |> parameter(codec.nullable(codec.text), None)
+            |> parameter(codec.numeric, "9.5")
 
           // Act and assert
           subject
@@ -133,9 +134,9 @@ pub fn tests() -> TestSuite {
           definition.query(
             "INSERT INTO posts (user_id, body, score) VALUES ($1, $2, $3)",
           )
-          |> definition.parameter(codec.int, 7)
-          |> definition.parameter(codec.nullable(codec.text), None)
-          |> definition.parameter(codec.numeric, "9.5")
+          |> parameter(codec.int, 7)
+          |> parameter(codec.nullable(codec.text), None)
+          |> parameter(codec.numeric, "9.5")
 
         // Act and assert
         subject
@@ -151,9 +152,9 @@ pub fn tests() -> TestSuite {
           definition.query(
             "INSERT INTO posts (user_id, body, score) VALUES ($1, $2, $3)",
           )
-          |> definition.parameter(codec.int, 7)
-          |> definition.parameter(codec.nullable(codec.text), None)
-          |> definition.parameter(codec.numeric, "9.5")
+          |> parameter(codec.int, 7)
+          |> parameter(codec.nullable(codec.text), None)
+          |> parameter(codec.numeric, "9.5")
 
         // Act and assert
         subject
@@ -175,7 +176,7 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject =
           definition.query("SELECT $1")
-          |> definition.parameter(codec.int, 40_000)
+          |> parameter(codec.int, 40_000)
 
         // Act and assert
         subject
