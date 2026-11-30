@@ -13,7 +13,7 @@ import dream_postgres/internal/pool/connection_state.{
 import dream_postgres/internal/query/definition
 import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{type Query}
-import dream_postgres/row.{type Row}
+import dream_postgres/row.{type Row, row_to_hidden}
 import gleam/option.{None, Some}
 import gleam/result
 
@@ -165,7 +165,7 @@ pub fn copy_to(
       chain_of(held),
       copy_to_end(held),
       query,
-      reader,
+      row_to_hidden(reader),
       initial,
       fold,
     )
