@@ -47,23 +47,33 @@ import dream_postgres/internal/pool/connection_state.{
 }
 import dream_postgres/internal/query/definition
 import dream_postgres/internal/query/runner.{type LowestLayer}
-import dream_postgres/pool.{type Connection}
-import dream_postgres/row.{type Row}
+import dream_postgres/pool.{type Connection, connection_to_hidden}
+import dream_postgres/row.{type Row, row_to_hidden}
 import gleam/option.{type Option, None, Some}
 import gleam/result
 
 /// A query: the SQL, its parameters, and an optional name.
-pub type Query =
-  definition.Query
+pub opaque type Query {
+  Query(hidden: definition.Query)
+}
+
+/// The hidden query inside the query, for the modules of this package.
+@internal
+pub fn query_to_hidden(query: Query) -> definition.Query {
+  query.hidden
+}
 
 /// A query of the SQL, with no parameters yet.
 pub fn query(sql: String) -> Query {
   definition.query(sql)
+  |> Query
 }
 
 /// Adds the next parameter: the first call gives `$1`, the next `$2`.
 pub fn parameter(query: Query, codec: Codec(a), value: a) -> Query {
-  definition.parameter(query, codec_to_hidden(codec), value)
+  query.hidden
+  |> definition.parameter(codec_to_hidden(codec), value)
+  |> Query
 }
 
 /// Adds the next parameter as `parameter` does, and marks it secret, for
@@ -99,12 +109,16 @@ pub fn parameter(query: Query, codec: Codec(a), value: a) -> Query {
 /// }
 /// ```
 pub fn secret_parameter(query: Query, codec: Codec(a), value: a) -> Query {
-  definition.secret_parameter(query, codec_to_hidden(codec), value)
+  query.hidden
+  |> definition.secret_parameter(codec_to_hidden(codec), value)
+  |> Query
 }
 
 /// Gives the query a name, which errors and logs show with the SQL.
 pub fn named(query: Query, name: String) -> Query {
-  definition.named(query, name)
+  query.hidden
+  |> definition.named(name)
+  |> Query
 }
 
 /// Runs a query and reads every row.
@@ -114,7 +128,7 @@ pub fn all(
   connection: Connection,
 ) -> Result(List(a), Error(PostgresError)) {
   use executor, interceptors <- with_executor(connection, query)
-  runner.all(query, reader, executor, interceptors)
+  runner.all(query.hidden, row_to_hidden(reader), executor, interceptors)
 }
 
 /// Runs a query that gives exactly one row, and reads it. No row is
@@ -125,7 +139,7 @@ pub fn one(
   connection: Connection,
 ) -> Result(a, Error(PostgresError)) {
   use executor, interceptors <- with_executor(connection, query)
-  runner.one(query, reader, executor, interceptors)
+  runner.one(query.hidden, row_to_hidden(reader), executor, interceptors)
 }
 
 /// Runs a query that gives at most one row, and reads it. More than one
@@ -136,7 +150,7 @@ pub fn maybe_one(
   connection: Connection,
 ) -> Result(Option(a), Error(PostgresError)) {
   use executor, interceptors <- with_executor(connection, query)
-  runner.maybe_one(query, reader, executor, interceptors)
+  runner.maybe_one(query.hidden, row_to_hidden(reader), executor, interceptors)
 }
 
 /// Runs a command and gives the row count of its tag, for example 3 for
@@ -146,7 +160,7 @@ pub fn affected(
   connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   use executor, interceptors <- with_executor(connection, query)
-  runner.affected(query, executor, interceptors)
+  runner.affected(query.hidden, executor, interceptors)
 }
 
 fn with_executor(
@@ -154,14 +168,16 @@ fn with_executor(
   query: Query,
   body: fn(LowestLayer, List(Interceptor)) -> Result(a, Error(PostgresError)),
 ) -> Result(a, Error(PostgresError)) {
-  hold(connection, fn(held) { body(lowest_layer(held), chain_of(held)) })
+  hold(connection_to_hidden(connection), fn(held) {
+    body(lowest_layer(held), chain_of(held))
+  })
   |> result.map_error(failure(
-    definition.name(query),
-    Some(definition.sql(query)),
+    definition.name(query.hidden),
+    Some(definition.sql(query.hidden)),
     _,
   ))
   |> result.flatten
-  |> result.map_error(secret_free_error(connection, _))
+  |> result.map_error(secret_free_error(connection_to_hidden(connection), _))
 }
 
 /// Runs SQL with the simple query protocol, for example several
@@ -173,9 +189,9 @@ pub fn run_sql(
   sql: String,
   connection: Connection,
 ) -> Result(Nil, Error(PostgresError)) {
-  hold(connection, run_held_sql(_, sql))
+  hold(connection_to_hidden(connection), run_held_sql(_, sql))
   |> result.map_error(failure(None, Some(sql), _))
   |> result.flatten
-  |> result.map_error(secret_free_error(connection, _))
+  |> result.map_error(secret_free_error(connection_to_hidden(connection), _))
   |> result.replace(Nil)
 }

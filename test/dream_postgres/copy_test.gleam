@@ -5,10 +5,11 @@
 //// table stays on the server.
 
 import dream_postgres/codec
-import dream_postgres/copy.{copy_from, copy_to, table, table_in_schema}
+import dream_postgres/copy.{copy_from, copy_to}
 import dream_postgres/pool
 import dream_postgres/query.{parameter, query}
 import dream_postgres/row.{single}
+import dream_postgres/table.{table, table_in_schema}
 import dream_postgres/transaction.{commit, keep_both_errors, step, transaction}
 import dream_test/context
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}

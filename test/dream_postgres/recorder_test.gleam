@@ -4,7 +4,7 @@
 
 import dream_postgres/codec
 import dream_postgres/config
-import dream_postgres/copy.{copy_from, copy_to, table}
+import dream_postgres/copy.{copy_from, copy_to}
 import dream_postgres/error.{
   RecordingInUse, RecordingNotFound, RecordingNotRead, RecordingNotWritten,
   SecretColumnNotReplaced,
@@ -16,6 +16,7 @@ import dream_postgres/posix
 import dream_postgres/query.{affected, query}
 import dream_postgres/recorder
 import dream_postgres/row.{single}
+import dream_postgres/table.{table}
 import dream_test/context
 import dream_test/matchers.{
   be_equal, be_error, be_ok, contain_string, or_fail_with, should,

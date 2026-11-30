@@ -5,7 +5,8 @@ import dream_postgres/codec.{field_to_hidden, hidden_to_field}
 import dream_postgres/error.{type Reason}
 import dream_postgres/interceptor.{
   type Outcome, type Request, CopyFrom, CopyFromAnswer, CopyTo, CopyToAnswer,
-  Request, Sql, SqlAnswer, Statement, StatementAnswer,
+  Request, Sql, SqlAnswer, Statement, StatementAnswer, copy_rows_to_hidden,
+  hidden_to_copy_rows, hidden_to_row_feed, row_feed_to_hidden,
 }
 import dream_postgres/internal/copy/request.{
   type CopyRows, type RowFeed, RecordedRows, copy_rows, on_recorded,
@@ -43,9 +44,11 @@ pub fn watched_request(request: Request, seen: Subject(WriteSeen)) -> Request {
         kind: CopyFrom(
           table:,
           columns:,
-          rows: request.map_rows(rows, fn(row_number, values) {
-            watched_values(values, row_number, seen)
-          }),
+          rows: hidden_to_row_feed(
+            request.map_rows(row_feed_to_hidden(rows), fn(row_number, values) {
+              watched_values(values, row_number, seen)
+            }),
+          ),
         ),
       )
     Statement | Sql | CopyTo ->
@@ -91,11 +94,13 @@ pub fn written_request(request: Request, events: List(WriteSeen)) -> Request {
         kind: CopyFrom(
           table:,
           columns:,
-          rows: feed_rows(rows, [])
+          rows: hidden_to_row_feed(
+            feed_rows(row_feed_to_hidden(rows), [])
             |> list.index_map(fn(values, row_number) {
               written_values(values, events, row_number)
             })
             |> request.feed(fn(values) { values }),
+          ),
         ),
       )
     Statement | Sql | CopyTo ->
@@ -206,7 +211,13 @@ pub fn secret_free_outcome(
         ))
       })
     Ok(CopyToAnswer(description:, types:, rows:)) ->
-      secret_free_copy_to(secrets, outcome, description, types, rows)
+      secret_free_copy_to(
+        secrets,
+        outcome,
+        description,
+        types,
+        copy_rows_to_hidden(rows),
+      )
     Ok(SqlAnswer(..)) | Ok(CopyFromAnswer(..)) | Error(_) -> Ok(outcome)
   }
 }
@@ -240,7 +251,7 @@ fn secret_free_recording(
     Ok(CopyToAnswer(
       description:,
       types:,
-      rows: recorded_copy_rows(replaced, ending, rows),
+      rows: hidden_to_copy_rows(recorded_copy_rows(replaced, ending, rows)),
     ))
   })
 }
@@ -266,12 +277,17 @@ pub fn recorded_request(
     CopyFrom(rows:, ..), Ok(CopyFromAnswer(count:)) ->
       Some(RecordedCopyFrom(
         sql: request.sql,
-        rows: written_rows(rows),
+        rows: written_rows(row_feed_to_hidden(rows)),
         types:,
         outcome: Ok(count),
       ))
     CopyTo, Ok(CopyToAnswer(description:, rows:, ..)) ->
-      recorded_copy_to_request(request, types, description, rows)
+      recorded_copy_to_request(
+        request,
+        types,
+        description,
+        copy_rows_to_hidden(rows),
+      )
     // An answer of another kind than the request: it is not one that
     // PostgreSQL gave, so it is not saved.
     Statement, Ok(_) | Sql, Ok(_) | CopyFrom(..), Ok(_) | CopyTo, Ok(_) -> None
@@ -352,7 +368,7 @@ fn failed_request(
     CopyFrom(rows:, ..) ->
       RecordedCopyFrom(
         sql: request.sql,
-        rows: written_rows(rows),
+        rows: written_rows(row_feed_to_hidden(rows)),
         types:,
         outcome: Error(failure),
       )
@@ -449,12 +465,17 @@ pub fn recorded_outcome(recorded: RecordedRequest) -> Outcome {
         CopyToAnswer(
           description: stream.description,
           types:,
-          rows: copy_rows(
-            RecordedRows(
-              rows: stream.rows,
-              ending: result.map_error(stream.ending, recording.failure_reason),
+          rows: hidden_to_copy_rows(
+            copy_rows(
+              RecordedRows(
+                rows: stream.rows,
+                ending: result.map_error(
+                  stream.ending,
+                  recording.failure_reason,
+                ),
+              ),
+              [],
             ),
-            [],
           ),
         )
       })

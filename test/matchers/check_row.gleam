@@ -3,7 +3,8 @@
 
 import dream_postgres/error.{type Reason}
 import dream_postgres/internal/driver/message.{type Format}
-import dream_postgres/internal/row/reader.{type DescribedColumn, type Row}
+import dream_postgres/internal/row/reader.{type DescribedColumn}
+import dream_postgres/row.{type Row, row_to_hidden}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import fixtures/type_catalog
 import gleam/result
@@ -28,9 +29,9 @@ pub fn check_row(
 ) -> MatchResult(Result(List(Format), Reason)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(reader) ->
+    MatchOk(row_reader) ->
       MatchOk(
-        reader.check(reader, columns, type_catalog.lookup)
+        reader.check(row_to_hidden(row_reader), columns, type_catalog.lookup)
         |> result.map(reader.result_formats),
       )
   }

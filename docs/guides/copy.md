@@ -34,10 +34,11 @@ A `User` has an id and an email that can be NULL. `user_fields` gives the fields
 ```gleam
 import dream_errors.{type Error}
 import dream_postgres/codec.{type Field, field, int, nullable, text}
-import dream_postgres/copy.{copy_from, table}
+import dream_postgres/copy.{copy_from}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/row.{type Row, column, row}
+import dream_postgres/table.{table}
 import gleam/option.{type Option}
 
 pub type User {
@@ -76,7 +77,7 @@ Before the COPY starts, `copy_from` gets the types of the columns from the serve
 
 ## Name the table
 
-`table("users")` names a table that the search path finds. `copy_from` quotes the name as a PostgreSQL identifier, so the name is exact: `"Users"` is not `"users"`, and a dot is a part of the name, not a schema. The names of `columns` are quoted the same way.
+`table("users")`, from `dream_postgres/table`, names a table that the search path finds. `copy_from` quotes the name as a PostgreSQL identifier, so the name is exact: `"Users"` is not `"users"`, and a dot is a part of the name, not a schema. The names of `columns` are quoted the same way.
 
 For a table in a schema, use `table_in_schema`. It quotes the schema and the name each on its own:
 
@@ -85,9 +86,10 @@ For a table in a schema, use `table_in_schema`. It quotes the schema and the nam
 ```gleam
 import dream_errors.{type Error}
 import dream_postgres/codec.{type Field, field, int}
-import dream_postgres/copy.{copy_from, table_in_schema}
+import dream_postgres/copy.{copy_from}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
+import dream_postgres/table.{table_in_schema}
 
 /// Stores one invoice row for each total, in the table `invoices` of the
 /// schema `billing`.

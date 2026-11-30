@@ -1,7 +1,5 @@
-import dream_postgres/codec.{
-  type Codec, type Field, composite, field, nullable, text,
-}
-import dream_postgres/row.{column, row}
+import dream_postgres/codec.{type Codec, type Field, field, nullable, text}
+import dream_postgres/row.{column, composite, row}
 import gleam/option.{type Option, None}
 
 /// The values of the PostgreSQL composite type

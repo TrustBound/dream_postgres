@@ -38,6 +38,8 @@ import dream_postgres/codec.{type Field, field_to_hidden, hidden_to_field}
 import dream_postgres/interceptor.{
   type Answer, type Interceptor, type Request, CopyFrom, CopyFromAnswer, CopyTo,
   CopyToAnswer, Request, Sql, SqlAnswer, Statement, StatementAnswer,
+  copy_rows_to_hidden, hidden_to_copy_rows, hidden_to_row_feed,
+  row_feed_to_hidden,
 }
 import dream_postgres/internal/copy/request
 import dream_postgres/internal/query/definition
@@ -184,9 +186,11 @@ fn changed_kind(
       CopyFrom(
         table:,
         columns:,
-        rows: request.map_rows(rows, fn(_row_number, values) {
-          list.map(values, definition.change_cell(_, change))
-        }),
+        rows: hidden_to_row_feed(
+          request.map_rows(row_feed_to_hidden(rows), fn(_row_number, values) {
+            list.map(values, definition.change_cell(_, change))
+          }),
+        ),
       )
     Statement | Sql | CopyTo -> request.kind
   }
@@ -224,11 +228,13 @@ fn changed_answer(
       CopyToAnswer(
         description:,
         types:,
-        rows: request.change_recorded_rows(rows, changed_rows(
-          _,
-          column_types(description, types),
-          change,
-        )),
+        rows: hidden_to_copy_rows(
+          request.change_recorded_rows(copy_rows_to_hidden(rows), changed_rows(
+            _,
+            column_types(description, types),
+            change,
+          )),
+        ),
       )
   }
 }

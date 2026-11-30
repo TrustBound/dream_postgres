@@ -1,7 +1,7 @@
 //// The runners against a fake executor: the prepare, the checks, the run
 //// and the read of the rows.
 
-import dream_postgres/codec
+import dream_postgres/codec.{codec_to_hidden}
 import dream_postgres/error.{
   ColumnCountMismatch, DecodeFailed, ParameterCountMismatch, PostgresError,
   QueryTimeout, StatementChangedDuringRun, TooManyRows,
@@ -9,9 +9,8 @@ import dream_postgres/error.{
 import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/internal/query/definition
 import dream_postgres/internal/query/runner.{RunFailed, StatementChanged}
-import dream_postgres/query.{parameter}
 import dream_postgres/raw.{Binary, ParameterDescription, StatementDescription}
-import dream_postgres/row.{single}
+import dream_postgres/row.{row_to_hidden, single}
 import dream_test/matchers.{
   be_equal, be_error, be_none, be_ok, be_some, or_fail_with, should,
 }
@@ -36,7 +35,7 @@ pub fn tests() -> TestSuite {
       let found =
         runner.all(
           posts.query(),
-          posts.reader(),
+          row_to_hidden(posts.reader()),
           runner.DatabaseLayer(executor),
           [],
         )
@@ -62,7 +61,7 @@ pub fn tests() -> TestSuite {
       let found =
         runner.all(
           posts.query(),
-          posts.reader(),
+          row_to_hidden(posts.reader()),
           runner.DatabaseLayer(executor),
           [],
         )
@@ -87,7 +86,7 @@ pub fn tests() -> TestSuite {
       let found =
         runner.all(
           posts.query() |> definition.named("post.find"),
-          posts.reader(),
+          row_to_hidden(posts.reader()),
           runner.DatabaseLayer(executor),
           [],
         )
@@ -108,7 +107,7 @@ pub fn tests() -> TestSuite {
       let found =
         runner.one(
           posts.query(),
-          posts.reader(),
+          row_to_hidden(posts.reader()),
           runner.DatabaseLayer(executor),
           [],
         )
@@ -127,7 +126,12 @@ pub fn tests() -> TestSuite {
 
       // Act
       let found =
-        runner.one(subject, posts.reader(), runner.DatabaseLayer(executor), [])
+        runner.one(
+          subject,
+          row_to_hidden(posts.reader()),
+          runner.DatabaseLayer(executor),
+          [],
+        )
 
       // Assert
       found
@@ -144,7 +148,7 @@ pub fn tests() -> TestSuite {
       let found =
         runner.maybe_one(
           posts.query(),
-          posts.reader(),
+          row_to_hidden(posts.reader()),
           runner.DatabaseLayer(executor),
           [],
         )
@@ -165,7 +169,7 @@ pub fn tests() -> TestSuite {
       let found =
         runner.maybe_one(
           posts.query(),
-          posts.reader(),
+          row_to_hidden(posts.reader()),
           runner.DatabaseLayer(executor),
           [],
         )
@@ -190,7 +194,7 @@ pub fn tests() -> TestSuite {
       let found =
         runner.maybe_one(
           posts.query(),
-          posts.reader(),
+          row_to_hidden(posts.reader()),
           runner.DatabaseLayer(executor),
           [],
         )
@@ -212,7 +216,7 @@ pub fn tests() -> TestSuite {
       // Arrange
       let subject =
         definition.query("UPDATE posts SET title = title WHERE user_id = $1")
-        |> parameter(codec.int, 7)
+        |> definition.parameter(codec_to_hidden(codec.int), 7)
       let executor =
         fake_executor.returning(
           StatementDescription(
@@ -273,7 +277,7 @@ pub fn tests() -> TestSuite {
       let found =
         runner.all(
           posts.query(),
-          posts.reader(),
+          row_to_hidden(posts.reader()),
           runner.DatabaseLayer(executor),
           [],
         )
@@ -308,7 +312,7 @@ pub fn tests() -> TestSuite {
       let found =
         runner.all(
           subject,
-          single(codec.int),
+          row_to_hidden(single(codec.int)),
           runner.DatabaseLayer(executor),
           [],
         )
@@ -336,7 +340,12 @@ pub fn tests() -> TestSuite {
 
       // Act
       let found =
-        runner.all(subject, posts.reader(), runner.DatabaseLayer(executor), [])
+        runner.all(
+          subject,
+          row_to_hidden(posts.reader()),
+          runner.DatabaseLayer(executor),
+          [],
+        )
 
       // Assert
       found
@@ -360,7 +369,7 @@ pub fn tests() -> TestSuite {
       let found =
         runner.all(
           posts.query(),
-          single(codec.int),
+          row_to_hidden(single(codec.int)),
           runner.DatabaseLayer(executor),
           [],
         )
@@ -390,7 +399,7 @@ pub fn tests() -> TestSuite {
       let found =
         runner.all(
           posts.query(),
-          posts.reader(),
+          row_to_hidden(posts.reader()),
           runner.DatabaseLayer(executor),
           [],
         )
@@ -430,7 +439,7 @@ pub fn tests() -> TestSuite {
       let found =
         runner.all(
           posts.query(),
-          single(codec.int),
+          row_to_hidden(single(codec.int)),
           runner.DatabaseLayer(executor),
           [],
         )
@@ -454,7 +463,7 @@ pub fn tests() -> TestSuite {
       let found =
         runner.all(
           posts.query(),
-          posts.reader(),
+          row_to_hidden(posts.reader()),
           runner.DatabaseLayer(executor),
           [],
         )
@@ -483,7 +492,7 @@ pub fn tests() -> TestSuite {
       let found =
         runner.all(
           posts.query(),
-          posts.reader(),
+          row_to_hidden(posts.reader()),
           runner.DatabaseLayer(executor),
           [],
         )

@@ -32,7 +32,6 @@ import dream_postgres/internal/codec/array
 import dream_postgres/internal/codec/codec_type.{
   accepts_function, decode_function, encode_function, new,
 }
-import dream_postgres/internal/codec/composite
 import dream_postgres/internal/codec/hstore
 import dream_postgres/internal/codec/range as range_codecs
 import dream_postgres/internal/codec/value_reading.{
@@ -40,7 +39,6 @@ import dream_postgres/internal/codec/value_reading.{
 }
 import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/internal/query/definition
-import dream_postgres/internal/row/reader.{type Row}
 import dream_postgres/range.{type Range}
 import dream_postgres/raw.{
   type Cell, type TypeDescription, Array, Base, Binary, Composite, Domain, Enum,
@@ -63,6 +61,12 @@ pub opaque type Codec(a) {
 @internal
 pub fn codec_to_hidden(codec: Codec(a)) -> codec_type.Codec(a) {
   codec.hidden
+}
+
+/// The codec of a hidden codec, for the modules of this package.
+@internal
+pub fn hidden_to_codec(hidden: codec_type.Codec(a)) -> Codec(a) {
+  Codec(hidden:)
 }
 
 /// A value of the codec's type, for a query that is built only to be
@@ -471,64 +475,11 @@ pub fn hidden_to_field(hidden: definition.Value) -> Field {
 }
 
 /// A field of a composite value: its codec and its value. The fields go in
-/// the order of the type's fields.
+/// the order of the type's fields. `row.composite` writes a value as its
+/// fields.
 pub fn field(codec: Codec(a), value: a) -> Field {
   definition.value_of(codec.hidden, value)
   |> Field
-}
-
-/// A codec of a composite type. It reads a value with a row reader, the
-/// same as a row of a query, and writes it as a list of fields in the
-/// type's order. Each field's codec must use the binary format, as every
-/// codec of this module does except `custom`.
-///
-/// ### A codec of a composite type <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/address_codec.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_postgres/codec.{
-///   type Codec, type Field, composite, field, nullable, text,
-/// }
-/// import dream_postgres/row.{column, row}
-/// import gleam/option.{type Option, None}
-///
-/// /// The values of the PostgreSQL composite type
-/// /// `CREATE TYPE address AS (street text, city text)`.
-/// pub type Address {
-///   Address(street: String, city: Option(String))
-/// }
-///
-/// /// Reads an address with a row reader, and writes it as its fields in the
-/// /// order of the type.
-/// pub fn address_codec() -> Codec(Address) {
-///   composite(
-///     "address",
-///     read: {
-///       use street <- column(text)
-///       use city <- column(nullable(text))
-///       row(Address(street:, city:))
-///     },
-///     write: address_fields,
-///     placeholder: Address(street: "", city: None),
-///   )
-/// }
-///
-/// fn address_fields(address: Address) -> List(Field) {
-///   [field(text, address.street), field(nullable(text), address.city)]
-/// }
-/// ```
-pub fn composite(
-  type_name: String,
-  read reader: Row(a),
-  write to_fields: fn(a) -> List(Field),
-  placeholder placeholder: a,
-) -> Codec(a) {
-  composite.composite(
-    type_name:,
-    read: reader,
-    write: write_hidden_fields(_, to_fields),
-    placeholder:,
-  )
-  |> Codec
 }
 
 /// The fields of a value, as the hidden values that hidden code writes,

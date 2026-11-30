@@ -54,7 +54,8 @@ import dream_postgres/error.{
 }
 import dream_postgres/interceptor.{
   type Interceptor, type Outcome, type Request, CopyFrom, CopyFromAnswer, CopyTo,
-  CopyToAnswer, Sql, SqlAnswer, Statement, StatementAnswer,
+  CopyToAnswer, Sql, SqlAnswer, Statement, StatementAnswer, copy_rows_to_hidden,
+  hidden_to_copy_rows, row_feed_to_hidden,
 }
 import dream_postgres/internal/copy/request.{
   type RowFeed, type RowWatcher, RecordedRows, RowWatcher, copy_rows,
@@ -404,7 +405,7 @@ pub fn sql_and_parameters(request: Request) -> String {
     })
   let row_lines = case request.kind {
     CopyFrom(rows:, ..) ->
-      feed_rows(rows, [])
+      feed_rows(row_feed_to_hidden(rows), [])
       |> list.index_map(fn(row, number) {
         "row "
         <> int.to_string(number + 1)
@@ -584,9 +585,10 @@ fn record(
         description:,
         types:,
         rows: request.watch(
-          rows,
+          copy_rows_to_hidden(rows),
           stream_watcher(active_recorder, secrets, copy, description, types, []),
-        ),
+        )
+          |> hidden_to_copy_rows,
       ))
     Ok(StatementAnswer(types:, ..)) ->
       save(active_recorder, secrets, copy, outcome, every_type(events, types))
@@ -628,7 +630,9 @@ fn stream_watcher(
         Ok(CopyToAnswer(
           description:,
           types:,
-          rows: copy_rows(RecordedRows(rows: list.reverse(rows), ending:), []),
+          rows: hidden_to_copy_rows(
+            copy_rows(RecordedRows(rows: list.reverse(rows), ending:), []),
+          ),
         ))
       save(active_recorder, secrets, copy, outcome, every_type([], types))
       |> result.replace(Nil)

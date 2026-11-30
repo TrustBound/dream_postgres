@@ -2,9 +2,8 @@
 //// `SELECT id, title FROM posts WHERE user_id = $1`, with its statement,
 //// its row reader and the cells of its rows.
 
-import dream_postgres/codec
+import dream_postgres/codec.{codec_to_hidden}
 import dream_postgres/internal/query/definition.{type Query}
-import dream_postgres/query.{parameter}
 import dream_postgres/raw.{
   type Cell, type StatementDescription, Binary, ParameterDescription,
   StatementDescription,
@@ -32,7 +31,7 @@ pub fn sql() -> String {
 /// ```
 pub fn query() -> Query {
   definition.query(sql())
-  |> parameter(codec.int, 7)
+  |> definition.parameter(codec_to_hidden(codec.int), 7)
 }
 
 /// The description of the prepared posts query: one `int4` parameter, and

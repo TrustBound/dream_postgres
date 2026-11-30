@@ -6,7 +6,7 @@
 import dream_errors.{type Error}
 import dream_postgres/codec
 import dream_postgres/config.{type Config}
-import dream_postgres/copy.{copy_from, copy_to, table}
+import dream_postgres/copy.{copy_from, copy_to}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/interceptor.{type Request, SqlAnswer}
 import dream_postgres/normalize
@@ -16,6 +16,7 @@ import dream_postgres/query.{
 }
 import dream_postgres/recorder.{type Recorder, type RecorderBuilder, sql_only}
 import dream_postgres/row.{single}
+import dream_postgres/table.{table}
 import dream_postgres/transaction.{
   commit, keep_both_errors, run_transaction, step, transaction,
 }

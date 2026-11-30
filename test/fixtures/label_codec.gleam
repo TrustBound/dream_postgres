@@ -2,8 +2,8 @@
 //// (`type_catalog.label()`), whose `path` field has a codec in the text
 //// format.
 
-import dream_postgres/codec.{type Codec, type Field, composite, field, text}
-import dream_postgres/row.{column, row}
+import dream_postgres/codec.{type Codec, type Field, field, text}
+import dream_postgres/row.{column, composite, row}
 import fixtures/ltree_codec.{ltree_codec}
 
 /// A codec for the composite type `label`: a name and an `ltree` path. A
