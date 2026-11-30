@@ -75,6 +75,7 @@ pub type Request(text) {
   /// A fixed statement, prepared and run in one round trip.
   FixedStatementRunRequest(
     sql: FixedStatement,
+    parameters: List(Int),
     reply: ReplyTo(Result(Outcome(text), FixedStatementError(text))),
   )
   /// A fixed statement, with the simple query protocol.

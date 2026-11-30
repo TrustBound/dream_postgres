@@ -356,8 +356,8 @@ fn begin(
   case request {
     SimpleQueryRequest(sql:, reply: reply_to) ->
       begin_simple_query(state, socket, sql, reply_to)
-    FixedStatementRunRequest(sql:, reply: reply_to) ->
-      begin_fixed_statement_run(state, socket, sql, reply_to)
+    FixedStatementRunRequest(sql:, parameters:, reply: reply_to) ->
+      begin_fixed_statement_run(state, socket, sql, parameters, reply_to)
     FixedStatementSimpleQueryRequest(sql:, reply: reply_to) ->
       begin_fixed_statement_simple_query(state, socket, sql, reply_to)
     StatementRequest(statement) -> begin_statement(state, socket, statement)
@@ -396,12 +396,13 @@ fn begin_fixed_statement_run(
   state: State(text),
   socket: transport.Connection,
   sql: FixedStatement,
+  parameters: List(Int),
   reply_to: ReplyTo(Result(Outcome(text), FixedStatementError(text))),
 ) -> State(text) {
   start_fixed_statement_step(
     state,
     socket,
-    query_extended_query.start_fixed_statement_run(sql),
+    query_extended_query.start_fixed_statement_run(sql, parameters),
     RunningFixedStatementRun(_, reply_to),
   )
 }
