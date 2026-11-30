@@ -1,6 +1,8 @@
 //// Extracts the client-final-message of a SCRAM exchange.
 
-import dream_postgres/driver/scram.{type ClientFinal, client_final_message}
+import dream_postgres/internal/driver/scram.{
+  type ClientFinal, client_final_message,
+}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Gives the bytes of the client-final-message, which the client sends

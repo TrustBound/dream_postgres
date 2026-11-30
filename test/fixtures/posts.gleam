@@ -3,12 +3,12 @@
 //// its row reader and the cells of its rows.
 
 import dream_postgres/codec
-import dream_postgres/query/definition.{type Query}
+import dream_postgres/internal/query/definition.{type Query}
+import dream_postgres/internal/row/reader.{type Row, column, row}
 import dream_postgres/raw.{
   type Cell, type StatementDescription, Binary, ParameterDescription,
   StatementDescription,
 }
-import dream_postgres/row/reader.{type Row, column, row}
 import fixtures/column_description
 
 /// The SQL of the posts query.

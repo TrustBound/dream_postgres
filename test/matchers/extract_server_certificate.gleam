@@ -1,6 +1,6 @@
 //// Extracts the server certificate of a transport connection.
 
-import dream_postgres/driver/transport.{
+import dream_postgres/internal/driver/transport.{
   type Connection, close, server_certificate,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}

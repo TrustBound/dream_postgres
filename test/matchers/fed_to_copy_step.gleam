@@ -1,12 +1,12 @@
-//// A matcher for the copy step of `dream_postgres/driver/query/copy_step`: feeds
+//// A matcher for the copy step of `dream_postgres/internal/driver/query/copy_step`: feeds
 //// inputs to a new copy step, one at a time, and gives what the step gave
 //// for each.
 
-import dream_postgres/driver/query/copy_step.{
+import dream_postgres/internal/driver/query/copy_step.{
   type CopyState, type CopyStep, CopyConnectionEnded, CopyFinished, CopyRow,
   CopySend, CopyStarted, CopyWait,
 } as query_copy_step
-import dream_postgres/driver/query/step.{
+import dream_postgres/internal/driver/query/step.{
   type CopyDirection, type UnexpectedMessage, UnexpectedMessage,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}

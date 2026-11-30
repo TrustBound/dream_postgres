@@ -1,4 +1,4 @@
-//// Tests for `dream_postgres/driver/channel_binding`: the
+//// Tests for `dream_postgres/internal/driver/channel_binding`: the
 //// `tls-server-end-point` hash of a certificate of each signature
 //// algorithm.
 ////
@@ -19,7 +19,7 @@
 //// Each expected hash is the output of `openssl dgst` with the hash that
 //// RFC 5929 section 4.1 gives.
 
-import dream_postgres/driver/channel_binding.{
+import dream_postgres/internal/driver/channel_binding.{
   InvalidCertificate, UnsupportedSignatureAlgorithm, server_end_point_hash,
 }
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
@@ -32,7 +32,7 @@ import matchers/extract_server_end_point_hash.{extract_server_end_point_hash}
 
 /// The tests of the channel binding data.
 pub fn tests() -> TestSuite {
-  describe("dream_postgres/driver/channel_binding", [
+  describe("dream_postgres/internal/driver/channel_binding", [
     group("the hash of each signature algorithm", map(hash_cases(), hash_test)),
     group("certificates without channel binding data", [
       it("refuses an Ed25519 certificate", fn() {

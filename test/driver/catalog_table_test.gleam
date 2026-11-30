@@ -1,7 +1,7 @@
-//// Tests for `dream_postgres/driver/catalog_table`, the pure table of type
+//// Tests for `dream_postgres/internal/driver/catalog_table`, the pure table of type
 //// descriptions, with rows in the shape of the catalog query.
 
-import dream_postgres/driver/catalog_table.{
+import dream_postgres/internal/driver/catalog_table.{
   type CatalogTable, CircularDomain, MissingPart, UnknownTypeKind, UnreadableRow,
   empty, find, from_rows,
 }
@@ -21,7 +21,7 @@ import matchers/extract_underlying_catalog_type.{extract_underlying_catalog_type
 
 /// The tests of the table of type descriptions.
 pub fn tests() -> TestSuite {
-  describe("dream_postgres/driver/catalog_table", [
+  describe("dream_postgres/internal/driver/catalog_table", [
     group("kinds", kind_tests()),
     group("lookups", lookup_tests()),
     group("errors", error_tests()),

@@ -1,6 +1,6 @@
 //// Checks a server-final-message against a SCRAM exchange.
 
-import dream_postgres/driver/scram.{
+import dream_postgres/internal/driver/scram.{
   type ClientFinal, type ServerFinalError, verify_server_final,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}

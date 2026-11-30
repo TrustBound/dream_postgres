@@ -3,16 +3,16 @@
 
 import dream_errors.{type Error}
 import dream_postgres/codec
-import dream_postgres/copy/executor
-import dream_postgres/copy/request
 import dream_postgres/error.{type PostgresError}
-import dream_postgres/error/failure.{failure}
-import dream_postgres/pool.{type Connection}
-import dream_postgres/pool/connection_state.{
+import dream_postgres/internal/copy/executor
+import dream_postgres/internal/copy/request
+import dream_postgres/internal/error/failure.{failure}
+import dream_postgres/internal/pool/connection_state.{
   chain_of, copy_from_end, copy_to_end, hold, secret_free_error,
 }
+import dream_postgres/internal/query/definition
+import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{type Query}
-import dream_postgres/query/definition
 import dream_postgres/row.{type Row}
 import gleam/option.{None, Some}
 import gleam/result

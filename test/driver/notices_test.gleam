@@ -3,15 +3,14 @@
 //// an outcome only when it arrived during that outcome's request. No
 //// notice goes with a later request.
 
-import dream_postgres/driver/connection.{stop}
-import dream_postgres/driver/connection/copy_caller.{copy_to}
-import dream_postgres/driver/connection/extended_query.{prepare, run}
-import dream_postgres/driver/connection/simple_query.{
-  run_housekeeping_simple_query,
+import dream_postgres/internal/driver/connection.{stop}
+import dream_postgres/internal/driver/connection/copy_caller.{copy_to}
+import dream_postgres/internal/driver/connection/extended_query.{prepare, run}
+import dream_postgres/internal/driver/connection/simple_query.{
+  roll_back_transaction,
 }
-import dream_postgres/driver/connection/statement.{statement}
-import dream_postgres/driver/deadline.{Within}
-import dream_postgres/driver/housekeeping_sql.{rollback}
+import dream_postgres/internal/driver/connection/statement.{statement}
+import dream_postgres/internal/driver/deadline.{Within}
 import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
@@ -262,12 +261,12 @@ fn carry_over_tests() {
       |> be_equal([])
       |> or_fail_with("Expected no warning of the failed statement")
     }),
-    it("of a housekeeping ROLLBACK", fn() {
+    it("of the driver's own ROLLBACK", fn() {
       // Act
       let outcome = {
         use connection <- try(start_connection(first_driver_server.port))
         use _outcomes <- try(
-          run_housekeeping_simple_query(connection, rollback, Within(5000))
+          roll_back_transaction(connection, Within(5000))
           |> map_error(inspect),
         )
         let outcome =

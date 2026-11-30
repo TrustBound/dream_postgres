@@ -1,6 +1,8 @@
 //// Extracts the values that ParameterStatus messages give one parameter.
 
-import dream_postgres/driver/message.{type BackendMessage, ParameterStatus}
+import dream_postgres/internal/driver/message.{
+  type BackendMessage, ParameterStatus,
+}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/list.{filter_map}
 

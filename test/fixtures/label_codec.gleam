@@ -3,10 +3,10 @@
 //// format.
 
 import dream_postgres/codec
-import dream_postgres/codec/codec_type.{type Codec}
-import dream_postgres/codec/composite as composite_codecs
-import dream_postgres/query/definition
-import dream_postgres/row/reader.{column, row}
+import dream_postgres/internal/codec/codec_type.{type Codec}
+import dream_postgres/internal/codec/composite as composite_codecs
+import dream_postgres/internal/query/definition
+import dream_postgres/internal/row/reader.{column, row}
 import fixtures/ltree_codec.{ltree_codec}
 
 /// A codec for the composite type `label`: a name and an `ltree` path. A

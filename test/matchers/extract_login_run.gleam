@@ -1,11 +1,11 @@
 //// Runs a started login through the messages of a server.
 
-import dream_postgres/driver/login.{
+import dream_postgres/internal/driver/login.{
   type LoginError, type LoginMessage, type LoginOutcome, type LoginStartError,
   type LoginState, type LoginStep, Continue, LoggedIn, encode_login_message,
   step,
 }
-import dream_postgres/driver/message.{type BackendMessage}
+import dream_postgres/internal/driver/message.{type BackendMessage}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }

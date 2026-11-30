@@ -1,6 +1,6 @@
 //// Gives the tls-server-end-point hash of a certificate.
 
-import dream_postgres/driver/channel_binding.{
+import dream_postgres/internal/driver/channel_binding.{
   type CertificateError, server_end_point_hash,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}

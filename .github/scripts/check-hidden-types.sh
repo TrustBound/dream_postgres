@@ -1,6 +1,7 @@
 #!/bin/sh
 # Checks that no public function, constant or constructor names a type from
-# a module that gleam.toml lists in `internal_modules`. A user cannot name
+# an internal module: one under `<package>/internal`, Gleam's default for
+# `internal_modules`, or one that gleam.toml lists there. A user cannot name
 # such a type, so a public signature that shows it is a fault. A hidden type
 # is allowed when a public type alias names it. An `@internal` function is
 # not in the package interface, so it is never checked.
@@ -19,12 +20,20 @@ if [ ! -f "$interface" ]; then
   exit 1
 fi
 
-# The entries of internal_modules, as a JSON list of strings.
-hidden_patterns=$(
-  sed -n '/^internal_modules = \[/,/^\]/p' gleam.toml |
-    grep -o '"[^"]*"' |
-    jq -s -c '.'
-)
+# The internal module patterns, as a JSON list of strings: the entries of
+# internal_modules when gleam.toml lists them, otherwise Gleam's default.
+package=$(sed -n 's/^name = "\(.*\)"$/\1/p' gleam.toml)
+if grep -q '^internal_modules = \[' gleam.toml; then
+  hidden_patterns=$(
+    sed -n '/^internal_modules = \[/,/^\]/p' gleam.toml |
+      grep -o '"[^"]*"' |
+      jq -s -c '.'
+  )
+else
+  hidden_patterns=$(
+    jq -n -c --arg package "$package" '[$package + "/internal", $package + "/internal/*"]'
+  )
+fi
 
 leaks=$(jq -r --argjson patterns "$hidden_patterns" '
   def hidden($name):

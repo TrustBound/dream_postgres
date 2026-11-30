@@ -6,23 +6,23 @@
 //// through a proxy, a pool, a pool through a proxy, nothing, or a
 //// supervised connection. Each start is in a setup whose teardown stops it.
 
-import dream_postgres/driver/connection.{start}
-import dream_postgres/driver/connection/call.{type Connection}
-import dream_postgres/driver/connection/event.{
+import dream_postgres/internal/driver/connection.{start}
+import dream_postgres/internal/driver/connection/call.{type Connection}
+import dream_postgres/internal/driver/connection/event.{
   ConnectionLost, Disconnected, SocketFailed, TransportRefused,
 }
-import dream_postgres/driver/connection/extended_query.{run}
-import dream_postgres/driver/connection/settings.{
+import dream_postgres/internal/driver/connection/extended_query.{run}
+import dream_postgres/internal/driver/connection/settings.{
   type ConnectionConfig, type StatementCaching, CacheStatements,
   UnnamedStatements,
 }
-import dream_postgres/driver/connection/simple_query.{run_simple_query}
-import dream_postgres/driver/connection/statement as connection_statement
-import dream_postgres/driver/connection/status.{server_parameter}
-import dream_postgres/driver/deadline.{Within}
-import dream_postgres/driver/message.{BinaryFormat, TextFormat}
-import dream_postgres/driver/pool/pool_status.{PoolStatus}
-import dream_postgres/driver/transport.{
+import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
+import dream_postgres/internal/driver/connection/statement as connection_statement
+import dream_postgres/internal/driver/connection/status.{server_parameter}
+import dream_postgres/internal/driver/deadline.{Within}
+import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
+import dream_postgres/internal/driver/pool/pool_status.{PoolStatus}
+import dream_postgres/internal/driver/transport.{
   AuthorityFile, AuthorityFileUnreadable, CheckAuthorityAndHost, ConnectClosed,
   ConnectionReset, DnsLookupFailed, InvalidPort, NoCertificateCheck,
   PostgresNegotiation, RequireTls, ServerRefusedTls, SocketClosed, TlsFailed,

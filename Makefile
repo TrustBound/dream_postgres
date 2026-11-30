@@ -9,7 +9,7 @@ test:
 	@gleam test
 
 # Run only the driver tests (test/driver), with the coverage gate on the
-# driver modules (src/dream_postgres/driver). They need the driver servers
+# driver modules (src/dream_postgres/internal/driver). They need the driver servers
 # of docker-compose.yml: start them with `make db-up`.
 test-driver:
 	@gleam run -m driver/driver_test_main

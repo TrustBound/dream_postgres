@@ -1,6 +1,8 @@
 //// Extracts the SQLSTATE code of each ErrorResponse message.
 
-import dream_postgres/driver/message.{type BackendMessage, ErrorResponse}
+import dream_postgres/internal/driver/message.{
+  type BackendMessage, ErrorResponse,
+}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/list.{filter_map}
 

@@ -2,7 +2,9 @@
 //// chain, for the parameter types of a prepared statement.
 
 import dream_postgres/error.{type Reason}
-import dream_postgres/query/definition.{type Query, type WrittenParameters}
+import dream_postgres/internal/query/definition.{
+  type Query, type WrittenParameters,
+}
 import dream_postgres/raw.{type TypeDescription}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import fixtures/type_catalog

@@ -3,19 +3,19 @@
 //// step's messages, decodes each message of the server, gives it to the
 //// step function, and sends what the step asks, until the step is done.
 
-import dream_postgres/driver/decode.{decode_backend}
-import dream_postgres/driver/encode.{encode}
-import dream_postgres/driver/login/login_config.{PreferChannelBinding}
-import dream_postgres/driver/message.{
+import dream_postgres/internal/driver/decode.{decode_backend}
+import dream_postgres/internal/driver/encode.{encode}
+import dream_postgres/internal/driver/login/login_config.{PreferChannelBinding}
+import dream_postgres/internal/driver/message.{
   type BackendMessage, type EncodeError, type FrontendMessage,
   type ProtocolError, type ServerReport, Decoded, NeedMoreBytes, Protocol30,
 }
-import dream_postgres/driver/query/step.{
+import dream_postgres/internal/driver/query/step.{
   type Start, type Step, type UnexpectedMessage, ConnectionEnded, Finished, Send,
   Wait,
 }
-import dream_postgres/driver/session_text.{utf8_text}
-import dream_postgres/driver/transport.{
+import dream_postgres/internal/driver/session_text.{utf8_text}
+import dream_postgres/internal/driver/transport.{
   type Connection, type ReceiveError, type SendError, NoTls, receive, send,
 }
 import driver/server_login.{type LoginFailure, TestLogin, open_logged_in}
@@ -40,7 +40,7 @@ pub type Session {
   Session(connection: Connection, bytes: BitArray)
 }
 
-/// A step function of a module of `dream_postgres/driver/query`.
+/// A step function of a module of `dream_postgres/internal/driver/query`.
 pub type StepFunction(state, outcome) =
   fn(state, BackendMessage(String)) ->
     Result(Step(state, outcome, String), UnexpectedMessage(String))

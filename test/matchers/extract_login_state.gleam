@@ -1,6 +1,6 @@
 //// Extracts the first login state of a started login.
 
-import dream_postgres/driver/login.{type LoginMessage, type LoginState}
+import dream_postgres/internal/driver/login.{type LoginMessage, type LoginState}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Gives the login state that `start` gave with the StartupMessage.

@@ -1,6 +1,6 @@
 //// Extracts the first values of each DataRow message.
 
-import dream_postgres/driver/message.{type BackendMessage, DataRow}
+import dream_postgres/internal/driver/message.{type BackendMessage, DataRow}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/list.{filter_map, take}
 import gleam/option.{type Option}

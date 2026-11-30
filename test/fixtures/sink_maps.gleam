@@ -1,12 +1,12 @@
 //// The map functions of the sink tests: conversions from the driver's
 //// event types to the messages of the test process, and maps that crash.
 
-import dream_postgres/driver/connection/outcome.{type Notification}
-import dream_postgres/driver/listener/process_message.{
+import dream_postgres/internal/driver/connection/outcome.{type Notification}
+import dream_postgres/internal/driver/listener/process_message.{
   type ListenerMessage, ListenFailed, Listening, NotListening,
   NotificationArrived,
 }
-import dream_postgres/driver/message.{type ServerReport}
+import dream_postgres/internal/driver/message.{type ServerReport}
 import gleam/erlang/process.{type Subject}
 
 /// An event of the driver, wrapped in a message type of the test.

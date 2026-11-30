@@ -1,9 +1,9 @@
 //// Extracts the report of a session that the server ended.
 
-import dream_postgres/driver/connection/event.{
+import dream_postgres/internal/driver/connection/event.{
   type ConnectionEnd, ServerEndedConnection,
 }
-import dream_postgres/driver/message.{type ServerReport}
+import dream_postgres/internal/driver/message.{type ServerReport}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }

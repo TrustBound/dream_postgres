@@ -11,8 +11,8 @@ import dream_postgres/error.{
   InvalidConfig, InvalidDatabaseUrl, RootCertificateNeedsCertificateCheck,
   SystemRootCertificateNeedsVerifyFull,
 }
-import dream_postgres/error/failure.{failure_with_no_query}
-import dream_postgres/url/database_url.{
+import dream_postgres/internal/error/failure.{failure_with_no_query}
+import dream_postgres/internal/url/database_url.{
   type DatabaseUrl, type RootCertificate, type SslMode, DefaultRootCertificate,
   RootCertificateFile, SystemRootCertificate,
 }

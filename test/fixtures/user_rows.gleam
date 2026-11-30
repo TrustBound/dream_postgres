@@ -2,10 +2,10 @@
 //// with its readers and the cells of one row.
 
 import dream_postgres/codec
-import dream_postgres/raw.{type Cell, Binary}
-import dream_postgres/row/reader.{
+import dream_postgres/internal/row/reader.{
   type DescribedColumn, type Row, column, column_at, column_named, row,
 }
+import dream_postgres/raw.{type Cell, Binary}
 import fixtures/described_column
 import fixtures/type_catalog
 

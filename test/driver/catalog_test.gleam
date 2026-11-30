@@ -1,4 +1,4 @@
-//// Tests for `dream_postgres/driver/catalog`, the type catalog, on the
+//// Tests for `dream_postgres/internal/driver/catalog`, the type catalog, on the
 //// driver servers of PostgreSQL 16 to 19.
 ////
 //// Setup hooks start each catalog with its connection and stop both after
@@ -9,13 +9,13 @@
 //// with a key that no other test uses, so no test sleeps. The tests of a
 //// lock wait share one act, so the wait happens once.
 
-import dream_postgres/driver/catalog.{
+import dream_postgres/internal/driver/catalog.{
   type CatalogError, type CatalogEvent, CatalogProcessDown, LoadStarted,
   UnknownType, supervised,
 }
-import dream_postgres/driver/connection/extended_query.{run}
-import dream_postgres/driver/connection/statement as connection_statement
-import dream_postgres/driver/deadline.{Within}
+import dream_postgres/internal/driver/connection/extended_query.{run}
+import dream_postgres/internal/driver/connection/statement as connection_statement
+import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/raw.{
   type TypeDescription, Array, Base, Composite, Domain, Enum, Multirange, Pseudo,
   Range, TypeDescription,
@@ -43,8 +43,8 @@ import gleam/option.{None}
 import gleam/otp/static_supervisor
 import gleam/result.{map_error, try}
 import gleam/string.{inspect}
-import matchers/extract_housekeeping_refusal_code.{
-  extract_housekeeping_refusal_code,
+import matchers/extract_fixed_statement_refusal_code.{
+  extract_fixed_statement_refusal_code,
 }
 import matchers/extract_load_failure.{extract_load_failure}
 import matchers/extract_run_refusal_code.{extract_run_refusal_code}
@@ -60,7 +60,7 @@ const int4range = TypeDescription(3904, "pg_catalog", "int4range", Range(23))
 /// The tests of the type catalog. The describes run one after the other;
 /// the tests of one group run at the same time.
 pub fn tests() -> TestSuite {
-  suite.group("dream_postgres/driver/catalog", [
+  suite.group("dream_postgres/internal/driver/catalog", [
     session_tests(),
     lookup_during_load_tests(),
     known_type_during_load_tests(),
@@ -503,7 +503,7 @@ fn failed_load_tests() {
           |> should
           |> be_error
           |> extract_load_failure
-          |> extract_housekeeping_refusal_code
+          |> extract_fixed_statement_refusal_code
           |> be_equal("25P02")
           |> or_fail_with("Expected 25P02 from the load")
         },

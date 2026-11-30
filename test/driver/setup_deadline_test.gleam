@@ -1,19 +1,19 @@
 //// Proves the one deadline of a setup: the deadline itself, a transport
 //// step that it cuts short, and a reconnect that it ends.
 
-import dream_postgres/driver/connection.{start_failure}
-import dream_postgres/driver/connection/event.{
+import dream_postgres/internal/driver/connection.{start_failure}
+import dream_postgres/internal/driver/connection/event.{
   ConnectionLost, Disconnected, ReconnectFailed, SetupExited, SetupTimedOut,
   SocketFailed,
 }
-import dream_postgres/driver/connection/request_failure.{
+import dream_postgres/internal/driver/connection/request_failure.{
   ConnectionEnded, SimpleQueryRequestFailed,
 }
-import dream_postgres/driver/connection/settings.{ConnectionConfig}
-import dream_postgres/driver/deadline.{
+import dream_postgres/internal/driver/connection/settings.{ConnectionConfig}
+import dream_postgres/internal/driver/deadline.{
   bounded_wait, from_now, has_passed, time_left,
 }
-import dream_postgres/driver/transport.{
+import dream_postgres/internal/driver/transport.{
   ConnectTimedOut, NoCertificateCheck, PostgresNegotiation, RequireTls,
   SocketClosed, TransportConfig,
 }

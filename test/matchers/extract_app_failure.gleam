@@ -1,6 +1,6 @@
 //// Extracts the reason of a COPY that the app's function failed.
 
-import dream_postgres/driver/connection/request_failure.{
+import dream_postgres/internal/driver/connection/request_failure.{
   type CopyError, AppFailed,
 }
 import dream_test/types.{

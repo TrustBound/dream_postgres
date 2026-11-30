@@ -1,8 +1,8 @@
 //// A matcher that reads the cell of the chain with a codec, as a value of a
 //// type of the test catalog (`fixtures/type_catalog`).
 
-import dream_postgres/codec/codec_type.{type Codec}
-import dream_postgres/codec/value_reading.{type DecodeIssue}
+import dream_postgres/internal/codec/codec_type.{type Codec}
+import dream_postgres/internal/codec/value_reading.{type DecodeIssue}
 import dream_postgres/raw.{type Cell, type TypeDescription}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import fixtures/type_catalog

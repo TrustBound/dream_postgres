@@ -47,9 +47,6 @@
 //// mode, and the saved answer in `Playback` mode.
 
 import dream_errors.{type Error}
-import dream_postgres/copy/request.{
-  type RowFeed, type RowWatcher, RecordedRows, RowWatcher, copy_rows,
-}
 import dream_postgres/error.{
   type PostgresError, type Reason, RecorderNotStarted, RecordingInUse,
   RecordingNotFound, RecordingNotWritten,
@@ -59,25 +56,28 @@ import dream_postgres/interceptor.{
   CopyFromAnswer, CopyTo, CopyToAnswer, Sql, SqlAnswer, Statement,
   StatementAnswer,
 }
-import dream_postgres/query/definition.{WrittenCell, WrittenSecret}
-import dream_postgres/raw.{
-  type Cell, type StatementDescription, type TypeDescription, Binary, Null, Text,
+import dream_postgres/internal/copy/request.{
+  type RowFeed, type RowWatcher, RecordedRows, RowWatcher, copy_rows,
 }
-import dream_postgres/recorder/recorder_process.{handle_message}
-import dream_postgres/recorder/recorder_state.{
+import dream_postgres/internal/query/definition.{WrittenCell, WrittenSecret}
+import dream_postgres/internal/recorder/recorder_process.{handle_message}
+import dream_postgres/internal/recorder/recorder_state.{
   type Message, type Session, type State, AbortedBy, OwnerDown, PassingThrough,
   PlayingBack, Save, Saving, State, Stop, Take, claim, recorder_down,
   start_failure,
 }
-import dream_postgres/recorder/recording_file.{
+import dream_postgres/internal/recorder/recording_file.{
   is_file, read_recording, write_recording,
 }
-import dream_postgres/recorder/replay.{type Replay, Replay}
-import dream_postgres/recorder/written_entry.{
+import dream_postgres/internal/recorder/replay.{type Replay, Replay}
+import dream_postgres/internal/recorder/written_entry.{
   every_type, receive_all, watched_request, written_request,
 }
+import dream_postgres/internal/secrets.{type Secrets}
+import dream_postgres/raw.{
+  type Cell, type StatementDescription, type TypeDescription, Binary, Null, Text,
+}
 import dream_postgres/recording.{type RecordedEntry}
-import dream_postgres/secrets.{type Secrets}
 import gleam/bit_array
 import gleam/erlang/process.{type Down, type Pid, type Subject}
 import gleam/int

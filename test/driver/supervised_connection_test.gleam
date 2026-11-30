@@ -2,29 +2,28 @@
 //// stays up, refuses each kind of request as not connected, and connects
 //// once the server listens.
 
-import dream_postgres/driver/connection.{supervised}
-import dream_postgres/driver/connection/backoff.{Backoff}
-import dream_postgres/driver/connection/call.{type Connection}
-import dream_postgres/driver/connection/copy_caller as connection_copy_caller
-import dream_postgres/driver/connection/event.{
+import dream_postgres/internal/driver/connection.{supervised}
+import dream_postgres/internal/driver/connection/backoff.{Backoff}
+import dream_postgres/internal/driver/connection/call.{type Connection}
+import dream_postgres/internal/driver/connection/copy_caller as connection_copy_caller
+import dream_postgres/internal/driver/connection/event.{
   type ConnectionEvent, ConnectFailed, Connected, TransportRefused,
 }
-import dream_postgres/driver/connection/extended_query as connection_extended_query
-import dream_postgres/driver/connection/outcome.{type Outcome}
-import dream_postgres/driver/connection/request_failure.{
-  type ChunkError, type CopyError, type HousekeepingError, type PrepareError,
+import dream_postgres/internal/driver/connection/extended_query as connection_extended_query
+import dream_postgres/internal/driver/connection/outcome.{type Outcome}
+import dream_postgres/internal/driver/connection/request_failure.{
+  type ChunkError, type CopyError, type FixedStatementError, type PrepareError,
   type RunError, type SettleError, type SimpleQueryError, CopyNotConnected,
-  HousekeepingNotConnected, PrepareNotConnected, RunNotConnected,
+  FixedStatementNotConnected, PrepareNotConnected, RunNotConnected,
   SettleNotConnected, SimpleQueryNotConnected,
 }
-import dream_postgres/driver/connection/settings.{ConnectionConfig}
-import dream_postgres/driver/connection/simple_query as connection_simple_query
-import dream_postgres/driver/connection/statement as connection_statement
-import dream_postgres/driver/connection/status as connection_status
-import dream_postgres/driver/deadline.{Within}
-import dream_postgres/driver/housekeeping_sql.{catalog_load, rollback}
-import dream_postgres/driver/message.{type TransactionStatus}
-import dream_postgres/driver/transport.{ConnectRefused}
+import dream_postgres/internal/driver/connection/settings.{ConnectionConfig}
+import dream_postgres/internal/driver/connection/simple_query as connection_simple_query
+import dream_postgres/internal/driver/connection/statement as connection_statement
+import dream_postgres/internal/driver/connection/status as connection_status
+import dream_postgres/internal/driver/deadline.{Within}
+import dream_postgres/internal/driver/message.{type TransactionStatus}
+import dream_postgres/internal/driver/transport.{ConnectRefused}
 import dream_postgres/raw.{type StatementDescription}
 import dream_test/context.{type Context}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
@@ -110,25 +109,29 @@ pub fn tests() -> TestSuite {
       },
     ),
     it(
-      "refuses a housekeeping run with HousekeepingNotConnected before its first login",
+      "refuses a fixed statement run with FixedStatementNotConnected before its first login",
       fn(outcome: LateServer) {
         // Assert
-        outcome.early_housekeeping_run
+        outcome.early_fixed_statement_run
         |> should
         |> be_error
-        |> be_equal(HousekeepingNotConnected(TransportRefused(ConnectRefused)))
-        |> or_fail_with("Expected HousekeepingNotConnected")
+        |> be_equal(
+          FixedStatementNotConnected(TransportRefused(ConnectRefused)),
+        )
+        |> or_fail_with("Expected FixedStatementNotConnected")
       },
     ),
     it(
-      "refuses a housekeeping simple query with HousekeepingNotConnected before its first login",
+      "refuses a fixed statement simple query with FixedStatementNotConnected before its first login",
       fn(outcome: LateServer) {
         // Assert
-        outcome.early_housekeeping_simple_query
+        outcome.early_fixed_statement_simple_query
         |> should
         |> be_error
-        |> be_equal(HousekeepingNotConnected(TransportRefused(ConnectRefused)))
-        |> or_fail_with("Expected HousekeepingNotConnected")
+        |> be_equal(
+          FixedStatementNotConnected(TransportRefused(ConnectRefused)),
+        )
+        |> or_fail_with("Expected FixedStatementNotConnected")
       },
     ),
     it("tells Connected once the server listens", fn(outcome: LateServer) {
@@ -158,10 +161,13 @@ type LateServer {
     early_run: Result(Outcome(String), RunError(String)),
     early_settle: Result(TransactionStatus, SettleError(String)),
     early_copy: Result(Int, CopyError(ChunkError(String), String)),
-    early_housekeeping_run: Result(Outcome(String), HousekeepingError(String)),
-    early_housekeeping_simple_query: Result(
+    early_fixed_statement_run: Result(
+      Outcome(String),
+      FixedStatementError(String),
+    ),
+    early_fixed_statement_simple_query: Result(
       List(Outcome(String)),
-      HousekeepingError(String),
+      FixedStatementError(String),
     ),
     connected_event: Result(ConnectionEvent(String), Nil),
     late_request: Result(List(Outcome(String)), SimpleQueryError(String)),
@@ -225,18 +231,10 @@ fn watch_late_server(
       Within(5000),
       send_nothing,
     )
-  let early_housekeeping_run =
-    connection_extended_query.run_housekeeping(
-      connection,
-      catalog_load,
-      Within(5000),
-    )
-  let early_housekeeping_simple_query =
-    connection_simple_query.run_housekeeping_simple_query(
-      connection,
-      rollback,
-      Within(5000),
-    )
+  let early_fixed_statement_run =
+    connection_extended_query.load_type_catalog(connection, Within(5000))
+  let early_fixed_statement_simple_query =
+    connection_simple_query.roll_back_transaction(connection, Within(5000))
   use Nil <- try(start_forwarder(port, first_driver_server.port))
   let connected_event = next_event_after_failed_connects(events)
   let late_request =
@@ -253,8 +251,8 @@ fn watch_late_server(
     early_run:,
     early_settle:,
     early_copy:,
-    early_housekeeping_run:,
-    early_housekeeping_simple_query:,
+    early_fixed_statement_run:,
+    early_fixed_statement_simple_query:,
     connected_event:,
     late_request:,
   ))

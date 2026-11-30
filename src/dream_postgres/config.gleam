@@ -6,25 +6,27 @@
 
 import dream_errors.{type Error}
 import dream_postgres/codec.{type Codec}
-import dream_postgres/driver/connection/backoff as connection_backoff
-import dream_postgres/driver/connection/settings as connection_settings
-import dream_postgres/driver/deadline.{type RequestDeadline, Unbounded, Within}
-import dream_postgres/driver/login/login_config
-import dream_postgres/driver/message.{type ServerReport}
-import dream_postgres/driver/pool/pool_event
-import dream_postgres/driver/pool/pool_settings.{type PoolConfig}
-import dream_postgres/driver/session_text.{utf8_text}
-import dream_postgres/driver/sink
-import dream_postgres/driver/transport
 import dream_postgres/error.{type PostgresError, type Severity, InvalidConfig}
-import dream_postgres/error/failure.{failure, failure_with_no_query}
 import dream_postgres/interceptor.{type Interceptor}
-import dream_postgres/pool/connection_state
-import dream_postgres/query/driver_executor
+import dream_postgres/internal/driver/connection/backoff as connection_backoff
+import dream_postgres/internal/driver/connection/settings as connection_settings
+import dream_postgres/internal/driver/deadline.{
+  type RequestDeadline, Unbounded, Within,
+}
+import dream_postgres/internal/driver/login/login_config
+import dream_postgres/internal/driver/message.{type ServerReport}
+import dream_postgres/internal/driver/pool/pool_event
+import dream_postgres/internal/driver/pool/pool_settings.{type PoolConfig}
+import dream_postgres/internal/driver/session_text.{utf8_text}
+import dream_postgres/internal/driver/sink
+import dream_postgres/internal/driver/transport
+import dream_postgres/internal/error/failure.{failure, failure_with_no_query}
+import dream_postgres/internal/pool/connection_state
+import dream_postgres/internal/query/driver_executor
+import dream_postgres/internal/recorder/replay.{type Replay}
+import dream_postgres/internal/secrets.{type Secrets, column, secrets, text}
 import dream_postgres/reconnect.{type ReconnectStep, ReconnectStep, full_jitter}
 import dream_postgres/recorder.{type Recorder}
-import dream_postgres/recorder/replay.{type Replay}
-import dream_postgres/secrets.{type Secrets, column, secrets, text}
 import dream_postgres/sql_state.{type SqlState}
 import gleam/erlang/process.{type Subject}
 import gleam/list

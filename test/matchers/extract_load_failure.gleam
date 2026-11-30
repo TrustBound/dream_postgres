@@ -1,7 +1,9 @@
 //// Extracts the driver error of a failed catalog load.
 
-import dream_postgres/driver/catalog.{type CatalogError, LoadFailed}
-import dream_postgres/driver/connection/request_failure.{type HousekeepingError}
+import dream_postgres/internal/driver/catalog.{type CatalogError, LoadFailed}
+import dream_postgres/internal/driver/connection/request_failure.{
+  type FixedStatementError,
+}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
@@ -16,13 +18,13 @@ import gleam/string.{inspect}
 /// |> should
 /// |> be_error
 /// |> extract_load_failure
-/// |> extract_housekeeping_refusal_code
+/// |> extract_fixed_statement_refusal_code
 /// |> be_equal("25P02")
 /// |> or_fail_with("Expected 25P02 from the load")
 /// ```
 pub fn extract_load_failure(
   result: MatchResult(CatalogError),
-) -> MatchResult(HousekeepingError(String)) {
+) -> MatchResult(FixedStatementError(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(error) -> load_failure_of(error)
@@ -31,7 +33,7 @@ pub fn extract_load_failure(
 
 fn load_failure_of(
   error: CatalogError,
-) -> MatchResult(HousekeepingError(String)) {
+) -> MatchResult(FixedStatementError(String)) {
   case error {
     LoadFailed(driver_error) -> MatchOk(driver_error)
     _other ->

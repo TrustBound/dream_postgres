@@ -3,20 +3,20 @@
 //// on a failure, and that no parameter value is ever recorded. A test
 //// tracer records the spans of the test's own process only.
 
-import dream_postgres/driver/catalog
-import dream_postgres/driver/connection.{stop}
-import dream_postgres/driver/connection/call.{type Connection}
-import dream_postgres/driver/connection/copy_caller.{copy_from, copy_to}
-import dream_postgres/driver/connection/extended_query.{prepare, run}
-import dream_postgres/driver/connection/simple_query.{run_simple_query}
-import dream_postgres/driver/connection/statement.{named, statement}
-import dream_postgres/driver/deadline.{Within}
-import dream_postgres/driver/listener.{type Listener}
-import dream_postgres/driver/login/login_config.{PreferChannelBinding}
-import dream_postgres/driver/message.{Protocol30}
-import dream_postgres/driver/pool/holds as pool_holds
-import dream_postgres/driver/session_text.{utf8_text}
-import dream_postgres/driver/trace.{SpanQuery, SpanTarget, Worked}
+import dream_postgres/internal/driver/catalog
+import dream_postgres/internal/driver/connection.{stop}
+import dream_postgres/internal/driver/connection/call.{type Connection}
+import dream_postgres/internal/driver/connection/copy_caller.{copy_from, copy_to}
+import dream_postgres/internal/driver/connection/extended_query.{prepare, run}
+import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
+import dream_postgres/internal/driver/connection/statement.{named, statement}
+import dream_postgres/internal/driver/deadline.{Within}
+import dream_postgres/internal/driver/listener.{type Listener}
+import dream_postgres/internal/driver/login/login_config.{PreferChannelBinding}
+import dream_postgres/internal/driver/message.{Protocol30}
+import dream_postgres/internal/driver/pool/holds as pool_holds
+import dream_postgres/internal/driver/session_text.{utf8_text}
+import dream_postgres/internal/driver/trace.{SpanQuery, SpanTarget, Worked}
 import dream_postgres/raw.{Text}
 import dream_test/context
 import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
@@ -60,7 +60,7 @@ pub fn tests() -> TestSuite {
     copy_tests(),
     prepare_warning_tests(),
     span_tests(),
-    housekeeping_tests(),
+    fixed_statement_tests(),
   ])
 }
 
@@ -70,8 +70,8 @@ pub fn tests() -> TestSuite {
 /// proxied listener subscribes, the pool loads its catalog, and a caller
 /// runs one statement through the pool. The proxies' ports tell these
 /// spans from those of the tests that run at the same time.
-type Housekeeping {
-  Housekeeping(
+type FixedStatementRun {
+  FixedStatementRun(
     proxied: ProxiedPool,
     listener: Listener,
     listener_proxy: Proxy,
@@ -79,7 +79,7 @@ type Housekeeping {
   )
 }
 
-fn watch_housekeeping() -> Result(Housekeeping, String) {
+fn watch_fixed_statement() -> Result(FixedStatementRun, String) {
   record_every_process_here()
   use proxied <- try(
     start_proxied_pool(first_driver_server, health_check_config(_, 20, 5000)),
@@ -120,7 +120,7 @@ fn watch_housekeeping() -> Result(Housekeeping, String) {
   )
   stop_recording_every_process()
   let ports = [to_string(proxied.proxy_port), to_string(listener_port)]
-  Ok(Housekeeping(
+  Ok(FixedStatementRun(
     proxied:,
     listener:,
     listener_proxy:,
@@ -128,20 +128,20 @@ fn watch_housekeeping() -> Result(Housekeeping, String) {
   ))
 }
 
-fn stop_housekeeping(outcome: Housekeeping) -> Result(Nil, String) {
+fn stop_fixed_statement(outcome: FixedStatementRun) -> Result(Nil, String) {
   listener.stop(outcome.listener)
   stop_proxy(outcome.listener_proxy)
   stop_proxied_pool(outcome.proxied)
 }
 
-fn housekeeping_tests() -> TestSuite {
+fn fixed_statement_tests() -> TestSuite {
   describe(
     "of the driver's own statements",
-    context.setup(setup: watch_housekeeping, teardown: stop_housekeeping),
+    context.setup(setup: watch_fixed_statement, teardown: stop_fixed_statement),
     [
       it(
         "leaves only the caller's statement with a span",
-        fn(outcome: Housekeeping) {
+        fn(outcome: FixedStatementRun) {
           outcome.spans
           |> should
           |> be_equal([

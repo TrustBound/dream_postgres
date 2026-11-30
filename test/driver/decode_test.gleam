@@ -1,12 +1,12 @@
-//// Tests for `dream_postgres/driver/decode`: every backend message from its
+//// Tests for `dream_postgres/internal/driver/decode`: every backend message from its
 //// exact bytes, written out from the layouts of the PostgreSQL
 //// documentation ("Message Formats"); every cut of each message; and each
 //// way that bytes can fail to be a message.
 
-import dream_postgres/driver/decode.{
+import dream_postgres/internal/driver/decode.{
   decode_backend, decode_gss_encryption_answer, decode_ssl_answer,
 }
-import dream_postgres/driver/message.{
+import dream_postgres/internal/driver/message.{
   type BackendMessage, type ProtocolError, type ServerReport,
   AuthenticationCleartextPassword, AuthenticationGss, AuthenticationGssContinue,
   AuthenticationKerberosV5, AuthenticationMd5Password, AuthenticationOk,
@@ -24,7 +24,7 @@ import dream_postgres/driver/message.{
   UnknownAnswer, UnknownAuthenticationRequest, UnknownFormatCode,
   UnknownMessageType, UnknownTransactionStatus,
 }
-import dream_postgres/driver/session_text.{utf8_text}
+import dream_postgres/internal/driver/session_text.{utf8_text}
 import dream_postgres/raw.{ColumnDescription, ParameterDescription}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -36,7 +36,7 @@ import matchers/extract_wrong_cut_answers.{extract_wrong_cut_answers}
 
 /// The tests of the decoder.
 pub fn tests() -> TestSuite {
-  describe("dream_postgres/driver/decode", [
+  describe("dream_postgres/internal/driver/decode", [
     group(
       "each backend message from its bytes",
       map(message_cases(), message_test),

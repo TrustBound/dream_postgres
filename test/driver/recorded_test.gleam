@@ -12,7 +12,7 @@
 //// - `<version>_rows.bin`: the answer to
 ////   `SELECT c.relname, NULL::int4, ''::text, ctid FROM pg_class c WHERE relname = 'pg_class'`.
 
-import dream_postgres/driver/message.{
+import dream_postgres/internal/driver/message.{
   type ResultColumn, NegotiateProtocolVersion, ResultColumn, TextFormat,
 }
 import dream_postgres/raw.{ColumnDescription}
