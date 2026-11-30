@@ -47,7 +47,7 @@ import dream_postgres/internal/pool/connection_state.{
 }
 import dream_postgres/internal/query/definition
 import dream_postgres/internal/query/runner.{type LowestLayer}
-import dream_postgres/pool.{type Connection}
+import dream_postgres/pool.{type Connection, connection_to_hidden}
 import dream_postgres/row.{type Row, row_to_hidden}
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -168,14 +168,16 @@ fn with_executor(
   query: Query,
   body: fn(LowestLayer, List(Interceptor)) -> Result(a, Error(PostgresError)),
 ) -> Result(a, Error(PostgresError)) {
-  hold(connection, fn(held) { body(lowest_layer(held), chain_of(held)) })
+  hold(connection_to_hidden(connection), fn(held) {
+    body(lowest_layer(held), chain_of(held))
+  })
   |> result.map_error(failure(
     definition.name(query.hidden),
     Some(definition.sql(query.hidden)),
     _,
   ))
   |> result.flatten
-  |> result.map_error(secret_free_error(connection, _))
+  |> result.map_error(secret_free_error(connection_to_hidden(connection), _))
 }
 
 /// Runs SQL with the simple query protocol, for example several
@@ -187,9 +189,9 @@ pub fn run_sql(
   sql: String,
   connection: Connection,
 ) -> Result(Nil, Error(PostgresError)) {
-  hold(connection, run_held_sql(_, sql))
+  hold(connection_to_hidden(connection), run_held_sql(_, sql))
   |> result.map_error(failure(None, Some(sql), _))
   |> result.flatten
-  |> result.map_error(secret_free_error(connection, _))
+  |> result.map_error(secret_free_error(connection_to_hidden(connection), _))
   |> result.replace(Nil)
 }
