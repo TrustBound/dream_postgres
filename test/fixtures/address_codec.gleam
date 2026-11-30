@@ -2,7 +2,7 @@
 //// (`type_catalog.address()`), and the bytes of its values.
 
 import dream_postgres/codec.{type Codec}
-import dream_postgres/row.{column, row}
+import dream_postgres/row.{column, composite, row}
 import gleam/option.{type Option, None}
 
 /// An address: a street and a city that can be NULL.
@@ -20,7 +20,7 @@ pub type Address {
 /// |> encode_as(address_codec(), type_catalog.address())
 /// ```
 pub fn address_codec() -> Codec(Address) {
-  codec.composite(
+  composite(
     "address",
     read: {
       use street <- column(codec.text)

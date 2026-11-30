@@ -48,7 +48,7 @@ import dream_postgres/internal/pool/connection_state.{
 import dream_postgres/internal/query/definition
 import dream_postgres/internal/query/runner.{type LowestLayer}
 import dream_postgres/pool.{type Connection}
-import dream_postgres/row.{type Row}
+import dream_postgres/row.{type Row, row_to_hidden}
 import gleam/option.{type Option, None, Some}
 import gleam/result
 
@@ -114,7 +114,7 @@ pub fn all(
   connection: Connection,
 ) -> Result(List(a), Error(PostgresError)) {
   use executor, interceptors <- with_executor(connection, query)
-  runner.all(query, reader, executor, interceptors)
+  runner.all(query, row_to_hidden(reader), executor, interceptors)
 }
 
 /// Runs a query that gives exactly one row, and reads it. No row is
@@ -125,7 +125,7 @@ pub fn one(
   connection: Connection,
 ) -> Result(a, Error(PostgresError)) {
   use executor, interceptors <- with_executor(connection, query)
-  runner.one(query, reader, executor, interceptors)
+  runner.one(query, row_to_hidden(reader), executor, interceptors)
 }
 
 /// Runs a query that gives at most one row, and reads it. More than one
@@ -136,7 +136,7 @@ pub fn maybe_one(
   connection: Connection,
 ) -> Result(Option(a), Error(PostgresError)) {
   use executor, interceptors <- with_executor(connection, query)
-  runner.maybe_one(query, reader, executor, interceptors)
+  runner.maybe_one(query, row_to_hidden(reader), executor, interceptors)
 }
 
 /// Runs a command and gives the row count of its tag, for example 3 for

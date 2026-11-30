@@ -16,7 +16,7 @@ import dream_postgres/query.{
   affected, all, named, one, query, run_sql, secret_parameter,
 }
 import dream_postgres/raw.{CommandResult, StatementDescription, TypeDescription}
-import dream_postgres/row.{single}
+import dream_postgres/row.{row_to_hidden, single}
 import dream_postgres/sql_state.{DeadlockDetected}
 import dream_postgres/transaction.{commit, keep_both_errors, step, transaction}
 import dream_test/context
@@ -79,7 +79,7 @@ pub fn unit_tests() -> TestSuite {
       // Act and assert
       runner.all(
         posts.query(),
-        posts.reader(),
+        row_to_hidden(posts.reader()),
         runner.DatabaseLayer(fake_executor.returning(posts.statement(), [])),
         [interceptors.answer_with(Error(timeout()))],
       )
@@ -93,7 +93,7 @@ pub fn unit_tests() -> TestSuite {
       // Act and assert
       runner.all(
         posts.query(),
-        posts.reader(),
+        row_to_hidden(posts.reader()),
         runner.DatabaseLayer(fake_executor.returning(posts.statement(), [])),
         [interceptors.answer_with(Error(connection_lost()))],
       )
@@ -143,7 +143,7 @@ pub fn unit_tests() -> TestSuite {
       // Act and assert
       runner.all(
         posts.query(),
-        posts.reader(),
+        row_to_hidden(posts.reader()),
         runner.DatabaseLayer(fake_executor.returning(posts.statement(), [])),
         [interceptors.answer_with(Ok(SqlAnswer(results: [])))],
       )
@@ -162,7 +162,7 @@ pub fn unit_tests() -> TestSuite {
       // Act and assert
       runner.all(
         posts.query(),
-        single(codec.int),
+        row_to_hidden(single(codec.int)),
         runner.DatabaseLayer(fake_executor.returning(posts.statement(), [])),
         [
           interceptors.answer_with(
@@ -187,7 +187,7 @@ pub fn unit_tests() -> TestSuite {
       // Act and assert
       runner.one(
         posts.query(),
-        single(codec.int),
+        row_to_hidden(single(codec.int)),
         runner.DatabaseLayer(fake_executor.returning(posts.statement(), [])),
         [
           interceptors.answer_with(

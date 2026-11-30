@@ -3,7 +3,7 @@
 //// type with no built-in codec.
 
 import dream_postgres/codec.{type Codec}
-import dream_postgres/row.{column, row}
+import dream_postgres/row.{column, composite, row}
 import gleam/option.{type Option, None}
 
 /// A value of the enum `probe_mood`.
@@ -50,7 +50,7 @@ pub fn mood_codec() -> Codec(Mood) {
 /// codec.array(probe_types.address_codec())
 /// ```
 pub fn address_codec() -> Codec(Address) {
-  codec.composite(
+  composite(
     "probe_address",
     read: {
       use street <- column(codec.text)
@@ -77,7 +77,7 @@ pub fn address_codec() -> Codec(Address) {
 /// codec.array(probe_types.line_item_codec())
 /// ```
 pub fn line_item_codec() -> Codec(LineItem) {
-  codec.composite(
+  composite(
     "probe_line_item",
     read: {
       use amount <- column(codec.numeric)
@@ -103,7 +103,7 @@ pub fn line_item_codec() -> Codec(LineItem) {
 /// probe_types.order_codec()
 /// ```
 pub fn order_codec() -> Codec(Order) {
-  codec.composite(
+  composite(
     "probe_order",
     read: {
       use item <- column(line_item_codec())

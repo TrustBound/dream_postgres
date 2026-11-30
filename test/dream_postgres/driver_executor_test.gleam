@@ -29,7 +29,7 @@ import dream_postgres/internal/query/runner
 import dream_postgres/posix
 import dream_postgres/query.{parameter}
 import dream_postgres/raw.{Text}
-import dream_postgres/row.{column, row, single}
+import dream_postgres/row.{column, row, row_to_hidden, single}
 import dream_postgres/sql_state.{SyntaxError, UniqueViolation}
 import dream_test/context
 import dream_test/matchers.{
@@ -100,7 +100,8 @@ pub fn tests() -> TestSuite {
                   use amount <- column(codec.numeric)
                   use items <- column(codec.array(codec.int))
                   row(#(id, name, maybe, amount, items))
-                },
+                }
+                  |> row_to_hidden,
                 runner.DatabaseLayer(executor),
                 [],
               )
@@ -121,7 +122,7 @@ pub fn tests() -> TestSuite {
             runner.one(
               definition.query("SELECT 41 + $1")
                 |> parameter(codec.int, 1),
-              single(codec.int),
+              row_to_hidden(single(codec.int)),
               runner.DatabaseLayer(executor),
               [],
             )
@@ -138,7 +139,7 @@ pub fn tests() -> TestSuite {
             runner.maybe_one(
               definition.query("SELECT generate_series(1, $1)")
                 |> parameter(codec.int, 0),
-              single(codec.int),
+              row_to_hidden(single(codec.int)),
               runner.DatabaseLayer(executor),
               [],
             )
@@ -155,7 +156,7 @@ pub fn tests() -> TestSuite {
             runner.maybe_one(
               definition.query("SELECT generate_series(1, $1)")
                 |> parameter(codec.int, 1),
-              single(codec.int),
+              row_to_hidden(single(codec.int)),
               runner.DatabaseLayer(executor),
               [],
             )
@@ -173,7 +174,7 @@ pub fn tests() -> TestSuite {
             runner.maybe_one(
               definition.query("SELECT generate_series(1, $1)")
                 |> parameter(codec.int, 2),
-              single(codec.int),
+              row_to_hidden(single(codec.int)),
               runner.DatabaseLayer(executor),
               [],
             )
@@ -237,7 +238,7 @@ pub fn tests() -> TestSuite {
               use count <- result.try(
                 runner.one(
                   definition.query("SELECT count(*) FROM executor_mismatch"),
-                  single(codec.int),
+                  row_to_hidden(single(codec.int)),
                   runner.DatabaseLayer(executor),
                   [],
                 ),
@@ -277,14 +278,14 @@ pub fn tests() -> TestSuite {
                   definition.query(
                     "INSERT INTO executor_returning VALUES (5) RETURNING id",
                   ),
-                  single(codec.text),
+                  row_to_hidden(single(codec.text)),
                   runner.DatabaseLayer(executor),
                   [],
                 )
               use count <- result.try(
                 runner.one(
                   definition.query("SELECT count(*) FROM executor_returning"),
-                  single(codec.int),
+                  row_to_hidden(single(codec.int)),
                   runner.DatabaseLayer(executor),
                   [],
                 ),
@@ -321,7 +322,7 @@ pub fn tests() -> TestSuite {
             |> run_on_executor(fn(executor) {
               runner.one(
                 definition.query("SELECT NULL::int4 AS total"),
-                single(codec.int),
+                row_to_hidden(single(codec.int)),
                 runner.DatabaseLayer(executor),
                 [],
               )
@@ -365,7 +366,7 @@ pub fn tests() -> TestSuite {
           |> run_on_executor(fn(executor) {
             runner.all(
               definition.query("SELEC 1"),
-              single(codec.int),
+              row_to_hidden(single(codec.int)),
               runner.DatabaseLayer(executor),
               [],
             )
@@ -415,7 +416,7 @@ pub fn tests() -> TestSuite {
               use _first <- result.try(
                 runner.all(
                   select_all,
-                  single(codec.int),
+                  row_to_hidden(single(codec.int)),
                   runner.DatabaseLayer(executor),
                   [],
                 ),
@@ -431,7 +432,7 @@ pub fn tests() -> TestSuite {
               )
               runner.all(
                 select_all,
-                single(codec.int),
+                row_to_hidden(single(codec.int)),
                 runner.DatabaseLayer(executor),
                 [],
               )
