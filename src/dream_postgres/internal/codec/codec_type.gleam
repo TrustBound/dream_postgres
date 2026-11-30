@@ -68,8 +68,8 @@ pub type Reading(a) {
   /// `gleam_type` names its Gleam type exactly: a value of a codec of the
   /// same `gleam_type` is a value of this type.
   ReadByType
-  /// A codec with a part that a user made, such as `enum`, `custom`, or
-  /// `array` of them. It reads a value through its origin.
+  /// A codec with a part that a user made, such as `enum`, `custom`,
+  /// `composite`, or `array` of them. It reads a value through its origin.
   ReadByParts(origin: Origin, read: fn(Dynamic, Origin) -> Result(a, ReadIssue))
 }
 
@@ -85,8 +85,12 @@ pub type Origin {
   ListOrigin(element: Origin)
   /// A `Range` of values of the element origin.
   RangeOrigin(element: Origin)
-  /// A value that no codec reads yet, such as a composite value.
-  UnreadableOrigin
+  /// A composite value of the type `type_name`, as the parts that its
+  /// `write` function gives, each with its own origin.
+  FieldsOrigin(
+    type_name: String,
+    parts: fn(Dynamic) -> List(#(Dynamic, Origin)),
+  )
 }
 
 /// Why a codec could not read a field's value.
@@ -98,6 +102,9 @@ pub type ReadIssue {
   /// The field's text form could not be written, or the codec could not
   /// parse it.
   UnreadableText(reason: String)
+  /// A composite codec's reader reads a part by name, and the parts of a
+  /// composite parameter have no names before the server describes them.
+  NamedPart(name: String)
 }
 
 /// The origin of the values that the codec writes.
@@ -172,17 +179,8 @@ fn read_through_text(
     | OptionOrigin(..)
     | ListOrigin(..)
     | RangeOrigin(..)
-    | UnreadableOrigin -> Error(NotSameType)
+    | FieldsOrigin(..) -> Error(NotSameType)
   }
-}
-
-/// The reading of a codec that reads no field, such as a composite codec.
-pub fn unreadable() -> Reading(a) {
-  ReadByParts(origin: UnreadableOrigin, read: refuse_reading)
-}
-
-fn refuse_reading(_content: Dynamic, _origin: Origin) -> Result(a, ReadIssue) {
-  Error(NotSameType)
 }
 
 /// A value as `Dynamic`, or `Dynamic` as the type that its origin proves.

@@ -223,6 +223,12 @@ pub fn codec_name(value: Value) -> String {
   value.codec_name
 }
 
+/// The value and its origin, as a part of a composite value that a
+/// composite codec reads.
+pub fn part(value: Value) -> #(Dynamic, Origin) {
+  #(value.content(), value.origin)
+}
+
 /// The value as the codec's type. A secret value is never read, and a
 /// value of another type is an error.
 pub fn read(value: Value, codec: Codec(a)) -> Result(a, ReadIssue) {

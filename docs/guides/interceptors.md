@@ -443,6 +443,8 @@ fn answer_user(
 
 A `custom` or `enum` codec reads a parameter of a `custom` or `enum` codec through its text form, the text that PostgreSQL reads.
 
+A composite codec reads a parameter of its own type through the fields that its `write` function gives. Its reader reads them with `column` or `column_at`. A reader that uses `column_named` gives `NamedPartNotReadable`, because a parameter's fields have no names before the server describes the type.
+
 ## Read and answer a COPY
 
 A `CopyFrom` request holds the table, the columns and the rows of a `copy_from`. `table_name` and `table_schema` read the table. `table_schema` gives `None` for a table found through the search path.

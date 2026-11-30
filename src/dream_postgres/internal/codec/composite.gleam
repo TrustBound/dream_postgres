@@ -8,7 +8,10 @@
 //// query, and writes it as a list of fields in the type's order.
 
 import dream_postgres/error
-import dream_postgres/internal/codec/codec_type.{type Codec, new}
+import dream_postgres/internal/codec/codec_type.{
+  type Codec, type Origin, type ReadIssue, FieldsOrigin, NotSameType,
+  ReadByParts, coerce, new,
+}
 import dream_postgres/internal/codec/value_reading.{
   type DecodeIssue, type TypeLookup, Malformed, binary_bytes,
 }
@@ -22,6 +25,7 @@ import dream_postgres/raw.{
   Composite, Domain, Enum, Multirange, Null, Pseudo, Range, Text,
 }
 import gleam/bit_array
+import gleam/dynamic.{type Dynamic}
 import gleam/int
 import gleam/list
 import gleam/result
@@ -49,8 +53,40 @@ pub fn composite(
       |> result.map_error(fn(issue) { name_issue(type_name, issue) })
     },
     placeholder:,
-    reading: codec_type.unreadable(),
+    reading: ReadByParts(
+      origin: FieldsOrigin(type_name:, parts: fn(content) {
+        composite_parts(to_fields, content)
+      }),
+      read: fn(content, origin) {
+        read_composite(type_name, reader, content, origin)
+      },
+    ),
   )
+}
+
+fn composite_parts(
+  to_fields: fn(a) -> List(Value),
+  content: Dynamic,
+) -> List(#(Dynamic, Origin)) {
+  coerce(content)
+  |> to_fields
+  |> list.map(definition.part)
+}
+
+// A composite parameter reads as this codec's type when it is a value of a
+// composite type of the same name, and the reader reads each of its parts.
+fn read_composite(
+  type_name: String,
+  reader: Row(a),
+  content: Dynamic,
+  origin: Origin,
+) -> Result(a, ReadIssue) {
+  case origin {
+    FieldsOrigin(type_name: field_type_name, parts:)
+      if field_type_name == type_name
+    -> reader.read_parts(reader, parts(content))
+    _ -> Error(NotSameType)
+  }
 }
 
 // A part of a composite value is read like a column of a row, so the

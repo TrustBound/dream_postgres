@@ -6,14 +6,20 @@ import dream_postgres/codec.{
   timestamp_with_time_zone,
 }
 import dream_postgres/interceptor.{
-  DifferentType, SecretParameter, UnreadableText, read_parameter,
+  DifferentType, NamedPartNotReadable, SecretParameter, UnreadableText,
+  read_parameter,
 }
 import dream_postgres/query.{query, secret_parameter, statement_parameters}
 import dream_postgres/range.{EmptyRange, Exclusive, Inclusive, Range, Unbounded}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import fixtures/address_codec.{Address, address_codec}
+import fixtures/address_codec.{type Address, Address, address_codec}
+import fixtures/address_readers.{
+  address_by_name_codec, address_by_position_codec,
+  address_from_position_zero_codec, address_with_zip_codec,
+  numbered_street_codec, place_codec, street_only_codec,
+}
 import fixtures/ltree_codec.{ltree_codec}
 import fixtures/map_pin_codec.{map_pin_codec}
 import fixtures/mood_codec.{Angry, Happy, Sad, mood_codec}
@@ -256,16 +262,99 @@ pub fn tests() -> TestSuite {
       ))
       |> or_fail_with("Expected the multirange codec to refuse the range")
     }),
-    it("an address parameter cannot be read yet", fn() {
-      // Arrange
-      let address = Address(street: "1 Main St", city: None)
-
+    it("an address parameter reads back through its fields", fn() {
       // Act and assert
-      read_parameter(field(address_codec(), address), address_codec())
+      read_parameter(field(address_codec(), main_street()), address_codec())
+      |> should
+      |> be_ok()
+      |> be_equal(main_street())
+      |> or_fail_with("Expected the address to read back")
+    }),
+    it("an address parameter reads back by field position", fn() {
+      // Act and assert
+      read_parameter(
+        field(address_codec(), main_street()),
+        address_by_position_codec(),
+      )
+      |> should
+      |> be_ok()
+      |> be_equal(main_street())
+      |> or_fail_with("Expected the address to read back by position")
+    }),
+    it(
+      "an address parameter read as another composite type is a different type",
+      fn() {
+        // Act and assert
+        read_parameter(field(address_codec(), main_street()), place_codec())
+        |> should
+        |> be_error()
+        |> be_equal(DifferentType(field_codec: "address", read_codec: "place"))
+        |> or_fail_with("Expected place to refuse the address")
+      },
+    ),
+    it("an address read with a field of another type is a different type", fn() {
+      // Act and assert
+      read_parameter(
+        field(address_codec(), main_street()),
+        numbered_street_codec(),
+      )
       |> should
       |> be_error()
       |> be_equal(DifferentType(field_codec: "address", read_codec: "address"))
-      |> or_fail_with("Expected the composite parameter not to be read yet")
+      |> or_fail_with("Expected an int street to refuse the text street")
+    }),
+    it("an address read with fewer fields is a different type", fn() {
+      // Act and assert
+      read_parameter(field(address_codec(), main_street()), street_only_codec())
+      |> should
+      |> be_error()
+      |> be_equal(DifferentType(field_codec: "address", read_codec: "address"))
+      |> or_fail_with("Expected a reader of one field to refuse two fields")
+    }),
+    it("an address read with more fields is a different type", fn() {
+      // Act and assert
+      read_parameter(
+        field(address_codec(), main_street()),
+        address_with_zip_codec(),
+      )
+      |> should
+      |> be_error()
+      |> be_equal(DifferentType(field_codec: "address", read_codec: "address"))
+      |> or_fail_with("Expected a reader of three fields to refuse two fields")
+    }),
+    it("an address read from position 0 is a different type", fn() {
+      // Act and assert
+      read_parameter(
+        field(address_codec(), main_street()),
+        address_from_position_zero_codec(),
+      )
+      |> should
+      |> be_error()
+      |> be_equal(DifferentType(field_codec: "address", read_codec: "address"))
+      |> or_fail_with("Expected position 0 to find no field")
+    }),
+    it("an address read by field name cannot be read", fn() {
+      // Act and assert
+      read_parameter(
+        field(address_codec(), main_street()),
+        address_by_name_codec(),
+      )
+      |> should
+      |> be_error()
+      |> be_equal(NamedPartNotReadable(read_codec: "address", name: "street"))
+      |> or_fail_with("Expected a reader by name to be refused")
+    }),
+    it("an address parameter read as text is a different type", fn() {
+      // Act and assert
+      read_parameter(field(address_codec(), main_street()), text)
+      |> should
+      |> be_error()
+      |> be_equal(DifferentType(field_codec: "address", read_codec: "text"))
+      |> or_fail_with("Expected text to refuse the address")
     }),
   ])
+}
+
+fn main_street() -> Address {
+  Address(street: "1 Main St", city: Some("Lyon"))
 }
