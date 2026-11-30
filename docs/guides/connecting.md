@@ -148,6 +148,37 @@ A URL that the client cannot use exactly gives an `Invalid` error with the reaso
 | has an `sslnegotiation` other than `postgres` or `direct` | `UnknownSslNegotiation` |
 | has `sslnegotiation=direct` with `disable` or `prefer` | `DirectNegotiationNeedsRequiredTls` |
 | has an `sslrootcert` file with `disable` or `prefer` | `RootCertificateNeedsCertificateCheck` |
+
+`connection_settings` gives the settings of a config as a record: the host, port, database and user, the pool size, the timeouts and the TLS setting. It leaves the password out, so the record is safe to log.
+
+### Read back what a config connects to <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/database_target.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```gleam
+import dream_errors.{type Error}
+import dream_postgres/config.{connection_settings}
+import dream_postgres/error.{type PostgresError}
+import dream_postgres/url.{parse_database_url}
+import gleam/int
+import gleam/result
+
+/// The database that a URL points to, without its password, such as
+/// `ada@db.example.com:5432/app`, to log before the pool starts.
+pub fn database_target(
+  database_url: String,
+) -> Result(String, Error(PostgresError)) {
+  use config <- result.try(parse_database_url(database_url))
+  let settings = connection_settings(config)
+  Ok(
+    settings.user
+    <> "@"
+    <> settings.host
+    <> ":"
+    <> int.to_string(settings.port)
+    <> "/"
+    <> settings.database,
+  )
+}
+```
 | has `sslrootcert=system` with a mode below `verify-full` | `SystemRootCertificateNeedsVerifyFull` |
 
 ## TLS
