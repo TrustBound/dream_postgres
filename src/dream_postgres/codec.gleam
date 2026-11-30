@@ -57,6 +57,12 @@ pub opaque type Codec(a) {
   Codec(hidden: codec_type.Codec(a))
 }
 
+/// The name of the codec, such as `int` or `nullable text`. Errors such as
+/// `ParameterTypeMismatch` name a codec by this name.
+pub fn codec_name(codec: Codec(a)) -> String {
+  codec_type.name(codec.hidden)
+}
+
 /// The hidden codec inside the codec, for the modules of this package.
 @internal
 pub fn codec_to_hidden(codec: Codec(a)) -> codec_type.Codec(a) {

@@ -6,9 +6,12 @@ import dream_postgres/error.{
 }
 import dream_postgres/internal/driver/message.{BinaryFormat}
 import dream_postgres/internal/query/definition.{WrittenParameters}
+import dream_postgres/query.{
+  named, parameter, query, statement_name, statement_parameters, statement_sql,
+}
 import dream_postgres/raw.{Binary, Null}
 import dream_test/matchers.{
-  be_equal, be_error, be_none, be_ok, be_some, or_fail_with, should,
+  be_equal, be_error, be_none, be_ok, be_some, have_length, or_fail_with, should,
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
@@ -18,6 +21,64 @@ import matchers/write_parameters.{write_parameters}
 
 pub fn tests() -> TestSuite {
   describe("queries", [
+    group("what a query gives back", [
+      it("gives back its SQL", fn() {
+        // Arrange
+        let subject = query("SELECT id FROM users WHERE id = $1")
+
+        // Act
+        let sql = statement_sql(subject)
+
+        // Assert
+        sql
+        |> should
+        |> be_equal("SELECT id FROM users WHERE id = $1")
+        |> or_fail_with("Expected the SQL the query was made with")
+      }),
+      it("gives back the name it was given", fn() {
+        // Arrange
+        let subject = query("SELECT 1") |> named("health.check")
+
+        // Act
+        let name = statement_name(subject)
+
+        // Assert
+        name
+        |> should
+        |> be_some()
+        |> be_equal("health.check")
+        |> or_fail_with("Expected the name health.check")
+      }),
+      it("gives back no name when none was given", fn() {
+        // Arrange
+        let subject = query("SELECT 1")
+
+        // Act
+        let name = statement_name(subject)
+
+        // Assert
+        name
+        |> should
+        |> be_none()
+        |> or_fail_with("Expected no name")
+      }),
+      it("gives back one field for each parameter", fn() {
+        // Arrange
+        let subject =
+          query("SELECT $1, $2")
+          |> parameter(codec.int, 7)
+          |> parameter(codec.text, "seven")
+
+        // Act
+        let parameters = statement_parameters(subject)
+
+        // Assert
+        parameters
+        |> should
+        |> have_length(2)
+        |> or_fail_with("Expected two parameters")
+      }),
+    ]),
     group("the builder", [
       it("keeps the SQL", fn() {
         // Arrange
