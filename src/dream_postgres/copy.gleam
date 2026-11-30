@@ -12,7 +12,7 @@ import dream_postgres/internal/pool/connection_state.{
 }
 import dream_postgres/internal/query/definition
 import dream_postgres/pool.{type Connection}
-import dream_postgres/query.{type Query}
+import dream_postgres/query.{type Query, query_to_hidden}
 import dream_postgres/row.{type Row, row_to_hidden}
 import gleam/option.{None, Some}
 import gleam/result
@@ -164,7 +164,7 @@ pub fn copy_to(
     executor.copy_to(
       chain_of(held),
       copy_to_end(held),
-      query,
+      query_to_hidden(query),
       row_to_hidden(reader),
       initial,
       fold,
@@ -172,8 +172,8 @@ pub fn copy_to(
   })
   |> result.flatten
   |> result.map_error(failure(
-    definition.name(query),
-    Some(definition.sql(query)),
+    definition.name(query_to_hidden(query)),
+    Some(definition.sql(query_to_hidden(query))),
     _,
   ))
   |> result.map_error(secret_free_error(connection, _))

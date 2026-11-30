@@ -3,7 +3,9 @@
 
 import dream_postgres/recorder.{sql_and_parameters}
 
-import dream_postgres/codec.{type Field, field_to_hidden, hidden_to_field}
+import dream_postgres/codec.{
+  type Field, codec_to_hidden, field_to_hidden, hidden_to_field,
+}
 import dream_postgres/error.{InterceptorFailed}
 import dream_postgres/interceptor.{
   type Outcome, type Request, CopyFrom, CopyToAnswer, Request, SqlAnswer,
@@ -11,7 +13,6 @@ import dream_postgres/interceptor.{
 }
 import dream_postgres/internal/copy/request.{RecordedRows, copy_rows}
 import dream_postgres/internal/query/definition
-import dream_postgres/query.{secret_parameter}
 import dream_postgres/raw.{
   type Cell, type TypeDescription, Base, Binary, CommandResult,
   StatementDescription, TypeDescription,
@@ -143,7 +144,7 @@ pub fn written(type_name: String, cell: Cell) -> Field {
 /// ```
 pub fn written_secret() -> List(Field) {
   definition.query("SELECT $1")
-  |> secret_parameter(codec.text, "hunter2")
+  |> definition.secret_parameter(codec_to_hidden(codec.text), "hunter2")
   |> definition.values
   |> list.map(definition.written_as(
     _,

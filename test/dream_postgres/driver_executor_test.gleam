@@ -5,7 +5,7 @@
 //// tests. A test that writes rows makes its own temporary table, so no
 //// table stays on the server.
 
-import dream_postgres/codec
+import dream_postgres/codec.{codec_to_hidden}
 import dream_postgres/error.{PostgresError}
 import dream_postgres/internal/driver/catalog
 import dream_postgres/internal/driver/catalog_table
@@ -27,7 +27,6 @@ import dream_postgres/internal/query/query_end.{
 }
 import dream_postgres/internal/query/runner
 import dream_postgres/posix
-import dream_postgres/query.{parameter}
 import dream_postgres/raw.{Text}
 import dream_postgres/row.{column, row, row_to_hidden, single}
 import dream_postgres/sql_state.{SyntaxError, UniqueViolation}
@@ -121,7 +120,7 @@ pub fn tests() -> TestSuite {
           |> run_on_executor(fn(executor) {
             runner.one(
               definition.query("SELECT 41 + $1")
-                |> parameter(codec.int, 1),
+                |> definition.parameter(codec_to_hidden(codec.int), 1),
               row_to_hidden(single(codec.int)),
               runner.DatabaseLayer(executor),
               [],
@@ -138,7 +137,7 @@ pub fn tests() -> TestSuite {
           |> run_on_executor(fn(executor) {
             runner.maybe_one(
               definition.query("SELECT generate_series(1, $1)")
-                |> parameter(codec.int, 0),
+                |> definition.parameter(codec_to_hidden(codec.int), 0),
               row_to_hidden(single(codec.int)),
               runner.DatabaseLayer(executor),
               [],
@@ -155,7 +154,7 @@ pub fn tests() -> TestSuite {
           |> run_on_executor(fn(executor) {
             runner.maybe_one(
               definition.query("SELECT generate_series(1, $1)")
-                |> parameter(codec.int, 1),
+                |> definition.parameter(codec_to_hidden(codec.int), 1),
               row_to_hidden(single(codec.int)),
               runner.DatabaseLayer(executor),
               [],
@@ -173,7 +172,7 @@ pub fn tests() -> TestSuite {
           |> run_on_executor(fn(executor) {
             runner.maybe_one(
               definition.query("SELECT generate_series(1, $1)")
-                |> parameter(codec.int, 2),
+                |> definition.parameter(codec_to_hidden(codec.int), 2),
               row_to_hidden(single(codec.int)),
               runner.DatabaseLayer(executor),
               [],
@@ -207,7 +206,7 @@ pub fn tests() -> TestSuite {
                 definition.query(
                   "UPDATE executor_counts SET id = id + 10 WHERE id > $1",
                 )
-                  |> parameter(codec.int, 1),
+                  |> definition.parameter(codec_to_hidden(codec.int), 1),
                 runner.DatabaseLayer(executor),
                 [],
               ),
@@ -231,7 +230,7 @@ pub fn tests() -> TestSuite {
               let inserted =
                 runner.affected(
                   definition.query("INSERT INTO executor_mismatch VALUES ($1)")
-                    |> parameter(codec.text, "1"),
+                    |> definition.parameter(codec_to_hidden(codec.text), "1"),
                   runner.DatabaseLayer(executor),
                   [],
                 )
@@ -348,7 +347,7 @@ pub fn tests() -> TestSuite {
             |> run_on_executor(fn(executor) {
               runner.affected(
                 definition.query("INSERT INTO executor_unique VALUES ($1)")
-                  |> parameter(codec.int, 1),
+                  |> definition.parameter(codec_to_hidden(codec.int), 1),
                 runner.DatabaseLayer(executor),
                 [],
               )

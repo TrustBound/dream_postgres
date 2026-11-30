@@ -1,7 +1,7 @@
 //// The runners against a fake executor: the prepare, the checks, the run
 //// and the read of the rows.
 
-import dream_postgres/codec
+import dream_postgres/codec.{codec_to_hidden}
 import dream_postgres/error.{
   ColumnCountMismatch, DecodeFailed, ParameterCountMismatch, PostgresError,
   QueryTimeout, StatementChangedDuringRun, TooManyRows,
@@ -9,7 +9,6 @@ import dream_postgres/error.{
 import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/internal/query/definition
 import dream_postgres/internal/query/runner.{RunFailed, StatementChanged}
-import dream_postgres/query.{parameter}
 import dream_postgres/raw.{Binary, ParameterDescription, StatementDescription}
 import dream_postgres/row.{row_to_hidden, single}
 import dream_test/matchers.{
@@ -217,7 +216,7 @@ pub fn tests() -> TestSuite {
       // Arrange
       let subject =
         definition.query("UPDATE posts SET title = title WHERE user_id = $1")
-        |> parameter(codec.int, 7)
+        |> definition.parameter(codec_to_hidden(codec.int), 7)
       let executor =
         fake_executor.returning(
           StatementDescription(
