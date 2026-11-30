@@ -1,17 +1,19 @@
 //// Interceptors for the interceptor and transaction tests: one that
 //// answers with a given outcome, ones that change the SQL, one that fails
 //// a named query, one that refuses each rollback, one that watches the
-//// command tags, and one that refuses with the text of the request.
+//// command tags, one that refuses with the text of the request, and two
+//// that read the rows of a `copy_from`.
 
 import dream_postgres/error.{type Reason}
 import dream_postgres/interceptor.{
-  type Interceptor, type Outcome, type Request, CopyFromAnswer, CopyToAnswer,
-  Request, Sql, SqlAnswer, StatementAnswer,
+  type Interceptor, type Outcome, type Request, type RowFeed, CopyFrom,
+  CopyFromAnswer, CopyTo, CopyToAnswer, Request, Sql, SqlAnswer, Statement,
+  StatementAnswer, next_copy_row,
 }
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/list
-import gleam/option.{Some}
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 
@@ -149,5 +151,45 @@ pub fn send_tags_to(seen: Subject(Result(String, Reason))) -> Interceptor {
       }),
     )
     outcome
+  }
+}
+
+/// An interceptor that reads the rows of each `copy_from` two times and
+/// answers with the sum of the two counts, so that a feed that a read used
+/// up answers with fewer rows than twice the rows of the app.
+pub fn count_copy_rows_twice(
+  request: Request,
+  next: fn(Request) -> Outcome,
+) -> Outcome {
+  case request.kind {
+    CopyFrom(rows:, ..) ->
+      Ok(CopyFromAnswer(count: count_rows(rows, 0) + count_rows(rows, 0)))
+    Statement | Sql | CopyTo -> next(request)
+  }
+}
+
+/// An interceptor that answers each `copy_from` with the number of fields
+/// of its first row, or 0 when it has no rows.
+pub fn count_first_row_fields(
+  request: Request,
+  next: fn(Request) -> Outcome,
+) -> Outcome {
+  case request.kind {
+    CopyFrom(rows:, ..) -> Ok(CopyFromAnswer(count: first_row_size(rows)))
+    Statement | Sql | CopyTo -> next(request)
+  }
+}
+
+fn count_rows(rows: RowFeed, counted: Int) -> Int {
+  case next_copy_row(rows) {
+    Some(#(_fields, rest)) -> count_rows(rest, counted + 1)
+    None -> counted
+  }
+}
+
+fn first_row_size(rows: RowFeed) -> Int {
+  case next_copy_row(rows) {
+    Some(#(fields, _rest)) -> list.length(fields)
+    None -> 0
   }
 }

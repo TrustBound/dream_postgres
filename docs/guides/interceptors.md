@@ -10,6 +10,7 @@ An interceptor is a function that each request of a connection goes through befo
 - [What goes through the chain](#what-goes-through-the-chain)
 - [Answer with no database](#answer-with-no-database)
 - [Build or change an answer](#build-or-change-an-answer)
+- [Read and answer a COPY](#read-and-answer-a-copy)
 - [Simulate a failure](#simulate-a-failure)
 - [Where to go next](#where-to-go-next)
 
@@ -399,6 +400,94 @@ fn refuse_a_password_column(
 
 fn is_password(column: ColumnDescription(String)) -> Bool {
   column.name == "password"
+}
+```
+
+## Read and answer a COPY
+
+A `CopyFrom` request holds the table, the columns and the rows of a `copy_from`. `table_name` and `table_schema` read the table. `table_schema` gives `None` for a table found through the search path.
+
+### Refuse a COPY into one table <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/refuse_audit_copies.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```gleam
+import dream_postgres/interceptor.{
+  type Outcome, type Request, type RequestKind, CopyFrom, CopyTo, Sql, Statement,
+  refuse,
+}
+import dream_postgres/table.{table_name}
+
+pub fn refuse_audit_copies(
+  request: Request,
+  next: fn(Request) -> Outcome,
+) -> Outcome {
+  case copies_into_audit_log(request.kind) {
+    True -> Error(refuse("audit_log takes no COPY"))
+    False -> next(request)
+  }
+}
+
+fn copies_into_audit_log(kind: RequestKind) -> Bool {
+  case kind {
+    CopyFrom(table:, ..) -> table_name(table) == "audit_log"
+    Statement | Sql | CopyTo -> False
+  }
+}
+```
+
+`next_copy_row` gives the fields of the next row and the rows after it. Each read makes the rows again from the rows of the app. So an interceptor can read the rows, and the COPY still sends every row.
+
+### Count the rows of a COPY <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/count_copied_rows.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```gleam
+import dream_postgres/interceptor.{
+  type Outcome, type Request, type RowFeed, CopyFrom, CopyFromAnswer, CopyTo,
+  Sql, Statement, next_copy_row,
+}
+import gleam/option.{None, Some}
+
+/// Stores nothing: answers each `copy_from` with the number of its rows.
+pub fn count_copied_rows(
+  request: Request,
+  next: fn(Request) -> Outcome,
+) -> Outcome {
+  case request.kind {
+    CopyFrom(rows:, ..) -> Ok(CopyFromAnswer(count: count_rows(rows, 0)))
+    Statement | Sql | CopyTo -> next(request)
+  }
+}
+
+fn count_rows(rows: RowFeed, counted: Int) -> Int {
+  case next_copy_row(rows) {
+    Some(#(_fields, rest)) -> count_rows(rest, counted + 1)
+    None -> counted
+  }
+}
+```
+
+`copy_to_rows` answers a `copy_to` with no database, as `rows` answers a query. The reader of the `copy_to` folds over these rows as it does over the rows of the database.
+
+### Answer a COPY TO with rows <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/answer_user_export.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```gleam
+import dream_postgres/codec.{field, int, nullable, text}
+import dream_postgres/interceptor.{
+  type Outcome, type Request, CopyFrom, CopyTo, Sql, Statement, column,
+  copy_to_rows,
+}
+import gleam/option.{None, Some}
+
+pub fn answer_user_export(
+  request: Request,
+  next: fn(Request) -> Outcome,
+) -> Outcome {
+  case request.kind {
+    CopyTo ->
+      copy_to_rows([column("id", "int4"), column("email", "text")], [
+        [field(int, 1), field(nullable(text), Some("ada@example.com"))],
+        [field(int, 2), field(nullable(text), None)],
+      ])
+    Statement | Sql | CopyFrom(..) -> next(request)
+  }
 }
 ```
 
