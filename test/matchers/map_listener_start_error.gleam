@@ -1,8 +1,8 @@
 //// A matcher that maps a listener start error of the driver to its client reason.
 
-import dream_postgres/driver/listener.{type StartError}
 import dream_postgres/error.{type Reason}
-import dream_postgres/query/driver_executor
+import dream_postgres/internal/driver/listener.{type StartError}
+import dream_postgres/internal/query/driver_executor
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Map a listener start error of the driver to its client reason. The chain goes on with the result.

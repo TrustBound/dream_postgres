@@ -1,7 +1,7 @@
 //// A sink that passes each event on as it is, for the tests that read the
 //// driver's own event types.
 
-import dream_postgres/driver/sink.{type Sink}
+import dream_postgres/internal/driver/sink.{type Sink}
 import gleam/erlang/process.{type Subject}
 import gleam/function.{identity}
 

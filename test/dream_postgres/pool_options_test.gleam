@@ -11,12 +11,12 @@ import dream_postgres/config.{
   health_check_interval, reconnect_delays, return_rollback_timeout,
   setup_timeout, statement_cache,
 }
-import dream_postgres/driver/connection/event as connection_event
-import dream_postgres/driver/connection/settings as connection_settings
-import dream_postgres/driver/pool/pool_event
-import dream_postgres/driver/pool/pool_failure
-import dream_postgres/driver/transport
 import dream_postgres/error
+import dream_postgres/internal/driver/connection/event as connection_event
+import dream_postgres/internal/driver/connection/settings as connection_settings
+import dream_postgres/internal/driver/pool/pool_event
+import dream_postgres/internal/driver/pool/pool_failure
+import dream_postgres/internal/driver/transport
 import dream_postgres/pool.{
   named_connection, start_pool, supervised_pool, with_connection,
 } as postgres_pool

@@ -1,6 +1,6 @@
 //// Extracts the SQLSTATE code of a query failure.
 
-import dream_postgres/driver/query/step.{
+import dream_postgres/internal/driver/query/step.{
   type Failure, CopyNotSupported, ServerError,
 }
 import dream_test/types.{

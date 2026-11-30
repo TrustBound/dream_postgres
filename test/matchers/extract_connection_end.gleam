@@ -1,7 +1,7 @@
 //// Takes the end of the connection out of a request failure.
 
-import dream_postgres/driver/connection/event.{type ConnectionEnd}
-import dream_postgres/driver/connection/request_failure.{
+import dream_postgres/internal/driver/connection/event.{type ConnectionEnd}
+import dream_postgres/internal/driver/connection/request_failure.{
   type RequestFailure, ConnectionEnded,
 }
 import dream_test/types.{

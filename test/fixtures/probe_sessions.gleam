@@ -4,20 +4,20 @@
 //// lifecycle hooks of a suite, and pick the version of a group with
 //// `choose_version` in its `before_all`.
 
-import dream_postgres/codec/value_reading.{type DecodeIssue}
-import dream_postgres/driver/connection
-import dream_postgres/driver/connection/backoff.{Backoff} as connection_backoff
-import dream_postgres/driver/connection/call.{type Connection}
-import dream_postgres/driver/connection/extended_query as connection_extended_query
-import dream_postgres/driver/connection/outcome.{type Outcome}
-import dream_postgres/driver/connection/settings.{ConnectionConfig} as connection_settings
-import dream_postgres/driver/connection/simple_query as connection_simple_query
-import dream_postgres/driver/connection/statement as connection_statement
-import dream_postgres/driver/deadline.{Within}
-import dream_postgres/driver/login/login_config.{PreferChannelBinding}
-import dream_postgres/driver/message.{Protocol30}
-import dream_postgres/driver/session_text.{utf8_text}
-import dream_postgres/driver/transport.{NoTls, TransportConfig}
+import dream_postgres/internal/codec/value_reading.{type DecodeIssue}
+import dream_postgres/internal/driver/connection
+import dream_postgres/internal/driver/connection/backoff.{Backoff} as connection_backoff
+import dream_postgres/internal/driver/connection/call.{type Connection}
+import dream_postgres/internal/driver/connection/extended_query as connection_extended_query
+import dream_postgres/internal/driver/connection/outcome.{type Outcome}
+import dream_postgres/internal/driver/connection/settings.{ConnectionConfig} as connection_settings
+import dream_postgres/internal/driver/connection/simple_query as connection_simple_query
+import dream_postgres/internal/driver/connection/statement as connection_statement
+import dream_postgres/internal/driver/deadline.{Within}
+import dream_postgres/internal/driver/login/login_config.{PreferChannelBinding}
+import dream_postgres/internal/driver/message.{Protocol30}
+import dream_postgres/internal/driver/session_text.{utf8_text}
+import dream_postgres/internal/driver/transport.{NoTls, TransportConfig}
 import dream_postgres/raw.{
   type Cell, type TypeDescription, type TypeKind, Binary, Null, Text,
   TypeDescription,

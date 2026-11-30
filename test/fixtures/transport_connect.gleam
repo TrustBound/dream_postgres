@@ -1,11 +1,11 @@
 //// Opens transport connections for the tests whose subject is not the
 //// setup deadline, and reads the first answer of a login.
 
-import dream_postgres/driver/deadline
-import dream_postgres/driver/decode.{decode_backend}
-import dream_postgres/driver/message.{type BackendMessage, Decoded}
-import dream_postgres/driver/session_text.{utf8_text}
-import dream_postgres/driver/transport.{
+import dream_postgres/internal/driver/deadline
+import dream_postgres/internal/driver/decode.{decode_backend}
+import dream_postgres/internal/driver/message.{type BackendMessage, Decoded}
+import dream_postgres/internal/driver/session_text.{utf8_text}
+import dream_postgres/internal/driver/transport.{
   type Connection, type TransportConfig, type TransportError, close, receive,
   send, server_certificate,
 }

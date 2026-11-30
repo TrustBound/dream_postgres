@@ -1,8 +1,10 @@
 //// Decodes each cut of a byte stream, and keeps the protocol errors.
 
-import dream_postgres/driver/decode.{decode_backend}
-import dream_postgres/driver/message.{type ProtocolError, Decoded, NeedMoreBytes}
-import dream_postgres/driver/session_text.{utf8_text}
+import dream_postgres/internal/driver/decode.{decode_backend}
+import dream_postgres/internal/driver/message.{
+  type ProtocolError, Decoded, NeedMoreBytes,
+}
+import dream_postgres/internal/driver/session_text.{utf8_text}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/bit_array.{byte_size, slice}
 import gleam/int.{range}

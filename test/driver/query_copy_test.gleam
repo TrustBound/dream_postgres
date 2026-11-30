@@ -1,16 +1,16 @@
-//// Tests for the copy step of `dream_postgres/driver/query/copy_step`, fed with the
+//// Tests for the copy step of `dream_postgres/internal/driver/query/copy_step`, fed with the
 //// messages of the COPY flows of the PostgreSQL documentation ("Message
 //// Flow", "COPY Operations") and with what the app does, one at a time,
 //// with no server.
 
-import dream_postgres/driver/message.{
+import dream_postgres/internal/driver/message.{
   Bind, BindComplete, CommandComplete, CopyBothResponse, CopyDataFromServer,
   CopyDoneFromServer, CopyInResponse, DataRow, ErrorResponse, Execute, Idle,
   InFailedTransaction, NoticeResponse, Parse, ParseComplete, ReadyForQuery, Sync,
   TextFormat,
 }
-import dream_postgres/driver/query/copy_step as query_copy_step
-import dream_postgres/driver/query/step.{
+import dream_postgres/internal/driver/query/copy_step as query_copy_step
+import dream_postgres/internal/driver/query/step.{
   AwaitingParseComplete, CopyCompleted, CopyFrom, CopyNotSupported, CopyTo,
   CopyingIn, NoCopyStarted, Notice, Outcome, ServerError,
 }
@@ -30,7 +30,7 @@ import matchers/fed_to_copy_step.{fed_to_copy_step}
 
 /// The tests of the copy step.
 pub fn tests() -> TestSuite {
-  describe("dream_postgres/driver/query/copy_step", [
+  describe("dream_postgres/internal/driver/query/copy_step", [
     group("COPY FROM STDIN", copy_in_tests()),
     group("COPY TO STDOUT", copy_out_tests()),
     group("other statements", other_statement_tests()),

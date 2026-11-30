@@ -1,4 +1,4 @@
-//// Tests for COPY in `dream_postgres/driver/connection`: `copy_from` and
+//// Tests for COPY in `dream_postgres/internal/driver/connection`: `copy_from` and
 //// `copy_to` on the driver servers of PostgreSQL 16 to 19. The produce
 //// functions, folds and COPY setup hooks are in `fixtures/copy_callbacks`.
 ////
@@ -8,29 +8,29 @@
 //// setups and teardowns start and stop every connection, proxy and
 //// caller.
 
-import dream_postgres/driver/connection/call.{type Connection}
-import dream_postgres/driver/connection/copy_caller.{
+import dream_postgres/internal/driver/connection/call.{type Connection}
+import dream_postgres/internal/driver/connection/copy_caller.{
   copy_from, copy_to, send_chunk,
 }
-import dream_postgres/driver/connection/event.{
+import dream_postgres/internal/driver/connection/event.{
   ConnectionLost, ServerStoppedReading, SocketFailed,
 }
-import dream_postgres/driver/connection/outcome.{type Outcome, Outcome}
-import dream_postgres/driver/connection/request_failure.{
+import dream_postgres/internal/driver/connection/outcome.{type Outcome, Outcome}
+import dream_postgres/internal/driver/connection/request_failure.{
   type ChunkError, type ConnectionStateError, type CopyError,
   type SimpleQueryError, AppFailed, ChunkCopyNotRunning, ChunkFailed,
   ConnectionEnded, ConnectionProcessDown, CopyFailed, CopyNotStarted,
   CopyUnencodable, DeadlinePassed, SimpleQueryRequestFailed,
 }
-import dream_postgres/driver/connection/simple_query.{run_simple_query}
-import dream_postgres/driver/connection/statement as connection_statement
-import dream_postgres/driver/connection/status.{transaction_status}
-import dream_postgres/driver/deadline.{Unbounded, Within}
-import dream_postgres/driver/message.{
+import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
+import dream_postgres/internal/driver/connection/statement as connection_statement
+import dream_postgres/internal/driver/connection/status.{transaction_status}
+import dream_postgres/internal/driver/deadline.{Unbounded, Within}
+import dream_postgres/internal/driver/message.{
   type TransactionStatus, Idle, InFailedTransaction, InTransaction,
   ZeroByteInString,
 }
-import dream_postgres/driver/transport.{SocketClosed}
+import dream_postgres/internal/driver/transport.{SocketClosed}
 import dream_postgres/raw.{CommandResult, Text}
 import dream_test/context.{type Context}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
@@ -99,7 +99,7 @@ const memory_bound = 2_000_000
 
 /// The tests of COPY.
 pub fn tests() -> TestSuite {
-  suite.group("dream_postgres/driver/connection COPY", [
+  suite.group("dream_postgres/internal/driver/connection COPY", [
     connection_tests(),
     controlled_tests(),
     proxied_tests(),

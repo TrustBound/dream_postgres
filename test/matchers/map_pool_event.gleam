@@ -1,7 +1,7 @@
 //// A matcher that maps a pool event of the driver to the pool event of the client.
 
 import dream_postgres/config.{type PoolEvent}
-import dream_postgres/driver/pool/pool_event
+import dream_postgres/internal/driver/pool/pool_event
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Map a pool event of the driver to the pool event of the client. The chain goes on with the result.

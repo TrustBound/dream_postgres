@@ -1,8 +1,8 @@
 //// A matcher that gives the client reason of an error of a pool start.
 
-import dream_postgres/driver/pool/pool_failure.{type StartError}
 import dream_postgres/error.{type Reason}
-import dream_postgres/query/driver_executor
+import dream_postgres/internal/driver/pool/pool_failure.{type StartError}
+import dream_postgres/internal/query/driver_executor
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Give the client reason of an error of a pool that did not start, as

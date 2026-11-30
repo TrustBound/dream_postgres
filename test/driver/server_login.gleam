@@ -3,20 +3,20 @@
 //// server's bytes, decodes each message, gives it to `login.step`, and
 //// sends each reply, until the login is done or fails.
 
-import dream_postgres/driver/decode.{decode_backend}
-import dream_postgres/driver/login.{
+import dream_postgres/internal/driver/decode.{decode_backend}
+import dream_postgres/internal/driver/login.{
   type ClientNonce, type ClientNonceError, type LoginError, type LoginMessage,
   type LoginOutcome, type LoginStartError, type LoginState, Continue, LoggedIn,
   encode_login_message,
 }
-import dream_postgres/driver/login/login_config.{
+import dream_postgres/internal/driver/login/login_config.{
   type ChannelBindingSetting, type ConfigError,
 }
-import dream_postgres/driver/message.{
+import dream_postgres/internal/driver/message.{
   type ProtocolError, type ProtocolVersion, Decoded, NeedMoreBytes,
 }
-import dream_postgres/driver/session_text.{utf8_text}
-import dream_postgres/driver/transport.{
+import dream_postgres/internal/driver/session_text.{utf8_text}
+import dream_postgres/internal/driver/transport.{
   type Connection, type ReceiveError, type SendError, type Tls,
   type TransportError, TransportConfig, address, close, receive, send,
   server_certificate,

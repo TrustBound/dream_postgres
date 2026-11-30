@@ -1,4 +1,4 @@
-//// Tests for `dream_postgres/driver/connection`, the connection process,
+//// Tests for `dream_postgres/internal/driver/connection`, the connection process,
 //// on the driver servers of PostgreSQL 16 to 19. A test proxy between the
 //// process and the server breaks the connection on purpose, and a second
 //// connection controls the server, so no test sleeps.
@@ -8,46 +8,45 @@
 //// The setups and teardowns of `driver/server_connection` start and stop
 //// every connection.
 
-import dream_postgres/driver/connection.{start, stop, supervised}
-import dream_postgres/driver/connection/backoff.{Backoff}
-import dream_postgres/driver/connection/call.{type Connection}
-import dream_postgres/driver/connection/copy_caller.{copy_from}
-import dream_postgres/driver/connection/event.{
+import dream_postgres/internal/driver/connection.{start, stop, supervised}
+import dream_postgres/internal/driver/connection/backoff.{Backoff}
+import dream_postgres/internal/driver/connection/call.{type Connection}
+import dream_postgres/internal/driver/connection/copy_caller.{copy_from}
+import dream_postgres/internal/driver/connection/event.{
   type ConnectionEnd, type ConnectionEvent, ClosedAfterDeadline, ConnectionLost,
   LoginRequiresTls, LoginSendFailed, LoginSocketFailed, LoginUndecodable,
   ProtocolViolation, Reconnected, ServerStoppedReading, SetupTimedOut,
   SocketFailed, TransportRefused,
 }
-import dream_postgres/driver/connection/extended_query.{
-  prepare, run, run_housekeeping,
+import dream_postgres/internal/driver/connection/extended_query.{
+  load_type_catalog, prepare, run,
 }
-import dream_postgres/driver/connection/outcome.{
+import dream_postgres/internal/driver/connection/outcome.{
   type Outcome, UndecodableMessage, UnexpectedIdleMessage,
 }
-import dream_postgres/driver/connection/request_failure.{
+import dream_postgres/internal/driver/connection/request_failure.{
   type ConnectionStateError, type RunError, type SettleError,
   type SimpleQueryError, ConnectionEnded, ConnectionProcessDown, CopyFailed,
-  DeadlinePassed, HousekeepingFailed, NoAnswerInTime, PrepareFailed,
+  DeadlinePassed, FixedStatementFailed, NoAnswerInTime, PrepareFailed,
   PrepareUnencodable, ProcessGone, RunCopyRefused, RunFailed, RunUnencodable,
   SettleFailed, SimpleQueryRequestFailed, SimpleQueryUnencodable,
 }
-import dream_postgres/driver/connection/settings.{
+import dream_postgres/internal/driver/connection/settings.{
   type ConnectionConfig, CacheStatements, ConnectionConfig, UnnamedStatements,
 }
-import dream_postgres/driver/connection/simple_query.{
-  run_housekeeping_simple_query, run_simple_query,
+import dream_postgres/internal/driver/connection/simple_query.{
+  check_connection_works, run_simple_query,
 }
-import dream_postgres/driver/connection/statement as connection_statement
-import dream_postgres/driver/connection/status.{
+import dream_postgres/internal/driver/connection/statement as connection_statement
+import dream_postgres/internal/driver/connection/status.{
   aborted_by, server_parameter, settled_transaction_status, transaction_status,
 }
-import dream_postgres/driver/deadline.{Unbounded, Within}
-import dream_postgres/driver/housekeeping_sql.{catalog_load, health_check}
-import dream_postgres/driver/message.{
+import dream_postgres/internal/driver/deadline.{Unbounded, Within}
+import dream_postgres/internal/driver/message.{
   type TransactionStatus, BinaryFormat, BindComplete, Idle, InFailedTransaction,
   InTransaction, Protocol32, TooManyItems, UnknownMessageType, ZeroByteInString,
 }
-import dream_postgres/driver/transport.{
+import dream_postgres/internal/driver/transport.{
   ConnectRefused, ConnectionReset, SendFailed, SendTimedOut, SocketClosed,
 }
 import dream_postgres/raw.{
@@ -116,8 +115,8 @@ import matchers/extract_connection_end.{extract_connection_end}
 import matchers/extract_disconnect_error.{extract_disconnect_error}
 import matchers/extract_ending_report.{extract_ending_report}
 import matchers/extract_first.{extract_first}
-import matchers/extract_housekeeping_refusal_code.{
-  extract_housekeeping_refusal_code,
+import matchers/extract_fixed_statement_refusal_code.{
+  extract_fixed_statement_refusal_code,
 }
 import matchers/extract_login_refusal_code.{extract_login_refusal_code}
 import matchers/extract_notice_details.{extract_notice_details}
@@ -151,7 +150,7 @@ import matchers/extract_unexpected_server_message.{
 /// The tests of the connection process. The describes run one after the
 /// other; the tests of one describe run at the same time.
 pub fn tests() -> TestSuite {
-  suite.group("dream_postgres/driver/connection", [
+  suite.group("dream_postgres/internal/driver/connection", [
     connection_tests(),
     start_tests(),
     proxied_tests(),
@@ -480,16 +479,15 @@ fn failed_transaction_tests() -> ContextNode(Connection(String)) {
         |> be_equal("22012")
         |> or_fail_with("Expected the report 22012")
       }),
-      it("refuses a housekeeping simple query with 25P02", fn(connection) {
+      it("refuses a fixed statement simple query with 25P02", fn(connection) {
         // Act
-        let checked =
-          run_housekeeping_simple_query(connection, health_check, Within(5000))
+        let checked = check_connection_works(connection, Within(5000))
 
         // Assert
         checked
         |> should
         |> be_error
-        |> extract_housekeeping_refusal_code
+        |> extract_fixed_statement_refusal_code
         |> be_equal("25P02")
         |> or_fail_with("Expected 25P02")
       }),
@@ -612,18 +610,18 @@ fn first_server_tests() -> List(ContextNode(Connection(String))) {
       |> or_fail_with("Expected PrepareFailed(ConnectionProcessDown)")
     }),
     it(
-      "gives HousekeepingFailed for a housekeeping run after it stopped",
+      "gives FixedStatementFailed for a fixed statement run after it stopped",
       fn(connection) {
         // Act
         stop(connection)
-        let loaded = run_housekeeping(connection, catalog_load, Within(5000))
+        let loaded = load_type_catalog(connection, Within(5000))
 
         // Assert
         loaded
         |> should
         |> be_error
-        |> be_equal(HousekeepingFailed(ConnectionProcessDown))
-        |> or_fail_with("Expected HousekeepingFailed(ConnectionProcessDown)")
+        |> be_equal(FixedStatementFailed(ConnectionProcessDown))
+        |> or_fail_with("Expected FixedStatementFailed(ConnectionProcessDown)")
       },
     ),
     it("gives CopyFailed for a COPY after it stopped", fn(connection) {

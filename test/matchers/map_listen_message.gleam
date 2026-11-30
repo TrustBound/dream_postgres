@@ -1,6 +1,6 @@
 //// A matcher that maps a message of the driver's listener to the listen message of the client.
 
-import dream_postgres/driver/listener/process_message
+import dream_postgres/internal/driver/listener/process_message
 import dream_postgres/listener.{type ListenMessage} as postgres_listener
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 

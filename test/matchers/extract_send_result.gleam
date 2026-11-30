@@ -1,6 +1,8 @@
 //// Sends bytes on a transport connection, and gives the result.
 
-import dream_postgres/driver/transport.{type Connection, type SendError, send}
+import dream_postgres/internal/driver/transport.{
+  type Connection, type SendError, send,
+}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Sends the bytes on the connection, and gives the result of `send`.

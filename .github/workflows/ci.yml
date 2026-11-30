@@ -92,7 +92,7 @@ jobs:
       - name: Run tests
         # The coverage gate of the test main fails the run below 100% line
         # coverage of every module in src, the driver modules
-        # (src/dream_postgres/driver) included.
+        # (src/dream_postgres/internal/driver) included.
         env:
           CI: "true"
           # The type proof runs on PostgreSQL 16, 17, 18 and 19.

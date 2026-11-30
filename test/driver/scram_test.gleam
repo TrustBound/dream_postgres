@@ -1,4 +1,4 @@
-//// Tests for `dream_postgres/driver/scram`: the SCRAM-SHA-256 example of
+//// Tests for `dream_postgres/internal/driver/scram`: the SCRAM-SHA-256 example of
 //// RFC 7677 section 3, the channel binding flags, and each way that a
 //// server message can be wrong.
 ////
@@ -6,7 +6,7 @@
 //// implementation (`hashlib.pbkdf2_hmac` and `hmac`), which gives the RFC
 //// 7677 example exactly.
 
-import dream_postgres/driver/scram.{
+import dream_postgres/internal/driver/scram.{
   type ServerFinalError, type ServerFirstError, ClientWithoutChannelBinding,
   InvalidIterationCount, InvalidSalt, InvalidServerFinalMessage,
   InvalidServerFirstMessage, MandatoryExtension, ServerEndPoint,
@@ -25,7 +25,7 @@ import matchers/extract_server_final_check.{extract_server_final_check}
 
 /// The tests of SCRAM.
 pub fn tests() -> TestSuite {
-  describe("dream_postgres/driver/scram", [
+  describe("dream_postgres/internal/driver/scram", [
     group("the example of RFC 7677", [
       it("gives the client-first-message", fn() {
         // Arrange
