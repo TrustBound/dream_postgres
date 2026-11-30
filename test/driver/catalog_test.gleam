@@ -13,6 +13,7 @@ import dream_postgres/internal/driver/catalog.{
   type CatalogError, type CatalogEvent, CatalogProcessDown, LoadStarted,
   UnknownType, supervised,
 }
+import dream_postgres/internal/driver/connection.{stop}
 import dream_postgres/internal/driver/connection/extended_query.{run}
 import dream_postgres/internal/driver/connection/statement as connection_statement
 import dream_postgres/internal/driver/deadline.{Within}
@@ -55,6 +56,8 @@ const unknown_type_id = 4_294_967_000
 
 const int4 = TypeDescription(23, "pg_catalog", "int4", Base)
 
+const text_type = TypeDescription(25, "pg_catalog", "text", Base)
+
 const int4range = TypeDescription(3904, "pg_catalog", "int4range", Range(23))
 
 /// The tests of the type catalog. The describes run one after the other;
@@ -63,6 +66,9 @@ pub fn tests() -> TestSuite {
   suite.group("dream_postgres/internal/driver/catalog", [
     session_tests(),
     lookup_during_load_tests(),
+    own_type_during_other_load_tests(),
+    older_built_in_load_tests(),
+    ended_connection_tests(),
     known_type_during_load_tests(),
     supervisor_tests(),
   ])
@@ -413,6 +419,34 @@ fn load_tests() {
         ),
       ]),
     ]),
+    group("after a lookup of a user type on the same connection", [
+      before_each(load_unknown_type(unknown_type_id)),
+      before_each(begin_with_types(
+        "CREATE TYPE {schema}.second AS ENUM ('two')",
+      )),
+      before_each(find_type("{schema}.second")),
+      it(
+        "finds a second user type on the same connection",
+        fn(session: CatalogSession) {
+          // Act
+          let description =
+            catalog.describe(
+              session.catalog,
+              session.connection,
+              session.type_id,
+              Within(5000),
+            )
+
+          // Assert
+          description
+          |> should
+          |> be_ok
+          |> extract_type_kind
+          |> be_equal(Enum(["two"]))
+          |> or_fail_with("Expected the second enum of the same connection")
+        },
+      ),
+    ]),
     it(
       "describes a known type from the first load",
       fn(session: CatalogSession) {
@@ -560,6 +594,184 @@ fn process_tests() {
       },
     ),
   ]
+}
+
+// A connection that ends after a lookup of a user type ---------------------
+//
+// The blocked connection looks up a user type, so the catalog keeps a table
+// for it and watches its process. The connection ends, and the catalog
+// drops its table and goes on answering the other connection.
+
+fn end_connection_after_lookup(
+  race: LoadRace,
+) -> Result(Result(TypeDescription, CatalogError), String) {
+  let _unknown =
+    catalog.describe(race.catalog, race.blocked, unknown_type_id, Within(5000))
+  stop(race.blocked)
+  Ok(catalog.describe(race.catalog, race.other, 23, Within(5000)))
+}
+
+fn ended_connection_tests() -> TestSuite {
+  describe(
+    "a connection that ends after a lookup of a user type",
+    race_act_setup(first_driver_server, end_connection_after_lookup),
+    [
+      it(
+        "keeps answering the other connections",
+        fn(shared: RaceOutcome(Result(TypeDescription, CatalogError))) {
+          shared.outcome
+          |> should
+          |> be_ok
+          |> be_equal(int4)
+          |> or_fail_with("Expected int4 after the other connection ended")
+        },
+      ),
+    ],
+  )
+}
+
+// An older load of the built-in types that ends last ----------------------
+//
+// Load 1 of the built-in types waits on a blocked connection. A lookup of
+// another built-in type on another connection runs load 2, which ends
+// first. Load 1 ends last, so its table does not replace the table of
+// load 2, and both answers come from the built-in types.
+
+type OlderBuiltInLoad {
+  OlderBuiltInLoad(
+    during: Result(TypeDescription, CatalogError),
+    waited: Result(TypeDescription, CatalogError),
+  )
+}
+
+fn end_older_built_in_load_last(
+  race: LoadRace,
+) -> Result(OlderBuiltInLoad, String) {
+  use blocking <- try(block_connection(
+    race.control,
+    race.blocked,
+    race.lock_key,
+  ))
+  let waiting =
+    start_caller(fn() {
+      catalog.describe(race.catalog, race.blocked, 23, Within(10_000))
+    })
+  let _first_started = next_catalog_event(race.events)
+  let during = catalog.describe(race.catalog, race.other, 25, Within(5000))
+  use _unblocked <- try(unblock_connection(blocking))
+  use waited <- try(caller_answer(waiting))
+  Ok(OlderBuiltInLoad(during:, waited:))
+}
+
+fn older_built_in_load_tests() -> TestSuite {
+  describe(
+    "an older load of the built-in types that ends last",
+    race_act_setup(first_driver_server, end_older_built_in_load_last),
+    [
+      it(
+        "answers the built-in type of the newer load",
+        fn(shared: RaceOutcome(OlderBuiltInLoad)) {
+          shared.outcome.during
+          |> should
+          |> be_ok
+          |> be_equal(text_type)
+          |> or_fail_with("Expected text from load 2")
+        },
+      ),
+      it(
+        "answers the lookup that waited from the built-in types",
+        fn(shared: RaceOutcome(OlderBuiltInLoad)) {
+          shared.outcome.waited
+          |> should
+          |> be_ok
+          |> be_equal(int4)
+          |> or_fail_with("Expected int4 after load 1 ended last")
+        },
+      ),
+    ],
+  )
+}
+
+// A type of the caller's own transaction, while another connection loads --
+//
+// The blocked connection makes an enum in its open transaction, and its
+// lookup waits behind a lock. Another connection makes a composite in its
+// own open transaction and looks it up, and that load ends first. Then the
+// waiting lookup runs. Each answer comes from its own connection's session,
+// so the enum is found though the other load ended last-but-one.
+
+type OwnTypeDuringOtherLoad {
+  OwnTypeDuringOtherLoad(
+    other_answer: Result(TypeDescription, CatalogError),
+    own_answer: Result(TypeDescription, CatalogError),
+  )
+}
+
+fn look_up_own_type_during_other_load(
+  race: LoadRace,
+) -> Result(OwnTypeDuringOtherLoad, String) {
+  use _began <- try(begin_in_schema(
+    race.blocked,
+    race.schema,
+    "CREATE TYPE {schema}.weather AS ENUM ('sunny', 'rainy')",
+  ))
+  use weather_id <- try(type_oid(race.blocked, race.schema <> ".weather"))
+  use blocking <- try(block_connection(
+    race.control,
+    race.blocked,
+    race.lock_key,
+  ))
+  let own =
+    start_caller(fn() {
+      catalog.describe(race.catalog, race.blocked, weather_id, Within(10_000))
+    })
+  let _own_started = next_catalog_event(race.events)
+  use _other_began <- try(begin_in_schema(
+    race.other,
+    race.schema <> "_other",
+    "CREATE TYPE {schema}.place AS (street text, number int4)",
+  ))
+  use place_id <- try(type_oid(race.other, race.schema <> "_other.place"))
+  let other_answer =
+    catalog.describe(race.catalog, race.other, place_id, Within(5000))
+  use _unblocked <- try(unblock_connection(blocking))
+  use own_answer <- try(caller_answer(own))
+  Ok(OwnTypeDuringOtherLoad(other_answer:, own_answer:))
+}
+
+fn own_type_during_other_load_tests() -> TestSuite {
+  describe(
+    "a type of the caller's own transaction, while another connection loads",
+    race_act_setup(first_driver_server, look_up_own_type_during_other_load),
+    [
+      it(
+        "finds the enum that the caller's open transaction made",
+        fn(shared: RaceOutcome(OwnTypeDuringOtherLoad)) {
+          shared.outcome.own_answer
+          |> should
+          |> be_ok
+          |> extract_type_kind
+          |> be_equal(Enum(["sunny", "rainy"]))
+          |> or_fail_with(
+            "Expected the enum of the caller's own open transaction",
+          )
+        },
+      ),
+      it(
+        "finds the composite of the other connection's open transaction",
+        fn(shared: RaceOutcome(OwnTypeDuringOtherLoad)) {
+          shared.outcome.other_answer
+          |> should
+          |> be_ok
+          |> extract_type_kind
+          |> be_equal(Composite([#("street", 25), #("number", 23)]))
+          |> or_fail_with(
+            "Expected the composite of the other connection's transaction",
+          )
+        },
+      ),
+    ],
+  )
 }
 
 // A lookup during a load: one act for four tests -------------------------------

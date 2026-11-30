@@ -232,7 +232,7 @@ fn watch_late_server(
       send_nothing,
     )
   let early_fixed_statement_run =
-    connection_extended_query.load_type_catalog(connection, Within(5000))
+    connection_extended_query.load_built_in_types(connection, Within(5000))
   let early_fixed_statement_simple_query =
     connection_simple_query.roll_back_transaction(connection, Within(5000))
   use Nil <- try(start_forwarder(port, first_driver_server.port))
