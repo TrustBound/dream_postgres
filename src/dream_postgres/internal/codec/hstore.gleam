@@ -4,7 +4,7 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/internal/codec/codec_type.{type Codec, new}
+import dream_postgres/internal/codec/codec_type.{type Codec, ReadByType, new}
 import dream_postgres/internal/codec/value_reading.{
   type DecodeIssue, type TypeLookup, Malformed, binary_bytes, is_base,
   utf8_bytes, wrong_size,
@@ -27,6 +27,7 @@ pub fn hstore() -> Codec(Dict(String, Option(String))) {
     encode: encode_hstore,
     decode: decode_hstore,
     placeholder: dict.new(),
+    reading: ReadByType,
   )
 }
 
