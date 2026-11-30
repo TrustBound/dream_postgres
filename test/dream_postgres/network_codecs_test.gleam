@@ -2,7 +2,6 @@
 //// of PostgreSQL's binary formats, and the network value functions.
 
 import dream_postgres/codec
-import dream_postgres/internal/codec/codec_type
 import dream_postgres/internal/codec/value_reading.{Malformed}
 import dream_postgres/network.{
   IpNetwork, Ipv4, Ipv6, NotAMacAddress, NotAnIpNetwork,
@@ -586,7 +585,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.mac_address
 
         // Act
-        let placeholder = codec_type.placeholder(subject)
+        let placeholder = codec.codec_placeholder(subject)
 
         // Assert
         placeholder
@@ -858,7 +857,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.hstore()
 
         // Act
-        let placeholder = codec_type.placeholder(subject)
+        let placeholder = codec.codec_placeholder(subject)
 
         // Assert
         placeholder

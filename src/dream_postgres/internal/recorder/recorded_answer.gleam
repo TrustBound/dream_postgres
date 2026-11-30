@@ -1,6 +1,7 @@
 //// The answer that the recorder gives from a recording: the entry that fits a
 //// request, and the result that it records.
 
+import dream_postgres/codec.{field_to_hidden, hidden_to_field}
 import dream_postgres/error.{type Reason, RequestNotMatched, RequestNotRecorded}
 import dream_postgres/interceptor.{
   type Interceptor, type Outcome, type Request, CopyFrom, CopyTo, Request, Sql,
@@ -148,7 +149,10 @@ fn written_like(
         Request(..request, kind: CopyFrom(table:, columns:, rows:))
       })
     Statement | Sql | CopyTo ->
-      parameters_written_like(request.parameters, recorded)
+      request.parameters
+      |> list.map(field_to_hidden)
+      |> parameters_written_like(recorded)
+      |> result.map(list.map(_, hidden_to_field))
       |> result.map(fn(parameters) { Request(..request, parameters:) })
   }
 }

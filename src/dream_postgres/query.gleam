@@ -38,7 +38,7 @@
 //// ```
 
 import dream_errors.{type Error}
-import dream_postgres/codec.{type Codec}
+import dream_postgres/codec.{type Codec, codec_to_hidden}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/interceptor.{type Interceptor}
 import dream_postgres/internal/error/failure.{failure}
@@ -63,7 +63,7 @@ pub fn query(sql: String) -> Query {
 
 /// Adds the next parameter: the first call gives `$1`, the next `$2`.
 pub fn parameter(query: Query, codec: Codec(a), value: a) -> Query {
-  definition.parameter(query, codec, value)
+  definition.parameter(query, codec_to_hidden(codec), value)
 }
 
 /// Adds the next parameter as `parameter` does, and marks it secret, for
@@ -99,7 +99,7 @@ pub fn parameter(query: Query, codec: Codec(a), value: a) -> Query {
 /// }
 /// ```
 pub fn secret_parameter(query: Query, codec: Codec(a), value: a) -> Query {
-  definition.secret_parameter(query, codec, value)
+  definition.secret_parameter(query, codec_to_hidden(codec), value)
 }
 
 /// Gives the query a name, which errors and logs show with the SQL.

@@ -6,7 +6,7 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/codec.{type Codec}
+import dream_postgres/codec.{type Codec, codec_to_hidden}
 import dream_postgres/error.{type Reason, SecretColumnNotReplaced}
 import dream_postgres/internal/codec/codec_type
 import dream_postgres/internal/codec/value_reading.{type TypeLookup}
@@ -64,15 +64,16 @@ pub fn column(
   codec: Codec(a),
   with replacement: a,
 ) -> Secrets {
+  let hidden_codec = codec_to_hidden(codec)
   let secret_column =
     SecretColumn(
       name:,
-      codec_name: codec_type.name(codec),
+      codec_name: codec_type.name(hidden_codec),
       accepts: fn(description, lookup) {
-        codec_type.accepts(codec, description, lookup)
+        codec_type.accepts(hidden_codec, description, lookup)
       },
       write: fn(description, lookup) {
-        codec_type.encode(codec, replacement, description, lookup)
+        codec_type.encode(hidden_codec, replacement, description, lookup)
       },
     )
   Secrets(..declared, columns: list.append(declared.columns, [secret_column]))

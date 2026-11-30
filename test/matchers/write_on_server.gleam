@@ -1,7 +1,7 @@
 //// A matcher that sends the value of the chain to a probe server as `$1`
 //// and gives the server's text of it.
 
-import dream_postgres/codec.{type Codec}
+import dream_postgres/codec.{type Codec, codec_to_hidden}
 import dream_postgres/internal/codec/codec_type
 import dream_postgres/internal/driver/connection/extended_query as connection_extended_query
 import dream_postgres/internal/driver/connection/statement as connection_statement
@@ -91,7 +91,7 @@ fn server_text(
   ))
   use _ <- result.try(check_accepts(session, codec, parameter_type))
   use parameter_cell <- result.try(codec_type.encode(
-    codec,
+    codec_to_hidden(codec),
     value,
     parameter_type,
     probe_sessions.lookup(session),
@@ -122,9 +122,19 @@ fn check_accepts(
   codec: Codec(a),
   description: TypeDescription,
 ) -> Result(Nil, String) {
-  case codec_type.accepts(codec, description, probe_sessions.lookup(session)) {
+  case
+    codec_type.accepts(
+      codec_to_hidden(codec),
+      description,
+      probe_sessions.lookup(session),
+    )
+  {
     True -> Ok(Nil)
     False ->
-      Error(codec_type.name(codec) <> " does not take " <> description.name)
+      Error(
+        codec_type.name(codec_to_hidden(codec))
+        <> " does not take "
+        <> description.name,
+      )
   }
 }
