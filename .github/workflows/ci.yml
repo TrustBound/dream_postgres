@@ -102,6 +102,12 @@ jobs:
       - name: Build documentation
         run: gleam docs build
 
+      - name: Check that no docs page shows @internal
+        # A public type alias of a hidden type, or a signature that names a
+        # hidden type, prints as `@internal Name` in the docs: a name that
+        # users cannot import or read about.
+        run: sh .github/scripts/check-docs-internal.sh
+
       - name: Check docs code blocks against tested snippets
         run: gleam run -m dream_snippets
 
