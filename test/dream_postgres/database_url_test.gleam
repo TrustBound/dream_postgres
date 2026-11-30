@@ -4,8 +4,8 @@
 import dream_errors.{Invalid}
 import dream_postgres/config.{
   AuthorityFile, CheckAuthority, CheckAuthorityAndHost, NoCertificateCheck,
-  SystemAuthorities, TlsOff, TlsPreferred, TlsRequired, database, default_config,
-  host, password, port, tls, user,
+  SystemAuthorities, TlsOff, TlsPreferred, TlsRequired, connection_settings,
+  database, default_config, host, password, pool_size, port, tls, user,
 }
 import dream_postgres/error.{
   DirectNegotiationNeedsRequiredTls, InvalidConfig, InvalidDatabaseUrl,
@@ -334,6 +334,54 @@ pub fn tests() -> TestSuite {
           |> or_fail_with("Expected the config of the URL")
         },
       ),
+    ]),
+    group("the settings of a config can be read back", [
+      it("gives back the host, port, database and user", fn() {
+        // Arrange
+        let config =
+          default_config()
+          |> host("db.example.com")
+          |> port(6000)
+          |> database("app")
+          |> user("ada")
+
+        // Act
+        let settings = connection_settings(config)
+
+        // Assert
+        #(settings.host, settings.port, settings.database, settings.user)
+        |> should
+        |> be_equal(#("db.example.com", 6000, "app", "ada"))
+        |> or_fail_with(
+          "Expected the host, port, database and user that were set",
+        )
+      }),
+      it("gives back the pool size", fn() {
+        // Arrange
+        let config = default_config() |> pool_size(12)
+
+        // Act
+        let settings = connection_settings(config)
+
+        // Assert
+        settings.pool_size
+        |> should
+        |> be_equal(12)
+        |> or_fail_with("Expected the pool size 12")
+      }),
+      it("gives back the TLS setting", fn() {
+        // Arrange
+        let config = default_config() |> tls(TlsOff)
+
+        // Act
+        let settings = connection_settings(config)
+
+        // Assert
+        settings.tls
+        |> should
+        |> be_equal(TlsOff)
+        |> or_fail_with("Expected TlsOff")
+      }),
     ]),
     group("a URL that is not valid gives its typed fault", [
       it("\"db.example.com:5432/app\" is refused with its fault", fn() {

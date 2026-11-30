@@ -646,6 +646,69 @@ pub fn pool_events(config: Config, subject: Subject(PoolEvent)) -> Config {
   Config(..config, pool_events: Some(subject))
 }
 
+/// The settings of a config that users set, to read back, log or check.
+/// The password is not in it, so it is safe to log. The interceptors, the
+/// recorder, the event subjects and the reconnect strategy are not in it:
+/// they are behaviour, not settings.
+pub type ConnectionSettings {
+  ConnectionSettings(
+    /// The host name or address of the server.
+    host: String,
+    /// The port of the server.
+    port: Int,
+    /// The database to connect to.
+    database: String,
+    /// The user to log in as.
+    user: String,
+    /// The number of connections of the pool.
+    pool_size: Int,
+    /// How long a query may run.
+    query_timeout: QueryTimeout,
+    /// How the connection uses TLS.
+    tls: Tls,
+    /// Whether connections keep their prepared statements.
+    statement_cache: StatementCache,
+    /// How long a connection may take to open.
+    connect_timeout_milliseconds: Int,
+    /// How long the login and setup of a new connection may take.
+    setup_timeout_milliseconds: Int,
+    /// How long a call may wait for a free connection.
+    checkout_timeout_milliseconds: Int,
+    /// How long a cancel request may take.
+    cancel_timeout_milliseconds: Int,
+    /// How long an idle connection waits between health checks.
+    health_check_interval_milliseconds: Int,
+    /// How long the ROLLBACK of a returned connection may take.
+    return_rollback_timeout_milliseconds: Int,
+    /// The delay before the first reconnect.
+    reconnect_first_delay_milliseconds: Int,
+    /// The longest delay between reconnects.
+    reconnect_longest_delay_milliseconds: Int,
+  )
+}
+
+/// The settings of the config, without the password.
+pub fn connection_settings(config: Config) -> ConnectionSettings {
+  ConnectionSettings(
+    host: config.host,
+    port: config.port,
+    database: config.database,
+    user: config.user,
+    pool_size: config.pool_size,
+    query_timeout: config.query_timeout,
+    tls: config.tls,
+    statement_cache: config.statement_cache,
+    connect_timeout_milliseconds: config.connect_timeout_milliseconds,
+    setup_timeout_milliseconds: config.setup_timeout_milliseconds,
+    checkout_timeout_milliseconds: config.checkout_timeout_milliseconds,
+    cancel_timeout_milliseconds: config.cancel_timeout_milliseconds,
+    health_check_interval_milliseconds: config.health_check_interval_milliseconds,
+    return_rollback_timeout_milliseconds: config.return_rollback_timeout_milliseconds,
+    reconnect_first_delay_milliseconds: config.reconnect_first_delay_milliseconds,
+    reconnect_longest_delay_milliseconds: config.reconnect_longest_delay_milliseconds,
+  )
+}
+
 /// The most connections the pool of the config holds.
 @internal
 pub fn connection_count(config: Config) -> Int {
