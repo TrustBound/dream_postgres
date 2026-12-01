@@ -4,6 +4,8 @@
 //// lifecycle hooks of a suite, and pick the version of a group with
 //// `choose_version` in its `before_all`.
 
+import dream_postgres/codec.{type Codec, codec_to_hidden}
+import dream_postgres/internal/codec/codec_type
 import dream_postgres/internal/codec/value_reading.{type DecodeIssue}
 import dream_postgres/internal/driver/connection
 import dream_postgres/internal/driver/connection/backoff.{Backoff} as connection_backoff
@@ -15,7 +17,7 @@ import dream_postgres/internal/driver/connection/simple_query as connection_simp
 import dream_postgres/internal/driver/connection/statement as connection_statement
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/login/login_config.{PreferChannelBinding}
-import dream_postgres/internal/driver/message.{Protocol30}
+import dream_postgres/internal/driver/message.{Protocol30, TextFormat}
 import dream_postgres/internal/driver/session_text.{utf8_text}
 import dream_postgres/internal/driver/transport.{NoTls, TransportConfig}
 import dream_postgres/raw.{
@@ -27,7 +29,7 @@ import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
@@ -78,6 +80,7 @@ CREATE DOMAIN pg_temp.probe_feeling AS pg_temp.probe_mood;
 CREATE DOMAIN pg_temp.probe_home AS pg_temp.probe_address;
 CREATE TYPE pg_temp.probe_line_item AS (amount numeric, quantity int4);
 CREATE TYPE pg_temp.probe_order AS (item pg_temp.probe_line_item, note text);
+CREATE TYPE pg_temp.probe_word_range AS RANGE (subtype = text, collation = \"C\");
 CREATE TEMP TABLE probe_counts AS SELECT generate_series(1, 5) AS n;
 ANALYZE probe_counts;
 "
@@ -215,6 +218,81 @@ pub fn first_cell(outcome: Outcome(String)) -> Result(Cell, String) {
   |> list.first
   |> result.try(list.first)
   |> result.replace_error("the result has no cell")
+}
+
+/// Runs `sql` on the session with the value, written with `codec`, as
+/// its parameter `$1`, and gives the text of the first cell: `None` for
+/// NULL, or the reason that the run failed.
+///
+/// ## Example
+///
+/// ```gleam
+/// probe_sessions.write_text(session, codec.int, 7, "SELECT $1::int4::text")
+/// // -> Ok(Some("7"))
+/// ```
+pub fn write_text(
+  session: ProbeSession,
+  codec: Codec(a),
+  value: a,
+  sql: String,
+) -> Result(Option(String), String) {
+  use statement <- result.try(
+    connection_extended_query.prepare(
+      session.connection,
+      connection_statement.statement(sql),
+      Within(deadline_milliseconds),
+    )
+    |> result.map_error(string.inspect),
+  )
+  use parameter <- result.try(
+    list.first(statement.parameters)
+    |> result.replace_error("the statement has no parameter"),
+  )
+  use parameter_type <- result.try(type_of(session, parameter.type_id))
+  use _ <- result.try(check_accepts(session, codec, parameter_type))
+  use parameter_cell <- result.try(codec_type.encode(
+    codec_to_hidden(codec),
+    value,
+    parameter_type,
+    lookup(session),
+  ))
+  use outcome <- result.try(
+    connection_extended_query.run(
+      session.connection,
+      connection_statement.statement(sql),
+      [parameter_cell],
+      [TextFormat],
+      Within(deadline_milliseconds),
+    )
+    |> result.map_error(string.inspect),
+  )
+  use first <- result.try(first_cell(outcome))
+  case first {
+    Text(bytes:) ->
+      bit_array.to_string(bytes)
+      |> result.map(Some)
+      |> result.replace_error("the server text is not UTF-8")
+    Null -> Ok(None)
+    Binary(..) -> Error("the server sent binary for a text column")
+  }
+}
+
+fn check_accepts(
+  session: ProbeSession,
+  codec: Codec(a),
+  description: TypeDescription,
+) -> Result(Nil, String) {
+  case
+    codec_type.accepts(codec_to_hidden(codec), description, lookup(session))
+  {
+    True -> Ok(Nil)
+    False ->
+      Error(
+        codec_type.name(codec_to_hidden(codec))
+        <> " does not take "
+        <> description.name,
+      )
+  }
 }
 
 fn stop_each(sessions: List(ProbeSession)) -> Nil {

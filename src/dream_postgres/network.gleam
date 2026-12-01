@@ -98,10 +98,21 @@ fn parse_address(text: String) -> Result(IpAddress, Nil)
 /// The text of a network, as PostgreSQL writes an `inet` value: the
 /// address alone when the prefix is the full length.
 pub fn ip_network_to_string(value: IpNetwork) -> String {
-  let address = ip_address_text(value.address)
+  let address = ip_address_to_string(value.address)
   case value.prefix_length == full_prefix_length(value.address) {
     True -> address
     False -> address <> "/" <> int.to_string(value.prefix_length)
+  }
+}
+
+/// The text of an IP address, as PostgreSQL's `host` function writes it:
+/// `192.168.0.1`, or `2001:db8::1` with the longest run of zero parts as
+/// `::`. An IPv6 address that holds an IPv4 address ends in it:
+/// `::ffff:1.2.3.4`.
+pub fn ip_address_to_string(address: IpAddress) -> String {
+  case address {
+    Ipv4(a, b, c, d) -> string.join(list.map([a, b, c, d], int.to_string), ".")
+    Ipv6(a, b, c, d, e, f, g, h) -> ipv6_text([a, b, c, d, e, f, g, h])
   }
 }
 
@@ -126,13 +137,6 @@ fn valid_ip_network(value: IpNetwork) -> Bool {
 
 fn in_range(value: Int, lowest: Int, highest: Int) -> Bool {
   value >= lowest && value <= highest
-}
-
-fn ip_address_text(address: IpAddress) -> String {
-  case address {
-    Ipv4(a, b, c, d) -> string.join(list.map([a, b, c, d], int.to_string), ".")
-    Ipv6(a, b, c, d, e, f, g, h) -> ipv6_text([a, b, c, d, e, f, g, h])
-  }
 }
 
 // The text that PostgreSQL gives for an IPv6 address. The longest run of
