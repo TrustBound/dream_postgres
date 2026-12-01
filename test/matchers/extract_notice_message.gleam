@@ -16,7 +16,7 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 /// |> or_fail_with("Expected the notice of the DROP")
 /// ```
 pub fn extract_notice_message(
-  result: MatchResult(ServerNotice),
+  result: MatchResult(ServerNotice(String)),
 ) -> MatchResult(String) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)

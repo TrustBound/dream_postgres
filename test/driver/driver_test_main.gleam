@@ -35,6 +35,7 @@ import driver/recorded_test
 import driver/replacement_text_test
 import driver/saslprep_test
 import driver/scram_test
+import driver/server_encoded_text_test
 import driver/server_test
 import driver/setup_deadline_test
 import driver/sink_test
@@ -53,6 +54,7 @@ pub fn suites() -> List(TestSuite) {
     fixed_statement_test.tests(),
     decode_test.tests(),
     replacement_text_test.tests(),
+    server_encoded_text_test.tests(),
     query_test.tests(),
     query_copy_test.tests(),
     transaction_test.tests(),

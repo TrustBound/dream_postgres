@@ -31,6 +31,7 @@ import dream_postgres/recording_test
 import dream_postgres/row_reader_test
 import dream_postgres/runner_test
 import dream_postgres/secrets_test
+import dream_postgres/server_text_test
 import dream_postgres/sql_state_test
 import dream_postgres/supervision_test
 import dream_postgres/table_test
@@ -66,6 +67,7 @@ pub fn main() {
     reconnect_test.tests(),
     codec_probe_test.tests(),
     text_form_test.tests(),
+    server_text_test.tests(),
     driver_executor_test.mapping_tests(),
     driver_executor_test.tests(),
     client_test.unit_tests(),

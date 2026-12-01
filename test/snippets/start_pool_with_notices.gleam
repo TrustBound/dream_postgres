@@ -6,7 +6,7 @@ import gleam/erlang/process.{type Subject}
 
 pub fn start_pool_with_notices(
   config: Config,
-  notice_subject: Subject(ServerNotice),
+  notice_subject: Subject(ServerNotice(String)),
 ) -> Result(Connection, Error(PostgresError)) {
   config
   |> notices(notice_subject)

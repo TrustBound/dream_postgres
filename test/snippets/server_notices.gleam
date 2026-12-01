@@ -10,7 +10,7 @@ import gleam/result
 /// the calling process.
 pub fn start_with_notices(
   config: Config,
-) -> Result(#(Connection, Subject(ServerNotice)), Error(PostgresError)) {
+) -> Result(#(Connection, Subject(ServerNotice(String))), Error(PostgresError)) {
   let notice_subject = process.new_subject()
   config
   |> notices(notice_subject)
@@ -20,6 +20,6 @@ pub fn start_with_notices(
 
 /// The text of a notice for a log line, such as
 /// `NOTICE: the table is empty`.
-pub fn notice_line(notice: ServerNotice) -> String {
+pub fn notice_line(notice: ServerNotice(String)) -> String {
   notice.localized_severity <> ": " <> notice.message
 }

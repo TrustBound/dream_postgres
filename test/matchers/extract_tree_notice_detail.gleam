@@ -25,7 +25,7 @@ import gleam/string
 /// |> or_fail_with("Expected the query tree")
 /// ```
 pub fn extract_tree_notice_detail(
-  result: MatchResult(List(ServerNotice)),
+  result: MatchResult(List(ServerNotice(String))),
 ) -> MatchResult(String) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -33,7 +33,7 @@ pub fn extract_tree_notice_detail(
   }
 }
 
-fn tree_detail(notices: List(ServerNotice)) -> MatchResult(String) {
+fn tree_detail(notices: List(ServerNotice(String))) -> MatchResult(String) {
   case list.filter_map(notices, detail_of_tree) |> list.last {
     Ok(detail) -> MatchOk(detail)
     Error(Nil) ->
@@ -48,7 +48,7 @@ fn tree_detail(notices: List(ServerNotice)) -> MatchResult(String) {
   }
 }
 
-fn detail_of_tree(notice: ServerNotice) -> Result(String, Nil) {
+fn detail_of_tree(notice: ServerNotice(String)) -> Result(String, Nil) {
   case
     string.starts_with(notice.message, "rewritten parse tree"),
     notice.detail
@@ -58,6 +58,6 @@ fn detail_of_tree(notice: ServerNotice) -> Result(String, Nil) {
   }
 }
 
-fn message_of(notice: ServerNotice) -> String {
+fn message_of(notice: ServerNotice(String)) -> String {
   notice.message
 }

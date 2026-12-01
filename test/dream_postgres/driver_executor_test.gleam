@@ -816,6 +816,23 @@ pub fn mapping_tests() -> TestSuite {
         )
         |> or_fail_with("Expected the report as a Server reason")
       }),
+      unit.it("a refused statement keeps every field of its report", fn() {
+        // Act and assert
+        connection_request_failure.PrepareRefused(
+          server_reports.unique_violation("ERROR"),
+          Idle,
+        )
+        |> should
+        |> map_prepare_error()
+        |> be_equal(
+          error.Server(
+            error.report_to_server_error(server_reports.unique_violation(
+              "ERROR",
+            )),
+          ),
+        )
+        |> or_fail_with("Expected every field of the report, field 90 too")
+      }),
     ]),
     unit.group("run errors", [
       unit.it("a failed request is its reason", fn() {
