@@ -297,7 +297,9 @@ fn parse_enum_label(
 }
 
 /// A codec of a type that Dream Postgres has no codec for, such as an
-/// extension's type. It reads and writes the type's text form.
+/// extension's type. It also gives a type a Gleam type of your own. It
+/// reads and writes the type's text form. This example reads an `ltree`
+/// path as its labels, where `label_path` gives the text.
 ///
 /// ### A codec of the ltree extension <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/ltree_codec.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
@@ -360,7 +362,7 @@ fn custom_text(to_text: fn(a) -> String, value: a) -> Result(String, String) {
   Ok(to_text(value))
 }
 
-// --- Built-in codecs ----------------------------------------------------------
+// --- Standard codecs ----------------------------------------------------------
 
 /// `int2`, `int4`, `int8` and `oid`, as `Int`. A value that does not fit
 /// the parameter's type is refused before the query is sent.
@@ -377,8 +379,27 @@ pub const bool = Codec(hidden: codec_type.bool)
 /// `citext`, as `String`.
 pub const text = Codec(hidden: codec_type.text)
 
+/// `xml`, as its text. The codec sends the text as UTF-8, so an encoding
+/// declaration in the text must name UTF-8 or be left out.
+pub const xml = Codec(hidden: codec_type.xml)
+
+/// `jsonpath`, as the text of the path, for example `$.items[*].price`.
+pub const json_path = Codec(hidden: codec_type.json_path)
+
 /// `bytea`, as `BitArray`.
 pub const bytea = Codec(hidden: codec_type.bytea)
+
+/// `money`, as `Int`: the amount in the smallest unit of the currency, for
+/// example `1250` for `$12.50`. The setting `lc_monetary` of the server
+/// gives the number of fraction digits.
+pub const money = Codec(hidden: codec_type.money)
+
+/// `pg_lsn`, a position in the write-ahead log, as `Int`. The text
+/// `16/B374D848` is the number `0x16B374D848`.
+pub const log_sequence_number = Codec(hidden: codec_type.log_sequence_number)
+
+/// `xid8`, a 64-bit transaction identifier, as `Int`.
+pub const transaction_id = Codec(hidden: codec_type.transaction_id)
 
 /// `uuid`, as `dream_uuid.Uuid`.
 pub const uuid = Codec(hidden: codec_type.uuid)
@@ -505,6 +526,18 @@ pub const text_search_vector = Codec(hidden: codec_type.text_search_vector)
 /// `tsquery`, as a `TsQuery`.
 pub const text_search_query = Codec(hidden: codec_type.text_search_query)
 
+/// The ltree type `ltree`, as the text of the label path, for example
+/// `top.science.physics`.
+pub const label_path = Codec(hidden: codec_type.label_path)
+
+/// The ltree type `lquery`, a pattern that matches label paths, as its
+/// text, for example `top.*`.
+pub const label_path_query = Codec(hidden: codec_type.label_path_query)
+
+/// The ltree type `ltxtquery`, a full-text pattern that matches label
+/// paths, as its text, for example `science & !physics`.
+pub const label_path_text_query = Codec(hidden: codec_type.label_path_text_query)
+
 /// The pgvector type `vector`, as a `Vector`.
 pub const vector = Codec(hidden: codec_type.vector)
 
@@ -552,7 +585,7 @@ pub fn write_hidden_fields(
   |> list.map(field_to_hidden)
 }
 
-/// What a built-in codec reads, for a code generator: the PostgreSQL types
+/// What a standard codec reads, for a code generator: the PostgreSQL types
 /// it accepts, the Gleam type it gives, the code that names it, and the
 /// import lines that the code and the type need.
 pub type CodecMapping {
@@ -564,7 +597,7 @@ pub type CodecMapping {
   )
 }
 
-/// Each built-in codec, as a code generator writes it. A type that two
+/// Each standard codec, as a code generator writes it. A type that two
 /// codecs accept, such as `date`, has its finite codec first. The codecs
 /// that take another codec, such as `nullable`, `array` and `range`, are
 /// not in the list: a generator writes them around these.
@@ -572,13 +605,13 @@ pub type CodecMapping {
 /// ### Find the codec of a column type <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/codec_for_type.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_postgres/codec.{type CodecMapping, built_in_codecs}
+/// import dream_postgres/codec.{type CodecMapping, standard_codecs}
 /// import gleam/list
 ///
-/// /// The first built-in codec that reads `type_name`, for example the
+/// /// The first standard codec that reads `type_name`, for example the
 /// /// mapping of `codec.int` for `int4`.
 /// pub fn codec_for_type(type_name: String) -> Result(CodecMapping, Nil) {
-///   built_in_codecs()
+///   standard_codecs()
 ///   |> list.find(accepts(_, type_name))
 /// }
 ///
@@ -586,7 +619,7 @@ pub type CodecMapping {
 ///   list.contains(mapping.postgres_types, type_name)
 /// }
 /// ```
-pub fn built_in_codecs() -> List(CodecMapping) {
+pub fn standard_codecs() -> List(CodecMapping) {
   [
     mapping(int, ["int2", "int4", "int8", "oid"], "int", [
       "dream_postgres/codec.{int}",
@@ -601,7 +634,18 @@ pub fn built_in_codecs() -> List(CodecMapping) {
       "text",
       ["dream_postgres/codec.{text}"],
     ),
+    mapping(xml, ["xml"], "xml", ["dream_postgres/codec.{xml}"]),
+    mapping(json_path, ["jsonpath"], "json_path", [
+      "dream_postgres/codec.{json_path}",
+    ]),
     mapping(bytea, ["bytea"], "bytea", ["dream_postgres/codec.{bytea}"]),
+    mapping(money, ["money"], "money", ["dream_postgres/codec.{money}"]),
+    mapping(log_sequence_number, ["pg_lsn"], "log_sequence_number", [
+      "dream_postgres/codec.{log_sequence_number}",
+    ]),
+    mapping(transaction_id, ["xid8"], "transaction_id", [
+      "dream_postgres/codec.{transaction_id}",
+    ]),
     mapping(uuid, ["uuid"], "uuid", [
       "dream_postgres/codec.{uuid}",
       "dream_uuid.{type Uuid}",
@@ -666,7 +710,7 @@ pub fn built_in_codecs() -> List(CodecMapping) {
     ]),
     mapping(interval_or_infinite, ["interval"], "interval_or_infinite", [
       "dream_postgres/codec.{interval_or_infinite}",
-      "dream_postgres/time.{type Interval,  type MaybeInfinite}",
+      "dream_postgres/time.{type Interval, type MaybeInfinite}",
     ]),
     mapping(ip_network, ["inet", "cidr"], "ip_network", [
       "dream_postgres/codec.{ip_network}",
@@ -723,6 +767,15 @@ pub fn built_in_codecs() -> List(CodecMapping) {
     mapping(text_search_query, ["tsquery"], "text_search_query", [
       "dream_postgres/codec.{text_search_query}",
       "dream_postgres/text_search.{type TsQuery}",
+    ]),
+    mapping(label_path, ["ltree"], "label_path", [
+      "dream_postgres/codec.{label_path}",
+    ]),
+    mapping(label_path_query, ["lquery"], "label_path_query", [
+      "dream_postgres/codec.{label_path_query}",
+    ]),
+    mapping(label_path_text_query, ["ltxtquery"], "label_path_text_query", [
+      "dream_postgres/codec.{label_path_text_query}",
     ]),
     mapping(vector, ["vector"], "vector", [
       "dream_postgres/codec.{vector}",

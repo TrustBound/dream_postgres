@@ -126,7 +126,7 @@ pub fn order_codec() -> Codec(Order) {
 /// ## Example
 ///
 /// ```gleam
-/// probe_types.text_form_codec("ltree")
+/// probe_types.text_form_codec("pg_snapshot")
 /// ```
 pub fn text_form_codec(type_name: String) -> Codec(String) {
   codec.custom(

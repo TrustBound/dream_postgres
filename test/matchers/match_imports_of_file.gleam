@@ -17,7 +17,7 @@ import simplifile
 /// ## Example
 ///
 /// ```gleam
-/// built_in_codecs()
+/// standard_codecs()
 /// |> should
 /// |> match_imports_of_file("test/snippets/codec_mapping_imports.gleam")
 /// |> or_fail_with("Expected the imports of the snippet")
