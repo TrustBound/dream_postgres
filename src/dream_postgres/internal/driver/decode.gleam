@@ -25,9 +25,9 @@ import dream_postgres/internal/driver/message.{
   AuthenticationGssContinue, AuthenticationKerberosV5, AuthenticationMd5Password,
   AuthenticationOk, AuthenticationSasl, AuthenticationSaslContinue,
   AuthenticationSaslFinal, AuthenticationSspi, BackendKeyData, BinaryFormat,
-  BindComplete, CloseComplete, CommandComplete, CopyBothResponse,
-  CopyDataFromServer, CopyDoneFromServer, CopyInResponse, CopyOutResponse,
-  DataRow, Decoded, EmptyQueryResponse, EncryptionAccepted,
+  BindComplete, ClientEncodingChanged, CloseComplete, CommandComplete,
+  CopyBothResponse, CopyDataFromServer, CopyDoneFromServer, CopyInResponse,
+  CopyOutResponse, DataRow, Decoded, EmptyQueryResponse, EncryptionAccepted,
   EncryptionErrorResponse, EncryptionRefused, ErrorResponse,
   FunctionCallResponse, Idle, InFailedTransaction, InTransaction,
   InvalidMessageBody, InvalidMessageLength, InvalidReportNumber,
@@ -38,9 +38,12 @@ import dream_postgres/internal/driver/message.{
   UnknownAnswer, UnknownAuthenticationRequest, UnknownFormatCode,
   UnknownMessageType, UnknownTransactionStatus,
 }
-import dream_postgres/internal/driver/session_text.{type SessionText, read}
+import dream_postgres/internal/driver/replacement_text.{text_with_replacements}
+import dream_postgres/internal/driver/session_text.{
+  type SessionText, client_encoding, read, read_report,
+}
 import dream_postgres/raw.{type ParameterDescription, ColumnDescription}
-import gleam/bit_array.{to_string}
+import gleam/bit_array.{from_string, to_string}
 import gleam/bool.{guard}
 import gleam/int.{parse}
 import gleam/list.{contains, fold, key_find, reverse, try_map}
@@ -519,12 +522,29 @@ fn parameter_status(
   session_text: SessionText(text),
 ) -> Result(BackendMessage(text), ProtocolError) {
   use #(name, after_name) <- try(take_string(body, parameter_status_byte))
+  use #(value_bytes, _) <- try(take_bytes(after_name, parameter_status_byte))
+  use <- guard(
+    changed_client_encoding(name, value_bytes, session_text),
+    Error(ClientEncodingChanged(text_with_replacements(value_bytes))),
+  )
   use #(value, rest) <- try(take_text(
     after_name,
     parameter_status_byte,
     session_text,
   ))
   end_of_body(ParameterStatus(name, value), rest, parameter_status_byte)
+}
+
+/// Whether the server reports a `client_encoding` other than the one the
+/// session starts with. Every text after it would be read in the wrong
+/// encoding, so the connection ends, as pgjdbc does by default.
+fn changed_client_encoding(
+  name: String,
+  value: BitArray,
+  session_text: SessionText(text),
+) -> Bool {
+  name == "client_encoding"
+  && value != from_string(client_encoding(session_text))
 }
 
 fn notification_response(
@@ -560,7 +580,7 @@ fn server_report(
   session_text: SessionText(text),
 ) -> Result(ServerReport(text), ProtocolError) {
   use fields <- try(report_fields(body, type_byte, []))
-  use texts <- try(try_map(fields, report_text(_, type_byte, session_text)))
+  let texts = list.map(fields, report_text(_, session_text))
   use severity <- try(required_string(fields, severity_code, type_byte))
   use localized_severity <- try(required_field(
     texts,
@@ -616,16 +636,14 @@ fn report_fields(
   }
 }
 
-/// One report field with its value as a text of the session.
+/// One report field with its value as a text of the session, read so
+/// that a cut character does not lose the report.
 fn report_text(
   field: #(Int, BitArray),
-  type_byte: Int,
   session_text: SessionText(text),
-) -> Result(#(Int, text), ProtocolError) {
+) -> #(Int, text) {
   let #(code, value) = field
-  read(session_text, value)
-  |> map(pair.new(code, _))
-  |> replace_error(InvalidUtf8(type_byte))
+  #(code, read_report(session_text, value))
 }
 
 fn required_field(

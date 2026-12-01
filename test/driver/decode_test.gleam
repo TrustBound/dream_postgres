@@ -11,10 +11,11 @@ import dream_postgres/internal/driver/message.{
   AuthenticationCleartextPassword, AuthenticationGss, AuthenticationGssContinue,
   AuthenticationKerberosV5, AuthenticationMd5Password, AuthenticationOk,
   AuthenticationSasl, AuthenticationSaslContinue, AuthenticationSaslFinal,
-  AuthenticationSspi, BackendKeyData, BinaryFormat, BindComplete, CloseComplete,
-  CommandComplete, CopyBothResponse, CopyDataFromServer, CopyDoneFromServer,
-  CopyInResponse, CopyOutResponse, DataRow, Decoded, EmptyQueryResponse,
-  EncryptionAccepted, EncryptionErrorResponse, EncryptionRefused, ErrorResponse,
+  AuthenticationSspi, BackendKeyData, BinaryFormat, BindComplete,
+  ClientEncodingChanged, CloseComplete, CommandComplete, CopyBothResponse,
+  CopyDataFromServer, CopyDoneFromServer, CopyInResponse, CopyOutResponse,
+  DataRow, Decoded, EmptyQueryResponse, EncryptionAccepted,
+  EncryptionErrorResponse, EncryptionRefused, ErrorResponse,
   FunctionCallResponse, Idle, InFailedTransaction, InTransaction,
   InvalidMessageBody, InvalidMessageLength, InvalidReportNumber,
   InvalidSecretKeyLength, InvalidUtf8, MissingReportField, NeedMoreBytes,
@@ -48,6 +49,44 @@ pub fn tests() -> TestSuite {
     group("the bytes after a message", [rest_test()]),
     group("bytes that are not a message", map(error_cases(), error_test)),
     group("the answer to an encryption request", answer_tests()),
+    group("texts that do not read as the session's", [
+      it("a notice with a cut character has U+FFFD in its place", fn() {
+        // Arrange
+        let bytes = <<
+          "N", 32:32, "SNOTICE":utf8, 0, "VNOTICE":utf8, 0, "C00000":utf8, 0,
+          "M", 0xE6, 0x9C, 0, 0,
+        >>
+
+        // Act
+        let step = decode_backend(bytes, utf8_text())
+
+        // Assert
+        step
+        |> should
+        |> be_ok
+        |> be_equal(
+          Decoded(
+            NoticeResponse(minimal_report("NOTICE", "\u{FFFD}", [])),
+            <<>>,
+          ),
+        )
+        |> or_fail_with("Expected the notice with U+FFFD for the cut character")
+      }),
+      it("a client_encoding of LATIN1 ends the session", fn() {
+        // Arrange
+        let bytes = <<"S", 27:32, "client_encoding":utf8, 0, "LATIN1":utf8, 0>>
+
+        // Act
+        let step = decode_backend(bytes, utf8_text())
+
+        // Assert
+        step
+        |> should
+        |> be_error
+        |> be_equal(ClientEncodingChanged("LATIN1"))
+        |> or_fail_with("Expected ClientEncodingChanged with LATIN1")
+      }),
+    ]),
   ])
 }
 

@@ -7,27 +7,33 @@
 ////
 //// This module is internal to Dream Postgres.
 
+import dream_postgres/internal/driver/replacement_text.{text_with_replacements}
 import gleam/bit_array.{from_string, to_string}
 import gleam/option.{type Option, Some}
 
 /// The texts of a session: the `client_encoding` it starts with, how
-/// bytes become a text and a text becomes bytes, and the SQL text that a
-/// span may record for a statement.
+/// bytes become a text and a text becomes bytes, how the text of an error
+/// or a notice is read, and the SQL text that a span may record for a
+/// statement.
 pub opaque type SessionText(text) {
   SessionText(
     client_encoding: String,
     read: fn(BitArray) -> Result(text, Nil),
     write: fn(text) -> BitArray,
+    read_report: fn(BitArray) -> text,
     span_sql: fn(text) -> Option(String),
   )
 }
 
-/// Texts are `String`. The session's `client_encoding` is `UTF8`.
+/// Texts are `String`. The session's `client_encoding` is `UTF8`. The
+/// text of an error or a notice has U+FFFD in place of each part that is
+/// not UTF-8, as psycopg reads its error fields.
 pub fn utf8_text() -> SessionText(String) {
   SessionText(
     client_encoding: "UTF8",
     read: to_string,
     write: from_string,
+    read_report: text_with_replacements,
     span_sql: Some,
   )
 }
@@ -48,6 +54,12 @@ pub fn read(
   bytes: BitArray,
 ) -> Result(text, Nil) {
   session_text.read(bytes)
+}
+
+/// Makes a text from the bytes of a field of an error or a notice. The
+/// read never fails: PostgreSQL can cut a character in a notice.
+pub fn read_report(session_text: SessionText(text), bytes: BitArray) -> text {
+  session_text.read_report(bytes)
 }
 
 /// Makes the bytes that the driver sends for a text.

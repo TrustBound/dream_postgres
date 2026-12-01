@@ -498,6 +498,11 @@ pub type MessageFault {
   InvalidMessageBody(type_byte: Int)
   /// A text field that is not valid UTF-8.
   InvalidUtf8(type_byte: Int)
+  /// The server reported a `client_encoding` of `value`, other than the
+  /// session's, for example after `SET client_encoding = 'LATIN1'`. Every
+  /// text after it would be read in the wrong encoding, so the connection
+  /// closed. pgjdbc closes its connection in the same way by default.
+  ClientEncodingChanged(value: String)
   /// An Authentication message with a request code that the protocol does
   /// not define.
   UnknownAuthenticationRequest(code: Int)
@@ -1377,6 +1382,10 @@ fn message_fault_message(fault: MessageFault) -> String {
       "message type "
       <> int.to_string(type_byte)
       <> " holds text that is not UTF-8"
+    ClientEncodingChanged(value:) ->
+      "the client_encoding changed to "
+      <> value
+      <> ", so the texts of the connection can't be read"
     UnknownAuthenticationRequest(code:) ->
       "unknown authentication request " <> int.to_string(code)
     UnknownTransactionStatus(status_byte:) ->
