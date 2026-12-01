@@ -109,12 +109,18 @@ pub type ParameterReadError {
   /// The codec reads through text, as `custom` and `enum` do, and the
   /// parameter's text could not be written or parsed.
   UnreadableText(read_codec: String, reason: String)
+  /// The codec is a composite codec whose reader reads a part with
+  /// `column_named`. A composite parameter's parts have no names before
+  /// the server describes the type, so read them with `column`.
+  NamedPartNotReadable(read_codec: String, name: String)
 }
 
 /// The value of a parameter, read with the codec it was written with, or
 /// with another codec of the same Gleam type. A codec of another type is
 /// an error, never a value of the wrong type. A `custom` or `enum` codec
-/// reads the text form of a parameter of a `custom` or `enum` codec.
+/// reads the text form of a parameter of a `custom` or `enum` codec. A
+/// composite codec reads a parameter of its own type through the fields
+/// that its `write` function gives, with `column` or `column_at`.
 ///
 /// ### Answer one user without the database <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/answer_user_seven.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
@@ -169,6 +175,8 @@ fn parameter_read_error(
     NotSameType -> DifferentType(field_codec:, read_codec: codec_name(codec))
     codec_type.UnreadableText(reason:) ->
       UnreadableText(read_codec: codec_name(codec), reason:)
+    codec_type.NamedPart(name:) ->
+      NamedPartNotReadable(read_codec: codec_name(codec), name:)
   }
 }
 

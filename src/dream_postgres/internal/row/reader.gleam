@@ -14,7 +14,9 @@ import dream_postgres/error.{
   NoColumnAtPosition, NoColumnNamed, ProtocolViolation, ReaderDependsOnValue,
   UnexpectedNull, ValueOutOfRange,
 }
-import dream_postgres/internal/codec/codec_type.{type Codec}
+import dream_postgres/internal/codec/codec_type.{
+  type Codec, type Origin, type ReadIssue, NamedPart, NotSameType,
+}
 import dream_postgres/internal/codec/value_reading.{
   type DecodeIssue, type TypeLookup, Malformed, NullValue, OutOfRange,
 }
@@ -25,6 +27,7 @@ import dream_postgres/raw.{
   type Cell, type ColumnDescription, type TypeDescription,
 }
 import gleam/dict
+import gleam/dynamic.{type Dynamic}
 import gleam/int
 import gleam/list
 import gleam/result
@@ -39,6 +42,7 @@ pub opaque type Row(a) {
     format: Format,
     accepts: fn(TypeDescription, TypeLookup) -> Bool,
     read: fn(Cell, TypeDescription, TypeLookup) -> Result(Row(a), DecodeIssue),
+    read_part: fn(Dynamic, Origin) -> Result(Row(a), ReadIssue),
     skip: fn() -> Row(a),
   )
 }
@@ -97,6 +101,10 @@ fn reading(
     },
     read: fn(value, description, lookup) {
       codec_type.decode(codec, value, description, lookup)
+      |> result.map(next)
+    },
+    read_part: fn(content, origin) {
+      codec_type.read(codec, content, origin)
       |> result.map(next)
     },
     skip: fn() { next(codec_type.placeholder(codec)) },
@@ -320,6 +328,60 @@ fn checked_read(
         database_type: described.type_description.name,
         codec: step.codec_name,
       ))
+  }
+}
+
+// --- The read of the parts of a composite value -------------------------------
+
+/// Reads a value from the parts of a composite value, as `read_parameter`
+/// reads a composite parameter: `column` reads the next part, and
+/// `column_at` reads the part at its position. The reader must read every
+/// part.
+pub fn read_parts(
+  reader: Row(a),
+  parts: List(#(Dynamic, Origin)),
+) -> Result(a, ReadIssue) {
+  read_part_steps(reader, parts, list.length(parts), 0, 0)
+}
+
+fn read_part_steps(
+  reader: Row(a),
+  parts: List(#(Dynamic, Origin)),
+  part_count: Int,
+  next_index: Int,
+  read_count: Int,
+) -> Result(a, ReadIssue) {
+  case reader {
+    Finished(value:) if read_count == part_count -> Ok(value)
+    Finished(..) -> Error(NotSameType)
+    Reading(selector:, read_part:, ..) -> {
+      use index <- result.try(part_index(selector, next_index))
+      use #(content, origin) <- result.try(part_at(parts, index))
+      use next <- result.try(read_part(content, origin))
+      read_part_steps(next, parts, part_count, index + 1, read_count + 1)
+    }
+  }
+}
+
+fn part_index(selector: Selector, next_index: Int) -> Result(Int, ReadIssue) {
+  case selector {
+    Next -> Ok(next_index)
+    At(position:) -> Ok(position - 1)
+    Named(name:) -> Error(NamedPart(name:))
+  }
+}
+
+fn part_at(
+  parts: List(#(Dynamic, Origin)),
+  index: Int,
+) -> Result(#(Dynamic, Origin), ReadIssue) {
+  case index < 0 {
+    True -> Error(NotSameType)
+    False ->
+      parts
+      |> list.drop(index)
+      |> list.first
+      |> result.replace_error(NotSameType)
   }
 }
 
