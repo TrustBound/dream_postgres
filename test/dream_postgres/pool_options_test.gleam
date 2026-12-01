@@ -24,7 +24,7 @@ import dream_postgres/pool.{
 import dream_postgres/query.{all, one, query, run_sql}
 import dream_postgres/row.{single}
 import dream_test/matchers.{
-  be_equal, be_error, be_ok, contain, or_fail_with, should,
+  be_equal, be_error, be_ok, contain, contain_string, or_fail_with, should,
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
@@ -37,6 +37,7 @@ import gleam/erlang/process
 import gleam/result
 import matchers/extract_driver_times.{extract_driver_times}
 import matchers/extract_notice_message.{extract_notice_message}
+import matchers/extract_tree_notice_detail.{extract_tree_notice_detail}
 import matchers/have_cause.{have_cause}
 import matchers/have_reason.{have_reason}
 import matchers/map_pool_event.{map_pool_event}
@@ -560,6 +561,7 @@ pub fn tests() -> TestSuite {
     tls_tests(),
     statement_cache_tests(),
     notice_tests(),
+    client_encoding_tests(),
     pool_event_tests(),
   ])
 }
@@ -661,8 +663,62 @@ fn notice_tests() {
       |> be_equal("table \"missing_table_x\" does not exist, skipping")
       |> or_fail_with("Expected the notice of the DROP")
     }),
+    it(
+      "a query tree with a cut character arrives with U+FFFD in its place",
+      fn() {
+        // Arrange
+        let notices = process.new_subject()
+
+        // Act and assert
+        server_pools.config(first_driver_server.port)
+        |> config.pool_size(1)
+        |> config.notices(notices)
+        |> should
+        |> run_on_started_pool(fn(connection) {
+          with_connection(connection, fn(held) {
+            use _ <- result.try(run_sql(print_query_trees, held))
+            run_sql(query_with_a_cut_tree, held)
+          })
+        })
+        |> receive_all_messages(notices, within: 500)
+        |> extract_tree_notice_detail()
+        |> contain_string("\u{FFFD}")
+        |> or_fail_with("Expected U+FFFD for the cut character")
+      },
+    ),
   ])
 }
+
+fn client_encoding_tests() {
+  group("client_encoding", [
+    it("a change of client_encoding closes the connection", fn() {
+      // Act and assert
+      server_pools.config(first_driver_server.port)
+      |> config.pool_size(1)
+      |> should
+      |> run_on_started_pool(fn(connection) {
+        run_sql("SET client_encoding = 'LATIN1'", connection)
+      })
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(
+        error.UndecodableServerMessage(error.ClientEncodingChanged("LATIN1")),
+      )
+      |> or_fail_with("Expected ClientEncodingChanged with LATIN1")
+    }),
+  ])
+}
+
+// The settings that make PostgreSQL send the rewritten query tree of each
+// statement as a LOG notice.
+const print_query_trees =
+  "SET debug_print_rewritten = on; SET debug_pretty_print = on; SET client_min_messages = log"
+
+// A query whose tree PostgreSQL 16 to 19 cut inside the character 本 of
+// 日本語3: the line of the column names passes 78 bytes there.
+const query_with_a_cut_tree =
+  "SELECT * FROM (SELECT 0 AS \"日本語0\", 1 AS \"日本語1\", 2 AS \"日本語2\", 3 AS \"日本語3\", 4 AS \"日本語4\") AS t"
 
 fn pool_event_tests() {
   group("pool events", [

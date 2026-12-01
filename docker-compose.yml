@@ -222,6 +222,7 @@ services:
       - ./test/fixtures/ssl:/certs:ro
       - ./test/docker/extensions.sql:/docker-entrypoint-initdb.d/extensions.sql:ro
       - ./test/docker/driver_users.sql:/docker-entrypoint-initdb.d/driver_users.sql:ro
+      - ./test/docker/driver_encodings.sql:/docker-entrypoint-initdb.d/driver_encodings.sql:ro
       - ./test/docker/driver_pg_hba.conf:/etc/dream/pg_hba.conf:ro
     # PostgreSQL refuses a key file that the user `postgres` does not own, or
     # that others can read, so the entrypoint copies the files first. The

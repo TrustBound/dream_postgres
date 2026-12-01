@@ -437,6 +437,7 @@ fn message_fault(protocol_error: ProtocolError) -> error.MessageFault {
     message.InvalidMessageBody(type_byte:) ->
       error.InvalidMessageBody(type_byte:)
     message.InvalidUtf8(type_byte:) -> error.InvalidUtf8(type_byte:)
+    message.ClientEncodingChanged(value:) -> error.ClientEncodingChanged(value:)
     message.UnknownAuthenticationRequest(code:) ->
       error.UnknownAuthenticationRequest(code:)
     message.UnknownTransactionStatus(status_byte:) ->

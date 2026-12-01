@@ -290,6 +290,10 @@ pub type ProtocolError {
   InvalidMessageBody(type_byte: Int)
   /// A text field that is not valid UTF-8.
   InvalidUtf8(type_byte: Int)
+  /// A ParameterStatus that sets `client_encoding` to `value`, other than
+  /// the one the session started with. Every text after it would be read
+  /// in the wrong encoding, so the connection ends.
+  ClientEncodingChanged(value: String)
   /// An Authentication message with a request code that the protocol does
   /// not define.
   UnknownAuthenticationRequest(code: Int)
