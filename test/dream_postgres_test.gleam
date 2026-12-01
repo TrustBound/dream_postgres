@@ -1,5 +1,6 @@
 import dream_postgres/advanced_guide_snippets_test
 import dream_postgres/client_test
+import dream_postgres/codec_mapping_test
 import dream_postgres/codec_parity_test
 import dream_postgres/codec_probe_test
 import dream_postgres/codec_test
@@ -67,6 +68,8 @@ pub fn main() {
     reconnect_test.tests(),
     codec_probe_test.tests(),
     text_form_test.tests(),
+    codec_mapping_test.unit_tests(),
+    codec_mapping_test.tests(),
     server_text_test.tests(),
     driver_executor_test.mapping_tests(),
     driver_executor_test.tests(),

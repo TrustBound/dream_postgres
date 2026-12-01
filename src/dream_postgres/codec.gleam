@@ -551,3 +551,204 @@ pub fn write_hidden_fields(
   |> to_fields
   |> list.map(field_to_hidden)
 }
+
+/// What a built-in codec reads, for a code generator: the PostgreSQL types
+/// it accepts, the Gleam type it gives, the code that names it, and the
+/// import lines that the code and the type need.
+pub type CodecMapping {
+  CodecMapping(
+    postgres_types: List(String),
+    gleam_type: String,
+    code: String,
+    imports: List(String),
+  )
+}
+
+/// Each built-in codec, as a code generator writes it. A type that two
+/// codecs accept, such as `date`, has its finite codec first. The codecs
+/// that take another codec, such as `nullable`, `array` and `range`, are
+/// not in the list: a generator writes them around these.
+///
+/// ### Find the codec of a column type <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/codec_for_type.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/codec.{type CodecMapping, built_in_codecs}
+/// import gleam/list
+///
+/// /// The first built-in codec that reads `type_name`, for example the
+/// /// mapping of `codec.int` for `int4`.
+/// pub fn codec_for_type(type_name: String) -> Result(CodecMapping, Nil) {
+///   built_in_codecs()
+///   |> list.find(accepts(_, type_name))
+/// }
+///
+/// fn accepts(mapping: CodecMapping, type_name: String) -> Bool {
+///   list.contains(mapping.postgres_types, type_name)
+/// }
+/// ```
+pub fn built_in_codecs() -> List(CodecMapping) {
+  [
+    mapping(int, ["int2", "int4", "int8", "oid"], "int", [
+      "dream_postgres/codec.{int}",
+    ]),
+    mapping(float, ["float4", "float8"], "float", [
+      "dream_postgres/codec.{float}",
+    ]),
+    mapping(bool, ["bool"], "bool", ["dream_postgres/codec.{bool}"]),
+    mapping(
+      text,
+      ["text", "varchar", "bpchar", "char", "name", "citext"],
+      "text",
+      ["dream_postgres/codec.{text}"],
+    ),
+    mapping(bytea, ["bytea"], "bytea", ["dream_postgres/codec.{bytea}"]),
+    mapping(uuid, ["uuid"], "uuid", [
+      "dream_postgres/codec.{uuid}",
+      "dream_uuid.{type Uuid}",
+    ]),
+    mapping(numeric, ["numeric"], "numeric", ["dream_postgres/codec.{numeric}"]),
+    mapping(json, ["json"], "json", [
+      "dream_postgres/codec.{json}",
+      "dream_postgres/json.{type Json}",
+    ]),
+    mapping(jsonb, ["jsonb"], "jsonb", [
+      "dream_postgres/codec.{jsonb}",
+      "dream_postgres/json.{type Json}",
+    ]),
+    mapping(date, ["date"], "date", [
+      "dream_postgres/codec.{date}",
+      "gleam/time/calendar.{type Date}",
+    ]),
+    mapping(date_or_infinite, ["date"], "date_or_infinite", [
+      "dream_postgres/codec.{date_or_infinite}",
+      "dream_postgres/time.{type MaybeInfinite}",
+      "gleam/time/calendar.{type Date}",
+    ]),
+    mapping(time, ["time"], "time", [
+      "dream_postgres/codec.{time}",
+      "gleam/time/calendar.{type TimeOfDay}",
+    ]),
+    mapping(time_with_offset, ["timetz"], "time_with_offset", [
+      "dream_postgres/codec.{time_with_offset}",
+      "dream_postgres/time.{type TimeWithOffset}",
+    ]),
+    mapping(timestamp, ["timestamp"], "timestamp", [
+      "dream_postgres/codec.{timestamp}",
+      "gleam/time/timestamp.{type Timestamp}",
+    ]),
+    mapping(timestamp_or_infinite, ["timestamp"], "timestamp_or_infinite", [
+      "dream_postgres/codec.{timestamp_or_infinite}",
+      "dream_postgres/time.{type MaybeInfinite}",
+      "gleam/time/timestamp.{type Timestamp}",
+    ]),
+    mapping(
+      timestamp_with_time_zone,
+      ["timestamptz"],
+      "timestamp_with_time_zone",
+      [
+        "dream_postgres/codec.{timestamp_with_time_zone}",
+        "gleam/time/timestamp.{type Timestamp}",
+      ],
+    ),
+    mapping(
+      timestamp_with_time_zone_or_infinite,
+      ["timestamptz"],
+      "timestamp_with_time_zone_or_infinite",
+      [
+        "dream_postgres/codec.{timestamp_with_time_zone_or_infinite}",
+        "dream_postgres/time.{type MaybeInfinite}",
+        "gleam/time/timestamp.{type Timestamp}",
+      ],
+    ),
+    mapping(interval, ["interval"], "interval", [
+      "dream_postgres/codec.{interval}",
+      "dream_postgres/time.{type Interval}",
+    ]),
+    mapping(interval_or_infinite, ["interval"], "interval_or_infinite", [
+      "dream_postgres/codec.{interval_or_infinite}",
+      "dream_postgres/time.{type Interval,  type MaybeInfinite}",
+    ]),
+    mapping(ip_network, ["inet", "cidr"], "ip_network", [
+      "dream_postgres/codec.{ip_network}",
+      "dream_postgres/network.{type IpNetwork}",
+    ]),
+    mapping(mac_address, ["macaddr", "macaddr8"], "mac_address", [
+      "dream_postgres/codec.{mac_address}",
+      "dream_postgres/network.{type MacAddress}",
+    ]),
+    mapping(bit_string, ["bit", "varbit"], "bit_string", [
+      "dream_postgres/codec.{bit_string}",
+    ]),
+    mapping(tid, ["tid"], "tid", [
+      "dream_postgres/codec.{tid}",
+      "dream_postgres/tid.{type Tid}",
+    ]),
+    mapping(hstore(), ["hstore"], "hstore()", [
+      "dream_postgres/codec.{hstore}",
+      "gleam/dict.{type Dict}",
+      "gleam/option.{type Option}",
+    ]),
+    mapping(point, ["point"], "point", [
+      "dream_postgres/codec.{point}",
+      "dream_postgres/geometry.{type Point}",
+    ]),
+    mapping(line, ["line"], "line", [
+      "dream_postgres/codec.{line}",
+      "dream_postgres/geometry.{type Line}",
+    ]),
+    mapping(line_segment, ["lseg"], "line_segment", [
+      "dream_postgres/codec.{line_segment}",
+      "dream_postgres/geometry.{type LineSegment}",
+    ]),
+    mapping(box, ["box"], "box", [
+      "dream_postgres/codec.{box}",
+      "dream_postgres/geometry.{type Box}",
+    ]),
+    mapping(path, ["path"], "path", [
+      "dream_postgres/codec.{path}",
+      "dream_postgres/geometry.{type Path}",
+    ]),
+    mapping(polygon, ["polygon"], "polygon", [
+      "dream_postgres/codec.{polygon}",
+      "dream_postgres/geometry.{type Polygon}",
+    ]),
+    mapping(circle, ["circle"], "circle", [
+      "dream_postgres/codec.{circle}",
+      "dream_postgres/geometry.{type Circle}",
+    ]),
+    mapping(text_search_vector, ["tsvector"], "text_search_vector", [
+      "dream_postgres/codec.{text_search_vector}",
+      "dream_postgres/text_search.{type TsVector}",
+    ]),
+    mapping(text_search_query, ["tsquery"], "text_search_query", [
+      "dream_postgres/codec.{text_search_query}",
+      "dream_postgres/text_search.{type TsQuery}",
+    ]),
+    mapping(vector, ["vector"], "vector", [
+      "dream_postgres/codec.{vector}",
+      "dream_postgres/vector.{type Vector}",
+    ]),
+    mapping(half_vector, ["halfvec"], "half_vector", [
+      "dream_postgres/codec.{half_vector}",
+      "dream_postgres/vector.{type HalfVector}",
+    ]),
+    mapping(sparse_vector, ["sparsevec"], "sparse_vector", [
+      "dream_postgres/codec.{sparse_vector}",
+      "dream_postgres/vector.{type SparseVector}",
+    ]),
+  ]
+}
+
+fn mapping(
+  codec: Codec(a),
+  postgres_types: List(String),
+  code: String,
+  imports: List(String),
+) -> CodecMapping {
+  CodecMapping(
+    postgres_types:,
+    gleam_type: codec_type.gleam_type(codec.hidden),
+    code:,
+    imports:,
+  )
+}
