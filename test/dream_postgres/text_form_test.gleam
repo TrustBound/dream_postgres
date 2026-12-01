@@ -3,6 +3,11 @@
 //// is the text that the value's `to_string` function gives.
 
 import dream_postgres/codec
+import dream_postgres/geometry.{
+  Box, Circle, Line, LineSegment, Path, Point, Polygon, box_to_string,
+  circle_to_string, line_segment_to_string, line_to_string, path_to_string,
+  point_to_string, polygon_to_string,
+}
 import dream_postgres/network.{IpNetwork, Ipv4, Ipv6}
 import dream_postgres/range.{
   EmptyRange, Exclusive, Inclusive, Range, Unbounded, range_to_string,
@@ -15,13 +20,18 @@ import dream_postgres/tid.{Tid, tid_to_string}
 import dream_postgres/time.{
   Finite, Interval, NegativeInfinity, PositiveInfinity, interval_to_string,
 }
+import dream_postgres/vector.{
+  dict_to_sparse_vector, half_vector_to_string, list_to_half_vector,
+  list_to_vector, sparse_vector_to_string, vector_to_string,
+}
 import dream_test/context
-import dream_test/matchers.{be_equal, or_fail_with, should}
+import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit_context.{before_all, describe, group, it}
 import fixtures/probe_sessions
 import fixtures/server_versions
 import fixtures/text_form_elements.{infinite_date_text, network_address_text}
+import gleam/dict
 import gleam/function.{identity}
 import gleam/int
 import gleam/list
@@ -781,6 +791,367 @@ pub fn tests() -> TestSuite {
           )
           |> be_equal("")
           |> or_fail_with("Expected the server's text the empty text")
+        }),
+        // The geometric types.
+        it("gives the server's text (1.5,2) of a point", fn(sessions) {
+          // Act and assert
+          Point(1.5, 2.0)
+          |> should
+          |> match_server_text(
+            sessions,
+            codec.point,
+            "$1::point::text",
+            point_to_string,
+          )
+          |> be_equal("(1.5,2)")
+          |> or_fail_with("Expected the server's text (1.5,2)")
+        }),
+        it("gives the server's text (0.1,-0) of a point", fn(sessions) {
+          // Act and assert
+          Point(0.1, -0.0)
+          |> should
+          |> match_server_text(
+            sessions,
+            codec.point,
+            "$1::point::text",
+            point_to_string,
+          )
+          |> be_equal("(0.1,-0)")
+          |> or_fail_with("Expected the server's text (0.1,-0)")
+        }),
+        it(
+          "gives the server's text (1e+15,100000000000000) of a point",
+          fn(sessions) {
+            // Act and assert
+            Point(1.0e15, 1.0e14)
+            |> should
+            |> match_server_text(
+              sessions,
+              codec.point,
+              "$1::point::text",
+              point_to_string,
+            )
+            |> be_equal("(1e+15,100000000000000)")
+            |> or_fail_with(
+              "Expected the server's text (1e+15,100000000000000)",
+            )
+          },
+        ),
+        it("gives the server's text (0.0001,1e-05) of a point", fn(sessions) {
+          // Act and assert
+          Point(0.0001, 1.0e-5)
+          |> should
+          |> match_server_text(
+            sessions,
+            codec.point,
+            "$1::point::text",
+            point_to_string,
+          )
+          |> be_equal("(0.0001,1e-05)")
+          |> or_fail_with("Expected the server's text (0.0001,1e-05)")
+        }),
+        it(
+          "gives the server's text (123456789012345.6,0.00012345) of a point",
+          fn(sessions) {
+            // Act and assert
+            Point(123_456_789_012_345.6, 0.00012345)
+            |> should
+            |> match_server_text(
+              sessions,
+              codec.point,
+              "$1::point::text",
+              point_to_string,
+            )
+            |> be_equal("(123456789012345.6,0.00012345)")
+            |> or_fail_with(
+              "Expected the server's text (123456789012345.6,0.00012345)",
+            )
+          },
+        ),
+        it("gives the server's text (1.5e+300,5e-324) of a point", fn(sessions) {
+          // Act and assert
+          Point(1.5e300, 5.0e-324)
+          |> should
+          |> match_server_text(
+            sessions,
+            codec.point,
+            "$1::point::text",
+            point_to_string,
+          )
+          |> be_equal("(1.5e+300,5e-324)")
+          |> or_fail_with("Expected the server's text (1.5e+300,5e-324)")
+        }),
+        it(
+          "gives the server's text (1.7976931348623157e+308,1.2345678901234567e+19) of a point",
+          fn(sessions) {
+            // Act and assert
+            Point(1.7976931348623157e308, 1.2345678901234567e19)
+            |> should
+            |> match_server_text(
+              sessions,
+              codec.point,
+              "$1::point::text",
+              point_to_string,
+            )
+            |> be_equal("(1.7976931348623157e+308,1.2345678901234567e+19)")
+            |> or_fail_with(
+              "Expected the server's text (1.7976931348623157e+308,1.2345678901234567e+19)",
+            )
+          },
+        ),
+        it("gives the server's text (100,1e+16) of a point", fn(sessions) {
+          // Act and assert
+          Point(100.0, 1.0e16)
+          |> should
+          |> match_server_text(
+            sessions,
+            codec.point,
+            "$1::point::text",
+            point_to_string,
+          )
+          |> be_equal("(100,1e+16)")
+          |> or_fail_with("Expected the server's text (100,1e+16)")
+        }),
+        it("gives the server's text {1,-1,0.5} of a line", fn(sessions) {
+          // Act and assert
+          Line(1.0, -1.0, 0.5)
+          |> should
+          |> match_server_text(
+            sessions,
+            codec.line,
+            "$1::line::text",
+            line_to_string,
+          )
+          |> be_equal("{1,-1,0.5}")
+          |> or_fail_with("Expected the server's text {1,-1,0.5}")
+        }),
+        it(
+          "gives the server's text [(0,0),(1,1)] of a line segment",
+          fn(sessions) {
+            // Act and assert
+            LineSegment(Point(0.0, 0.0), Point(1.0, 1.0))
+            |> should
+            |> match_server_text(
+              sessions,
+              codec.line_segment,
+              "$1::lseg::text",
+              line_segment_to_string,
+            )
+            |> be_equal("[(0,0),(1,1)]")
+            |> or_fail_with("Expected the server's text [(0,0),(1,1)]")
+          },
+        ),
+        it("gives the server's text (2,3),(0,1) of a box", fn(sessions) {
+          // Act and assert
+          Box(upper_right: Point(2.0, 3.0), lower_left: Point(0.0, 1.0))
+          |> should
+          |> match_server_text(
+            sessions,
+            codec.box,
+            "$1::box::text",
+            box_to_string,
+          )
+          |> be_equal("(2,3),(0,1)")
+          |> or_fail_with("Expected the server's text (2,3),(0,1)")
+        }),
+        it("gives the server's text [(0,0),(1,1)] of a path", fn(sessions) {
+          // Act and assert
+          Path(open: True, points: [Point(0.0, 0.0), Point(1.0, 1.0)])
+          |> should
+          |> match_server_text(
+            sessions,
+            codec.path,
+            "$1::path::text",
+            path_to_string,
+          )
+          |> be_equal("[(0,0),(1,1)]")
+          |> or_fail_with("Expected the server's text [(0,0),(1,1)]")
+        }),
+        it(
+          "gives the server's text ((0,0),(1,1),(1,0)) of a path",
+          fn(sessions) {
+            // Act and assert
+            Path(open: False, points: [
+              Point(0.0, 0.0),
+              Point(1.0, 1.0),
+              Point(1.0, 0.0),
+            ])
+            |> should
+            |> match_server_text(
+              sessions,
+              codec.path,
+              "$1::path::text",
+              path_to_string,
+            )
+            |> be_equal("((0,0),(1,1),(1,0))")
+            |> or_fail_with("Expected the server's text ((0,0),(1,1),(1,0))")
+          },
+        ),
+        it(
+          "gives the server's text ((0,0),(1,1),(1,0)) of a polygon",
+          fn(sessions) {
+            // Act and assert
+            Polygon([Point(0.0, 0.0), Point(1.0, 1.0), Point(1.0, 0.0)])
+            |> should
+            |> match_server_text(
+              sessions,
+              codec.polygon,
+              "$1::polygon::text",
+              polygon_to_string,
+            )
+            |> be_equal("((0,0),(1,1),(1,0))")
+            |> or_fail_with("Expected the server's text ((0,0),(1,1),(1,0))")
+          },
+        ),
+        it("gives the server's text <(1,2),3> of a circle", fn(sessions) {
+          // Act and assert
+          Circle(Point(1.0, 2.0), 3.0)
+          |> should
+          |> match_server_text(
+            sessions,
+            codec.circle,
+            "$1::circle::text",
+            circle_to_string,
+          )
+          |> be_equal("<(1,2),3>")
+          |> or_fail_with("Expected the server's text <(1,2),3>")
+        }),
+        // The vectors.
+        it(
+          "gives the server's text [1,2.5,0.1,1e+06,-0] of a vector",
+          fn(sessions) {
+            // Act and assert
+            list_to_vector([1.0, 2.5, 0.1, 1.0e6, -0.0])
+            |> should
+            |> be_ok()
+            |> match_server_text(
+              sessions,
+              codec.vector,
+              "$1::vector::text",
+              vector_to_string,
+            )
+            |> be_equal("[1,2.5,0.1,1e+06,-0]")
+            |> or_fail_with("Expected the server's text [1,2.5,0.1,1e+06,-0]")
+          },
+        ),
+        it(
+          "gives the server's text [123456,1.234567e+06,1e-05,0.0001] of a vector",
+          fn(sessions) {
+            // Act and assert
+            list_to_vector([123_456.0, 1_234_567.0, 1.0e-5, 0.0001])
+            |> should
+            |> be_ok()
+            |> match_server_text(
+              sessions,
+              codec.vector,
+              "$1::vector::text",
+              vector_to_string,
+            )
+            |> be_equal("[123456,1.234567e+06,1e-05,0.0001]")
+            |> or_fail_with(
+              "Expected the server's text [123456,1.234567e+06,1e-05,0.0001]",
+            )
+          },
+        ),
+        it(
+          "gives the server's text [3.4028235e+38,1.6777216e+07,0.3,1e-45] of a vector",
+          fn(sessions) {
+            // Act and assert
+            list_to_vector([3.4028234663852886e38, 16_777_217.0, 0.3, 1.0e-45])
+            |> should
+            |> be_ok()
+            |> match_server_text(
+              sessions,
+              codec.vector,
+              "$1::vector::text",
+              vector_to_string,
+            )
+            |> be_equal("[3.4028235e+38,1.6777216e+07,0.3,1e-45]")
+            |> or_fail_with(
+              "Expected the server's text [3.4028235e+38,1.6777216e+07,0.3,1e-45]",
+            )
+          },
+        ),
+        it("gives the server's text [2.0971522e+06] of a vector", fn(sessions) {
+          // Act and assert
+          list_to_vector([2_097_152.25])
+          |> should
+          |> be_ok()
+          |> match_server_text(
+            sessions,
+            codec.vector,
+            "$1::vector::text",
+            vector_to_string,
+          )
+          |> be_equal("[2.0971522e+06]")
+          |> or_fail_with("Expected the server's text [2.0971522e+06]")
+        }),
+        it(
+          "gives the server's text [1,2.5,0.099975586,65504] of a half vector",
+          fn(sessions) {
+            // Act and assert
+            list_to_half_vector([1.0, 2.5, 0.1, 65_504.0])
+            |> should
+            |> be_ok()
+            |> match_server_text(
+              sessions,
+              codec.half_vector,
+              "$1::halfvec::text",
+              half_vector_to_string,
+            )
+            |> be_equal("[1,2.5,0.099975586,65504]")
+            |> or_fail_with(
+              "Expected the server's text [1,2.5,0.099975586,65504]",
+            )
+          },
+        ),
+        it(
+          "gives the server's text [0.30004883] of a half vector",
+          fn(sessions) {
+            // Act and assert
+            list_to_half_vector([0.3])
+            |> should
+            |> be_ok()
+            |> match_server_text(
+              sessions,
+              codec.half_vector,
+              "$1::halfvec::text",
+              half_vector_to_string,
+            )
+            |> be_equal("[0.30004883]")
+            |> or_fail_with("Expected the server's text [0.30004883]")
+          },
+        ),
+        it(
+          "gives the server's text {1:1.5,3:2}/5 of a sparse vector",
+          fn(sessions) {
+            // Act and assert
+            dict_to_sparse_vector(5, dict.from_list([#(0, 1.5), #(2, 2.0)]))
+            |> should
+            |> be_ok()
+            |> match_server_text(
+              sessions,
+              codec.sparse_vector,
+              "$1::sparsevec::text",
+              sparse_vector_to_string,
+            )
+            |> be_equal("{1:1.5,3:2}/5")
+            |> or_fail_with("Expected the server's text {1:1.5,3:2}/5")
+          },
+        ),
+        it("gives the server's text {}/3 of a sparse vector", fn(sessions) {
+          // Act and assert
+          dict_to_sparse_vector(3, dict.new())
+          |> should
+          |> be_ok()
+          |> match_server_text(
+            sessions,
+            codec.sparse_vector,
+            "$1::sparsevec::text",
+            sparse_vector_to_string,
+          )
+          |> be_equal("{}/3")
+          |> or_fail_with("Expected the server's text {}/3")
         }),
       ])
     }),
