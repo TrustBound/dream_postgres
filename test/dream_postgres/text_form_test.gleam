@@ -7,6 +7,10 @@ import dream_postgres/network.{IpNetwork, Ipv4, Ipv6}
 import dream_postgres/range.{
   EmptyRange, Exclusive, Inclusive, Range, Unbounded, range_to_string,
 }
+import dream_postgres/text_search.{
+  And, EmptyQuery, Lexeme, Not, Or, Phrase, Term, WeightA, WeightB, WeightC,
+  WeightD, ts_query_to_string, ts_vector_to_string,
+}
 import dream_postgres/tid.{Tid, tid_to_string}
 import dream_postgres/time.{
   Finite, Interval, NegativeInfinity, PositiveInfinity, interval_to_string,
@@ -498,6 +502,286 @@ pub fn tests() -> TestSuite {
             |> or_fail_with("Expected the server's text 2001:db8:1:2:3:4:5:6")
           },
         ),
+        // The text search types.
+        it(
+          "gives the server's text 'a':1A,2B,3C,4 'b' 'back\\\\slash':5 'it''s' of a tsvector",
+          fn(sessions) {
+            // Act and assert
+            [
+              Lexeme("a", [
+                #(1, WeightA),
+                #(2, WeightB),
+                #(3, WeightC),
+                #(4, WeightD),
+              ]),
+              Lexeme("b", []),
+              Lexeme("back\\slash", [#(5, WeightD)]),
+              Lexeme("it's", []),
+            ]
+            |> should
+            |> match_server_text(
+              sessions,
+              codec.text_search_vector,
+              "$1::tsvector::text",
+              ts_vector_to_string,
+            )
+            |> be_equal("'a':1A,2B,3C,4 'b' 'back\\\\slash':5 'it''s'")
+            |> or_fail_with(
+              "Expected the server's text 'a':1A,2B,3C,4 'b' 'back\\\\slash':5 'it''s'",
+            )
+          },
+        ),
+        it("gives the server's text the empty text of a tsvector", fn(sessions) {
+          // Act and assert
+          []
+          |> should
+          |> match_server_text(
+            sessions,
+            codec.text_search_vector,
+            "$1::tsvector::text",
+            ts_vector_to_string,
+          )
+          |> be_equal("")
+          |> or_fail_with("Expected the server's text the empty text")
+        }),
+        it("gives the server's text 'a' & 'b' | 'c' of a tsquery", fn(sessions) {
+          // Act and assert
+          Or(
+            And(
+              Term(word: "a", weights: [], prefix: False),
+              Term(word: "b", weights: [], prefix: False),
+            ),
+            Term(word: "c", weights: [], prefix: False),
+          )
+          |> should
+          |> match_server_text(
+            sessions,
+            codec.text_search_query,
+            "$1::tsquery::text",
+            ts_query_to_string,
+          )
+          |> be_equal("'a' & 'b' | 'c'")
+          |> or_fail_with("Expected the server's text 'a' & 'b' | 'c'")
+        }),
+        it(
+          "gives the server's text ( 'a' | 'b' ) & 'c' of a tsquery",
+          fn(sessions) {
+            // Act and assert
+            And(
+              Or(
+                Term(word: "a", weights: [], prefix: False),
+                Term(word: "b", weights: [], prefix: False),
+              ),
+              Term(word: "c", weights: [], prefix: False),
+            )
+            |> should
+            |> match_server_text(
+              sessions,
+              codec.text_search_query,
+              "$1::tsquery::text",
+              ts_query_to_string,
+            )
+            |> be_equal("( 'a' | 'b' ) & 'c'")
+            |> or_fail_with("Expected the server's text ( 'a' | 'b' ) & 'c'")
+          },
+        ),
+        it("gives the server's text !( 'a' & 'b' ) of a tsquery", fn(sessions) {
+          // Act and assert
+          Not(And(
+            Term(word: "a", weights: [], prefix: False),
+            Term(word: "b", weights: [], prefix: False),
+          ))
+          |> should
+          |> match_server_text(
+            sessions,
+            codec.text_search_query,
+            "$1::tsquery::text",
+            ts_query_to_string,
+          )
+          |> be_equal("!( 'a' & 'b' )")
+          |> or_fail_with("Expected the server's text !( 'a' & 'b' )")
+        }),
+        it("gives the server's text !!'a' of a tsquery", fn(sessions) {
+          // Act and assert
+          Not(Not(Term(word: "a", weights: [], prefix: False)))
+          |> should
+          |> match_server_text(
+            sessions,
+            codec.text_search_query,
+            "$1::tsquery::text",
+            ts_query_to_string,
+          )
+          |> be_equal("!!'a'")
+          |> or_fail_with("Expected the server's text !!'a'")
+        }),
+        it(
+          "gives the server's text 'a' <-> ( 'b' <-> 'c' ) of a tsquery",
+          fn(sessions) {
+            // Act and assert
+            Phrase(
+              distance: 1,
+              left: Term(word: "a", weights: [], prefix: False),
+              right: Phrase(
+                distance: 1,
+                left: Term(word: "b", weights: [], prefix: False),
+                right: Term(word: "c", weights: [], prefix: False),
+              ),
+            )
+            |> should
+            |> match_server_text(
+              sessions,
+              codec.text_search_query,
+              "$1::tsquery::text",
+              ts_query_to_string,
+            )
+            |> be_equal("'a' <-> ( 'b' <-> 'c' )")
+            |> or_fail_with(
+              "Expected the server's text 'a' <-> ( 'b' <-> 'c' )",
+            )
+          },
+        ),
+        it(
+          "gives the server's text 'a' <-> 'b' <-> 'c' of a tsquery",
+          fn(sessions) {
+            // Act and assert
+            Phrase(
+              distance: 1,
+              left: Phrase(
+                distance: 1,
+                left: Term(word: "a", weights: [], prefix: False),
+                right: Term(word: "b", weights: [], prefix: False),
+              ),
+              right: Term(word: "c", weights: [], prefix: False),
+            )
+            |> should
+            |> match_server_text(
+              sessions,
+              codec.text_search_query,
+              "$1::tsquery::text",
+              ts_query_to_string,
+            )
+            |> be_equal("'a' <-> 'b' <-> 'c'")
+            |> or_fail_with("Expected the server's text 'a' <-> 'b' <-> 'c'")
+          },
+        ),
+        it(
+          "gives the server's text ( 'a' & 'b' ) <-> 'c' of a tsquery",
+          fn(sessions) {
+            // Act and assert
+            Phrase(
+              distance: 1,
+              left: And(
+                Term(word: "a", weights: [], prefix: False),
+                Term(word: "b", weights: [], prefix: False),
+              ),
+              right: Term(word: "c", weights: [], prefix: False),
+            )
+            |> should
+            |> match_server_text(
+              sessions,
+              codec.text_search_query,
+              "$1::tsquery::text",
+              ts_query_to_string,
+            )
+            |> be_equal("( 'a' & 'b' ) <-> 'c'")
+            |> or_fail_with("Expected the server's text ( 'a' & 'b' ) <-> 'c'")
+          },
+        ),
+        it("gives the server's text 'a' <3> 'b' of a tsquery", fn(sessions) {
+          // Act and assert
+          Phrase(
+            distance: 3,
+            left: Term(word: "a", weights: [], prefix: False),
+            right: Term(word: "b", weights: [], prefix: False),
+          )
+          |> should
+          |> match_server_text(
+            sessions,
+            codec.text_search_query,
+            "$1::tsquery::text",
+            ts_query_to_string,
+          )
+          |> be_equal("'a' <3> 'b'")
+          |> or_fail_with("Expected the server's text 'a' <3> 'b'")
+        }),
+        it("gives the server's text 'a' <0> 'b' of a tsquery", fn(sessions) {
+          // Act and assert
+          Phrase(
+            distance: 0,
+            left: Term(word: "a", weights: [], prefix: False),
+            right: Term(word: "b", weights: [], prefix: False),
+          )
+          |> should
+          |> match_server_text(
+            sessions,
+            codec.text_search_query,
+            "$1::tsquery::text",
+            ts_query_to_string,
+          )
+          |> be_equal("'a' <0> 'b'")
+          |> or_fail_with("Expected the server's text 'a' <0> 'b'")
+        }),
+        it("gives the server's text 'a':*AB & 'b':D of a tsquery", fn(sessions) {
+          // Act and assert
+          And(
+            Term(word: "a", weights: [WeightB, WeightA], prefix: True),
+            Term(word: "b", weights: [WeightD], prefix: False),
+          )
+          |> should
+          |> match_server_text(
+            sessions,
+            codec.text_search_query,
+            "$1::tsquery::text",
+            ts_query_to_string,
+          )
+          |> be_equal("'a':*AB & 'b':D")
+          |> or_fail_with("Expected the server's text 'a':*AB & 'b':D")
+        }),
+        it("gives the server's text 'sup':* of a tsquery", fn(sessions) {
+          // Act and assert
+          Term(word: "sup", weights: [], prefix: True)
+          |> should
+          |> match_server_text(
+            sessions,
+            codec.text_search_query,
+            "$1::tsquery::text",
+            ts_query_to_string,
+          )
+          |> be_equal("'sup':*")
+          |> or_fail_with("Expected the server's text 'sup':*")
+        }),
+        it(
+          "gives the server's text 'it''s' & 'x\\\\y' of a tsquery",
+          fn(sessions) {
+            // Act and assert
+            And(
+              Term(word: "it's", weights: [], prefix: False),
+              Term(word: "x\\y", weights: [], prefix: False),
+            )
+            |> should
+            |> match_server_text(
+              sessions,
+              codec.text_search_query,
+              "$1::tsquery::text",
+              ts_query_to_string,
+            )
+            |> be_equal("'it''s' & 'x\\\\y'")
+            |> or_fail_with("Expected the server's text 'it''s' & 'x\\\\y'")
+          },
+        ),
+        it("gives the server's text the empty text of a tsquery", fn(sessions) {
+          // Act and assert
+          EmptyQuery
+          |> should
+          |> match_server_text(
+            sessions,
+            codec.text_search_query,
+            "$1::tsquery::text",
+            ts_query_to_string,
+          )
+          |> be_equal("")
+          |> or_fail_with("Expected the server's text the empty text")
+        }),
       ])
     }),
   )
