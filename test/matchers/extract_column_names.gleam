@@ -16,14 +16,14 @@ import gleam/list.{map}
 /// |> or_fail_with("Expected the column id")
 /// ```
 pub fn extract_column_names(
-  result: MatchResult(List(ColumnDescription(String))),
-) -> MatchResult(List(String)) {
+  result: MatchResult(List(ColumnDescription(text))),
+) -> MatchResult(List(text)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(columns) -> MatchOk(map(columns, column_name))
   }
 }
 
-fn column_name(column: ColumnDescription(String)) -> String {
+fn column_name(column: ColumnDescription(text)) -> text {
   column.name
 }

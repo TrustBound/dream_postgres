@@ -1768,7 +1768,9 @@ pub fn report_to_server_error(report: ServerReport(String)) -> ServerError {
   )
 }
 
-fn severity_from_string(name: String) -> Severity {
+/// The severity of the `V` field of a report.
+@internal
+pub fn severity_from_string(name: String) -> Severity {
   case name {
     "ERROR" -> ErrorSeverity
     "FATAL" -> FatalSeverity

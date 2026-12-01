@@ -9,7 +9,8 @@
 
 import dream_postgres/internal/driver/replacement_text.{text_with_replacements}
 import gleam/bit_array.{from_string, to_string}
-import gleam/option.{type Option, Some}
+import gleam/function.{identity}
+import gleam/option.{type Option, Some, from_result}
 
 /// The texts of a session: the `client_encoding` it starts with, how
 /// bytes become a text and a text becomes bytes, how the text of an error
@@ -36,6 +37,24 @@ pub fn utf8_text() -> SessionText(String) {
     read_report: text_with_replacements,
     span_sql: Some,
   )
+}
+
+/// Texts are `BitArray`: the bytes the server sends, in its own encoding.
+/// The session's `client_encoding` is `SQL_ASCII`, so PostgreSQL converts
+/// nothing (psycopg reads bytes in the same way). A span records the SQL
+/// of a statement only when it is UTF-8.
+pub fn server_encoded_text() -> SessionText(BitArray) {
+  SessionText(
+    client_encoding: "SQL_ASCII",
+    read: Ok,
+    write: identity,
+    read_report: identity,
+    span_sql: utf8_sql,
+  )
+}
+
+fn utf8_sql(sql: BitArray) -> Option(String) {
+  to_string(sql) |> from_result
 }
 
 /// The `client_encoding` that the StartupMessage of the session sends.

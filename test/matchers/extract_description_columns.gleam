@@ -15,8 +15,8 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 /// |> or_fail_with("Expected the column id")
 /// ```
 pub fn extract_description_columns(
-  result: MatchResult(StatementDescription(String)),
-) -> MatchResult(List(ColumnDescription(String))) {
+  result: MatchResult(StatementDescription(text)),
+) -> MatchResult(List(ColumnDescription(text))) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(description) -> MatchOk(description.columns)

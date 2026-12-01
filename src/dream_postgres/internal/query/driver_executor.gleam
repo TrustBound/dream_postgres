@@ -26,7 +26,8 @@ import dream_postgres/internal/driver/listener/process_message.{
 import dream_postgres/internal/driver/login.{type LoginError, type LoginMethod}
 import dream_postgres/internal/driver/login/login_config.{type ConfigError}
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, type EncodeError, type ProtocolError,
+  type BackendMessage, type EncodeError, type ProtocolError, type ServerReport,
+  report_with_string_texts,
 }
 import dream_postgres/internal/driver/pool/pool_failure.{
   type HoldError, type StartError,
@@ -48,6 +49,7 @@ import dream_postgres/internal/query/runner.{
 import dream_postgres/internal/secrets.{type Secrets}
 import dream_postgres/posix
 import gleam/erlang/process
+import gleam/function.{identity}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
@@ -76,7 +78,7 @@ pub fn executor(
         statement(sql, name, secrets),
         call_deadline,
       )
-      |> result.map_error(prepare_error_reason(_, endpoint))
+      |> result.map_error(prepare_error_reason(_, endpoint, identity))
     },
     describe_current: fn(sql, name) {
       use call_deadline <- result.try(next_call_deadline(query_end))
@@ -85,7 +87,7 @@ pub fn executor(
         statement(sql, name, secrets),
         call_deadline,
       )
-      |> result.map_error(prepare_error_reason(_, endpoint))
+      |> result.map_error(prepare_error_reason(_, endpoint, identity))
     },
     describe_type: fn(type_id) {
       use call_deadline <- result.try(next_call_deadline(query_end))
@@ -154,25 +156,31 @@ pub type Endpoint {
 
 /// The client reason of a request that failed on its connection.
 @internal
-pub fn request_failure_reason(failure: RequestFailure(String)) -> Reason {
+pub fn request_failure_reason(
+  failure: RequestFailure(text),
+  read_text: fn(text) -> String,
+) -> Reason {
   case failure {
     connection_request_failure.ConnectionProcessDown ->
       error.ConnectionProcessDown
     connection_request_failure.DeadlinePassed(cancelled:) ->
       error.QueryTimeout(stopped_on_server: cancelled)
     connection_request_failure.ConnectionEnded(end:) ->
-      connection_end_reason(end)
+      connection_end_reason(end, read_text)
   }
 }
 
 /// The client reason of a connection that ended.
 @internal
-pub fn connection_end_reason(end: ConnectionEnd(String)) -> Reason {
+pub fn connection_end_reason(
+  end: ConnectionEnd(text),
+  read_text: fn(text) -> String,
+) -> Reason {
   case end {
     connection_event.ConnectionLost(reason:) ->
       error.ConnectionLost(loss_reason(reason))
     connection_event.ServerEndedConnection(report:) ->
-      error.Server(error.report_to_server_error(report))
+      error.Server(server_error(report, read_text))
     connection_event.ProtocolViolation(violation:) ->
       violation_reason(violation)
   }
@@ -181,19 +189,30 @@ pub fn connection_end_reason(end: ConnectionEnd(String)) -> Reason {
 /// The client reason of a failed `prepare`.
 @internal
 pub fn prepare_error_reason(
-  prepare_error: PrepareError(String),
+  prepare_error: PrepareError(text),
   endpoint: Endpoint,
+  read_text: fn(text) -> String,
 ) -> Reason {
   case prepare_error {
     connection_request_failure.PrepareFailed(failure:) ->
-      request_failure_reason(failure)
+      request_failure_reason(failure, read_text)
     connection_request_failure.PrepareNotConnected(error: connect_error) ->
-      not_connected_reason(connect_error, endpoint)
+      not_connected_reason(connect_error, endpoint, read_text)
     connection_request_failure.PrepareUnencodable(error: encode_error) ->
       error.RequestNotWritable(request_fault(encode_error))
     connection_request_failure.PrepareRefused(report:, transaction_status: _) ->
-      error.Server(error.report_to_server_error(report))
+      error.Server(server_error(report, read_text))
   }
+}
+
+/// The server error of a report, with each text of the session made a
+/// `String` by `read_text`.
+fn server_error(
+  report: ServerReport(text),
+  read_text: fn(text) -> String,
+) -> error.ServerError {
+  report_with_string_texts(report, read_text)
+  |> error.report_to_server_error
 }
 
 /// The client reason of a failed `run`.
@@ -204,9 +223,9 @@ pub fn run_error_reason(
 ) -> Reason {
   case run_error {
     connection_request_failure.RunFailed(failure:) ->
-      request_failure_reason(failure)
+      request_failure_reason(failure, identity)
     connection_request_failure.RunNotConnected(error: connect_error) ->
-      not_connected_reason(connect_error, endpoint)
+      not_connected_reason(connect_error, endpoint, identity)
     connection_request_failure.RunUnencodable(error: encode_error) ->
       error.RequestNotWritable(request_fault(encode_error))
     connection_request_failure.RunRefused(report:, transaction_status: _) ->
@@ -226,9 +245,9 @@ pub fn simple_query_error_reason(
 ) -> Reason {
   case simple_query_error {
     connection_request_failure.SimpleQueryRequestFailed(failure:) ->
-      request_failure_reason(failure)
+      request_failure_reason(failure, identity)
     connection_request_failure.SimpleQueryNotConnected(error: connect_error) ->
-      not_connected_reason(connect_error, endpoint)
+      not_connected_reason(connect_error, endpoint, identity)
     connection_request_failure.SimpleQueryUnencodable(error: encode_error) ->
       error.RequestNotWritable(request_fault(encode_error))
     connection_request_failure.SimpleQueryRefused(
@@ -260,9 +279,9 @@ pub fn copy_error_reason(
   case copy_error {
     connection_request_failure.AppFailed(reason:) -> reason
     connection_request_failure.CopyFailed(failure:) ->
-      request_failure_reason(failure)
+      request_failure_reason(failure, identity)
     connection_request_failure.CopyNotConnected(error: connect_error) ->
-      not_connected_reason(connect_error, endpoint)
+      not_connected_reason(connect_error, endpoint, identity)
     connection_request_failure.CopyUnencodable(error: encode_error) ->
       error.RequestNotWritable(request_fault(encode_error))
     connection_request_failure.CopyRefused(report:, transaction_status: _) ->
@@ -277,7 +296,7 @@ pub fn copy_error_reason(
 pub fn chunk_error_reason(chunk_error: ChunkError(String)) -> Reason {
   case chunk_error {
     connection_request_failure.ChunkFailed(failure:) ->
-      request_failure_reason(failure)
+      request_failure_reason(failure, identity)
     connection_request_failure.ChunkCopyNotRunning -> error.CopyNotRunning
     connection_request_failure.ChunkRefused(report:, transaction_status: _) ->
       error.Server(error.report_to_server_error(report))
@@ -298,13 +317,15 @@ pub fn connection_state_error_reason(
 }
 
 fn not_connected_reason(
-  connect_error: ConnectError(String),
+  connect_error: ConnectError(text),
   endpoint: Endpoint,
+  read_text: fn(text) -> String,
 ) -> Reason {
-  error.ConnectFailed(connect_failure(
+  error.ConnectFailed(connect_failure_of(
     connect_error,
     endpoint.host,
     endpoint.port,
+    read_text,
   ))
 }
 
@@ -316,9 +337,9 @@ pub fn fixed_statement_error_reason(
 ) -> Reason {
   case fixed_statement_error {
     connection_request_failure.FixedStatementFailed(failure:) ->
-      request_failure_reason(failure)
+      request_failure_reason(failure, identity)
     connection_request_failure.FixedStatementNotConnected(error: connect_error) ->
-      not_connected_reason(connect_error, endpoint)
+      not_connected_reason(connect_error, endpoint, identity)
     connection_request_failure.FixedStatementRefused(
       report:,
       transaction_status: _,
@@ -391,7 +412,7 @@ fn tls_failure(failure: TlsFailure) -> error.TlsFailure {
   }
 }
 
-fn violation_reason(violation: Violation(String)) -> Reason {
+fn violation_reason(violation: Violation(text)) -> Reason {
   case violation {
     connection_outcome.UndecodableMessage(error: protocol_error) ->
       error.UndecodableServerMessage(message_fault(protocol_error))
@@ -456,7 +477,7 @@ fn message_fault(protocol_error: ProtocolError) -> error.MessageFault {
 // The kind of a backend message. Its contents are not kept, because a
 // DataRow or a CopyData holds the values of rows.
 fn server_message_kind(
-  backend_message: BackendMessage(String),
+  backend_message: BackendMessage(text),
 ) -> error.ServerMessageKind {
   case backend_message {
     message.AuthenticationOk -> error.AuthenticationOk
@@ -663,6 +684,18 @@ pub fn connect_failure(
   host: String,
   port: Int,
 ) -> error.ConnectFailure {
+  connect_failure_of(connect_error, host, port, identity)
+}
+
+/// The client connect failure of a connect error of the driver, with each
+/// text of the session made a `String` by `read_text`.
+@internal
+pub fn connect_failure_of(
+  connect_error: ConnectError(text),
+  host: String,
+  port: Int,
+  read_text: fn(text) -> String,
+) -> error.ConnectFailure {
   case connect_error {
     connection_event.TransportRefused(error: transport_error) ->
       transport_connect_failure(transport_error, host, port)
@@ -672,7 +705,7 @@ pub fn connect_failure(
       error.LoginSendFailed(send_lost_reason(send_error))
     connection_event.LoginRequiresTls -> error.ChannelBindingRequiresTls
     connection_event.LoginRefused(error: login_error) ->
-      login_failure(login_error)
+      login_failure(login_error, read_text)
     connection_event.LoginUndecodable(error: protocol_error) ->
       error.UndecodableLoginMessage(message_fault(protocol_error))
     connection_event.SetupTimedOut -> error.SetupTimedOut
@@ -703,10 +736,13 @@ fn transport_connect_failure(
   }
 }
 
-fn login_failure(login_error: LoginError(String)) -> error.ConnectFailure {
+fn login_failure(
+  login_error: LoginError(text),
+  read_text: fn(text) -> String,
+) -> error.ConnectFailure {
   case login_error {
     login.ServerRejectedLogin(report:) ->
-      error.LoginRefused(error.report_to_server_error(report))
+      error.LoginRefused(server_error(report, read_text))
     login.UnexpectedMessage(message:) ->
       error.UnexpectedLoginMessage(server_message_kind(message))
     login.UnsupportedLoginMethod(method:) ->

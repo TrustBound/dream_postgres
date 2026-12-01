@@ -6,6 +6,7 @@ import dream_postgres/internal/driver/connection/request_failure.{
 }
 import dream_postgres/internal/query/driver_executor
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
+import gleam/function.{identity}
 
 /// Give the client reason of a request that failed on its connection, as the client sees it.
 ///
@@ -24,6 +25,6 @@ pub fn map_request_failure(
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(request_failure) ->
-      MatchOk(driver_executor.request_failure_reason(request_failure))
+      MatchOk(driver_executor.request_failure_reason(request_failure, identity))
   }
 }

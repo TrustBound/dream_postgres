@@ -18,7 +18,7 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 /// ```
 pub fn map_server_notice(
   result: MatchResult(ServerReport(String)),
-) -> MatchResult(ServerNotice) {
+) -> MatchResult(ServerNotice(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(value) -> MatchOk(config.server_notice(value))

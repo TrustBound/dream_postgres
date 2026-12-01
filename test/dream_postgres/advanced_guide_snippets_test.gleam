@@ -224,7 +224,8 @@ pub fn tests() -> TestSuite {
         }),
         it("start_pool_with_notices.gleam sends notices", fn(_pools) {
           // Arrange
-          let notices: process.Subject(ServerNotice) = process.new_subject()
+          let notices: process.Subject(ServerNotice(String)) =
+            process.new_subject()
 
           // Act and assert
           start_pool_with_notices(server_pools.config(port_16), notices)

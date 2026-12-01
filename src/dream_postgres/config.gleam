@@ -14,10 +14,12 @@ import dream_postgres/internal/driver/deadline.{
   type RequestDeadline, Unbounded, Within,
 }
 import dream_postgres/internal/driver/login/login_config
-import dream_postgres/internal/driver/message.{type ServerReport}
+import dream_postgres/internal/driver/message.{type ServerReport, ServerReport}
 import dream_postgres/internal/driver/pool/pool_event
 import dream_postgres/internal/driver/pool/pool_settings.{type PoolConfig}
-import dream_postgres/internal/driver/session_text.{utf8_text}
+import dream_postgres/internal/driver/session_text.{
+  type SessionText, server_encoded_text, utf8_text,
+}
 import dream_postgres/internal/driver/sink
 import dream_postgres/internal/driver/transport
 import dream_postgres/internal/error/failure.{failure, failure_with_no_query}
@@ -29,6 +31,7 @@ import dream_postgres/reconnect.{type ReconnectStep, ReconnectStep, full_jitter}
 import dream_postgres/recorder.{type Recorder}
 import dream_postgres/sql_state.{type SqlState}
 import gleam/erlang/process.{type Subject}
+import gleam/function.{identity}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -76,7 +79,7 @@ pub opaque type Config {
     reconnect_strategy: fn(ReconnectStep) -> Int,
     tls: Tls,
     statement_cache: StatementCache,
-    notices: Option(Subject(ServerNotice)),
+    notices: Option(Subject(ServerNotice(String))),
     pool_events: Option(Subject(PoolEvent)),
     connect_timeout_milliseconds: Int,
     setup_timeout_milliseconds: Int,
@@ -534,32 +537,36 @@ pub fn statement_cache(
 
 /// A notice of the server, such as a `NOTICE` or a `WARNING` that a
 /// statement raised. It has the fields of `error.ServerError`.
-pub type ServerNotice {
+///
+/// `text` is the session's text type, the type of the notice's texts: a
+/// `String` for every pool, and a `BitArray` for the connection of
+/// `server_text`, which reads the server's own encoding as bytes.
+pub type ServerNotice(text) {
   ServerNotice(
     severity: Severity,
     sql_state: SqlState,
-    message: String,
-    detail: Option(String),
-    hint: Option(String),
+    message: text,
+    detail: Option(text),
+    hint: Option(text),
     /// A 1-based character position in the query text.
     position: Option(Int),
     internal_position: Option(Int),
-    internal_query: Option(String),
+    internal_query: Option(text),
     /// The call stack of the notice, for example the function that raised
     /// it.
-    context: Option(String),
-    schema: Option(String),
-    table: Option(String),
-    column: Option(String),
-    data_type: Option(String),
-    constraint: Option(String),
-    file: Option(String),
+    context: Option(text),
+    schema: Option(text),
+    table: Option(text),
+    column: Option(text),
+    data_type: Option(text),
+    constraint: Option(text),
+    file: Option(text),
     line: Option(Int),
-    routine: Option(String),
+    routine: Option(text),
     /// The severity in the server's language.
-    localized_severity: String,
+    localized_severity: text,
     /// Any field that this record does not name, with its type byte.
-    other_fields: List(#(Int, String)),
+    other_fields: List(#(Int, text)),
   )
 }
 
@@ -579,14 +586,17 @@ pub type ServerNotice {
 ///
 /// pub fn start_pool_with_notices(
 ///   config: Config,
-///   notice_subject: Subject(ServerNotice),
+///   notice_subject: Subject(ServerNotice(String)),
 /// ) -> Result(Connection, Error(PostgresError)) {
 ///   config
 ///   |> notices(notice_subject)
 ///   |> start_pool
 /// }
 /// ```
-pub fn notices(config: Config, subject: Subject(ServerNotice)) -> Config {
+pub fn notices(
+  config: Config,
+  subject: Subject(ServerNotice(String)),
+) -> Config {
   Config(..config, notices: Some(subject))
 }
 
@@ -832,7 +842,9 @@ pub fn pool_settings(
 }
 
 /// The deadline that the driver gives each request of a query.
-fn request_deadline(timeout: QueryTimeout) -> RequestDeadline {
+/// The deadline of the driver for a query timeout.
+@internal
+pub fn request_deadline(timeout: QueryTimeout) -> RequestDeadline {
   case timeout {
     TimeoutAfter(milliseconds:) -> Within(milliseconds:)
     NoTimeout -> Unbounded
@@ -859,9 +871,14 @@ pub fn driver_pool_config(
   attachment: attachment,
 ) -> Result(PoolConfig(attachment), Error(PostgresError)) {
   use address <- result.try(address_of(config))
-  use login_config <- result.try(login_config_of(config))
+  use login_config <- result.try(login_config_of(config, utf8_text(), []))
   Ok(pool_settings.PoolConfig(
-    connection: connection_config_of(config, address, login_config),
+    connection: connection_config_of(
+      config,
+      address,
+      login_config,
+      config.notices,
+    ),
     health_check_interval_milliseconds: config.health_check_interval_milliseconds,
     health_check_deadline_milliseconds: 5000,
     rollback_deadline_milliseconds: config.return_rollback_timeout_milliseconds,
@@ -887,15 +904,17 @@ fn address_of(
 
 fn login_config_of(
   config: Config,
-) -> Result(login_config.LoginConfig(String), Error(PostgresError)) {
+  text: SessionText(text),
+  parameters: List(#(String, String)),
+) -> Result(login_config.LoginConfig(text), Error(PostgresError)) {
   login_config.new(
     user: config.user,
     database: config.database,
     password: login_password(config.password),
-    parameters: [],
+    parameters:,
     channel_binding: login_config.PreferChannelBinding,
     protocol_version: message.Protocol30,
-    text: utf8_text(),
+    text:,
   )
   |> result.map_error(fn(config_error) {
     failure_with_no_query(
@@ -907,8 +926,9 @@ fn login_config_of(
 fn connection_config_of(
   config: Config,
   address: transport.Address,
-  login_config: login_config.LoginConfig(String),
-) -> connection_settings.ConnectionConfig(String) {
+  login_config: login_config.LoginConfig(text),
+  notices: Option(Subject(ServerNotice(text))),
+) -> connection_settings.ConnectionConfig(text) {
   connection_settings.ConnectionConfig(
     transport: transport.TransportConfig(
       address:,
@@ -926,9 +946,28 @@ fn connection_config_of(
     ),
     events: None,
     notifications: None,
-    notices: option.map(config.notices, sink.to(_, server_notice)),
+    notices: option.map(notices, sink.to(_, server_notice)),
     statements: statement_caching(config.statement_cache),
   )
+}
+
+/// The config of a connection that reads the server's own encoding as
+/// bytes, for `server_text`: `client_encoding` is `SQL_ASCII`, `options`
+/// are its startup options, and each notice goes to `notices`.
+@internal
+pub fn server_text_connection_config(
+  config: Config,
+  options: String,
+  notices: Subject(ServerNotice(BitArray)),
+) -> Result(
+  connection_settings.ConnectionConfig(BitArray),
+  Error(PostgresError),
+) {
+  use address <- result.try(address_of(config))
+  use login_config <- result.try(
+    login_config_of(config, server_encoded_text(), [#("options", options)]),
+  )
+  Ok(connection_config_of(config, address, login_config, Some(notices)))
 }
 
 /// The TLS setting of the driver for the TLS of the config.
@@ -980,12 +1019,14 @@ pub fn statement_caching(
   }
 }
 
-/// The notice of the client for a notice report of the driver.
+/// The notice of the client for a notice report of the driver, with the
+/// texts of the session.
 @internal
-pub fn server_notice(report: ServerReport(String)) -> ServerNotice {
-  let error.ServerError(
+pub fn server_notice(report: ServerReport(text)) -> ServerNotice(text) {
+  let ServerReport(
     severity:,
-    sql_state:,
+    localized_severity:,
+    code:,
     message:,
     detail:,
     hint:,
@@ -1001,12 +1042,11 @@ pub fn server_notice(report: ServerReport(String)) -> ServerNotice {
     file:,
     line:,
     routine:,
-    localized_severity:,
     other_fields:,
-  ) = error.report_to_server_error(report)
+  ) = report
   ServerNotice(
-    severity:,
-    sql_state:,
+    severity: error.severity_from_string(severity),
+    sql_state: sql_state.parse_sql_state(code),
     message:,
     detail:,
     hint:,
@@ -1040,7 +1080,11 @@ pub fn pool_event(
     pool_event.MemberDisconnected(slot:, error: end) ->
       Disconnected(
         slot:,
-        reason: failure(None, None, driver_executor.connection_end_reason(end)),
+        reason: failure(
+          None,
+          None,
+          driver_executor.connection_end_reason(end, identity),
+        ),
       )
     pool_event.MemberReconnected(slot:) -> Reconnected(slot:)
     pool_event.MemberConnectFailed(slot:, error: connect_error) ->
