@@ -34,6 +34,7 @@ import dream_postgres/secrets_test
 import dream_postgres/sql_state_test
 import dream_postgres/supervision_test
 import dream_postgres/table_test
+import dream_postgres/text_form_test
 import dream_postgres/text_search_vector_codecs_test
 import dream_postgres/time_codecs_test
 import dream_postgres/verify_test
@@ -64,6 +65,7 @@ pub fn main() {
     supervision_test.tests(),
     reconnect_test.tests(),
     codec_probe_test.tests(),
+    text_form_test.tests(),
     driver_executor_test.mapping_tests(),
     driver_executor_test.tests(),
     client_test.unit_tests(),
