@@ -9,6 +9,7 @@ import dream_test/unit
 import dream_test/unit_context.{before_all, describe, group, it}
 import fixtures/boot_checks
 import fixtures/no_database
+import fixtures/schema_changes.{check_after_dropping_not_null, check_unchanged}
 import fixtures/server_pools
 import fixtures/server_versions
 import gleam/list
@@ -18,6 +19,7 @@ import matchers/run_on_pool.{run_on_pool}
 import matchers/run_on_stopped_pool.{run_on_stopped_pool}
 import matchers/run_with_table.{run_with_table}
 import matchers/run_with_temporary_table.{run_with_temporary_table}
+import snippets/check_models.{check_models}
 
 /// `verify` on each driver server, with one pool for each server.
 pub fn tests() -> TestSuite {
@@ -27,6 +29,42 @@ pub fn tests() -> TestSuite {
     list.map(server_versions.all(), fn(version) {
       group(server_versions.group_name(version), [
         before_all(server_pools.choose_version(version)),
+        it(
+          "a module whose table did not change passes the schema check",
+          fn(pools) {
+            // Act and assert
+            pools
+            |> should
+            |> run_on_pool(check_unchanged(_, "schema_unchanged"))
+            |> be_ok()
+            |> be_equal(Nil)
+            |> or_fail_with("Expected the hash of the module to match")
+          },
+        ),
+        it("a column that lost NOT NULL fails the schema check", fn(pools) {
+          // Act and assert
+          pools
+          |> should
+          |> run_on_pool(check_after_dropping_not_null(_, "schema_not_null"))
+          |> be_error()
+          |> describe_each_error()
+          |> be_equal([
+            "failed: app/models/user: the schema of public.schema_not_null changed after the module was generated; generate it again",
+          ])
+          |> or_fail_with("Expected the module to be named as changed")
+        }),
+        it("check_models.gleam names a model whose schema changed", fn(pools) {
+          // Act and assert
+          pools
+          |> should
+          |> run_on_pool(check_models)
+          |> be_error()
+          |> describe_each_error()
+          |> be_equal([
+            "failed: app/models/user: the schema of public.users changed after the module was generated; generate it again",
+          ])
+          |> or_fail_with("Expected the user model to be named as changed")
+        }),
         it("every check passes on a table that fits the queries", fn(pools) {
           // Act and assert
           pools
@@ -148,6 +186,21 @@ pub fn tests() -> TestSuite {
           |> be_equal(["unavailable: the pool is stopped"])
           |> or_fail_with("Expected the stopped pool to be unavailable")
         }),
+        it(
+          "a stopped pool gives the error that stopped the schema check",
+          fn(pools) {
+            // Act and assert
+            pools
+            |> should
+            |> run_on_stopped_pool(check_models)
+            |> be_error()
+            |> describe_each_error()
+            |> be_equal([
+              "unavailable: dream_postgres.schema_fingerprint: the pool is stopped",
+            ])
+            |> or_fail_with("Expected the error of the stopped pool")
+          },
+        ),
       ])
     }),
   )

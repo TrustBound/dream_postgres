@@ -39,11 +39,12 @@ import dream_postgres/error.{
   QueryTimeout, ReaderDependsOnValue, RecorderNotStarted, RecorderStopped,
   RecordingInUse, RecordingNotDecoded, RecordingNotFound, RecordingNotRead,
   RecordingNotWritten, RequestNotMatched, RequestNotRecorded, RequestNotWritable,
-  RollbackAlsoFailed, SecretColumnNotReplaced, Server, SqlStatementFailed,
-  StatementChangedDuringRun, SubscriberHasNoProcess, TooManyRows,
-  UndecodableServerMessage, UnexpectedCommitAnswer, UnexpectedIdleMessage,
-  UnexpectedListenAnswer, UnexpectedNull, UnexpectedServerMessage, UnknownType,
-  UnlistedSeverity, UnreadableCatalog, ValueOutOfRange, WarningSeverity,
+  RollbackAlsoFailed, SchemaChanged, SecretColumnNotReplaced, Server,
+  SqlStatementFailed, StatementChangedDuringRun, SubscriberHasNoProcess,
+  TooManyRows, UndecodableServerMessage, UnexpectedCommitAnswer,
+  UnexpectedIdleMessage, UnexpectedListenAnswer, UnexpectedNull,
+  UnexpectedServerMessage, UnknownType, UnlistedSeverity, UnreadableCatalog,
+  ValueOutOfRange, WarningSeverity,
 }
 import dream_postgres/internal/driver/message.{ServerReport}
 import dream_postgres/raw.{
@@ -234,6 +235,7 @@ pub fn recorded_failure(reason: Reason) -> Option(RecordedFailure) {
     | PoolStartFailed(..)
     | PoolStopped
     | NoDatabaseToVerify
+    | SchemaChanged(..)
     | OptionsInNestedTransaction
     | UnexpectedCommitAnswer(..)
     | RollbackAlsoFailed(..)
