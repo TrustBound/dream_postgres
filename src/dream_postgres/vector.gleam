@@ -2,11 +2,13 @@
 //// `halfvec` and `sparsevec`. Each type is opaque, so a value always holds
 //// what pgvector takes: from 1 to 16000 dimensions of finite floats.
 
+import dream_postgres/internal/text_form/float_text.{float4_text}
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list
 import gleam/result
+import gleam/string
 
 /// A `vector`: floats of 4 bytes.
 pub opaque type Vector {
@@ -135,6 +137,42 @@ pub fn sparse_vector_to_dict(vector: SparseVector) -> Dict(Int, Float) {
 /// The number of dimensions of a sparse vector.
 pub fn sparse_vector_dimensions(vector: SparseVector) -> Int {
   vector.dimensions
+}
+
+/// The text of a vector, as pgvector writes it: `[1,2.5,0.1]`. Each
+/// float has the fewest digits that read back as the same float of 4
+/// bytes, so `0.1` is `0.1` and not `0.10000000149011612`.
+pub fn vector_to_string(vector: Vector) -> String {
+  floats_text(vector_to_list(vector))
+}
+
+/// The text of a half vector, as pgvector writes it: each float of 2 bytes
+/// as the float of 4 bytes it is, so `0.1` is `0.099975586`.
+pub fn half_vector_to_string(vector: HalfVector) -> String {
+  floats_text(half_vector_to_list(vector))
+}
+
+/// The text of a sparse vector, as pgvector writes it: each element that
+/// is not zero as its 1-based index and its float, then the dimensions,
+/// as in `{1:1.5,3:2}/5`.
+pub fn sparse_vector_to_string(vector: SparseVector) -> String {
+  let elements =
+    list.zip(
+      unpack_indices(vector.indices, []),
+      unpack_floats(vector.floats, FourBytes, []),
+    )
+    |> list.map(sparse_element_text)
+    |> string.join(",")
+  "{" <> elements <> "}/" <> int.to_string(vector.dimensions)
+}
+
+fn floats_text(floats: List(Float)) -> String {
+  "[" <> string.join(list.map(floats, float4_text), ",") <> "]"
+}
+
+fn sparse_element_text(element: #(Int, Float)) -> String {
+  let #(index, value) = element
+  int.to_string(index + 1) <> ":" <> float4_text(value)
 }
 
 // --- The binary forms, for the codecs ---------------------------------------
