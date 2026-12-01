@@ -1,6 +1,10 @@
 //// The Gleam values of PostgreSQL's full text search types: `tsvector`
 //// and `tsquery`.
 
+import gleam/int
+import gleam/list
+import gleam/string
+
 /// The weight of a lexeme's position. `D` is the default.
 pub type Weight {
   WeightA
@@ -32,4 +36,149 @@ pub type TsQuery {
   Or(TsQuery, TsQuery)
   /// `left <distance> right`: `right` follows `left` at `distance`.
   Phrase(distance: Int, left: TsQuery, right: TsQuery)
+}
+
+/// The text of a `tsvector`, as PostgreSQL writes it: each lexeme quoted,
+/// then its positions, as in `'a':1A 'cat' 'fat':2,3`. A position of
+/// weight `D` has no letter.
+pub fn ts_vector_to_string(vector: TsVector) -> String {
+  vector
+  |> list.map(lexeme_text)
+  |> string.join(" ")
+}
+
+/// The text of a `tsquery`, as PostgreSQL writes it:
+/// `'fat' & ( 'rat' | 'cat' )`. An operand is in parentheses when its
+/// operator binds less tightly than the one around it, and the right
+/// operand of `<->` is in parentheses when it is a `<->` too. The query of
+/// no terms is the empty text.
+pub fn ts_query_to_string(query: TsQuery) -> String {
+  query_text(query, outside_priority, False)
+}
+
+fn lexeme_text(lexeme: Lexeme) -> String {
+  quoted_word(lexeme.word) <> positions_text(lexeme.positions)
+}
+
+fn positions_text(positions: List(#(Int, Weight))) -> String {
+  case positions {
+    [] -> ""
+    _ -> ":" <> string.join(list.map(positions, position_text), ",")
+  }
+}
+
+fn position_text(position: #(Int, Weight)) -> String {
+  let #(place, weight) = position
+  int.to_string(place) <> position_weight_letter(weight)
+}
+
+fn position_weight_letter(weight: Weight) -> String {
+  case weight {
+    WeightD -> ""
+    _ -> weight_letter(weight)
+  }
+}
+
+fn weight_letter(weight: Weight) -> String {
+  case weight {
+    WeightA -> "A"
+    WeightB -> "B"
+    WeightC -> "C"
+    WeightD -> "D"
+  }
+}
+
+// A word in single quotes, with each quote and backslash doubled.
+fn quoted_word(word: String) -> String {
+  let escaped =
+    word
+    |> string.replace("\\", "\\\\")
+    |> string.replace("'", "''")
+  "'" <> escaped <> "'"
+}
+
+// How tightly each operator binds, as PostgreSQL ranks them.
+const outside_priority = 0
+
+const or_priority = 1
+
+const and_priority = 2
+
+const phrase_priority = 3
+
+const not_priority = 4
+
+// The text of a query inside an operator of `parent_priority`.
+// `right_of_phrase` says whether the query is the right operand of a
+// phrase operator.
+fn query_text(
+  query: TsQuery,
+  parent_priority: Int,
+  right_of_phrase: Bool,
+) -> String {
+  case query {
+    EmptyQuery -> ""
+    Term(word:, weights:, prefix:) ->
+      quoted_word(word) <> term_marks(weights, prefix)
+    Not(operand) -> "!" <> query_text(operand, not_priority, False)
+    And(left, right) ->
+      operator_text(left, " & ", right, and_priority, parent_priority, False)
+    Or(left, right) ->
+      operator_text(left, " | ", right, or_priority, parent_priority, False)
+    Phrase(distance:, left:, right:) ->
+      operator_text(
+        left,
+        phrase_operator(distance),
+        right,
+        phrase_priority,
+        parent_priority,
+        right_of_phrase,
+      )
+  }
+}
+
+fn operator_text(
+  left: TsQuery,
+  operator: String,
+  right: TsQuery,
+  priority: Int,
+  parent_priority: Int,
+  phrase_right_of_phrase: Bool,
+) -> String {
+  let text =
+    query_text(left, priority, False)
+    <> operator
+    <> query_text(right, priority, priority == phrase_priority)
+  case priority < parent_priority || phrase_right_of_phrase {
+    True -> "( " <> text <> " )"
+    False -> text
+  }
+}
+
+fn phrase_operator(distance: Int) -> String {
+  case distance {
+    1 -> " <-> "
+    _ -> " <" <> int.to_string(distance) <> "> "
+  }
+}
+
+// The marks after a term's word: `*` for a prefix, then its weights in the
+// order A, B, C, D.
+fn term_marks(weights: List(Weight), prefix: Bool) -> String {
+  let letters =
+    [WeightA, WeightB, WeightC, WeightD]
+    |> list.filter(list.contains(weights, _))
+    |> list.map(weight_letter)
+    |> string.concat
+  case prefix_mark(prefix) <> letters {
+    "" -> ""
+    marks -> ":" <> marks
+  }
+}
+
+fn prefix_mark(prefix: Bool) -> String {
+  case prefix {
+    True -> "*"
+    False -> ""
+  }
 }
