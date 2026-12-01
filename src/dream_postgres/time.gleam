@@ -1,0 +1,138 @@
+//// The Gleam values of PostgreSQL's time types that `gleam_time` does not
+//// have. Dates, times of day and timestamps use `gleam_time`'s own types.
+
+import gleam/int
+import gleam/string
+import gleam/time/calendar.{type TimeOfDay}
+
+/// An `interval`, as PostgreSQL stores it: months, days and microseconds,
+/// each kept apart. A month has no fixed number of days and a day has no
+/// fixed number of seconds (time zones), so the three parts do not fold
+/// into one duration.
+pub type Interval {
+  Interval(months: Int, days: Int, microseconds: Int)
+}
+
+/// A `timetz`: a time of day and its offset from UTC, in seconds east of
+/// UTC. `+02:00` is an offset of 7200.
+pub type TimeWithOffset {
+  TimeWithOffset(time: TimeOfDay, offset_seconds: Int)
+}
+
+/// A date or a timestamp that can be infinite. PostgreSQL stores
+/// `infinity` and `-infinity` in `date`, `timestamp` and `timestamptz`.
+pub type MaybeInfinite(a) {
+  Finite(value: a)
+  PositiveInfinity
+  NegativeInfinity
+}
+
+/// The text of an interval, as PostgreSQL writes it in its default
+/// `IntervalStyle`, `postgres`: `1 year 2 mons 3 days 01:02:03.000004`.
+/// Twelve months are a year. A part after a negative part has its own
+/// sign, so `-1 days +03:00:00` is a day back and three hours on.
+pub fn interval_to_string(interval: Interval) -> String {
+  let Interval(months:, days:, microseconds:) = interval
+  let #(text, after_negative) =
+    #("", False)
+    |> with_interval_part(months / 12, "year")
+    |> with_interval_part(months % 12, "mon")
+    |> with_interval_part(days, "day")
+  case microseconds == 0 && text != "" {
+    True -> text
+    False ->
+      text
+      <> part_space(text)
+      <> clock_sign(microseconds, after_negative)
+      <> clock_text(int.absolute_value(microseconds))
+  }
+}
+
+// A part of an interval that is not zero, after the text so far. The
+// second value says whether the last part written was negative.
+fn with_interval_part(
+  written: #(String, Bool),
+  value: Int,
+  unit: String,
+) -> #(String, Bool) {
+  let #(text, after_negative) = written
+  case value {
+    0 -> written
+    _ -> #(
+      text
+        <> part_space(text)
+        <> plus_after_negative(value, after_negative)
+        <> int.to_string(value)
+        <> " "
+        <> unit
+        <> plural_ending(value),
+      value < 0,
+    )
+  }
+}
+
+fn part_space(text: String) -> String {
+  case text {
+    "" -> ""
+    _ -> " "
+  }
+}
+
+fn plus_after_negative(value: Int, after_negative: Bool) -> String {
+  case after_negative && value > 0 {
+    True -> "+"
+    False -> ""
+  }
+}
+
+fn plural_ending(value: Int) -> String {
+  case value {
+    1 -> ""
+    _ -> "s"
+  }
+}
+
+fn clock_sign(microseconds: Int, after_negative: Bool) -> String {
+  case microseconds < 0, after_negative {
+    True, _ -> "-"
+    False, True -> "+"
+    False, False -> ""
+  }
+}
+
+fn clock_text(microseconds: Int) -> String {
+  let hours = microseconds / 3_600_000_000
+  let minutes = microseconds / 60_000_000 % 60
+  let seconds = microseconds / 1_000_000 % 60
+  two_digits(hours)
+  <> ":"
+  <> two_digits(minutes)
+  <> ":"
+  <> two_digits(seconds)
+  <> fraction_text(microseconds % 1_000_000)
+}
+
+fn two_digits(value: Int) -> String {
+  string.pad_start(int.to_string(value), to: 2, with: "0")
+}
+
+// The microseconds of a second, without the zeros at the end.
+fn fraction_text(microseconds: Int) -> String {
+  case microseconds {
+    0 -> ""
+    _ ->
+      "."
+      <> without_trailing_zeros(string.pad_start(
+        int.to_string(microseconds),
+        to: 6,
+        with: "0",
+      ))
+  }
+}
+
+fn without_trailing_zeros(digits: String) -> String {
+  case string.ends_with(digits, "0") {
+    True -> without_trailing_zeros(string.drop_end(digits, 1))
+    False -> digits
+  }
+}

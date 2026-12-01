@@ -1,0 +1,102 @@
+//// Every import line of `codec.built_in_codecs`, merged by module, with
+//// each name used, so that the test build proves that the lines compile.
+//// `codec_mapping_test` checks that these imports are the imports of the
+//// mappings.
+
+import dream_postgres/codec.{
+  bit_string, bool, box, bytea, circle, date, date_or_infinite, float,
+  half_vector, hstore, int, interval, interval_or_infinite, ip_network, json,
+  jsonb, line, line_segment, mac_address, numeric, path, point, polygon,
+  sparse_vector, text, text_search_query, text_search_vector, tid, time,
+  time_with_offset, timestamp, timestamp_or_infinite, timestamp_with_time_zone,
+  timestamp_with_time_zone_or_infinite, uuid, vector,
+}
+import dream_postgres/geometry.{
+  type Box, type Circle, type Line, type LineSegment, type Path, type Point,
+  type Polygon,
+}
+import dream_postgres/json.{type Json}
+import dream_postgres/network.{type IpNetwork, type MacAddress}
+import dream_postgres/text_search.{type TsQuery, type TsVector}
+import dream_postgres/tid.{type Tid}
+import dream_postgres/time.{
+  type Interval, type MaybeInfinite, type TimeWithOffset,
+}
+import dream_postgres/vector.{type HalfVector, type SparseVector, type Vector}
+import dream_uuid.{type Uuid}
+import gleam/dict.{type Dict}
+import gleam/option.{type Option}
+import gleam/time/calendar.{type Date, type TimeOfDay}
+import gleam/time/timestamp.{type Timestamp}
+
+/// A value of each Gleam type of the mappings.
+pub type MappedValues {
+  MappedValues(
+    uuid: Uuid,
+    json: Json,
+    date: Date,
+    maybe_date: MaybeInfinite(Date),
+    time_of_day: TimeOfDay,
+    time_with_offset: TimeWithOffset,
+    timestamp: Timestamp,
+    interval: Interval,
+    ip_network: IpNetwork,
+    mac_address: MacAddress,
+    tid: Tid,
+    hstore: Dict(String, Option(String)),
+    point: Point,
+    line: Line,
+    line_segment: LineSegment,
+    box: Box,
+    path: Path,
+    polygon: Polygon,
+    circle: Circle,
+    text_search_vector: TsVector,
+    text_search_query: TsQuery,
+    vector: Vector,
+    half_vector: HalfVector,
+    sparse_vector: SparseVector,
+  )
+}
+
+/// The name of each codec of the mappings.
+pub fn mapped_codec_names() -> List(String) {
+  [
+    codec.codec_name(int),
+    codec.codec_name(float),
+    codec.codec_name(bool),
+    codec.codec_name(text),
+    codec.codec_name(bytea),
+    codec.codec_name(uuid),
+    codec.codec_name(numeric),
+    codec.codec_name(json),
+    codec.codec_name(jsonb),
+    codec.codec_name(date),
+    codec.codec_name(date_or_infinite),
+    codec.codec_name(time),
+    codec.codec_name(time_with_offset),
+    codec.codec_name(timestamp),
+    codec.codec_name(timestamp_or_infinite),
+    codec.codec_name(timestamp_with_time_zone),
+    codec.codec_name(timestamp_with_time_zone_or_infinite),
+    codec.codec_name(interval),
+    codec.codec_name(interval_or_infinite),
+    codec.codec_name(ip_network),
+    codec.codec_name(mac_address),
+    codec.codec_name(bit_string),
+    codec.codec_name(tid),
+    codec.codec_name(hstore()),
+    codec.codec_name(point),
+    codec.codec_name(line),
+    codec.codec_name(line_segment),
+    codec.codec_name(box),
+    codec.codec_name(path),
+    codec.codec_name(polygon),
+    codec.codec_name(circle),
+    codec.codec_name(text_search_vector),
+    codec.codec_name(text_search_query),
+    codec.codec_name(vector),
+    codec.codec_name(half_vector),
+    codec.codec_name(sparse_vector),
+  ]
+}
