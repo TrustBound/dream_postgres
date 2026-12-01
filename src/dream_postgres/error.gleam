@@ -237,6 +237,10 @@ pub type Reason {
   /// `verify_queries` was given a connection with no database, such as the
   /// connection of a recorder in playback mode, so no query was checked.
   NoDatabaseToVerify
+  /// `boot_check.check_schema` found that the tables or the types of the
+  /// generated `module` changed after it was generated. Generate the module
+  /// again.
+  SchemaChanged(module: String, tables: List(String), types: List(String))
   /// A transaction inside a transaction sets an isolation level or read
   /// only. It runs as a savepoint, and a savepoint cannot change them.
   OptionsInNestedTransaction
@@ -1053,6 +1057,15 @@ pub fn postgres_error_to_dream_error(
     NoDatabaseToVerify ->
       Failed(
         prefix <> "the connection has no database to check the queries against",
+        error,
+      )
+    SchemaChanged(module:, tables:, types:) ->
+      Failed(
+        prefix
+          <> module
+          <> ": the schema of "
+          <> string.join(list.append(tables, types), ", ")
+          <> " changed after the module was generated; generate it again",
         error,
       )
     OptionsInNestedTransaction ->
