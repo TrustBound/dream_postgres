@@ -61,6 +61,7 @@ import simplifile
 import snippets/address_codec.{Address, address_codec}
 import snippets/answer_three_updates.{answer_three_updates}
 import snippets/answer_user_export.{answer_user_export}
+import snippets/answer_user_seven.{answer_user_seven}
 import snippets/answer_with_two_posts.{answer_with_two_posts}
 import snippets/booking_period_codec.{booking_period_codec}
 import snippets/check_database.{check_database}
@@ -822,6 +823,43 @@ pub fn unit_tests() -> TestSuite {
       |> have_kind_name()
       |> be_equal("failed")
       |> or_fail_with("Expected the kind failed")
+    }),
+    unit.it("answer_user_seven.gleam answers the user 7 itself", fn() {
+      // Act
+      let email =
+        query("SELECT email FROM users WHERE id = $1")
+        |> named("user.find")
+        |> parameter(codec.int, 7)
+        |> one(
+          single(codec.text),
+          pool.with_interceptor(no_database.connection(), answer_user_seven),
+        )
+
+      // Assert
+      email
+      |> should
+      |> be_ok()
+      |> be_equal("ada@example.com")
+      |> or_fail_with("Expected the interceptor to answer the user 7")
+    }),
+    unit.it("answer_user_seven.gleam sends every other user on", fn() {
+      // Act
+      let email =
+        query("SELECT email FROM users WHERE id = $1")
+        |> named("user.find")
+        |> parameter(codec.int, 8)
+        |> one(
+          single(codec.text),
+          pool.with_interceptor(no_database.connection(), answer_user_seven),
+        )
+
+      // Assert
+      email
+      |> should
+      |> be_error()
+      |> have_kind_name()
+      |> be_equal("failed")
+      |> or_fail_with("Expected the user 8 to go on to the database")
     }),
     unit.it("refuse_audit_copies.gleam refuses a COPY into audit_log", fn() {
       // Act

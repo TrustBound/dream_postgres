@@ -49,6 +49,7 @@ pub fn composite(
       |> result.map_error(fn(issue) { name_issue(type_name, issue) })
     },
     placeholder:,
+    reading: codec_type.unreadable(),
   )
 }
 

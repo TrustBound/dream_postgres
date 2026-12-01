@@ -12,7 +12,8 @@
 //// a multirange is `{[1,3),[5,7)}`.
 
 import dream_postgres/internal/codec/codec_type.{
-  type Codec, accepts, decode, encode, new,
+  type Codec, type Origin, type ReadIssue, ListOrigin, NotSameType, RangeOrigin,
+  accepts, coerce, decode, encode, new,
 }
 import dream_postgres/internal/codec/value_reading.{
   type DecodeIssue, type TypeLookup, Malformed, NullValue, utf8_bytes,
@@ -26,6 +27,7 @@ import dream_postgres/raw.{
   Multirange, Null, Pseudo, Range as RangeKind, Text,
 }
 import gleam/bit_array
+import gleam/dynamic.{type Dynamic}
 import gleam/int
 import gleam/list
 import gleam/result
@@ -78,6 +80,11 @@ pub fn range(element: Codec(a)) -> Codec(Range(a)) {
       }
     },
     placeholder: EmptyRange,
+    reading: codec_type.wrapped_reading(
+      element,
+      RangeOrigin,
+      fn(content, origin) { read_range(element, content, origin) },
+    ),
   )
 }
 
@@ -168,7 +175,70 @@ pub fn multirange(element: Codec(a)) -> Codec(List(Range(a))) {
       }
     },
     placeholder: [],
+    reading: codec_type.wrapped_reading(
+      element,
+      multirange_origin,
+      fn(content, origin) { read_multirange(element, content, origin) },
+    ),
   )
+}
+
+fn multirange_origin(element: Origin) -> Origin {
+  ListOrigin(element: RangeOrigin(element:))
+}
+
+fn read_range(
+  element: Codec(a),
+  content: Dynamic,
+  origin: Origin,
+) -> Result(Range(a), ReadIssue) {
+  case origin {
+    RangeOrigin(element: element_origin) ->
+      read_range_value(element, coerce(content), element_origin)
+    _ -> Error(NotSameType)
+  }
+}
+
+fn read_multirange(
+  element: Codec(a),
+  content: Dynamic,
+  origin: Origin,
+) -> Result(List(Range(a)), ReadIssue) {
+  case origin {
+    ListOrigin(element: RangeOrigin(element: element_origin)) ->
+      coerce(content)
+      |> list.try_map(read_range_value(element, _, element_origin))
+    _ -> Error(NotSameType)
+  }
+}
+
+fn read_range_value(
+  element: Codec(a),
+  value: Range(Dynamic),
+  origin: Origin,
+) -> Result(Range(a), ReadIssue) {
+  case value {
+    EmptyRange -> Ok(EmptyRange)
+    Range(lower:, upper:) -> {
+      use read_lower <- result.try(read_bound_value(element, lower, origin))
+      use read_upper <- result.try(read_bound_value(element, upper, origin))
+      Ok(Range(lower: read_lower, upper: read_upper))
+    }
+  }
+}
+
+fn read_bound_value(
+  element: Codec(a),
+  bound: Bound(Dynamic),
+  origin: Origin,
+) -> Result(Bound(a), ReadIssue) {
+  case bound {
+    Unbounded -> Ok(Unbounded)
+    Inclusive(value) ->
+      codec_type.read(element, value, origin) |> result.map(Inclusive)
+    Exclusive(value) ->
+      codec_type.read(element, value, origin) |> result.map(Exclusive)
+  }
 }
 
 // --- Types -------------------------------------------------------------------

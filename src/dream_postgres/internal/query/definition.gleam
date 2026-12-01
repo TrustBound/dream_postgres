@@ -6,12 +6,15 @@
 import dream_postgres/error.{
   type Reason, EncodeFailed, ParameterCountMismatch, ParameterTypeMismatch,
 }
-import dream_postgres/internal/codec/codec_type.{type Codec}
+import dream_postgres/internal/codec/codec_type.{
+  type Codec, type Origin, type ReadIssue, SecretValue, coerce,
+}
 import dream_postgres/internal/codec/value_reading.{type TypeLookup}
 import dream_postgres/internal/driver/message.{
   type Format, BinaryFormat, TextFormat,
 }
 import dream_postgres/raw.{type Cell, type TypeDescription}
+import gleam/dynamic.{type Dynamic}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -24,11 +27,16 @@ pub opaque type Query {
 
 /// A value with its codec, for a parameter of a query or a field of a
 /// composite value. The value itself is held only inside the functions
-/// that check and write it, so `string.inspect` of a value shows its
+/// that check, write and read it, so `string.inspect` of a value shows its
 /// codec and its sensitivity, never the value.
 pub opaque type Value {
   Value(
     codec_name: String,
+    /// The value, for `read`. A function, so that `string.inspect` does
+    /// not show it.
+    content: fn() -> Dynamic,
+    /// What the value is, as its codec tells a reader.
+    origin: Origin,
     format: Format,
     sensitivity: Sensitivity,
     accepts: fn(TypeDescription, TypeLookup) -> Bool,
@@ -105,6 +113,8 @@ pub fn parameter_count(query: Query) -> Int {
 pub fn value_of(codec: Codec(a), value: a) -> Value {
   Value(
     codec_name: codec_type.name(codec),
+    content: fn() { coerce(value) },
+    origin: codec_type.origin(codec),
     format: codec_type.format(codec),
     sensitivity: NotSecret,
     accepts: fn(description, lookup) {
@@ -211,6 +221,15 @@ fn write_event(value: Value, cell: Cell) -> WriteEvent {
 /// The name of the codec of a value.
 pub fn codec_name(value: Value) -> String {
   value.codec_name
+}
+
+/// The value as the codec's type. A secret value is never read, and a
+/// value of another type is an error.
+pub fn read(value: Value, codec: Codec(a)) -> Result(a, ReadIssue) {
+  case value.sensitivity {
+    Secret -> Error(SecretValue)
+    NotSecret -> codec_type.read(codec, value.content(), value.origin)
+  }
 }
 
 /// The parameters of a query, written for the Bind message.

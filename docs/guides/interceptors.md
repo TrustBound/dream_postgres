@@ -10,6 +10,7 @@ An interceptor is a function that each request of a connection goes through befo
 - [What goes through the chain](#what-goes-through-the-chain)
 - [Answer with no database](#answer-with-no-database)
 - [Build or change an answer](#build-or-change-an-answer)
+- [Read a parameter](#read-a-parameter)
 - [Read and answer a COPY](#read-and-answer-a-copy)
 - [Simulate a failure](#simulate-a-failure)
 - [Where to go next](#where-to-go-next)
@@ -402,6 +403,45 @@ fn is_password(column: ColumnDescription(String)) -> Bool {
   column.name == "password"
 }
 ```
+
+## Read a parameter
+
+An interceptor reads the value of a parameter with `read_parameter` and a codec. The codec names the type again, because each parameter of a request has its own type. A codec of another type gives an error, never a value of the wrong type: `read_parameter(id, text)` on an `int` parameter gives `DifferentType`. A parameter of `query.secret_parameter` is never read.
+
+### Answer one user without the database <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/answer_user_seven.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```gleam
+import dream_postgres/codec.{type Field, field, int, text}
+import dream_postgres/interceptor.{
+  type Outcome, type Request, column, read_parameter, rows,
+}
+import gleam/option.{Some}
+
+/// Answers `user.find` for the user 7 without the database. Every other
+/// request goes on to the database.
+pub fn answer_user_seven(
+  request: Request,
+  next: fn(Request) -> Outcome,
+) -> Outcome {
+  case request.name, request.parameters {
+    Some("user.find"), [id] -> answer_user(id, request, next)
+    _, _ -> next(request)
+  }
+}
+
+fn answer_user(
+  id: Field,
+  request: Request,
+  next: fn(Request) -> Outcome,
+) -> Outcome {
+  case read_parameter(id, int) {
+    Ok(7) -> rows([column("email", "text")], [[field(text, "ada@example.com")]])
+    _ -> next(request)
+  }
+}
+```
+
+A `custom` or `enum` codec reads a parameter of a `custom` or `enum` codec through its text form, the text that PostgreSQL reads.
 
 ## Read and answer a COPY
 

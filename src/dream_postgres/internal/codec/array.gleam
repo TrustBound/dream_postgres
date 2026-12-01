@@ -5,7 +5,8 @@
 //// This module is internal to Dream Postgres.
 
 import dream_postgres/internal/codec/codec_type.{
-  type Codec, accepts, decode, encode, new,
+  type Codec, type Origin, type ReadIssue, ListOrigin, NotSameType, accepts,
+  coerce, decode, encode, new,
 }
 import dream_postgres/internal/codec/value_reading.{
   type DecodeIssue, type TypeLookup, Malformed, NullValue, utf8_bytes,
@@ -16,6 +17,7 @@ import dream_postgres/raw.{
   Multirange, Null, Pseudo, Range, Text,
 }
 import gleam/bit_array
+import gleam/dynamic.{type Dynamic}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -58,7 +60,25 @@ pub fn array(element: Codec(a)) -> Codec(List(a)) {
       }
     },
     placeholder: [],
+    reading: codec_type.wrapped_reading(
+      element,
+      ListOrigin,
+      fn(content, origin) { read_array(element, content, origin) },
+    ),
   )
+}
+
+fn read_array(
+  element: Codec(a),
+  content: Dynamic,
+  origin: Origin,
+) -> Result(List(a), ReadIssue) {
+  case origin {
+    ListOrigin(element: element_origin) ->
+      coerce(content)
+      |> list.try_map(codec_type.read(element, _, element_origin))
+    _ -> Error(NotSameType)
+  }
 }
 
 fn array_accepts(

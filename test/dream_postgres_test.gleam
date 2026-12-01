@@ -24,6 +24,7 @@ import dream_postgres/posix_test
 import dream_postgres/query_test
 import dream_postgres/query_timeout_test
 import dream_postgres/raw_test
+import dream_postgres/read_parameter_test
 import dream_postgres/reconnect_test
 import dream_postgres/recorder_test
 import dream_postgres/recording_test
@@ -73,6 +74,7 @@ pub fn main() {
     raw_test.tests(),
     copy_stream_test.tests(),
     copy_test.tests(),
+    read_parameter_test.tests(),
     table_test.tests(),
     recording_test.tests(),
     secrets_test.unit_tests(),

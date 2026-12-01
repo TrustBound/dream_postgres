@@ -30,7 +30,8 @@
 
 import dream_postgres/internal/codec/array
 import dream_postgres/internal/codec/codec_type.{
-  accepts_function, decode_function, encode_function, new,
+  type Origin, type ReadIssue, NotSameType, OptionOrigin, accepts_function,
+  coerce, decode_function, encode_function, new, text_reading, wrapped_reading,
 }
 import dream_postgres/internal/codec/hstore
 import dream_postgres/internal/codec/range as range_codecs
@@ -46,6 +47,7 @@ import dream_postgres/raw.{
 }
 import gleam/bit_array
 import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -136,8 +138,34 @@ pub fn nullable(inner: Codec(a)) -> Codec(Option(a)) {
       }
     },
     placeholder: None,
+    reading: wrapped_reading(hidden_inner, OptionOrigin, fn(content, origin) {
+      read_option(hidden_inner, content, origin)
+    }),
   )
   |> Codec
+}
+
+fn read_option(
+  inner: codec_type.Codec(a),
+  content: Dynamic,
+  origin: Origin,
+) -> Result(Option(a), ReadIssue) {
+  case origin {
+    OptionOrigin(inner: inner_origin) ->
+      read_present(inner, coerce(content), inner_origin)
+    _ -> Error(NotSameType)
+  }
+}
+
+fn read_present(
+  inner: codec_type.Codec(a),
+  value: Option(Dynamic),
+  origin: Origin,
+) -> Result(Option(a), ReadIssue) {
+  case value {
+    Some(present) -> codec_type.read(inner, present, origin) |> result.map(Some)
+    None -> Ok(None)
+  }
 }
 
 /// A codec of a one-dimensional array, as a `List`. An element that is NULL
@@ -203,6 +231,10 @@ pub fn enum(
       decode_enum_label(values, label)
     },
     placeholder: first.0,
+    reading: text_reading(enum_label(values, _, type_name), parse_enum_label(
+      values,
+      _,
+    )),
   )
   |> Codec
 }
@@ -232,8 +264,17 @@ fn encode_enum_label(
   value: a,
   type_name: String,
 ) -> Result(Cell, String) {
+  enum_label(values, value, type_name)
+  |> result.map(fn(label) { Binary(bit_array.from_string(label)) })
+}
+
+fn enum_label(
+  values: List(#(a, String)),
+  value: a,
+  type_name: String,
+) -> Result(String, String) {
   case list.find(values, fn(pair) { pair.0 == value }) {
-    Ok(#(_, label)) -> Ok(Binary(bit_array.from_string(label)))
+    Ok(#(_, label)) -> Ok(label)
     Error(Nil) -> Error("the value is not one of the labels of " <> type_name)
   }
 }
@@ -242,10 +283,16 @@ fn decode_enum_label(
   values: List(#(a, String)),
   label: String,
 ) -> Result(a, DecodeIssue) {
+  parse_enum_label(values, label) |> result.map_error(Malformed)
+}
+
+fn parse_enum_label(
+  values: List(#(a, String)),
+  label: String,
+) -> Result(a, String) {
   case list.find(values, fn(pair) { pair.1 == label }) {
     Ok(#(found, _)) -> Ok(found)
-    Error(Nil) ->
-      Error(Malformed("the label " <> label <> " is not a label of the codec"))
+    Error(Nil) -> Error("the label " <> label <> " is not a label of the codec")
   }
 }
 
@@ -304,8 +351,13 @@ pub fn custom(
       from_text(text) |> result.map_error(Malformed)
     },
     placeholder:,
+    reading: text_reading(custom_text(to_text, _), from_text),
   )
   |> Codec
+}
+
+fn custom_text(to_text: fn(a) -> String, value: a) -> Result(String, String) {
+  Ok(to_text(value))
 }
 
 // --- Built-in codecs ----------------------------------------------------------
