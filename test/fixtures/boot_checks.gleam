@@ -6,6 +6,7 @@
 import dream_postgres/boot_check.{type QueryCheck, command_check, query_check}
 import dream_postgres/codec
 import dream_postgres/query.{named, parameter, query}
+import dream_postgres/range.{type Range, EmptyRange}
 import dream_postgres/row.{column, row}
 
 /// The columns of the table, as SQL for `CREATE TEMPORARY TABLE`.
@@ -16,6 +17,11 @@ pub const changed_columns = "(id int4, email text, nickname int4)"
 
 /// The columns of the table with no `nickname`.
 pub const missing_columns = "(id int4, email text)"
+
+/// The columns of the table `checked_events`: an array, a range and a
+/// multirange.
+pub const container_columns =
+  "(tags text[], during int4range, spans int4multirange)"
 
 /// Every query of the table: `user.read`, `user.create` and
 /// `user.delete`.
@@ -123,4 +129,81 @@ pub fn add_one() -> QueryCheck {
   |> named("server.add_one")
   |> parameter(codec.int, codec.codec_placeholder(codec.int))
   |> query_check(row.single(codec.int))
+}
+
+/// `event.tags`: reads an array column of the table `checked_events`.
+///
+/// ## Example
+///
+/// ```gleam
+/// verify(connection, [[boot_checks.read_array()]])
+/// ```
+pub fn read_array() -> QueryCheck {
+  query("SELECT tags FROM checked_events")
+  |> named("event.tags")
+  |> query_check(row.single(codec.array(codec.text)))
+}
+
+/// `event.during`: reads a range column of the table `checked_events`.
+///
+/// ## Example
+///
+/// ```gleam
+/// verify(connection, [[boot_checks.read_range()]])
+/// ```
+pub fn read_range() -> QueryCheck {
+  query("SELECT during FROM checked_events")
+  |> named("event.during")
+  |> query_check(row.single(codec.range(codec.int)))
+}
+
+/// `event.spans`: reads a multirange column of the table `checked_events`.
+///
+/// ## Example
+///
+/// ```gleam
+/// verify(connection, [[boot_checks.read_multirange()]])
+/// ```
+pub fn read_multirange() -> QueryCheck {
+  query("SELECT spans FROM checked_events")
+  |> named("event.spans")
+  |> query_check(row.single(codec.multirange(codec.int)))
+}
+
+/// `event.row`: reads each row of the table `checked_events` as a value of
+/// its composite type.
+///
+/// ## Example
+///
+/// ```gleam
+/// verify(connection, [[boot_checks.read_composite()]])
+/// ```
+pub fn read_composite() -> QueryCheck {
+  query("SELECT checked_events FROM checked_events")
+  |> named("event.row")
+  |> query_check(row.single(event_codec()))
+}
+
+fn event_codec() -> codec.Codec(#(List(String), Range(Int), List(Range(Int)))) {
+  row.composite(
+    "checked_events",
+    read: {
+      use tags <- column(codec.array(codec.text))
+      use during <- column(codec.range(codec.int))
+      use spans <- column(codec.multirange(codec.int))
+      row(#(tags, during, spans))
+    },
+    write: event_fields,
+    placeholder: #([], EmptyRange, []),
+  )
+}
+
+fn event_fields(
+  event: #(List(String), Range(Int), List(Range(Int))),
+) -> List(codec.Field) {
+  [
+    codec.field(codec.array(codec.text), event.0),
+    codec.field(codec.range(codec.int), event.1),
+    codec.field(codec.multirange(codec.int), event.2),
+  ]
 }
