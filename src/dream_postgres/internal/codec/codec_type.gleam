@@ -21,6 +21,7 @@ import dream_postgres/internal/codec/value_reading.{
   type DecodeIssue, type TypeLookup,
 }
 import dream_postgres/internal/codec/vector as vector_codecs
+import dream_postgres/internal/codec/versioned_text as versioned_text_codecs
 import dream_postgres/internal/driver/message.{type Format, BinaryFormat}
 import dream_postgres/json as json_values
 import dream_postgres/network as network_values
@@ -740,5 +741,101 @@ pub const uuid =
     encode: scalar_codecs.encode_uuid,
     decode: scalar_codecs.decode_uuid,
     placeholder: dream_uuid.nil,
+    reading: ReadByType,
+  )
+
+pub const money =
+  Codec(
+    name: "money",
+    gleam_type: "Int",
+    format: BinaryFormat,
+    accepts: scalar_codecs.accepts_money,
+    encode: scalar_codecs.encode_money,
+    decode: scalar_codecs.decode_money,
+    placeholder: 0,
+    reading: ReadByType,
+  )
+
+pub const log_sequence_number =
+  Codec(
+    name: "log sequence number",
+    gleam_type: "Int",
+    format: BinaryFormat,
+    accepts: scalar_codecs.accepts_log_sequence_number,
+    encode: scalar_codecs.encode_unsigned_int8,
+    decode: scalar_codecs.decode_unsigned_int8,
+    placeholder: 0,
+    reading: ReadByType,
+  )
+
+pub const transaction_id =
+  Codec(
+    name: "transaction id",
+    gleam_type: "Int",
+    format: BinaryFormat,
+    accepts: scalar_codecs.accepts_transaction_id,
+    encode: scalar_codecs.encode_unsigned_int8,
+    decode: scalar_codecs.decode_unsigned_int8,
+    placeholder: 0,
+    reading: ReadByType,
+  )
+
+pub const xml =
+  Codec(
+    name: "xml",
+    gleam_type: "String",
+    format: BinaryFormat,
+    accepts: scalar_codecs.accepts_xml,
+    encode: scalar_codecs.encode_text,
+    decode: scalar_codecs.decode_text,
+    placeholder: "",
+    reading: ReadByType,
+  )
+
+pub const json_path =
+  Codec(
+    name: "json path",
+    gleam_type: "String",
+    format: BinaryFormat,
+    accepts: versioned_text_codecs.accepts_json_path,
+    encode: versioned_text_codecs.encode_versioned_text,
+    decode: versioned_text_codecs.decode_versioned_text,
+    placeholder: "",
+    reading: ReadByType,
+  )
+
+pub const label_path =
+  Codec(
+    name: "label path",
+    gleam_type: "String",
+    format: BinaryFormat,
+    accepts: versioned_text_codecs.accepts_label_path,
+    encode: versioned_text_codecs.encode_versioned_text,
+    decode: versioned_text_codecs.decode_versioned_text,
+    placeholder: "",
+    reading: ReadByType,
+  )
+
+pub const label_path_query =
+  Codec(
+    name: "label path query",
+    gleam_type: "String",
+    format: BinaryFormat,
+    accepts: versioned_text_codecs.accepts_label_path_query,
+    encode: versioned_text_codecs.encode_versioned_text,
+    decode: versioned_text_codecs.decode_versioned_text,
+    placeholder: "",
+    reading: ReadByType,
+  )
+
+pub const label_path_text_query =
+  Codec(
+    name: "label path text query",
+    gleam_type: "String",
+    format: BinaryFormat,
+    accepts: versioned_text_codecs.accepts_label_path_text_query,
+    encode: versioned_text_codecs.encode_versioned_text,
+    decode: versioned_text_codecs.decode_versioned_text,
+    placeholder: "",
     reading: ReadByType,
   )

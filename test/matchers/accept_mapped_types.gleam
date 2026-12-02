@@ -1,7 +1,7 @@
-//// A matcher that checks a built-in codec against its mapping in
-//// `codec.built_in_codecs`, on a probe server.
+//// A matcher that checks a standard codec against its mapping in
+//// `codec.standard_codecs`, on a probe server.
 
-import dream_postgres/codec.{type Codec, built_in_codecs, codec_to_hidden}
+import dream_postgres/codec.{type Codec, codec_to_hidden, standard_codecs}
 import dream_postgres/internal/codec/codec_type
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
@@ -45,7 +45,7 @@ fn refused_types(
   let found = {
     use session <- result.try(probe_sessions.chosen(sessions))
     use mapping <- result.map(
-      list.find(built_in_codecs(), fn(mapping) { mapping.code == code })
+      list.find(standard_codecs(), fn(mapping) { mapping.code == code })
       |> result.replace_error("no mapping has the code " <> code),
     )
     list.filter(mapping.postgres_types, refused(session, codec, _))

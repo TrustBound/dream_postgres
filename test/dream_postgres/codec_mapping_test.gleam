@@ -1,8 +1,8 @@
-//// `codec.built_in_codecs`: what each mapping says against what its codec
+//// `codec.standard_codecs`: what each mapping says against what its codec
 //// accepts on PostgreSQL 16 to 19, the imports of the mappings, and the
 //// snippet that finds the codec of a column type.
 
-import dream_postgres/codec.{CodecMapping, built_in_codecs}
+import dream_postgres/codec.{CodecMapping, standard_codecs}
 import dream_test/context
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -17,7 +17,7 @@ import snippets/codec_for_type.{codec_for_type}
 
 /// The tests that need no server.
 pub fn unit_tests() -> TestSuite {
-  unit_describe("codec.built_in_codecs", [
+  unit_describe("codec.standard_codecs", [
     unit_it("finds the int codec for int4", fn() {
       // Act and assert
       codec_for_type("int4")
@@ -51,17 +51,17 @@ pub fn unit_tests() -> TestSuite {
       )
       |> or_fail_with("Expected the mapping of codec.date")
     }),
-    unit_it("finds no codec for money", fn() {
+    unit_it("finds no codec for pg_snapshot", fn() {
       // Act and assert
-      codec_for_type("money")
+      codec_for_type("pg_snapshot")
       |> should
       |> be_error()
       |> be_equal(Nil)
-      |> or_fail_with("Expected no built-in codec for money")
+      |> or_fail_with("Expected no standard codec for pg_snapshot")
     }),
     unit_it("names imports that compile", fn() {
       // Act and assert
-      built_in_codecs()
+      standard_codecs()
       |> should
       |> match_imports_of_file("test/snippets/codec_mapping_imports.gleam")
       |> or_fail_with("Expected the imports of the imports snippet")
@@ -72,7 +72,7 @@ pub fn unit_tests() -> TestSuite {
 /// The check of each mapping on each driver server.
 pub fn tests() -> TestSuite {
   describe(
-    "codec.built_in_codecs on PostgreSQL 16 to 19",
+    "codec.standard_codecs on PostgreSQL 16 to 19",
     context.setup(probe_sessions.start, teardown: probe_sessions.stop),
     list.map(server_versions.all(), fn(version) {
       group(server_versions.group_name(version), [
@@ -407,6 +407,97 @@ pub fn tests() -> TestSuite {
             |> be_equal([])
             |> or_fail_with(
               "Expected text_search_query to accept each type of its mapping",
+            )
+          },
+        ),
+        it("xml reads every PostgreSQL type of its mapping", fn(sessions) {
+          // Act and assert
+          codec.xml
+          |> should
+          |> accept_mapped_types(sessions, "xml")
+          |> be_equal([])
+          |> or_fail_with("Expected xml to accept each type of its mapping")
+        }),
+        it("json_path reads every PostgreSQL type of its mapping", fn(sessions) {
+          // Act and assert
+          codec.json_path
+          |> should
+          |> accept_mapped_types(sessions, "json_path")
+          |> be_equal([])
+          |> or_fail_with(
+            "Expected json_path to accept each type of its mapping",
+          )
+        }),
+        it("money reads every PostgreSQL type of its mapping", fn(sessions) {
+          // Act and assert
+          codec.money
+          |> should
+          |> accept_mapped_types(sessions, "money")
+          |> be_equal([])
+          |> or_fail_with("Expected money to accept each type of its mapping")
+        }),
+        it(
+          "log_sequence_number reads every PostgreSQL type of its mapping",
+          fn(sessions) {
+            // Act and assert
+            codec.log_sequence_number
+            |> should
+            |> accept_mapped_types(sessions, "log_sequence_number")
+            |> be_equal([])
+            |> or_fail_with(
+              "Expected log_sequence_number to accept each type of its mapping",
+            )
+          },
+        ),
+        it(
+          "transaction_id reads every PostgreSQL type of its mapping",
+          fn(sessions) {
+            // Act and assert
+            codec.transaction_id
+            |> should
+            |> accept_mapped_types(sessions, "transaction_id")
+            |> be_equal([])
+            |> or_fail_with(
+              "Expected transaction_id to accept each type of its mapping",
+            )
+          },
+        ),
+        it(
+          "label_path reads every PostgreSQL type of its mapping",
+          fn(sessions) {
+            // Act and assert
+            codec.label_path
+            |> should
+            |> accept_mapped_types(sessions, "label_path")
+            |> be_equal([])
+            |> or_fail_with(
+              "Expected label_path to accept each type of its mapping",
+            )
+          },
+        ),
+        it(
+          "label_path_query reads every PostgreSQL type of its mapping",
+          fn(sessions) {
+            // Act and assert
+            codec.label_path_query
+            |> should
+            |> accept_mapped_types(sessions, "label_path_query")
+            |> be_equal([])
+            |> or_fail_with(
+              "Expected label_path_query to accept each type of its mapping",
+            )
+          },
+        ),
+        it(
+          "label_path_text_query reads every PostgreSQL type of its mapping",
+          fn(sessions) {
+            // Act and assert
+            codec.label_path_text_query
+            |> should
+            |> accept_mapped_types(sessions, "label_path_text_query")
+            |> be_equal([])
+            |> or_fail_with(
+              "Expected label_path_text_query to accept each type of its mapping",
             )
           },
         ),
