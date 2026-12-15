@@ -1,4 +1,4 @@
-//// Every import line of `codec.built_in_codecs`, merged by module, with
+//// Every import line of `codec.standard_codecs`, merged by module, with
 //// each name used, so that the test build proves that the lines compile.
 //// `codec_mapping_test` checks that these imports are the imports of the
 //// mappings.
@@ -6,10 +6,11 @@
 import dream_postgres/codec.{
   bit_string, bool, box, bytea, circle, date, date_or_infinite, float,
   half_vector, hstore, int, interval, interval_or_infinite, ip_network, json,
-  jsonb, line, line_segment, mac_address, numeric, path, point, polygon,
-  sparse_vector, text, text_search_query, text_search_vector, tid, time,
+  json_path, jsonb, label_path, label_path_query, label_path_text_query, line,
+  line_segment, log_sequence_number, mac_address, money, numeric, path, point,
+  polygon, sparse_vector, text, text_search_query, text_search_vector, tid, time,
   time_with_offset, timestamp, timestamp_or_infinite, timestamp_with_time_zone,
-  timestamp_with_time_zone_or_infinite, uuid, vector,
+  timestamp_with_time_zone_or_infinite, transaction_id, uuid, vector, xml,
 }
 import dream_postgres/geometry.{
   type Box, type Circle, type Line, type LineSegment, type Path, type Point,
@@ -66,7 +67,12 @@ pub fn mapped_codec_names() -> List(String) {
     codec.codec_name(float),
     codec.codec_name(bool),
     codec.codec_name(text),
+    codec.codec_name(xml),
+    codec.codec_name(json_path),
     codec.codec_name(bytea),
+    codec.codec_name(money),
+    codec.codec_name(log_sequence_number),
+    codec.codec_name(transaction_id),
     codec.codec_name(uuid),
     codec.codec_name(numeric),
     codec.codec_name(json),
@@ -95,6 +101,9 @@ pub fn mapped_codec_names() -> List(String) {
     codec.codec_name(circle),
     codec.codec_name(text_search_vector),
     codec.codec_name(text_search_query),
+    codec.codec_name(label_path),
+    codec.codec_name(label_path_query),
+    codec.codec_name(label_path_text_query),
     codec.codec_name(vector),
     codec.codec_name(half_vector),
     codec.codec_name(sparse_vector),

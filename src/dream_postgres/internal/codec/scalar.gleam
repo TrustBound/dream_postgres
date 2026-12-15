@@ -1,5 +1,6 @@
-//// The codecs of the plain types: `int`, `float`, `bool`, `text`, `bytea`
-//// and `uuid`. Each reads and writes PostgreSQL's binary format.
+//// The codecs of the plain types: `int`, `float`, `bool`, `text`, `bytea`,
+//// `uuid`, `money`, `log_sequence_number`, `transaction_id` and `xml`.
+//// Each reads and writes PostgreSQL's binary format.
 ////
 //// This module is internal to Dream Postgres.
 
@@ -70,6 +71,80 @@ pub fn decode_int(
     _, <<number:signed-size(32)>> -> Ok(number)
     _, <<number:signed-size(64)>> -> Ok(number)
     _, _ -> Error(wrong_size(description, bytes))
+  }
+}
+
+// --- money ---------------------------------------------------------------------
+
+pub fn accepts_money(
+  description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Bool {
+  is_base(description, ["money"])
+}
+
+pub fn encode_money(
+  value: Int,
+  _description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Result(Cell, String) {
+  in_range(
+    value,
+    -9_223_372_036_854_775_808,
+    9_223_372_036_854_775_807,
+    "money",
+  )
+  |> result.replace(Binary(<<value:size(64)>>))
+}
+
+pub fn decode_money(
+  value: Cell,
+  description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Result(Int, DecodeIssue) {
+  use bytes <- result.try(binary_bytes(value))
+  case bytes {
+    <<number:signed-size(64)>> -> Ok(number)
+    _ -> Error(wrong_size(description, bytes))
+  }
+}
+
+// --- log_sequence_number and transaction_id ------------------------------------
+
+pub fn accepts_log_sequence_number(
+  description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Bool {
+  is_base(description, ["pg_lsn"])
+}
+
+pub fn accepts_transaction_id(
+  description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Bool {
+  is_base(description, ["xid8"])
+}
+
+/// Writes a `pg_lsn` or an `xid8`: 64 bits with no sign.
+pub fn encode_unsigned_int8(
+  value: Int,
+  description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Result(Cell, String) {
+  in_range(value, 0, 18_446_744_073_709_551_615, description.name)
+  |> result.replace(Binary(<<value:size(64)>>))
+}
+
+/// Reads a `pg_lsn` or an `xid8`: 64 bits with no sign.
+pub fn decode_unsigned_int8(
+  value: Cell,
+  description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Result(Int, DecodeIssue) {
+  use bytes <- result.try(binary_bytes(value))
+  case bytes {
+    <<number:unsigned-size(64)>> -> Ok(number)
+    _ -> Error(wrong_size(description, bytes))
   }
 }
 
@@ -170,6 +245,14 @@ pub fn decode_text(
   _lookup: TypeLookup,
 ) -> Result(String, DecodeIssue) {
   utf8_text(value)
+}
+
+// --- xml -----------------------------------------------------------------------
+
+/// `xml` is its text in the binary format, so the codec writes and reads
+/// it with `encode_text` and `decode_text`.
+pub fn accepts_xml(description: TypeDescription, _lookup: TypeLookup) -> Bool {
+  is_base(description, ["xml"])
 }
 
 // --- bytea ---------------------------------------------------------------------

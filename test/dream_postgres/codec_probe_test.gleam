@@ -1163,11 +1163,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "top.science.astronomy"
             |> should
-            |> write_on_server(
-              sessions,
-              probe_types.text_form_codec("ltree"),
-              "ltree",
-            )
+            |> write_on_server(sessions, codec.label_path, "ltree")
             |> be_ok()
             |> be_some()
             |> be_equal("top.science.astronomy")
@@ -1179,11 +1175,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("top.science.astronomy")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.text_form_codec("ltree"),
-              "ltree",
-            )
+            |> read_on_server(sessions, codec.label_path, "ltree")
             |> be_ok()
             |> be_equal("top.science.astronomy")
             |> or_fail_with(
@@ -3443,7 +3435,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> write_on_server(
               sessions,
-              codec.array(codec.nullable(probe_types.text_form_codec("ltree"))),
+              codec.array(codec.nullable(codec.label_path)),
               "ltree[]",
             )
             |> be_ok()
@@ -3457,7 +3449,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> read_on_server(
               sessions,
-              codec.array(codec.nullable(probe_types.text_form_codec("ltree"))),
+              codec.array(codec.nullable(codec.label_path)),
               "ltree[]",
             )
             |> be_ok()
@@ -3472,7 +3464,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> write_on_server(
               sessions,
-              codec.array(probe_types.text_form_codec("ltree")),
+              codec.array(codec.label_path),
               "ltree[]",
             )
             |> be_ok()
@@ -3486,7 +3478,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> read_on_server(
               sessions,
-              codec.array(probe_types.text_form_codec("ltree")),
+              codec.array(codec.label_path),
               "ltree[]",
             )
             |> be_ok()
@@ -3500,11 +3492,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "top.*"
             |> should
-            |> write_on_server(
-              sessions,
-              probe_types.text_form_codec("lquery"),
-              "lquery",
-            )
+            |> write_on_server(sessions, codec.label_path_query, "lquery")
             |> be_ok()
             |> be_some()
             |> be_equal("top.*")
@@ -3514,11 +3502,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("top.*")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.text_form_codec("lquery"),
-              "lquery",
-            )
+            |> read_on_server(sessions, codec.label_path_query, "lquery")
             |> be_ok()
             |> be_equal("top.*")
             |> or_fail_with(
@@ -3531,7 +3515,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> write_on_server(
               sessions,
-              probe_types.text_form_codec("ltxtquery"),
+              codec.label_path_text_query,
               "ltxtquery",
             )
             |> be_ok()
@@ -3545,7 +3529,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> read_on_server(
               sessions,
-              probe_types.text_form_codec("ltxtquery"),
+              codec.label_path_text_query,
               "ltxtquery",
             )
             |> be_ok()
@@ -3616,13 +3600,9 @@ pub fn tests() -> TestSuite {
           }),
           it("writes money $12.50", fn(sessions) {
             // Act and assert
-            "$12.50"
+            1250
             |> should
-            |> write_on_server(
-              sessions,
-              probe_types.text_form_codec("money"),
-              "money",
-            )
+            |> write_on_server(sessions, codec.money, "money")
             |> be_ok()
             |> be_some()
             |> be_equal("$12.50")
@@ -3632,13 +3612,9 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("$12.50")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.text_form_codec("money"),
-              "money",
-            )
+            |> read_on_server(sessions, codec.money, "money")
             |> be_ok()
-            |> be_equal("$12.50")
+            |> be_equal(1250)
             |> or_fail_with(
               "Expected the money $12.50 to read as its Gleam value",
             )
@@ -3647,11 +3623,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "<a>b</a>"
             |> should
-            |> write_on_server(
-              sessions,
-              probe_types.text_form_codec("xml"),
-              "xml",
-            )
+            |> write_on_server(sessions, codec.xml, "xml")
             |> be_ok()
             |> be_some()
             |> be_equal("<a>b</a>")
@@ -3661,11 +3633,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("<a>b</a>")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.text_form_codec("xml"),
-              "xml",
-            )
+            |> read_on_server(sessions, codec.xml, "xml")
             |> be_ok()
             |> be_equal("<a>b</a>")
             |> or_fail_with(
@@ -3676,11 +3644,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "$.a"
             |> should
-            |> write_on_server(
-              sessions,
-              probe_types.text_form_codec("jsonpath"),
-              "jsonpath",
-            )
+            |> write_on_server(sessions, codec.json_path, "jsonpath")
             |> be_ok()
             |> be_some()
             |> be_equal("$.\"a\"")
@@ -3690,11 +3654,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("$.\"a\"")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.text_form_codec("jsonpath"),
-              "jsonpath",
-            )
+            |> read_on_server(sessions, codec.json_path, "jsonpath")
             |> be_ok()
             |> be_equal("$.\"a\"")
             |> or_fail_with(
@@ -3703,13 +3663,9 @@ pub fn tests() -> TestSuite {
           }),
           it("writes pg_lsn 16/B374D848", fn(sessions) {
             // Act and assert
-            "16/B374D848"
+            0x16B374D848
             |> should
-            |> write_on_server(
-              sessions,
-              probe_types.text_form_codec("pg_lsn"),
-              "pg_lsn",
-            )
+            |> write_on_server(sessions, codec.log_sequence_number, "pg_lsn")
             |> be_ok()
             |> be_some()
             |> be_equal("16/B374D848")
@@ -3719,13 +3675,9 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("16/B374D848")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.text_form_codec("pg_lsn"),
-              "pg_lsn",
-            )
+            |> read_on_server(sessions, codec.log_sequence_number, "pg_lsn")
             |> be_ok()
-            |> be_equal("16/B374D848")
+            |> be_equal(0x16B374D848)
             |> or_fail_with(
               "Expected the pg_lsn 16/B374D848 to read as its Gleam value",
             )
@@ -3786,13 +3738,9 @@ pub fn tests() -> TestSuite {
           }),
           it("writes xid8 42", fn(sessions) {
             // Act and assert
-            "42"
+            42
             |> should
-            |> write_on_server(
-              sessions,
-              probe_types.text_form_codec("xid8"),
-              "xid8",
-            )
+            |> write_on_server(sessions, codec.transaction_id, "xid8")
             |> be_ok()
             |> be_some()
             |> be_equal("42")
@@ -3802,13 +3750,9 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("42")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.text_form_codec("xid8"),
-              "xid8",
-            )
+            |> read_on_server(sessions, codec.transaction_id, "xid8")
             |> be_ok()
-            |> be_equal("42")
+            |> be_equal(42)
             |> or_fail_with("Expected the xid8 42 to read as its Gleam value")
           }),
           it("writes pg_snapshot 10:20:10,14,15", fn(sessions) {

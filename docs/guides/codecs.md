@@ -26,13 +26,16 @@ A value that does not fit is refused before the query goes to the server. For ex
 |---|---|---|
 | `codec.int` | `int2`, `int4`, `int8`, `oid` | `Int` |
 | `codec.float` | `float4`, `float8` | `Float` |
+| `codec.money` | `money` | `Int`, the amount in the smallest unit, such as `1250` for `$12.50` |
 | `codec.bool` | `bool` | `Bool` |
 | `codec.text` | `text`, `varchar`, `bpchar`, `char`, `name`, and the extension type `citext` | `String` |
+| `codec.xml` | `xml` | `String`, the text of the document |
 | `codec.bytea` | `bytea` | `BitArray` |
 | `codec.uuid` | `uuid` | `dream_uuid.Uuid` |
 | `codec.numeric` | `numeric` | `String`, the exact text, such as `"1234.5600"` |
 | `codec.json` | `json` | `dream_postgres/json.Json` |
 | `codec.jsonb` | `jsonb` | `dream_postgres/json.Json` |
+| `codec.json_path` | `jsonpath` | `String`, the text of the path |
 | `codec.date` | `date` | `gleam/time/calendar.Date` |
 | `codec.date_or_infinite` | `date` | `MaybeInfinite(Date)` |
 | `codec.time` | `time` | `gleam/time/calendar.TimeOfDay` |
@@ -47,7 +50,12 @@ A value that does not fit is refused before the query goes to the server. For ex
 | `codec.mac_address` | `macaddr`, `macaddr8` | `dream_postgres/network.MacAddress` |
 | `codec.bit_string` | `bit`, `varbit` | `BitArray` of exactly their bits |
 | `codec.tid` | `tid` | `dream_postgres/tid.Tid` |
+| `codec.log_sequence_number` | `pg_lsn` | `Int` |
+| `codec.transaction_id` | `xid8` | `Int` |
 | `codec.hstore()` | the extension type `hstore` | `Dict(String, Option(String))` |
+| `codec.label_path` | the ltree type `ltree` | `String`, such as `"top.science.physics"` |
+| `codec.label_path_query` | the ltree type `lquery` | `String` |
+| `codec.label_path_text_query` | the ltree type `ltxtquery` | `String` |
 | `codec.point` | `point` | `dream_postgres/geometry.Point` |
 | `codec.line` | `line` | `Line` |
 | `codec.line_segment` | `lseg` | `LineSegment` |
@@ -75,6 +83,8 @@ Some values need care:
 - `codec.date`, `codec.timestamp` and `codec.timestamp_with_time_zone` give `OutOfRange` for `infinity` and `-infinity`. The `_or_infinite` codecs read them as `PositiveInfinity` and `NegativeInfinity`.
 - `codec.timestamp` rounds a value to the nearest microsecond, as PostgreSQL stores it.
 - `codec.interval_or_infinite` reads the infinite intervals of PostgreSQL 17 and later. PostgreSQL 16 has no infinite interval, and it reads a `PositiveInfinity` parameter as the largest finite interval.
+- `codec.money` gives the raw amount. The setting `lc_monetary` of the server gives the number of fraction digits.
+- `codec.xml` sends the text as UTF-8, so an encoding declaration in the text must name UTF-8 or be left out.
 - `codec.ip_network` refuses a `cidr` parameter with bits set right of its prefix, before the query goes to the server.
 
 ## NULL
@@ -200,7 +210,7 @@ fn theme_decoder() -> decode.Decoder(Theme) {
 
 ## A type with no codec
 
-`codec.custom` makes a codec for a type that Dream Postgres has no codec for, such as the type of an extension. It reads and writes the text form of the type. The `from_text` function gives an error for a text that it cannot read:
+`codec.custom` makes a codec for a type that Dream Postgres has no codec for, such as the type of an extension. It also gives a type a Gleam type of your own. It reads and writes the text form of the type. The `from_text` function gives an error for a text that it cannot read. This example reads an `ltree` path as its labels, where `codec.label_path` gives the text:
 
 ### A codec for ltree <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/category_path_codec.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 

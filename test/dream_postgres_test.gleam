@@ -19,6 +19,7 @@ import dream_postgres/listener_test
 import dream_postgres/match_test
 import dream_postgres/network_codecs_test
 import dream_postgres/normalize_test
+import dream_postgres/number_and_path_codecs_test
 import dream_postgres/numeric_codec_test
 import dream_postgres/pool_options_test
 import dream_postgres/posix_test
@@ -54,6 +55,7 @@ pub fn main() {
     codec_test.tests(),
     codec_parity_test.tests(),
     numeric_codec_test.tests(),
+    number_and_path_codecs_test.tests(),
     json_test.tests(),
     time_codecs_test.tests(),
     network_codecs_test.tests(),

@@ -2,7 +2,7 @@
 
 `test/driver/PARITY.md` (on the driver branch) lists the 278 test cases of the pgo fork. It sends 157 value cases to the client codecs. This file maps each of these 157 cases to the codec test that holds the same value and direction, or the same edge.
 
-Counts: 84 covered by tests that were there before, 36 covered by new tests, 37 different by design. No case shows a codec bug.
+Counts: 92 covered by tests that were there before, 36 covered by new tests, 29 different by design. No case shows a codec bug.
 
 ## How to read a row
 
@@ -11,14 +11,14 @@ Counts: 84 covered by tests that were there before, 36 covered by new tests, 37 
 - The new tests are in `codec_parity_test.gleam` and in the parity probes of `codec_probe_test.gleam` (after the comment "The value cases of the pgo fork that the probes above do not hold").
 - "Different by design" gives the reason, then the test that shows what the codec does in its place.
 
-## Types with no built-in codec
+## Types with no standard codec
 
-For a type with no built-in codec, `codec.custom` reads and writes the text form of the type:
+For a type with no standard codec, `codec.custom` reads and writes the text form of the type:
 
 ```gleam
 codec.custom(
-  type_name: "pg_lsn",
-  to_text: fn(text) different by design: the server never gives a parameter the type anyarray; codec.array writes to the concrete array type of the parameter. Test: codec_parity_test.gleam: `types with no built-in codec › an array does not take anyarray` / codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes int4[] {1,NULL,3}`,
+  type_name: "pg_snapshot",
+  to_text: fn(text) { text },
   from_text: Ok,
   placeholder: "",
 )
@@ -28,7 +28,7 @@ codec.custom(
 
 | # | pgo suite | pgo case | result | our test |
 | --- | --- | --- | --- | --- |
-| 1 | auto_format_SUITE | `column_with_codec` | different by design | different by design: ltree has no built-in codec; codec.custom reads its text form, in the text format, not binary. Test: codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes ltree top.science.astronomy`; `reads ltree top.science.astronomy` |
+| 1 | auto_format_SUITE | `column_with_codec` | covered | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes ltree top.science.astronomy`; `reads ltree top.science.astronomy` |
 | 2 | auto_format_SUITE | `array_without_codec` | new test | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes aclitem[] {dream=r/dream}`; `reads aclitem[] {dream=r/dream}` |
 | 3 | auto_format_SUITE | `parameter_without_codec_not_binary` | new test | codec_parity_test.gleam: `types with no built-in codec › int does not take aclitem` |
 | 4 | basic_SUITE (group clear) | `exceptions` | covered | time_codecs_test.gleam: `interval › refuses months beyond 32 bits` |
@@ -108,8 +108,8 @@ codec.custom(
 | 78 | type_support_SUITE (group pgvector) | `vector_array` | new test | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes vector[] {"[1,2,3]","[4,5,6]"}`; `reads vector[] {"[1,2,3]","[4,5,6]"}` |
 | 79 | type_support_SUITE (group pgvector) | `vector_bad_terms` | covered | text_search_vector_codecs_test.gleam: `vector values › refuses a vector of no floats`; `vector values › refuses a float larger than a float4`; `vector values › refuses a vector of more than 16000 floats` |
 | 80 | type_support_SUITE (group pgvector) | `vector_domain` | new test | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes pg_temp.probe_embedding [1,2,3]`; `reads pg_temp.probe_embedding [1,2,3]` |
-| 81 | type_support_SUITE (group ltree) | `ltree_decode` | different by design | different by design: ltree has no built-in codec; codec.custom reads its text form. Test: codec_probe_test.gleam (each of PostgreSQL 16 to 19): `reads ltree top.science.astronomy` |
-| 82 | type_support_SUITE (group ltree) | `ltree_encode` | different by design | different by design: ltree has no built-in codec; codec.custom writes its text form. Test: codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes ltree top.science.astronomy` |
+| 81 | type_support_SUITE (group ltree) | `ltree_decode` | covered | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `reads ltree top.science.astronomy` |
+| 82 | type_support_SUITE (group ltree) | `ltree_encode` | covered | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes ltree top.science.astronomy` |
 | 83 | type_support_SUITE (group ltree) | `lquery_round_trip` | new test | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes lquery top.*`; `reads lquery top.*` |
 | 84 | type_support_SUITE (group ltree) | `ltxtquery_round_trip` | new test | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes ltxtquery top & sci`; `reads ltxtquery top & sci` |
 | 85 | type_support_SUITE (group ltree) | `ltree_array` | covered | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes ltree[] {a.b,NULL,c}`; `reads ltree[] {a.b,NULL,c}`; `writes ltree[] {}` |
@@ -166,14 +166,14 @@ codec.custom(
 | 136 | types_SUITE (group types) | `xid_cid` | different by design | different by design: xid and cid have no built-in codec; codec.custom reads and writes their text form. Test: codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes xid 42`; `reads xid 42`; `writes cid 7`; `reads cid 7` |
 | 137 | types_SUITE (group types) | `timetz` | covered | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes timetz 13:45:30+02`; `reads timetz 01:02:03.000004-05:30` |
 | 138 | types_SUITE (group types) | `timetz_array` | new test | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes timetz[] {13:45:30+02}`; `reads timetz[] {13:45:30+02}` |
-| 139 | types_SUITE (group types) | `money` | different by design | different by design: money has no built-in codec (its text depends on lc_monetary); codec.custom reads and writes its text form. Test: codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes money $12.50`; `reads money $12.50` |
+| 139 | types_SUITE (group types) | `money` | covered | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes money $12.50`; `reads money $12.50` |
 | 140 | types_SUITE (group types) | `macaddr8` | covered | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes macaddr8 08:00:2b:01:02:03:04:05`; `reads macaddr8 08:00:2b:01:02:03:04:05` |
 | 141 | types_SUITE (group types) | `box` | covered | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes box (2,3),(0,1)`; `reads box (2,3),(0,1)` |
-| 142 | types_SUITE (group types) | `xml` | different by design | different by design: xml has no built-in codec; codec.custom reads and writes its text form. Test: codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes xml <a>b</a>`; `reads xml <a>b</a>` |
+| 142 | types_SUITE (group types) | `xml` | covered | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes xml <a>b</a>`; `reads xml <a>b</a>` |
 | 143 | types_SUITE (group types) | `cstring` | different by design | different by design: cstring has no built-in codec; codec.custom reads and writes its text form. Test: codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes cstring abc`; `reads cstring abc` |
-| 144 | types_SUITE (group types) | `jsonpath` | different by design | different by design: jsonpath has no built-in codec; codec.custom reads and writes its text form. Test: codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes jsonpath $."a"`; `reads jsonpath $."a"` |
-| 145 | types_SUITE (group types) | `pg_lsn` | different by design | different by design: pg_lsn has no built-in codec; codec.custom reads and writes its text form. Test: codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes pg_lsn 16/B374D848`; `reads pg_lsn 16/B374D848` |
-| 146 | types_SUITE (group types) | `xid8` | different by design | different by design: xid8 has no built-in codec; codec.custom reads and writes its text form. Test: codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes xid8 42`; `reads xid8 42` |
+| 144 | types_SUITE (group types) | `jsonpath` | covered | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes jsonpath $."a"`; `reads jsonpath $."a"` |
+| 145 | types_SUITE (group types) | `pg_lsn` | covered | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes pg_lsn 16/B374D848`; `reads pg_lsn 16/B374D848` |
+| 146 | types_SUITE (group types) | `xid8` | covered | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes xid8 42`; `reads xid8 42` |
 | 147 | types_SUITE (group types) | `pg_snapshot` | different by design | different by design: pg_snapshot has no built-in codec; codec.custom reads and writes its text form. Test: codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes pg_snapshot 10:20:10,14,15`; `reads pg_snapshot 10:20:10,14,15` |
 | 148 | types_SUITE (group types) | `txid_snapshot` | different by design | different by design: txid_snapshot has no built-in codec; codec.custom reads and writes its text form. Test: codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes txid_snapshot 10:20:10,14,15`; `reads txid_snapshot 10:20:10,14,15` |
 | 149 | types_SUITE (group types) | `void` | different by design | different by design: void has no built-in codec; codec.custom reads and writes its text form. Test: codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes void `; `reads void ` |

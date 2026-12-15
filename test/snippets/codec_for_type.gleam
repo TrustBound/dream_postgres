@@ -1,10 +1,10 @@
-import dream_postgres/codec.{type CodecMapping, built_in_codecs}
+import dream_postgres/codec.{type CodecMapping, standard_codecs}
 import gleam/list
 
-/// The first built-in codec that reads `type_name`, for example the
+/// The first standard codec that reads `type_name`, for example the
 /// mapping of `codec.int` for `int4`.
 pub fn codec_for_type(type_name: String) -> Result(CodecMapping, Nil) {
-  built_in_codecs()
+  standard_codecs()
   |> list.find(accepts(_, type_name))
 }
 
