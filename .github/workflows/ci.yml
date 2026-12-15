@@ -24,6 +24,10 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          # The upgrade guide compares its 2.x code blocks with the files at
+          # tag 2.0.0, so the snippet check needs the tags.
+          fetch-depth: 0
 
       # Keep downloaded packages between runs, so gleam does not ask the Hex
       # API to resolve versions on every run. The key is unique per run; the
@@ -63,20 +67,46 @@ jobs:
       - name: Build project
         run: gleam build
 
+      - name: Check that no public item names a hidden type
+        # A public function, constant or constructor that names a type of
+        # an internal module shows a type that a user cannot name.
+        run: |
+          gleam export package-interface --out build/interface.json
+          sh .github/scripts/check-hidden-types.sh build/interface.json
+
       - name: Start the PostgreSQL servers
-        # The tests run queries on two real PostgreSQL servers: a plain one
-        # and one with SSL on and the certificates of test/fixtures/ssl.
-        # scripts/db-up.sh starts both from docker-compose.yml, the same as
-        # `make db-up`. The docs show lines of that script and of that file.
+        # The tests run queries on real PostgreSQL servers: PostgreSQL 16
+        # with SSL off, PostgreSQL 16 with SSL on and the certificates of
+        # test/fixtures/ssl, PostgreSQL 17, 18 and 19 for the type proof, and
+        # the driver servers for PostgreSQL 16, 17, 18 and 19, each with SSL
+        # on and one database user for each login method. The driver tests
+        # (test/driver) run on all four driver servers in this one job, so
+        # the run downloads the Hex packages once. Each server has pgvector,
+        # hstore, ltree and citext. scripts/db-up.sh
+        # builds the image dream-test-postgres:<version> from
+        # test/docker/Dockerfile and starts the servers from
+        # docker-compose.yml, the same as `make db-up`. The docs show lines
+        # of that script and of that file.
         run: sh scripts/db-up.sh
 
       - name: Run tests
+        # The coverage gate of the test main fails the run below 100% line
+        # coverage of every module in src, the driver modules
+        # (src/dream_postgres/internal/driver) included.
         env:
           CI: "true"
+          # The type proof runs on PostgreSQL 16, 17, 18 and 19.
+          DREAM_POSTGRES_PROOF_URLS: postgresql://dream:dream@localhost:5436/dream_test,postgresql://dream:dream@localhost:5438/dream_test,postgresql://dream:dream@localhost:5439/dream_test,postgresql://dream:dream@localhost:5440/dream_test
         run: gleam test
 
       - name: Build documentation
         run: gleam docs build
+
+      - name: Check that no docs page shows @internal
+        # A public type alias of a hidden type, or a signature that names a
+        # hidden type, prints as `@internal Name` in the docs: a name that
+        # users cannot import or read about.
+        run: sh .github/scripts/check-docs-internal.sh
 
       - name: Check docs code blocks against tested snippets
         run: gleam run -m dream_snippets
