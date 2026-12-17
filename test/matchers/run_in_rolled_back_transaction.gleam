@@ -2,7 +2,7 @@
 //// version, and rolls the transaction back, so the work leaves nothing on
 //// the server.
 
-import dream_errors.{type Error, Failed}
+import dream_errors.{type Error, Failed, get_cause}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/transaction.{run_transaction, transaction}
@@ -65,7 +65,7 @@ fn roll_back(
     |> run_transaction(fn(held) {
       Error(Failed("rolled back", WorkDone(work(held))))
     })
-  case result.map_error(ended, dream_errors.cause) {
+  case result.map_error(ended, get_cause) {
     Error(WorkDone(value:)) -> MatchOk(value)
     Error(DatabaseFailed(error: failure)) ->
       not_run(

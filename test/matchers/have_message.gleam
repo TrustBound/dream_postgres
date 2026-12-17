@@ -1,6 +1,6 @@
 //// A matcher that gives the message of a Dream error.
 
-import dream_errors.{type Error}
+import dream_errors.{type Error, get_message}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Give the message of the error, as a log line shows it.
@@ -18,6 +18,6 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 pub fn have_message(result: MatchResult(Error(cause))) -> MatchResult(String) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(error) -> MatchOk(dream_errors.message(error))
+    MatchOk(error) -> MatchOk(get_message(error))
   }
 }

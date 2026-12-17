@@ -1,7 +1,7 @@
 //// A matcher that gives the kind of a client error and its reason in
 //// short.
 
-import dream_errors.{type Error}
+import dream_errors.{type Error, get_cause, get_kind_name}
 import dream_postgres/error.{type PostgresError, type Reason}
 import dream_postgres/sql_state
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
@@ -37,11 +37,11 @@ pub fn summarise_error(
 }
 
 fn summary(failure: Error(PostgresError)) -> String {
-  dream_errors.kind_name(failure) <> " " <> cause_summary(failure)
+  get_kind_name(failure) <> " " <> cause_summary(failure)
 }
 
 fn cause_summary(failure: Error(PostgresError)) -> String {
-  reason_summary(dream_errors.cause(failure).reason)
+  reason_summary(get_cause(failure).reason)
 }
 
 fn reason_summary(reason: Reason) -> String {

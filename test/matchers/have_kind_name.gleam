@@ -1,6 +1,6 @@
 //// A matcher that gives the kind name of a client error.
 
-import dream_errors.{type Error}
+import dream_errors.{type Error, get_kind_name}
 import dream_postgres/error.{type PostgresError}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
@@ -22,6 +22,6 @@ pub fn have_kind_name(
 ) -> MatchResult(String) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(failure) -> MatchOk(dream_errors.kind_name(failure))
+    MatchOk(failure) -> MatchOk(get_kind_name(failure))
   }
 }

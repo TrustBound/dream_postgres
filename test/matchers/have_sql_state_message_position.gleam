@@ -1,7 +1,7 @@
 //// A matcher that gives the SQLSTATE, the message and the position of the
 //// server error of a client error.
 
-import dream_errors.{type Error}
+import dream_errors.{type Error, get_message}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/sql_state.{type SqlState}
 import dream_test/types.{
@@ -47,7 +47,7 @@ fn parts_of(
         operator: "have_sql_state_message_position",
         message: "",
         payload: Some(CustomMatcherFailure(
-          actual: dream_errors.message(failure),
+          actual: get_message(failure),
           description: "expected an error that holds a server error",
         )),
       ))

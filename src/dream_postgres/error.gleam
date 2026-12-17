@@ -33,6 +33,7 @@
 
 import dream_errors.{
   type Error, Conflict, Failed, Invalid, NotFound, Retry, Timeout, Unavailable,
+  get_cause, get_kind_name, get_message,
 }
 import dream_postgres/internal/driver/message.{type ServerReport, ServerReport}
 import dream_postgres/internal/error/messages.{
@@ -1081,9 +1082,9 @@ pub fn postgres_error_to_dream_error(
       Unavailable(
         prefix
           <> "the rollback after a failed step failed. The step: "
-          <> dream_errors.message(step_error)
+          <> get_message(step_error)
           <> ". The rollback: "
-          <> dream_errors.message(postgres_error_to_dream_error(rollback_error)),
+          <> get_message(postgres_error_to_dream_error(rollback_error)),
         error,
       )
     UnexpectedCommitAnswer(tags:) ->
@@ -1493,7 +1494,7 @@ fn protocol_step_text(step: ProtocolStep) -> String {
 pub fn reason_message(reason: Reason) -> String {
   PostgresError(query_name: None, sql: None, reason:)
   |> postgres_error_to_dream_error
-  |> dream_errors.message
+  |> get_message
 }
 
 fn server_to_dream_error(
@@ -1796,7 +1797,7 @@ pub fn severity_from_string(name: String) -> Severity {
 /// connection that could not open. For a failed rollback, it gives the
 /// report of the step that failed first.
 pub fn get_server_error(error: Error(PostgresError)) -> Option(ServerError) {
-  case dream_errors.cause(error) {
+  case get_cause(error) {
     PostgresError(reason: Server(server_error), ..) -> Some(server_error)
     PostgresError(reason: SqlStatementFailed(server_error:, ..), ..) ->
       Some(server_error)
@@ -1844,9 +1845,7 @@ pub fn get_column_name(error: Error(PostgresError)) -> Option(String) {
 /// The text of a failure for a log line: the dream_errors kind, then the
 /// message. It never holds a parameter value.
 pub fn describe_error(error: Error(PostgresError)) -> String {
-  dream_errors.kind_name(error)
-  <> ": "
-  <> string.trim(dream_errors.message(error))
+  get_kind_name(error) <> ": " <> string.trim(get_message(error))
 }
 
 fn get_report_sql_state(report: ServerError) -> SqlState {
