@@ -62,7 +62,7 @@ pub fn vector_to_list(vector: Vector) -> List(Float) {
 }
 
 /// The number of dimensions of a vector.
-pub fn vector_dimensions(vector: Vector) -> Int {
+pub fn get_vector_dimensions(vector: Vector) -> Int {
   bit_array.byte_size(vector.floats) / 4
 }
 
@@ -81,7 +81,7 @@ pub fn half_vector_to_list(vector: HalfVector) -> List(Float) {
 }
 
 /// The number of dimensions of a half vector.
-pub fn half_vector_dimensions(vector: HalfVector) -> Int {
+pub fn get_half_vector_dimensions(vector: HalfVector) -> Int {
   bit_array.byte_size(vector.floats) / 2
 }
 
@@ -135,7 +135,7 @@ pub fn sparse_vector_to_dict(vector: SparseVector) -> Dict(Int, Float) {
 }
 
 /// The number of dimensions of a sparse vector.
-pub fn sparse_vector_dimensions(vector: SparseVector) -> Int {
+pub fn get_sparse_vector_dimensions(vector: SparseVector) -> Int {
   vector.dimensions
 }
 

@@ -61,7 +61,7 @@ pub opaque type Codec(a) {
 
 /// The name of the codec, such as `int` or `nullable text`. Errors such as
 /// `ParameterTypeMismatch` name a codec by this name.
-pub fn codec_name(codec: Codec(a)) -> String {
+pub fn get_codec_name(codec: Codec(a)) -> String {
   codec_type.name(codec.hidden)
 }
 
@@ -85,7 +85,7 @@ pub fn hidden_to_codec(hidden: codec_type.Codec(a)) -> Codec(a) {
 ///
 /// ```gleam
 /// import dream_postgres/boot_check.{type QueryCheck, command_check, query_check}
-/// import dream_postgres/codec.{codec_placeholder, int, text}
+/// import dream_postgres/codec.{get_codec_placeholder, int, text}
 /// import dream_postgres/query.{named, parameter, query}
 /// import dream_postgres/row.{column, row}
 ///
@@ -95,7 +95,7 @@ pub fn hidden_to_codec(hidden: codec_type.Codec(a)) -> Codec(a) {
 ///   [
 ///     query("SELECT id, email FROM users WHERE id = $1")
 ///       |> named("user.find")
-///       |> parameter(int, codec_placeholder(int))
+///       |> parameter(int, get_codec_placeholder(int))
 ///       |> query_check({
 ///         use id <- column(int)
 ///         use email <- column(text)
@@ -103,12 +103,12 @@ pub fn hidden_to_codec(hidden: codec_type.Codec(a)) -> Codec(a) {
 ///       }),
 ///     query("DELETE FROM users WHERE id = $1")
 ///       |> named("user.delete")
-///       |> parameter(int, codec_placeholder(int))
+///       |> parameter(int, get_codec_placeholder(int))
 ///       |> command_check,
 ///   ]
 /// }
 /// ```
-pub fn codec_placeholder(codec: Codec(a)) -> a {
+pub fn get_codec_placeholder(codec: Codec(a)) -> a {
   codec_type.placeholder(codec.hidden)
 }
 

@@ -50,7 +50,7 @@
 //// is `Retry`, and in a transaction it rolls the transaction back.
 
 import dream_postgres/codec.{
-  type Codec, type Field, codec_name, codec_to_hidden, field_to_hidden,
+  type Codec, type Field, codec_to_hidden, field_to_hidden, get_codec_name,
   hidden_to_field,
 }
 import dream_postgres/error.{
@@ -172,11 +172,12 @@ fn parameter_read_error(
   let field_codec = definition.codec_name(field_to_hidden(parameter))
   case issue {
     SecretValue -> SecretParameter(codec_name: field_codec)
-    NotSameType -> DifferentType(field_codec:, read_codec: codec_name(codec))
+    NotSameType ->
+      DifferentType(field_codec:, read_codec: get_codec_name(codec))
     codec_type.UnreadableText(reason:) ->
-      UnreadableText(read_codec: codec_name(codec), reason:)
+      UnreadableText(read_codec: get_codec_name(codec), reason:)
     codec_type.NamedPart(name:) ->
-      NamedPartNotReadable(read_codec: codec_name(codec), name:)
+      NamedPartNotReadable(read_codec: get_codec_name(codec), name:)
   }
 }
 

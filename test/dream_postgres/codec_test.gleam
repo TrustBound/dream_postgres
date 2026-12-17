@@ -38,7 +38,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.array(codec.int)
 
         // Act
-        let name = codec.codec_name(subject)
+        let name = codec.get_codec_name(subject)
 
         // Assert
         name
@@ -51,7 +51,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.nullable(codec.text)
 
         // Act
-        let name = codec.codec_name(subject)
+        let name = codec.get_codec_name(subject)
 
         // Assert
         name
@@ -103,7 +103,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.bool
 
         // Act
-        let placeholder = codec.codec_placeholder(subject)
+        let placeholder = codec.get_codec_placeholder(subject)
 
         // Assert
         placeholder
@@ -720,7 +720,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.uuid
 
         // Act
-        let placeholder = codec.codec_placeholder(subject)
+        let placeholder = codec.get_codec_placeholder(subject)
 
         // Assert
         placeholder
@@ -857,7 +857,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.json
 
         // Act
-        let placeholder = codec.codec_placeholder(subject)
+        let placeholder = codec.get_codec_placeholder(subject)
 
         // Assert
         placeholder
@@ -932,7 +932,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.nullable(codec.int)
 
         // Act
-        let placeholder = codec.codec_placeholder(subject)
+        let placeholder = codec.get_codec_placeholder(subject)
 
         // Assert
         placeholder
@@ -1235,7 +1235,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.array(codec.int)
 
         // Act
-        let placeholder = codec.codec_placeholder(subject)
+        let placeholder = codec.get_codec_placeholder(subject)
 
         // Assert
         placeholder
@@ -1525,7 +1525,7 @@ pub fn tests() -> TestSuite {
         let subject = mood_codec()
 
         // Act
-        let placeholder = codec.codec_placeholder(subject)
+        let placeholder = codec.get_codec_placeholder(subject)
 
         // Assert
         placeholder

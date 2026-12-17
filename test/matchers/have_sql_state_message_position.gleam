@@ -35,7 +35,7 @@ pub fn have_sql_state_message_position(
 fn parts_of(
   failure: Error(PostgresError),
 ) -> MatchResult(#(SqlState, String, Option(Int))) {
-  case error.server_error(failure) {
+  case error.get_server_error(failure) {
     Some(server_error) ->
       MatchOk(#(
         server_error.sql_state,

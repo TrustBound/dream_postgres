@@ -63,7 +63,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.numeric
 
         // Act
-        let placeholder = codec.codec_placeholder(subject)
+        let placeholder = codec.get_codec_placeholder(subject)
 
         // Assert
         placeholder

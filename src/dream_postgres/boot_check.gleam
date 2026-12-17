@@ -32,13 +32,13 @@ pub opaque type QueryCheck {
 ///
 /// The check uses the codecs of the parameters, not their values: a query
 /// that is built only for the check gives each parameter
-/// `codec.codec_placeholder` of its codec.
+/// `codec.get_codec_placeholder` of its codec.
 ///
 /// ### Make the checks of the queries of a module <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/user_checks.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
 /// import dream_postgres/boot_check.{type QueryCheck, command_check, query_check}
-/// import dream_postgres/codec.{codec_placeholder, int, text}
+/// import dream_postgres/codec.{get_codec_placeholder, int, text}
 /// import dream_postgres/query.{named, parameter, query}
 /// import dream_postgres/row.{column, row}
 ///
@@ -48,7 +48,7 @@ pub opaque type QueryCheck {
 ///   [
 ///     query("SELECT id, email FROM users WHERE id = $1")
 ///       |> named("user.find")
-///       |> parameter(int, codec_placeholder(int))
+///       |> parameter(int, get_codec_placeholder(int))
 ///       |> query_check({
 ///         use id <- column(int)
 ///         use email <- column(text)
@@ -56,7 +56,7 @@ pub opaque type QueryCheck {
 ///       }),
 ///     query("DELETE FROM users WHERE id = $1")
 ///       |> named("user.delete")
-///       |> parameter(int, codec_placeholder(int))
+///       |> parameter(int, get_codec_placeholder(int))
 ///       |> command_check,
 ///   ]
 /// }
@@ -75,7 +75,7 @@ pub fn query_check(query: Query, reader: Row(a)) -> QueryCheck {
 ///
 /// ```gleam
 /// import dream_postgres/boot_check.{type QueryCheck, command_check, query_check}
-/// import dream_postgres/codec.{codec_placeholder, int, text}
+/// import dream_postgres/codec.{get_codec_placeholder, int, text}
 /// import dream_postgres/query.{named, parameter, query}
 /// import dream_postgres/row.{column, row}
 ///
@@ -85,7 +85,7 @@ pub fn query_check(query: Query, reader: Row(a)) -> QueryCheck {
 ///   [
 ///     query("SELECT id, email FROM users WHERE id = $1")
 ///       |> named("user.find")
-///       |> parameter(int, codec_placeholder(int))
+///       |> parameter(int, get_codec_placeholder(int))
 ///       |> query_check({
 ///         use id <- column(int)
 ///         use email <- column(text)
@@ -93,7 +93,7 @@ pub fn query_check(query: Query, reader: Row(a)) -> QueryCheck {
 ///       }),
 ///     query("DELETE FROM users WHERE id = $1")
 ///       |> named("user.delete")
-///       |> parameter(int, codec_placeholder(int))
+///       |> parameter(int, get_codec_placeholder(int))
 ///       |> command_check,
 ///   ]
 /// }

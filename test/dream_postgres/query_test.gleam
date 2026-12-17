@@ -7,7 +7,8 @@ import dream_postgres/error.{
 import dream_postgres/internal/driver/message.{BinaryFormat}
 import dream_postgres/internal/query/definition.{WrittenParameters}
 import dream_postgres/query.{
-  named, parameter, query, statement_name, statement_parameters, statement_sql,
+  get_statement_name, get_statement_parameters, get_statement_sql, named,
+  parameter, query,
 }
 import dream_postgres/raw.{Binary, Null}
 import dream_test/matchers.{
@@ -27,7 +28,7 @@ pub fn tests() -> TestSuite {
         let subject = query("SELECT id FROM users WHERE id = $1")
 
         // Act
-        let sql = statement_sql(subject)
+        let sql = get_statement_sql(subject)
 
         // Assert
         sql
@@ -40,7 +41,7 @@ pub fn tests() -> TestSuite {
         let subject = query("SELECT 1") |> named("health.check")
 
         // Act
-        let name = statement_name(subject)
+        let name = get_statement_name(subject)
 
         // Assert
         name
@@ -54,7 +55,7 @@ pub fn tests() -> TestSuite {
         let subject = query("SELECT 1")
 
         // Act
-        let name = statement_name(subject)
+        let name = get_statement_name(subject)
 
         // Assert
         name
@@ -70,7 +71,7 @@ pub fn tests() -> TestSuite {
           |> parameter(codec.text, "seven")
 
         // Act
-        let parameters = statement_parameters(subject)
+        let parameters = get_statement_parameters(subject)
 
         // Assert
         parameters

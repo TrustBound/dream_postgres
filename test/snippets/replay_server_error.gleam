@@ -1,5 +1,5 @@
 import dream_postgres/error.{type Reason, type ServerError, Server}
-import dream_postgres/recording.{failure_reason, recorded_failure}
+import dream_postgres/recording.{get_failure_reason, recorded_failure}
 import gleam/option.{type Option}
 
 /// A server error goes into a recording as a `RecordedServerError`, and
@@ -7,5 +7,5 @@ import gleam/option.{type Option}
 pub fn replay_server_error(server_error: ServerError) -> Option(Reason) {
   Server(server_error)
   |> recorded_failure
-  |> option.map(failure_reason)
+  |> option.map(get_failure_reason)
 }

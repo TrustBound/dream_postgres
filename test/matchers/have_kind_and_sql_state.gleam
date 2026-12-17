@@ -26,6 +26,6 @@ pub fn have_kind_and_sql_state(
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(failure) ->
-      MatchOk(#(dream_errors.kind_name(failure), error.sql_state(failure)))
+      MatchOk(#(dream_errors.kind_name(failure), error.get_sql_state(failure)))
   }
 }

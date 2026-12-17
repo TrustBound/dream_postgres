@@ -1,10 +1,11 @@
 //// The runners against a fake executor: the prepare, the checks, the run
 //// and the read of the rows.
 
+import dream_errors.{NotFound}
 import dream_postgres/codec.{codec_to_hidden}
 import dream_postgres/error.{
-  ColumnCountMismatch, DecodeFailed, ParameterCountMismatch, PostgresError,
-  QueryTimeout, StatementChangedDuringRun, TooManyRows,
+  ColumnCountMismatch, DecodeFailed, NoRows, ParameterCountMismatch,
+  PostgresError, QueryTimeout, StatementChangedDuringRun, TooManyRows,
 }
 import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/internal/query/definition
@@ -137,7 +138,14 @@ pub fn tests() -> TestSuite {
       found
       |> should
       |> be_error()
-      |> be_equal(error.no_rows_error(Some("post.find")))
+      |> be_equal(NotFound(
+        "post.find: the query returned no row",
+        PostgresError(
+          query_name: Some("post.find"),
+          sql: Some(definition.sql(subject)),
+          reason: NoRows,
+        ),
+      ))
       |> or_fail_with("Expected NotFound with the name post.find")
     }),
     it("gives None when maybe_one finds no row", fn() {

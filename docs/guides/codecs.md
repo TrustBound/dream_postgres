@@ -283,4 +283,4 @@ fn address_fields(address: Address) -> List(Field) {
 
 ## Placeholders
 
-Each codec has a placeholder: a value of its type for a query that only gets checked and never runs, such as a query of the boot check. `codec.codec_placeholder(codec)` gives it. `codec.custom` and `row.composite` take the placeholder as an argument. The placeholder of `codec.enum` is its first value. The [boot check guide](boot-check.md) shows its use.
+Each codec has a placeholder: a value of its type for a query that only gets checked and never runs, such as a query of the boot check. `codec.get_codec_placeholder(codec)` gives it. `codec.custom` and `row.composite` take the placeholder as an argument. The placeholder of `codec.enum` is its first value. The [boot check guide](boot-check.md) shows its use.

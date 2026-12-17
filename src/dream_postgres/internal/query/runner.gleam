@@ -8,8 +8,8 @@
 import dream_errors.{type Error}
 import dream_postgres/codec.{field_to_hidden, hidden_to_field}
 import dream_postgres/error.{
-  type PostgresError, type Reason, InterceptorFailed, PostgresError, TooManyRows,
-  UnknownType,
+  type PostgresError, type Reason, InterceptorFailed, NoRows, PostgresError,
+  TooManyRows, UnknownType,
 }
 import dream_postgres/interceptor.{
   type Answer, type Interceptor, type Outcome, type Request, CopyFromAnswer,
@@ -93,7 +93,7 @@ pub fn all(
 }
 
 /// Runs a query through the interceptors that gives exactly one row, and
-/// reads it. No row is `NotFound`, and more than one row is `TooManyRows`.
+/// reads it. No row is `NoRows`, and more than one row is `TooManyRows`.
 pub fn one(
   query: Query,
   reader: Row(a),
@@ -103,7 +103,7 @@ pub fn one(
   use found <- result.try(maybe_one(query, reader, lowest, interceptors))
   case found {
     Some(value) -> Ok(value)
-    None -> Error(error.no_rows_error(definition.name(query)))
+    None -> Error(failure(query, NoRows))
   }
 }
 

@@ -20,6 +20,6 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 pub fn have_vector_dimensions(result: MatchResult(Vector)) -> MatchResult(Int) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(value) -> MatchOk(vector.vector_dimensions(value))
+    MatchOk(value) -> MatchOk(vector.get_vector_dimensions(value))
   }
 }

@@ -506,7 +506,7 @@ fn error_tests() {
     }),
     it("signup_answer.gleam: a missing row answers 500", fn(_pools) {
       // Act and assert
-      signup_answer(Error(NotFound("no row"))).0
+      signup_answer(Error(NotFound("no row", no_row()))).0
       |> should
       |> be_equal(500)
       |> or_fail_with("Expected 500")
@@ -519,6 +519,10 @@ fn error_tests() {
       |> or_fail_with("Expected 500")
     }),
   ]
+}
+
+fn no_row() -> error.PostgresError {
+  error.PostgresError(query_name: None, sql: None, reason: error.NoRows)
 }
 
 fn no_connection() -> error.PostgresError {

@@ -4970,30 +4970,35 @@ pub fn tests() -> TestSuite {
       }),
     ]),
     group("no_rows", [
-      it("is NotFound with the query name", fn() {
+      it("is a missing thing that keeps the query as its cause", fn() {
         // Arrange
-        let name = Some("user.find")
+        let failure =
+          PostgresError(
+            query_name: Some("user.find"),
+            sql: Some("select 1"),
+            reason: error.NoRows,
+          )
 
         // Act
-        let found = error.no_rows_error(name)
+        let found = error.postgres_error_to_dream_error(failure)
 
         // Assert
         found
         |> should
-        |> be_equal(NotFound("user.find: the query returned no row"))
+        |> be_equal(NotFound("user.find: the query returned no row", failure))
         |> or_fail_with("Expected NotFound with the name user.find in front")
       }),
       it("is NotFound with no name", fn() {
         // Arrange
-        let name = None
+        let failure = postgres_failure.with_reason(error.NoRows)
 
         // Act
-        let found = error.no_rows_error(name)
+        let found = error.postgres_error_to_dream_error(failure)
 
         // Assert
         found
         |> should
-        |> be_equal(NotFound("the query returned no row"))
+        |> be_equal(NotFound("the query returned no row", failure))
         |> or_fail_with("Expected NotFound with no name in front")
       }),
     ]),
@@ -5169,7 +5174,7 @@ pub fn tests() -> TestSuite {
           )
 
         // Act
-        let found = error.server_error(failure)
+        let found = error.get_server_error(failure)
 
         // Assert
         found
@@ -5196,7 +5201,7 @@ pub fn tests() -> TestSuite {
           )
 
         // Act
-        let found = error.server_error(failure)
+        let found = error.get_server_error(failure)
 
         // Assert
         found
@@ -5226,7 +5231,7 @@ pub fn tests() -> TestSuite {
           ))
 
         // Act
-        let found = error.server_error(failure)
+        let found = error.get_server_error(failure)
 
         // Assert
         found
@@ -5253,7 +5258,7 @@ pub fn tests() -> TestSuite {
           )
 
         // Act
-        let found = error.server_error(failure)
+        let found = error.get_server_error(failure)
 
         // Assert
         found
@@ -5281,7 +5286,7 @@ pub fn tests() -> TestSuite {
           )
 
         // Act
-        let found = error.server_error(failure)
+        let found = error.get_server_error(failure)
 
         // Assert
         found
@@ -5305,7 +5310,7 @@ pub fn tests() -> TestSuite {
           )
 
         // Act
-        let found = error.server_error(failure)
+        let found = error.get_server_error(failure)
 
         // Assert
         found
@@ -5315,10 +5320,10 @@ pub fn tests() -> TestSuite {
       }),
       it("has no server error for NotFound", fn() {
         // Arrange
-        let failure = error.no_rows_error(None)
+        let failure = postgres_failure.without_query(error.NoRows)
 
         // Act
-        let found = error.server_error(failure)
+        let found = error.get_server_error(failure)
 
         // Assert
         found
@@ -5339,7 +5344,7 @@ pub fn tests() -> TestSuite {
           )
 
         // Act
-        let found = error.sql_state(failure)
+        let found = error.get_sql_state(failure)
 
         // Assert
         found
@@ -5361,7 +5366,7 @@ pub fn tests() -> TestSuite {
           )
 
         // Act
-        let found = error.constraint_name(failure)
+        let found = error.get_constraint_name(failure)
 
         // Assert
         found
@@ -5383,7 +5388,7 @@ pub fn tests() -> TestSuite {
           )
 
         // Act
-        let found = error.table_name(failure)
+        let found = error.get_table_name(failure)
 
         // Assert
         found
@@ -5405,7 +5410,7 @@ pub fn tests() -> TestSuite {
           )
 
         // Act
-        let found = error.column_name(failure)
+        let found = error.get_column_name(failure)
 
         // Assert
         found

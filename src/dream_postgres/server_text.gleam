@@ -50,7 +50,7 @@
 
 import dream_errors.{type Error}
 import dream_postgres/config.{
-  type Config, type ServerNotice, connection_settings, request_deadline,
+  type Config, type ServerNotice, get_connection_settings, request_deadline,
   server_text_connection_config,
 }
 import dream_postgres/error.{type PostgresError}
@@ -113,7 +113,7 @@ pub fn start_connection(
   options options: String,
 ) -> Result(ServerTextConnection, Error(PostgresError)) {
   let notices = process.new_subject()
-  let settings = connection_settings(config)
+  let settings = get_connection_settings(config)
   let endpoint = Endpoint(host: settings.host, port: settings.port)
   use connection_config <- result.try(server_text_connection_config(
     config,

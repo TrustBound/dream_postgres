@@ -1086,7 +1086,7 @@ pub fn sql_state_to_string(sql_state: SqlState) -> String {
 /// The condition name of a SQLSTATE, as PostgreSQL's documentation and
 /// PL/pgSQL name it, for example `"unique_violation"`. An `Unlisted`
 /// code has no name.
-pub fn sql_state_name(sql_state: SqlState) -> Result(String, UnlistedCode) {
+pub fn get_sql_state_name(sql_state: SqlState) -> Result(String, UnlistedCode) {
   case sql_state {
     SuccessfulCompletion -> Ok("successful_completion")
     Warning -> Ok("warning")
@@ -1490,7 +1490,7 @@ pub type Class {
 
 /// The class of a SQLSTATE. Every listed code has a listed class. An
 /// `Unlisted` code gives the class of its first two characters.
-pub fn sql_state_class(sql_state: SqlState) -> Class {
+pub fn get_sql_state_class(sql_state: SqlState) -> Class {
   case sql_state {
     SuccessfulCompletion -> SuccessfulCompletionClass
     Warning -> WarningClass

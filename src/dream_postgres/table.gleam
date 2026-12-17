@@ -25,14 +25,14 @@ pub fn table_in_schema(schema: String, name: String) -> Table {
 
 /// The name of the table, without its schema: `"invoices"` for
 /// `table_in_schema("billing", "invoices")`.
-pub fn table_name(table: Table) -> String {
+pub fn get_table_name(table: Table) -> String {
   request.table_name(table.hidden)
 }
 
 /// The schema of the table: `Some("billing")` for
 /// `table_in_schema("billing", "invoices")`, and `None` for a table found
 /// through the search path.
-pub fn table_schema(table: Table) -> Option(String) {
+pub fn get_table_schema(table: Table) -> Option(String) {
   request.table_schema(table.hidden)
 }
 

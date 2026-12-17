@@ -38,7 +38,7 @@ pub opaque type Subscription {
 }
 
 /// The channel of the subscription, as `listen` was given it.
-pub fn subscription_channel(subscription: Subscription) -> String {
+pub fn get_subscription_channel(subscription: Subscription) -> String {
   subscription.channel
 }
 

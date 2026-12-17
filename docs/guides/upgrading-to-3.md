@@ -41,7 +41,7 @@ Dream Postgres 3.0 is a new client. Version 2.x wrapped `dream_postgres_client`,
 | `dream_postgres_client.execute(connection)` and `query.all_rows` | `all(reader, connection)` |
 | `dream_postgres_client.execute(connection)` for a command | `affected(connection)`, which gives the row count |
 | `query.NotFound`, `query.DatabaseError` | the kinds of `dream_errors.Error`, such as `NotFound`, `Conflict` and `Unavailable` |
-| `dream_postgres_client.ConstraintViolated(constraint:, ..)` | the kind `Conflict`, and `error.constraint_name(error)` |
+| `dream_postgres_client.ConstraintViolated(constraint:, ..)` | the kind `Conflict`, and `error.get_constraint_name(error)` |
 | `dream_postgres_client.transaction(connection, callback)` | `transaction(connection, database:, rollback_also_failed:)`, then `run_transaction(plan, callback)`, or a pipe of `step`, `check` and `commit`. The error is a `dream_errors.Error(cause)`, and a failed rollback keeps both errors. See the [transactions guide](transactions.md). |
 | `recorder.new()`, `directory`, `name` | `recorder.recorder(file: path)`, with the whole path |
 | `recorder.mode`, `recorder.start` | `mode` and `start_recorder` in `dream_postgres/recorder` |
@@ -195,7 +195,7 @@ pub fn user_response(
 }
 ```
 
-In 3.0, `one` gives `NotFound` itself. Match on the kind of the error:
+In 3.0, `one` gives `NotFound` itself, with the reason `NoRows` in its `PostgresError` cause. Match on the kind of the error:
 
 ### Answer with one user in 3.0 <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/upgrade_show_user.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 

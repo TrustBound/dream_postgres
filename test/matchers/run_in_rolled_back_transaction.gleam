@@ -10,7 +10,7 @@ import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
 import fixtures/server_pools.{type ServerPools}
-import gleam/option.{None, Some}
+import gleam/option.{Some}
 import gleam/result
 
 /// Why the transaction ended.
@@ -66,16 +66,15 @@ fn roll_back(
       Error(Failed("rolled back", WorkDone(work(held))))
     })
   case result.map_error(ended, dream_errors.cause) {
-    Error(Some(WorkDone(value:))) -> MatchOk(value)
-    Error(Some(DatabaseFailed(error: failure))) ->
+    Error(WorkDone(value:)) -> MatchOk(value)
+    Error(DatabaseFailed(error: failure)) ->
       not_run(
         error.describe_error(error.postgres_error_to_dream_error(failure)),
       )
-    Error(Some(RollbackFailed(rollback_error:, ..))) ->
+    Error(RollbackFailed(rollback_error:, ..)) ->
       not_run(
         error.describe_error(error.postgres_error_to_dream_error(rollback_error)),
       )
-    Error(None) -> not_run("the transaction gave NotFound")
     Ok(Nil) -> not_run("the transaction committed")
   }
 }

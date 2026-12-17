@@ -698,7 +698,7 @@ pub type ConnectionSettings {
 }
 
 /// The settings of the config, without the password.
-pub fn connection_settings(config: Config) -> ConnectionSettings {
+pub fn get_connection_settings(config: Config) -> ConnectionSettings {
   ConnectionSettings(
     host: config.host,
     port: config.port,

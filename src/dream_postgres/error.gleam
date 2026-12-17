@@ -12,7 +12,7 @@
 ////
 //// ```gleam
 //// import dream_errors.{type Error}
-//// import dream_postgres/error.{type PostgresError, column_name, sql_state}
+//// import dream_postgres/error.{type PostgresError, get_column_name, get_sql_state}
 //// import dream_postgres/sql_state.{NotNullViolation}
 //// import gleam/option.{Some}
 ////
@@ -24,7 +24,7 @@
 //// }
 ////
 //// pub fn signup_error(error: Error(PostgresError)) -> SignupError {
-////   case sql_state(error), column_name(error) {
+////   case get_sql_state(error), get_column_name(error) {
 ////     Some(NotNullViolation), Some(column) -> MissingField(column)
 ////     _, _ -> DatabaseFailed(error)
 ////   }
@@ -66,7 +66,7 @@ import dream_postgres/sql_state.{
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/option.{type Option, None, Some, map, then}
 import gleam/otp/actor
 import gleam/string
 
@@ -151,6 +151,8 @@ pub type Reason {
   ValueOutOfRange(position: Int, name: String, value: String)
   /// A codec could not read a value.
   DecodeFailed(position: Int, name: String, reason: String)
+  /// `one` got no row.
+  NoRows
   /// `one` or `maybe_one` got more than one row.
   TooManyRows(count: Int)
   /// The server answered the commit with a rollback, because an earlier
@@ -895,6 +897,7 @@ pub fn postgres_error_to_dream_error(
           <> reason,
         error,
       )
+    NoRows -> NotFound(prefix <> "the query returned no row", error)
     TooManyRows(count:) ->
       Failed(
         prefix
@@ -1493,23 +1496,13 @@ pub fn reason_message(reason: Reason) -> String {
   |> dream_errors.message
 }
 
-/// The dream_errors value for a query that `one` expected one row from,
-/// and that returned none.
-@internal
-pub fn no_rows_error(query_name: Option(String)) -> Error(PostgresError) {
-  case query_name {
-    Some(name) -> NotFound(name <> ": the query returned no row")
-    None -> NotFound("the query returned no row")
-  }
-}
-
 fn server_to_dream_error(
   prefix: String,
   server_error: ServerError,
   error: PostgresError,
 ) -> Error(PostgresError) {
   let message = prefix <> server_message(server_error)
-  case sql_state.sql_state_class(server_error.sql_state) {
+  case sql_state.get_sql_state_class(server_error.sql_state) {
     IntegrityConstraintViolationClass ->
       integrity_error(message, server_error.sql_state, error)
     TransactionRollbackClass ->
@@ -1797,40 +1790,55 @@ pub fn severity_from_string(name: String) -> Severity {
   }
 }
 
-/// The server error of a failure, if PostgreSQL sent one.
-pub fn server_error(error: Error(PostgresError)) -> Option(ServerError) {
+/// Gets the error report that PostgreSQL sent for a failure.
+///
+/// Returns `None` when the failure did not come from the server, such as a
+/// connection that could not open. For a failed rollback, it gives the
+/// report of the step that failed first.
+pub fn get_server_error(error: Error(PostgresError)) -> Option(ServerError) {
   case dream_errors.cause(error) {
-    Some(PostgresError(reason: Server(server_error), ..)) -> Some(server_error)
-    Some(PostgresError(reason: SqlStatementFailed(server_error:, ..), ..)) ->
+    PostgresError(reason: Server(server_error), ..) -> Some(server_error)
+    PostgresError(reason: SqlStatementFailed(server_error:, ..), ..) ->
       Some(server_error)
-    Some(PostgresError(reason: ConnectFailed(LoginRefused(server_error)), ..)) ->
+    PostgresError(reason: ConnectFailed(LoginRefused(server_error)), ..) ->
       Some(server_error)
-    Some(PostgresError(reason: CommitRolledBack(Some(server_error)), ..)) ->
+    PostgresError(reason: CommitRolledBack(Some(server_error)), ..) ->
       Some(server_error)
-    Some(PostgresError(reason: RollbackAlsoFailed(step_error:, ..), ..)) ->
-      server_error(step_error)
-    Some(PostgresError(..)) | None -> None
+    PostgresError(reason: RollbackAlsoFailed(step_error:, ..), ..) ->
+      get_server_error(step_error)
+    PostgresError(..) -> None
   }
 }
 
-/// The SQLSTATE of a failure, if PostgreSQL sent one.
-pub fn sql_state(error: Error(PostgresError)) -> Option(SqlState) {
-  option.map(server_error(error), fn(found) { found.sql_state })
+/// Gets the SQLSTATE that PostgreSQL sent for a failure.
+///
+/// Returns `None` when the server sent no error report.
+pub fn get_sql_state(error: Error(PostgresError)) -> Option(SqlState) {
+  get_server_error(error) |> map(get_report_sql_state)
 }
 
-/// The constraint that a failure names, if PostgreSQL named one.
-pub fn constraint_name(error: Error(PostgresError)) -> Option(String) {
-  option.then(server_error(error), fn(found) { found.constraint })
+/// Gets the constraint that the error report of a failure names.
+///
+/// Returns `None` when the server sent no error report, or when the report
+/// names no constraint.
+pub fn get_constraint_name(error: Error(PostgresError)) -> Option(String) {
+  get_server_error(error) |> then(get_report_constraint)
 }
 
-/// The table that a failure names, if PostgreSQL named one.
-pub fn table_name(error: Error(PostgresError)) -> Option(String) {
-  option.then(server_error(error), fn(found) { found.table })
+/// Gets the table that the error report of a failure names.
+///
+/// Returns `None` when the server sent no error report, or when the report
+/// names no table.
+pub fn get_table_name(error: Error(PostgresError)) -> Option(String) {
+  get_server_error(error) |> then(get_report_table)
 }
 
-/// The column that a failure names, if PostgreSQL named one.
-pub fn column_name(error: Error(PostgresError)) -> Option(String) {
-  option.then(server_error(error), fn(found) { found.column })
+/// Gets the column that the error report of a failure names.
+///
+/// Returns `None` when the server sent no error report, or when the report
+/// names no column.
+pub fn get_column_name(error: Error(PostgresError)) -> Option(String) {
+  get_server_error(error) |> then(get_report_column)
 }
 
 /// The text of a failure for a log line: the dream_errors kind, then the
@@ -1839,4 +1847,20 @@ pub fn describe_error(error: Error(PostgresError)) -> String {
   dream_errors.kind_name(error)
   <> ": "
   <> string.trim(dream_errors.message(error))
+}
+
+fn get_report_sql_state(report: ServerError) -> SqlState {
+  report.sql_state
+}
+
+fn get_report_constraint(report: ServerError) -> Option(String) {
+  report.constraint
+}
+
+fn get_report_table(report: ServerError) -> Option(String) {
+  report.table
+}
+
+fn get_report_column(report: ServerError) -> Option(String) {
+  report.column
 }

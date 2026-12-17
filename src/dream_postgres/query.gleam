@@ -61,17 +61,17 @@ pub opaque type Query {
 }
 
 /// The SQL of the query, as `query` was given it.
-pub fn statement_sql(query: Query) -> String {
+pub fn get_statement_sql(query: Query) -> String {
   definition.sql(query.hidden)
 }
 
 /// The name of the query that `named` gave it, or `None`.
-pub fn statement_name(query: Query) -> Option(String) {
+pub fn get_statement_name(query: Query) -> Option(String) {
   definition.name(query.hidden)
 }
 
 /// The parameters of the query, `$1` first.
-pub fn statement_parameters(query: Query) -> List(Field) {
+pub fn get_statement_parameters(query: Query) -> List(Field) {
   query.hidden
   |> definition.values
   |> list.map(hidden_to_field)
@@ -152,7 +152,8 @@ pub fn all(
 }
 
 /// Runs a query that gives exactly one row, and reads it. No row is
-/// `NotFound`, and more than one row is `Failed`.
+/// `NotFound` with the reason `NoRows` in its cause, and more than one row
+/// is `Failed`.
 pub fn one(
   query: Query,
   reader: Row(a),
