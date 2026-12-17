@@ -1796,6 +1796,23 @@ pub fn severity_from_string(name: String) -> Severity {
 /// Returns `None` when the failure did not come from the server, such as a
 /// connection that could not open. For a failed rollback, it gives the
 /// report of the step that failed first.
+///
+/// ### Log the message of the server <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/server_message.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/error.{type PostgresError, get_server_error}
+/// import gleam/option.{None, Some}
+///
+/// /// The message of the server for a log line, or a note that the server
+/// /// sent none.
+/// pub fn format_server_message(failure: Error(PostgresError)) -> String {
+///   case get_server_error(failure) {
+///     Some(report) -> report.message
+///     None -> "the server sent no error report"
+///   }
+/// }
+/// ```
 pub fn get_server_error(error: Error(PostgresError)) -> Option(ServerError) {
   case get_cause(error) {
     PostgresError(reason: Server(server_error), ..) -> Some(server_error)
@@ -1814,6 +1831,29 @@ pub fn get_server_error(error: Error(PostgresError)) -> Option(ServerError) {
 /// Gets the SQLSTATE that PostgreSQL sent for a failure.
 ///
 /// Returns `None` when the server sent no error report.
+///
+/// ### Tell a missing field from other failures <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/signup_errors.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/error.{type PostgresError, get_column_name, get_sql_state}
+/// import dream_postgres/sql_state.{NotNullViolation}
+/// import gleam/option.{Some}
+///
+/// pub type SignupError {
+///   /// The form has no value for this column.
+///   MissingField(column: String)
+///   /// Any other failure of the database.
+///   DatabaseFailed(error: Error(PostgresError))
+/// }
+///
+/// pub fn signup_error(error: Error(PostgresError)) -> SignupError {
+///   case get_sql_state(error), get_column_name(error) {
+///     Some(NotNullViolation), Some(column) -> MissingField(column)
+///     _, _ -> DatabaseFailed(error)
+///   }
+/// }
+/// ```
 pub fn get_sql_state(error: Error(PostgresError)) -> Option(SqlState) {
   get_server_error(error) |> map(get_report_sql_state)
 }
@@ -1822,6 +1862,19 @@ pub fn get_sql_state(error: Error(PostgresError)) -> Option(SqlState) {
 ///
 /// Returns `None` when the server sent no error report, or when the report
 /// names no constraint.
+///
+/// ### Tell which unique key refused a change <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/email_constraint.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/error.{type PostgresError, get_constraint_name}
+/// import gleam/option.{Some}
+///
+/// /// True when the unique key on the email of a user refused the change.
+/// pub fn is_email_key_violated(failure: Error(PostgresError)) -> Bool {
+///   get_constraint_name(failure) == Some("users_email_key")
+/// }
+/// ```
 pub fn get_constraint_name(error: Error(PostgresError)) -> Option(String) {
   get_server_error(error) |> then(get_report_constraint)
 }
@@ -1830,6 +1883,19 @@ pub fn get_constraint_name(error: Error(PostgresError)) -> Option(String) {
 ///
 /// Returns `None` when the server sent no error report, or when the report
 /// names no table.
+///
+/// ### Log the table of a failure <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/failed_table.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/error.{type PostgresError, get_table_name}
+/// import gleam/option.{unwrap}
+///
+/// /// The table that a failure names, for a log line.
+/// pub fn format_failed_table(failure: Error(PostgresError)) -> String {
+///   unwrap(get_table_name(failure), "no table")
+/// }
+/// ```
 pub fn get_table_name(error: Error(PostgresError)) -> Option(String) {
   get_server_error(error) |> then(get_report_table)
 }
@@ -1838,6 +1904,29 @@ pub fn get_table_name(error: Error(PostgresError)) -> Option(String) {
 ///
 /// Returns `None` when the server sent no error report, or when the report
 /// names no column.
+///
+/// ### Tell a missing field from other failures <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/signup_errors.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/error.{type PostgresError, get_column_name, get_sql_state}
+/// import dream_postgres/sql_state.{NotNullViolation}
+/// import gleam/option.{Some}
+///
+/// pub type SignupError {
+///   /// The form has no value for this column.
+///   MissingField(column: String)
+///   /// Any other failure of the database.
+///   DatabaseFailed(error: Error(PostgresError))
+/// }
+///
+/// pub fn signup_error(error: Error(PostgresError)) -> SignupError {
+///   case get_sql_state(error), get_column_name(error) {
+///     Some(NotNullViolation), Some(column) -> MissingField(column)
+///     _, _ -> DatabaseFailed(error)
+///   }
+/// }
+/// ```
 pub fn get_column_name(error: Error(PostgresError)) -> Option(String) {
   get_server_error(error) |> then(get_report_column)
 }

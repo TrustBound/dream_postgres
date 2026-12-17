@@ -119,7 +119,21 @@ pub fn ip_address_to_string(address: IpAddress) -> String {
   }
 }
 
-/// The length of a full prefix: 32 for IPv4, 128 for IPv6.
+/// Gets the length of a full prefix for an address.
+///
+/// Returns 32 for IPv4 and 128 for IPv6. A network with this prefix length
+/// is one host.
+///
+/// ### Tell whether a network is one host <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/single_host.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/network.{type IpAddress, get_full_prefix_length}
+///
+/// /// True when a network of this address and prefix length is one host.
+/// pub fn is_single_host(address: IpAddress, prefix_length: Int) -> Bool {
+///   prefix_length == get_full_prefix_length(address)
+/// }
+/// ```
 pub fn get_full_prefix_length(address: IpAddress) -> Int {
   case address {
     Ipv4(..) -> 32

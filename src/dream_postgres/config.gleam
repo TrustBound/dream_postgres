@@ -697,7 +697,24 @@ pub type ConnectionSettings {
   )
 }
 
-/// The settings of the config, without the password.
+/// Gets the settings of a config that are safe to log.
+///
+/// Returns the host, the port, the database and the user. The settings never
+/// hold the password.
+///
+/// ### Log the target of a config <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/target_line.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/config.{type Config, get_connection_settings}
+/// import gleam/int.{to_string}
+///
+/// /// The host and the port of a config, for a log line. The settings never
+/// /// hold the password.
+/// pub fn format_target(config: Config) -> String {
+///   let settings = get_connection_settings(config)
+///   settings.host <> ":" <> to_string(settings.port)
+/// }
+/// ```
 pub fn get_connection_settings(config: Config) -> ConnectionSettings {
   ConnectionSettings(
     host: config.host,

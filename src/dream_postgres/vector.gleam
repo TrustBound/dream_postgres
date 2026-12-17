@@ -61,7 +61,20 @@ pub fn vector_to_list(vector: Vector) -> List(Float) {
   unpack_floats(vector.floats, FourBytes, [])
 }
 
-/// The number of dimensions of a vector.
+/// Gets the number of dimensions of a vector.
+///
+/// Returns the number of floats in the vector.
+///
+/// ### Check the size of an embedding <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/vector_size.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/vector.{type Vector, get_vector_dimensions}
+///
+/// /// True when a vector has the size of the embeddings of the app.
+/// pub fn is_embedding_size(vector: Vector, size: Int) -> Bool {
+///   get_vector_dimensions(vector) == size
+/// }
+/// ```
 pub fn get_vector_dimensions(vector: Vector) -> Int {
   bit_array.byte_size(vector.floats) / 4
 }
@@ -80,7 +93,20 @@ pub fn half_vector_to_list(vector: HalfVector) -> List(Float) {
   unpack_floats(vector.floats, TwoBytes, [])
 }
 
-/// The number of dimensions of a half vector.
+/// Gets the number of dimensions of a half vector.
+///
+/// Returns the number of floats in the half vector.
+///
+/// ### Check the size of a half embedding <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/half_vector_size.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/vector.{type HalfVector, get_half_vector_dimensions}
+///
+/// /// True when a half vector has the size of the embeddings of the app.
+/// pub fn is_half_embedding_size(vector: HalfVector, size: Int) -> Bool {
+///   get_half_vector_dimensions(vector) == size
+/// }
+/// ```
 pub fn get_half_vector_dimensions(vector: HalfVector) -> Int {
   bit_array.byte_size(vector.floats) / 2
 }
@@ -134,7 +160,21 @@ pub fn sparse_vector_to_dict(vector: SparseVector) -> Dict(Int, Float) {
   |> dict.from_list
 }
 
-/// The number of dimensions of a sparse vector.
+/// Gets the number of dimensions of a sparse vector.
+///
+/// Returns the dimensions that the vector was made with, also the ones
+/// that are zero.
+///
+/// ### Check the size of a sparse vector <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/sparse_vector_size.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/vector.{type SparseVector, get_sparse_vector_dimensions}
+///
+/// /// True when a sparse vector has the size of the vocabulary of the app.
+/// pub fn is_vocabulary_size(vector: SparseVector, size: Int) -> Bool {
+///   get_sparse_vector_dimensions(vector) == size
+/// }
+/// ```
 pub fn get_sparse_vector_dimensions(vector: SparseVector) -> Int {
   vector.dimensions
 }

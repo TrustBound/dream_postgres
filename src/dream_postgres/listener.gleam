@@ -37,7 +37,20 @@ pub opaque type Subscription {
   Subscription(subscription: process_message.Subscription, channel: String)
 }
 
-/// The channel of the subscription, as `listen` was given it.
+/// Gets the channel of a subscription.
+///
+/// Returns the channel as `listen` was given it.
+///
+/// ### Log the end of a subscription <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/subscription_stop_line.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/listener.{type Subscription, get_subscription_channel}
+///
+/// /// A log line for a subscription that ends.
+/// pub fn format_stop_line(subscription: Subscription) -> String {
+///   "stop listening on " <> get_subscription_channel(subscription)
+/// }
+/// ```
 pub fn get_subscription_channel(subscription: Subscription) -> String {
   subscription.channel
 }

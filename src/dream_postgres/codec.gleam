@@ -59,8 +59,21 @@ pub opaque type Codec(a) {
   Codec(hidden: codec_type.Codec(a))
 }
 
-/// The name of the codec, such as `int` or `nullable text`. Errors such as
-/// `ParameterTypeMismatch` name a codec by this name.
+/// Gets the name of a codec, such as `int` or `nullable text`.
+///
+/// Returns the name that errors such as `ParameterTypeMismatch` use for the
+/// codec.
+///
+/// ### Name an optional text codec <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/codec_name_label.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/codec.{get_codec_name, nullable, text}
+///
+/// /// The name of an optional text codec, as errors name it.
+/// pub fn get_optional_text_name() -> String {
+///   get_codec_name(nullable(text))
+/// }
+/// ```
 pub fn get_codec_name(codec: Codec(a)) -> String {
   codec_type.name(codec.hidden)
 }
