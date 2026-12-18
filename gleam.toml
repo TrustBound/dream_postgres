@@ -35,9 +35,6 @@ gleam_json = ">= 3.0.0 and < 4.0.0"
 gleam_time = ">= 1.0.0 and < 2.0.0"
 opentelemetry_api = ">= 1.5.0 and < 2.0.0"
 dream_errors = ">= 2.0.0 and < 3.0.0"
-# Not on Hex yet. A path dependency for development only: the release
-# needs it on Hex first, and no published package may have a path or git
-# dependency.
 dream_uuid = ">= 1.0.0 and < 2.0.0"
 
 [dev-dependencies]
