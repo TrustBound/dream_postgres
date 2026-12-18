@@ -399,7 +399,7 @@ pub fn start_api_key_recorder(
 }
 ```
 
-`config.record` attaches the recorder to the 3.0 `Config`, and `pool.start_pool` makes the connection. In playback mode it connects to nothing. The recording file of 2.x has another format, so record each test again in 3.0. The [recorded queries guide](recorded-queries.md) shows the new file.
+`config.record` attaches the recorder to the 3.0 `Config`, and `pool.start_pool` makes the connection. In playback mode it connects to nothing. The recording file of 2.x has another format, so record each test again in 3.0. Playback is now in order. In 2.x, a query got the first recording with the same SQL and parameters that it had not given yet, so different queries could come in any order. In 3.0, each request must be the next request of the recording, or it fails with the reason `RequestNotMatched`. So tests that share a recording run one at a time, in the order of the record run. [How a request finds its answer](recorded-queries.md#how-a-request-finds-its-answer) gives the details. The [recorded queries guide](recorded-queries.md) shows the new file.
 
 ## What 3.0 does not have
 
