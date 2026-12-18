@@ -5,7 +5,7 @@
 //// holds one connection with `with_connection` and makes its own
 //// temporary table on it, so no table stays on the server.
 
-import dream_errors.{Invalid, Unavailable}
+import dream_errors.{Invalid, NotFound, Unavailable}
 import dream_postgres/codec
 import dream_postgres/config
 import dream_postgres/error
@@ -118,6 +118,31 @@ pub fn tests() -> TestSuite {
           |> be_none()
           |> or_fail_with("Expected None for a query with no row")
         }),
+        it(
+          "reports a query that finds no row as missing, with the query as the cause",
+          fn(pools) {
+            // Act and assert
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              query("SELECT 1 WHERE false")
+              |> named("user.find")
+              |> one(single(codec.int), connection)
+            })
+            |> be_error()
+            |> be_equal(NotFound(
+              "user.find: the query returned no row",
+              error.PostgresError(
+                query_name: Some("user.find"),
+                sql: Some("SELECT 1 WHERE false"),
+                reason: error.NoRows,
+              ),
+            ))
+            |> or_fail_with(
+              "Expected a missing thing with the query as its cause",
+            )
+          },
+        ),
         it("affected gives the row count of the tag on a pool", fn(pools) {
           // Act and assert
           pools

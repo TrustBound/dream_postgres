@@ -43,6 +43,7 @@ import matchers/map_unsubscribe_error.{map_unsubscribe_error}
 import matchers/read_subscription_channel.{read_subscription_channel}
 import matchers/run_with_listener.{run_with_listener}
 import matchers/run_with_supervised_listener.{run_with_supervised_listener}
+import snippets/subscription_stop_line.{format_stop_line}
 
 /// A channel name of 64 bytes: one more than PostgreSQL keeps.
 const too_long_channel =
@@ -239,6 +240,21 @@ pub fn tests() -> TestSuite {
           |> read_subscription_channel()
           |> be_equal("named_channel_jobs")
           |> or_fail_with("Expected the channel named_channel_jobs")
+        }),
+        it("a log line names the channel of a subscription", fn(pools) {
+          // Arrange
+          let messages = process.new_subject()
+
+          // Act and assert
+          pools
+          |> should
+          |> run_with_listener(fn(listener, _connection) {
+            listen(listener, "stopped_jobs", messages)
+            |> result.map(format_stop_line)
+          })
+          |> be_ok()
+          |> be_equal("stop listening on stopped_jobs")
+          |> or_fail_with("Expected the channel in the log line")
         }),
         it("a subject with no process is SubscriberHasNoProcess", fn(pools) {
           // Arrange

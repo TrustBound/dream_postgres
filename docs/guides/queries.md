@@ -213,7 +213,7 @@ Four functions run a query. Each takes the query, a row reader where it reads ro
 | Function | Result | When the row count is wrong |
 |---|---|---|
 | `all(query, reader, connection)` | `List(a)` of every row | never |
-| `one(query, reader, connection)` | `a` of exactly one row | no row is `NotFound`, and more than one row is `Failed` |
+| `one(query, reader, connection)` | `a` of exactly one row | no row is `NotFound` with the reason `NoRows`, and more than one row is `Failed` |
 | `maybe_one(query, reader, connection)` | `Option(a)` of at most one row | more than one row is `Failed` |
 | `affected(query, connection)` | `Int`, the row count of the command tag | never |
 
@@ -263,7 +263,7 @@ Every function that runs a query returns `Result(a, dream_errors.Error(PostgresE
 
 | Kind | Failures |
 |---|---|
-| `NotFound` | `one` got no row |
+| `NotFound` | `one` got no row. The reason in the cause is `NoRows` |
 | `Conflict` | A unique violation (SQLSTATE `23505`) |
 | `Invalid` | Any other integrity violation of class `23`, such as not null or a foreign key, a data exception of class `22`, a value that a codec cannot write, a wrong config |
 | `Retry` | A serialization failure (`40001`), a deadlock (`40P01`), a statement whose tables or types changed during the run |
@@ -309,11 +309,11 @@ The module `dream_postgres/error` reads the most used details of a failure in on
 
 | Function | Result |
 |---|---|
-| `server_error(failure)` | `Option(ServerError)`, every field that PostgreSQL sent |
-| `sql_state(failure)` | `Option(SqlState)`, the SQLSTATE |
-| `constraint_name(failure)` | `Option(String)`, the constraint that the failure names |
-| `table_name(failure)` | `Option(String)`, the table that the failure names |
-| `column_name(failure)` | `Option(String)`, the column that the failure names |
+| `get_server_error(failure)` | `Option(ServerError)`, every field that PostgreSQL sent |
+| `get_sql_state(failure)` | `Option(SqlState)`, the SQLSTATE |
+| `get_constraint_name(failure)` | `Option(String)`, the constraint that the failure names |
+| `get_table_name(failure)` | `Option(String)`, the table that the failure names |
+| `get_column_name(failure)` | `Option(String)`, the column that the failure names |
 | `describe_error(failure)` | `String`, the kind and the message, for a log line |
 
 Each gives `None` when PostgreSQL sent no such field, for example for a lost connection. This example finds the unique email of the users table:
@@ -322,15 +322,17 @@ Each gives `None` when PostgreSQL sent no such field, for example for a lost con
 
 ```gleam
 import dream_errors.{type Error}
-import dream_postgres/error.{type PostgresError, constraint_name, sql_state}
+import dream_postgres/error.{
+  type PostgresError, get_constraint_name, get_sql_state,
+}
 import dream_postgres/sql_state.{UniqueViolation}
 import gleam/option.{Some}
 
 /// True when the failure is a clash on the unique email of the users
 /// table.
 pub fn is_email_taken(failure: Error(PostgresError)) -> Bool {
-  sql_state(failure) == Some(UniqueViolation)
-  && constraint_name(failure) == Some("users_email_key")
+  get_sql_state(failure) == Some(UniqueViolation)
+  && get_constraint_name(failure) == Some("users_email_key")
 }
 ```
 

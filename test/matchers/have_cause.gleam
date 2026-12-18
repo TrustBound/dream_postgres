@@ -1,13 +1,9 @@
 //// A matcher that gives the cause of a Dream error.
 
-import dream_errors.{type Error}
-import dream_test/types.{
-  type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
-}
-import gleam/option.{None, Some}
+import dream_errors.{type Error, get_cause}
+import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
-/// Give the cause of the error, the package's own error. The chain fails for
-/// `NotFound`, which has no cause.
+/// Give the cause of the error, the package's own error.
 ///
 /// ## Example
 ///
@@ -23,21 +19,6 @@ import gleam/option.{None, Some}
 pub fn have_cause(result: MatchResult(Error(cause))) -> MatchResult(cause) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(error) -> cause_of(error)
-  }
-}
-
-fn cause_of(error: Error(cause)) -> MatchResult(cause) {
-  case dream_errors.cause(error) {
-    Some(cause) -> MatchOk(cause)
-    None ->
-      MatchFailed(AssertionFailure(
-        operator: "have_cause",
-        message: "",
-        payload: Some(CustomMatcherFailure(
-          actual: dream_errors.message(error),
-          description: "expected an error with a cause, not NotFound",
-        )),
-      ))
+    MatchOk(error) -> MatchOk(get_cause(error))
   }
 }

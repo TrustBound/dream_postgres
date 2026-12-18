@@ -22,6 +22,6 @@ pub fn have_sparse_vector_dimensions(
 ) -> MatchResult(Int) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(value) -> MatchOk(vector.sparse_vector_dimensions(value))
+    MatchOk(value) -> MatchOk(vector.get_sparse_vector_dimensions(value))
   }
 }

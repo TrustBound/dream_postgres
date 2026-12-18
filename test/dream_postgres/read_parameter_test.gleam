@@ -9,7 +9,7 @@ import dream_postgres/interceptor.{
   DifferentType, NamedPartNotReadable, SecretParameter, UnreadableText,
   read_parameter,
 }
-import dream_postgres/query.{query, secret_parameter, statement_parameters}
+import dream_postgres/query.{get_statement_parameters, query, secret_parameter}
 import dream_postgres/range.{EmptyRange, Exclusive, Inclusive, Range, Unbounded}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -127,7 +127,7 @@ pub fn tests() -> TestSuite {
       // Act and assert
       query("SELECT $1")
       |> secret_parameter(int, 7)
-      |> statement_parameters
+      |> get_statement_parameters
       |> should
       |> extract_first
       |> read_parameter_as(int)

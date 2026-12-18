@@ -33,14 +33,14 @@ import dream_postgres/error.{
   EncodeFailed, ErrorSeverity, FatalSeverity, InfoSeverity, InterceptorFailed,
   InvalidConfig, ListenerStartFailed, ListenerStopped, LogSeverity,
   MalformedCopyStream, MixedColumnReaders, NoColumnAtPosition, NoColumnNamed,
-  NoConnection, NoDatabaseToVerify, NoticeSeverity, OptionsInNestedTransaction,
-  PanicSeverity, ParameterCountMismatch, ParameterTypeMismatch,
-  PoolHasNoDatabase, PoolStartFailed, PoolStopped, ProtocolViolation,
-  QueryTimeout, ReaderDependsOnValue, RecorderNotStarted, RecorderStopped,
-  RecordingInUse, RecordingNotDecoded, RecordingNotFound, RecordingNotRead,
-  RecordingNotWritten, RequestNotMatched, RequestNotRecorded, RequestNotWritable,
-  RollbackAlsoFailed, SchemaChanged, SecretColumnNotReplaced, Server,
-  SqlStatementFailed, StatementChangedDuringRun, SubscriberHasNoProcess,
+  NoConnection, NoDatabaseToVerify, NoRows, NoticeSeverity,
+  OptionsInNestedTransaction, PanicSeverity, ParameterCountMismatch,
+  ParameterTypeMismatch, PoolHasNoDatabase, PoolStartFailed, PoolStopped,
+  ProtocolViolation, QueryTimeout, ReaderDependsOnValue, RecorderNotStarted,
+  RecorderStopped, RecordingInUse, RecordingNotDecoded, RecordingNotFound,
+  RecordingNotRead, RecordingNotWritten, RequestNotMatched, RequestNotRecorded,
+  RequestNotWritable, RollbackAlsoFailed, SchemaChanged, SecretColumnNotReplaced,
+  Server, SqlStatementFailed, StatementChangedDuringRun, SubscriberHasNoProcess,
   TooManyRows, UndecodableServerMessage, UnexpectedCommitAnswer,
   UnexpectedIdleMessage, UnexpectedListenAnswer, UnexpectedNull,
   UnexpectedServerMessage, UnknownType, UnlistedSeverity, UnreadableCatalog,
@@ -170,7 +170,7 @@ pub type RecordedFailure {
 ///
 /// ```gleam
 /// import dream_postgres/error.{type Reason, type ServerError, Server}
-/// import dream_postgres/recording.{failure_reason, recorded_failure}
+/// import dream_postgres/recording.{get_failure_reason, recorded_failure}
 /// import gleam/option.{type Option}
 ///
 /// /// A server error goes into a recording as a `RecordedServerError`, and
@@ -178,7 +178,7 @@ pub type RecordedFailure {
 /// pub fn replay_server_error(server_error: ServerError) -> Option(Reason) {
 ///   Server(server_error)
 ///   |> recorded_failure
-///   |> option.map(failure_reason)
+///   |> option.map(get_failure_reason)
 /// }
 /// ```
 pub fn recorded_failure(reason: Reason) -> Option(RecordedFailure) {
@@ -206,6 +206,7 @@ pub fn recorded_failure(reason: Reason) -> Option(RecordedFailure) {
     | UnexpectedNull(..)
     | ValueOutOfRange(..)
     | DecodeFailed(..)
+    | NoRows
     | TooManyRows(..)
     | CommitRolledBack(..)
     | InterceptorFailed(..)
@@ -256,7 +257,7 @@ pub fn recorded_failure(reason: Reason) -> Option(RecordedFailure) {
 ///
 /// ```gleam
 /// import dream_postgres/error.{type Reason, type ServerError, Server}
-/// import dream_postgres/recording.{failure_reason, recorded_failure}
+/// import dream_postgres/recording.{get_failure_reason, recorded_failure}
 /// import gleam/option.{type Option}
 ///
 /// /// A server error goes into a recording as a `RecordedServerError`, and
@@ -264,10 +265,10 @@ pub fn recorded_failure(reason: Reason) -> Option(RecordedFailure) {
 /// pub fn replay_server_error(server_error: ServerError) -> Option(Reason) {
 ///   Server(server_error)
 ///   |> recorded_failure
-///   |> option.map(failure_reason)
+///   |> option.map(get_failure_reason)
 /// }
 /// ```
-pub fn failure_reason(failure: RecordedFailure) -> Reason {
+pub fn get_failure_reason(failure: RecordedFailure) -> Reason {
   case failure {
     RecordedServerError(server_error:) -> Server(server_error)
     RecordedSqlFailure(statements_run:, server_error:) ->

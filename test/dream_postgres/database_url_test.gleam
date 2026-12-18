@@ -4,8 +4,8 @@
 import dream_errors.{Invalid}
 import dream_postgres/config.{
   AuthorityFile, CheckAuthority, CheckAuthorityAndHost, NoCertificateCheck,
-  SystemAuthorities, TlsOff, TlsPreferred, TlsRequired, connection_settings,
-  database, default_config, host, password, pool_size, port, tls, user,
+  SystemAuthorities, TlsOff, TlsPreferred, TlsRequired, database, default_config,
+  get_connection_settings, host, password, pool_size, port, tls, user,
 }
 import dream_postgres/error.{
   DirectNegotiationNeedsRequiredTls, InvalidConfig, InvalidDatabaseUrl,
@@ -346,7 +346,7 @@ pub fn tests() -> TestSuite {
           |> user("ada")
 
         // Act
-        let settings = connection_settings(config)
+        let settings = get_connection_settings(config)
 
         // Assert
         #(settings.host, settings.port, settings.database, settings.user)
@@ -361,7 +361,7 @@ pub fn tests() -> TestSuite {
         let config = default_config() |> pool_size(12)
 
         // Act
-        let settings = connection_settings(config)
+        let settings = get_connection_settings(config)
 
         // Assert
         settings.pool_size
@@ -374,7 +374,7 @@ pub fn tests() -> TestSuite {
         let config = default_config() |> tls(TlsOff)
 
         // Act
-        let settings = connection_settings(config)
+        let settings = get_connection_settings(config)
 
         // Assert
         settings.tls

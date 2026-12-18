@@ -59,9 +59,22 @@ pub opaque type Codec(a) {
   Codec(hidden: codec_type.Codec(a))
 }
 
-/// The name of the codec, such as `int` or `nullable text`. Errors such as
-/// `ParameterTypeMismatch` name a codec by this name.
-pub fn codec_name(codec: Codec(a)) -> String {
+/// Gets the name of a codec, such as `int` or `nullable text`.
+///
+/// Returns the name that errors such as `ParameterTypeMismatch` use for the
+/// codec.
+///
+/// ### Name an optional text codec <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/codec_name_label.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/codec.{get_codec_name, nullable, text}
+///
+/// /// The name of an optional text codec, as errors name it.
+/// pub fn get_optional_text_name() -> String {
+///   get_codec_name(nullable(text))
+/// }
+/// ```
+pub fn get_codec_name(codec: Codec(a)) -> String {
   codec_type.name(codec.hidden)
 }
 
@@ -85,7 +98,7 @@ pub fn hidden_to_codec(hidden: codec_type.Codec(a)) -> Codec(a) {
 ///
 /// ```gleam
 /// import dream_postgres/boot_check.{type QueryCheck, command_check, query_check}
-/// import dream_postgres/codec.{codec_placeholder, int, text}
+/// import dream_postgres/codec.{get_codec_placeholder, int, text}
 /// import dream_postgres/query.{named, parameter, query}
 /// import dream_postgres/row.{column, row}
 ///
@@ -95,7 +108,7 @@ pub fn hidden_to_codec(hidden: codec_type.Codec(a)) -> Codec(a) {
 ///   [
 ///     query("SELECT id, email FROM users WHERE id = $1")
 ///       |> named("user.find")
-///       |> parameter(int, codec_placeholder(int))
+///       |> parameter(int, get_codec_placeholder(int))
 ///       |> query_check({
 ///         use id <- column(int)
 ///         use email <- column(text)
@@ -103,12 +116,12 @@ pub fn hidden_to_codec(hidden: codec_type.Codec(a)) -> Codec(a) {
 ///       }),
 ///     query("DELETE FROM users WHERE id = $1")
 ///       |> named("user.delete")
-///       |> parameter(int, codec_placeholder(int))
+///       |> parameter(int, get_codec_placeholder(int))
 ///       |> command_check,
 ///   ]
 /// }
 /// ```
-pub fn codec_placeholder(codec: Codec(a)) -> a {
+pub fn get_codec_placeholder(codec: Codec(a)) -> a {
   codec_type.placeholder(codec.hidden)
 }
 

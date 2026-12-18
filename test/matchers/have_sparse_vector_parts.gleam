@@ -25,7 +25,7 @@ pub fn have_sparse_vector_parts(
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(value) ->
       MatchOk(#(
-        vector.sparse_vector_dimensions(value),
+        vector.get_sparse_vector_dimensions(value),
         vector.sparse_vector_to_dict(value),
       ))
   }

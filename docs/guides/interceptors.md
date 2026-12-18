@@ -447,7 +447,7 @@ A composite codec reads a parameter of its own type through the fields that its 
 
 ## Read and answer a COPY
 
-A `CopyFrom` request holds the table, the columns and the rows of a `copy_from`. `table_name` and `table_schema` read the table. `table_schema` gives `None` for a table found through the search path.
+A `CopyFrom` request holds the table, the columns and the rows of a `copy_from`. `get_table_name` and `get_table_schema` read the table. `get_table_schema` gives `None` for a table found through the search path.
 
 ### Refuse a COPY into one table <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/refuse_audit_copies.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -456,7 +456,7 @@ import dream_postgres/interceptor.{
   type Outcome, type Request, type RequestKind, CopyFrom, CopyTo, Sql, Statement,
   refuse,
 }
-import dream_postgres/table.{table_name}
+import dream_postgres/table.{get_table_name}
 
 pub fn refuse_audit_copies(
   request: Request,
@@ -470,7 +470,7 @@ pub fn refuse_audit_copies(
 
 fn copies_into_audit_log(kind: RequestKind) -> Bool {
   case kind {
-    CopyFrom(table:, ..) -> table_name(table) == "audit_log"
+    CopyFrom(table:, ..) -> get_table_name(table) == "audit_log"
     Statement | Sql | CopyTo -> False
   }
 }

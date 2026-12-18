@@ -1083,10 +1083,27 @@ pub fn sql_state_to_string(sql_state: SqlState) -> String {
   }
 }
 
-/// The condition name of a SQLSTATE, as PostgreSQL's documentation and
-/// PL/pgSQL name it, for example `"unique_violation"`. An `Unlisted`
-/// code has no name.
-pub fn sql_state_name(sql_state: SqlState) -> Result(String, UnlistedCode) {
+/// Gets the condition name of a SQLSTATE, as the documentation of
+/// PostgreSQL and PL/pgSQL name it, for example `"unique_violation"`.
+///
+/// Returns `Error(UnlistedCode(code))` for an `Unlisted` code, which has no
+/// name.
+///
+/// ### Name a condition for a log line <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/condition_label.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/sql_state.{type SqlState, UnlistedCode, get_sql_state_name}
+///
+/// /// The condition name of a SQLSTATE for a log line. An unlisted code gives
+/// /// its code.
+/// pub fn format_condition(sql_state: SqlState) -> String {
+///   case get_sql_state_name(sql_state) {
+///     Ok(name) -> name
+///     Error(UnlistedCode(code:)) -> "unlisted " <> code
+///   }
+/// }
+/// ```
+pub fn get_sql_state_name(sql_state: SqlState) -> Result(String, UnlistedCode) {
   case sql_state {
     SuccessfulCompletion -> Ok("successful_completion")
     Warning -> Ok("warning")
@@ -1488,9 +1505,24 @@ pub type Class {
   UnlistedClass(code: String)
 }
 
-/// The class of a SQLSTATE. Every listed code has a listed class. An
-/// `Unlisted` code gives the class of its first two characters.
-pub fn sql_state_class(sql_state: SqlState) -> Class {
+/// Gets the class of a SQLSTATE.
+///
+/// Returns the listed class of every listed code. An `Unlisted` code gives
+/// the class of its first two characters.
+///
+/// ### Tell whether a constraint refused a change <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/constraint_class.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/sql_state.{
+///   type SqlState, IntegrityConstraintViolationClass, get_sql_state_class,
+/// }
+///
+/// /// True when the SQLSTATE says that a constraint refused the change.
+/// pub fn is_constraint_failure(sql_state: SqlState) -> Bool {
+///   get_sql_state_class(sql_state) == IntegrityConstraintViolationClass
+/// }
+/// ```
+pub fn get_sql_state_class(sql_state: SqlState) -> Class {
   case sql_state {
     SuccessfulCompletion -> SuccessfulCompletionClass
     Warning -> WarningClass

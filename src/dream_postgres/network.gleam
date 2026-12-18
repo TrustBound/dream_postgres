@@ -74,7 +74,10 @@ fn parse_network_text(text: String) -> Result(IpNetwork, Nil) {
     Error(Nil) ->
       parse_address(text)
       |> result.map(fn(address) {
-        IpNetwork(address: address, prefix_length: full_prefix_length(address))
+        IpNetwork(
+          address: address,
+          prefix_length: get_full_prefix_length(address),
+        )
       })
   }
 }
@@ -99,7 +102,7 @@ fn parse_address(text: String) -> Result(IpAddress, Nil)
 /// address alone when the prefix is the full length.
 pub fn ip_network_to_string(value: IpNetwork) -> String {
   let address = ip_address_to_string(value.address)
-  case value.prefix_length == full_prefix_length(value.address) {
+  case value.prefix_length == get_full_prefix_length(value.address) {
     True -> address
     False -> address <> "/" <> int.to_string(value.prefix_length)
   }
@@ -116,8 +119,22 @@ pub fn ip_address_to_string(address: IpAddress) -> String {
   }
 }
 
-/// The length of a full prefix: 32 for IPv4, 128 for IPv6.
-pub fn full_prefix_length(address: IpAddress) -> Int {
+/// Gets the length of a full prefix for an address.
+///
+/// Returns 32 for IPv4 and 128 for IPv6. A network with this prefix length
+/// is one host.
+///
+/// ### Tell whether a network is one host <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/single_host.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/network.{type IpAddress, get_full_prefix_length}
+///
+/// /// True when a network of this address and prefix length is one host.
+/// pub fn is_single_host(address: IpAddress, prefix_length: Int) -> Bool {
+///   prefix_length == get_full_prefix_length(address)
+/// }
+/// ```
+pub fn get_full_prefix_length(address: IpAddress) -> Int {
   case address {
     Ipv4(..) -> 32
     Ipv6(..) -> 128

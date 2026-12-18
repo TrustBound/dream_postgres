@@ -409,7 +409,7 @@ pub fn tests() -> TestSuite {
         let address = Ipv6(0, 0, 0, 0, 0, 0, 0, 1)
 
         // Act
-        let prefix_length = network.full_prefix_length(address)
+        let prefix_length = network.get_full_prefix_length(address)
 
         // Assert
         prefix_length
@@ -585,7 +585,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.mac_address
 
         // Act
-        let placeholder = codec.codec_placeholder(subject)
+        let placeholder = codec.get_codec_placeholder(subject)
 
         // Assert
         placeholder
@@ -857,7 +857,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.hstore()
 
         // Act
-        let placeholder = codec.codec_placeholder(subject)
+        let placeholder = codec.get_codec_placeholder(subject)
 
         // Assert
         placeholder

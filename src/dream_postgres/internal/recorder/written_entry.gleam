@@ -450,15 +450,15 @@ pub fn recorded_outcome(recorded: RecordedRequest) -> Outcome {
           result: reply.result,
         )
       })
-      |> result.map_error(recording.failure_reason)
+      |> result.map_error(recording.get_failure_reason)
     RecordedSql(outcome:, ..) ->
       outcome
       |> result.map(SqlAnswer)
-      |> result.map_error(recording.failure_reason)
+      |> result.map_error(recording.get_failure_reason)
     RecordedCopyFrom(outcome:, ..) ->
       outcome
       |> result.map(CopyFromAnswer)
-      |> result.map_error(recording.failure_reason)
+      |> result.map_error(recording.get_failure_reason)
     RecordedCopyTo(types:, outcome:, ..) ->
       outcome
       |> result.map(fn(stream) {
@@ -471,7 +471,7 @@ pub fn recorded_outcome(recorded: RecordedRequest) -> Outcome {
                 rows: stream.rows,
                 ending: result.map_error(
                   stream.ending,
-                  recording.failure_reason,
+                  recording.get_failure_reason,
                 ),
               ),
               [],
@@ -479,6 +479,6 @@ pub fn recorded_outcome(recorded: RecordedRequest) -> Outcome {
           ),
         )
       })
-      |> result.map_error(recording.failure_reason)
+      |> result.map_error(recording.get_failure_reason)
   }
 }

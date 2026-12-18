@@ -34,7 +34,7 @@ fn does_not_round_trip(named_code: #(String, String)) -> Bool {
   let #(code, condition_name) = named_code
   let parsed = sql_state.parse_sql_state(code)
   sql_state.sql_state_to_string(parsed) != code
-  || sql_state.sql_state_name(parsed) != Ok(condition_name)
-  || sql_state.sql_state_class(parsed)
+  || sql_state.get_sql_state_name(parsed) != Ok(condition_name)
+  || sql_state.get_sql_state_class(parsed)
   == UnlistedClass(string.slice(code, 0, 2))
 }

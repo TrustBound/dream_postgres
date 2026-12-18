@@ -22,6 +22,6 @@ pub fn have_half_vector_dimensions(
 ) -> MatchResult(Int) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(value) -> MatchOk(vector.half_vector_dimensions(value))
+    MatchOk(value) -> MatchOk(vector.get_half_vector_dimensions(value))
   }
 }

@@ -1,12 +1,12 @@
 //// A matcher that gives the kind of a client error and its reason in
 //// short.
 
-import dream_errors.{type Error}
+import dream_errors.{type Error, get_cause, get_kind_name}
 import dream_postgres/error.{type PostgresError, type Reason}
 import dream_postgres/sql_state
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/int
-import gleam/option.{None, Some}
+import gleam/option.{Some}
 import gleam/string
 
 /// Give the kind name of the error, a space, and its reason in short: the
@@ -14,8 +14,7 @@ import gleam/string
 /// rolled back commit, `SqlStatementFailed`, the number of statements
 /// that ran and the SQLSTATE of a failed later statement of a `run_sql` call,
 /// `RollbackAlsoFailed` with the summary of the step error and the reason
-/// of the rollback error, the reason itself for each other reason, or
-/// `no cause` for an error with no cause.
+/// of the rollback error, or the reason itself for each other reason.
 ///
 /// ## Example
 ///
@@ -38,14 +37,11 @@ pub fn summarise_error(
 }
 
 fn summary(failure: Error(PostgresError)) -> String {
-  dream_errors.kind_name(failure) <> " " <> cause_summary(failure)
+  get_kind_name(failure) <> " " <> cause_summary(failure)
 }
 
 fn cause_summary(failure: Error(PostgresError)) -> String {
-  case dream_errors.cause(failure) {
-    Some(cause) -> reason_summary(cause.reason)
-    None -> "no cause"
-  }
+  reason_summary(get_cause(failure).reason)
 }
 
 fn reason_summary(reason: Reason) -> String {

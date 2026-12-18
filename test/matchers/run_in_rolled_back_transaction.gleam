@@ -2,7 +2,7 @@
 //// version, and rolls the transaction back, so the work leaves nothing on
 //// the server.
 
-import dream_errors.{type Error, Failed}
+import dream_errors.{type Error, Failed, get_cause}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/transaction.{run_transaction, transaction}
@@ -10,7 +10,7 @@ import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
 import fixtures/server_pools.{type ServerPools}
-import gleam/option.{None, Some}
+import gleam/option.{Some}
 import gleam/result
 
 /// Why the transaction ended.
@@ -65,17 +65,16 @@ fn roll_back(
     |> run_transaction(fn(held) {
       Error(Failed("rolled back", WorkDone(work(held))))
     })
-  case result.map_error(ended, dream_errors.cause) {
-    Error(Some(WorkDone(value:))) -> MatchOk(value)
-    Error(Some(DatabaseFailed(error: failure))) ->
+  case result.map_error(ended, get_cause) {
+    Error(WorkDone(value:)) -> MatchOk(value)
+    Error(DatabaseFailed(error: failure)) ->
       not_run(
         error.describe_error(error.postgres_error_to_dream_error(failure)),
       )
-    Error(Some(RollbackFailed(rollback_error:, ..))) ->
+    Error(RollbackFailed(rollback_error:, ..)) ->
       not_run(
         error.describe_error(error.postgres_error_to_dream_error(rollback_error)),
       )
-    Error(None) -> not_run("the transaction gave NotFound")
     Ok(Nil) -> not_run("the transaction committed")
   }
 }

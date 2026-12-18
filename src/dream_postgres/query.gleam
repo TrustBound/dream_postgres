@@ -60,18 +60,63 @@ pub opaque type Query {
   Query(hidden: definition.Query)
 }
 
-/// The SQL of the query, as `query` was given it.
-pub fn statement_sql(query: Query) -> String {
+/// Gets the SQL of a query.
+///
+/// Returns the SQL as `query` was given it, with no parameter value.
+///
+/// ### Log the SQL of a query <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/query_sql_line.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/query.{type Query, get_statement_sql}
+///
+/// /// A log line with the SQL of a query. It holds no parameter value.
+/// pub fn format_sql_line(query: Query) -> String {
+///   "sql: " <> get_statement_sql(query)
+/// }
+/// ```
+pub fn get_statement_sql(query: Query) -> String {
   definition.sql(query.hidden)
 }
 
-/// The name of the query that `named` gave it, or `None`.
-pub fn statement_name(query: Query) -> Option(String) {
+/// Gets the name that `named` gave a query.
+///
+/// Returns `None` for a query with no name.
+///
+/// ### Label a query for a metric <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/query_label.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/query.{type Query, get_statement_name}
+/// import gleam/option.{None, Some}
+///
+/// /// The name of a query for a metric, or "unnamed" for a query with no name.
+/// pub fn format_query_label(query: Query) -> String {
+///   case get_statement_name(query) {
+///     Some(name) -> name
+///     None -> "unnamed"
+///   }
+/// }
+/// ```
+pub fn get_statement_name(query: Query) -> Option(String) {
   definition.name(query.hidden)
 }
 
-/// The parameters of the query, `$1` first.
-pub fn statement_parameters(query: Query) -> List(Field) {
+/// Gets the parameters of a query.
+///
+/// Returns them in order, `$1` first, and an empty list for a query with
+/// none.
+///
+/// ### Count the parameters of a query <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/query_parameter_count.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/query.{type Query, get_statement_parameters}
+/// import gleam/list.{length}
+///
+/// /// The number of parameters of a query.
+/// pub fn get_parameter_count(query: Query) -> Int {
+///   length(get_statement_parameters(query))
+/// }
+/// ```
+pub fn get_statement_parameters(query: Query) -> List(Field) {
   query.hidden
   |> definition.values
   |> list.map(hidden_to_field)
@@ -152,7 +197,8 @@ pub fn all(
 }
 
 /// Runs a query that gives exactly one row, and reads it. No row is
-/// `NotFound`, and more than one row is `Failed`.
+/// `NotFound` with the reason `NoRows` in its cause, and more than one row
+/// is `Failed`.
 pub fn one(
   query: Query,
   reader: Row(a),
