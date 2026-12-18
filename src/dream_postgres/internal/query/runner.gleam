@@ -270,6 +270,13 @@ fn check_statement(
       list.map(description.parameters, fn(parameter) { parameter.type_id }),
       TypeCache(describe_type: executor.describe_type, types: dict.new()),
     ))
+    // The lookup must hold the types of the columns too, as in a run: the
+    // check of an array, a range or a composite type reads the types of its
+    // parts from it.
+    use #(_column_types, cache) <- result.try(describe_all(
+      list.map(description.columns, fn(column) { column.type_id }),
+      cache,
+    ))
     let lookup = lookup_of(cache)
     use Nil <- result.try(definition.check_values(
       definition.values(query),

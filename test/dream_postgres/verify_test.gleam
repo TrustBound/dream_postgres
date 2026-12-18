@@ -89,6 +89,58 @@ pub fn tests() -> TestSuite {
           |> be_equal(Nil)
           |> or_fail_with("Expected the query to fit the server")
         }),
+        it("a query that reads an array column passes", fn(pools) {
+          // Act and assert
+          pools
+          |> should
+          |> run_with_temporary_table(
+            "checked_events",
+            boot_checks.container_columns,
+            fn(held) { verify_queries(held, [[boot_checks.read_array()]]) },
+          )
+          |> be_ok()
+          |> be_equal(Nil)
+          |> or_fail_with("Expected the array codec to fit the column")
+        }),
+        it("a query that reads a range column passes", fn(pools) {
+          // Act and assert
+          pools
+          |> should
+          |> run_with_temporary_table(
+            "checked_events",
+            boot_checks.container_columns,
+            fn(held) { verify_queries(held, [[boot_checks.read_range()]]) },
+          )
+          |> be_ok()
+          |> be_equal(Nil)
+          |> or_fail_with("Expected the range codec to fit the column")
+        }),
+        it("a query that reads a multirange column passes", fn(pools) {
+          // Act and assert
+          pools
+          |> should
+          |> run_with_temporary_table(
+            "checked_events",
+            boot_checks.container_columns,
+            fn(held) { verify_queries(held, [[boot_checks.read_multirange()]]) },
+          )
+          |> be_ok()
+          |> be_equal(Nil)
+          |> or_fail_with("Expected the multirange codec to fit the column")
+        }),
+        it("a query that reads a composite value passes", fn(pools) {
+          // Act and assert
+          pools
+          |> should
+          |> run_with_temporary_table(
+            "checked_events",
+            boot_checks.container_columns,
+            fn(held) { verify_queries(held, [[boot_checks.read_composite()]]) },
+          )
+          |> be_ok()
+          |> be_equal(Nil)
+          |> or_fail_with("Expected the composite codec to fit the column")
+        }),
         it("a changed column type gives the column error", fn(pools) {
           // Act and assert
           pools
