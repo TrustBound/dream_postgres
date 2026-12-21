@@ -21,7 +21,7 @@ import dream_test/matchers.{
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
 import fixtures/column_description.{new}
-import fixtures/posts.{cells, reader, statement}
+import fixtures/posts.{cells, reader, sql, statement}
 import fixtures/query_peer.{
   cancel_request, check_bind, describe_statement, read_command_formats,
   reject_stale_binding, returning, run_named, run_script,
@@ -177,7 +177,7 @@ pub fn tests() -> TestSuite {
       |> be_equal(
         run_refused_query(PostgresError(
           query_name: None,
-          sql: Some(posts.sql()),
+          sql: Some(sql()),
           reason: TooManyRows(2),
         )),
       )
@@ -237,7 +237,7 @@ pub fn tests() -> TestSuite {
       |> be_equal(
         run_refused_query(PostgresError(
           query_name: None,
-          sql: Some(posts.sql()),
+          sql: Some(sql()),
           reason: QueryTimeout(stopped_on_server: True),
         )),
       )
@@ -276,7 +276,7 @@ pub fn tests() -> TestSuite {
     }),
     it("refuses parameters that do not fit the statement, before the run", fn() {
       // Arrange
-      let subject = query(posts.sql())
+      let subject = query(sql())
       let steps = [describe_statement(statement())]
 
       // Act
@@ -290,7 +290,7 @@ pub fn tests() -> TestSuite {
       |> be_equal(
         run_refused_query(PostgresError(
           query_name: None,
-          sql: Some(posts.sql()),
+          sql: Some(sql()),
           reason: ParameterCountMismatch(expected: 1, got: 0),
         )),
       )
@@ -311,7 +311,7 @@ pub fn tests() -> TestSuite {
       |> be_equal(
         run_refused_query(PostgresError(
           query_name: None,
-          sql: Some(posts.sql()),
+          sql: Some(sql()),
           reason: ColumnCountMismatch(expected: 1, got: 2),
         )),
       )
@@ -332,7 +332,7 @@ pub fn tests() -> TestSuite {
       |> be_equal(
         run_refused_query(PostgresError(
           query_name: None,
-          sql: Some(posts.sql()),
+          sql: Some(sql()),
           reason: QueryTimeout(stopped_on_server: True),
         )),
       )
@@ -395,7 +395,7 @@ pub fn tests() -> TestSuite {
       |> be_equal(
         run_refused_query(PostgresError(
           query_name: None,
-          sql: Some(posts.sql()),
+          sql: Some(sql()),
           reason: StatementChangedDuringRun,
         )),
       )
@@ -419,7 +419,7 @@ pub fn tests() -> TestSuite {
       |> be_equal(
         run_refused_query(PostgresError(
           query_name: None,
-          sql: Some(posts.sql()),
+          sql: Some(sql()),
           reason: DecodeFailed(
             position: 1,
             name: "id",

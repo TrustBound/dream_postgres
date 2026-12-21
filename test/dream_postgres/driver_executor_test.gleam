@@ -1,13 +1,8 @@
-//// The runners on the executor of a driver connection, against PostgreSQL
-//// 16 to 19, and the client reason of each driver error.
-////
-//// Each server has one connection and one type catalog for all of its
-//// tests. A test that writes rows makes its own temporary table, so no
-//// table stays on the server.
+//// Public queries against PostgreSQL 16 to 19 and typed driver failures.
+//// Each test that writes rows has its own session and temporary table.
 
-import dream_postgres/codec.{
-  array, codec_to_hidden, int, nullable, numeric, text,
-}
+import dream_postgres/codec.{array, int, nullable, numeric, text}
+import dream_postgres/config.{TimeoutAfter, set_pool_size, set_query_timeout}
 import dream_postgres/error.{
   BytesBeforeTlsHandshake, CertificateHostMismatch, ChannelBindingRequiresTls,
   ClosedByServer, ColumnCountMismatch, ColumnTypeMismatch, ConnectionBroke,
@@ -42,7 +37,7 @@ import dream_postgres/internal/driver/connection/request_failure.{
   SimpleQueryNotConnected, SimpleQueryRefused, SimpleQueryRequestFailed,
   SimpleQueryUnencodable,
 } as connection_request_failure
-import dream_postgres/internal/driver/deadline.{Unbounded, Within}
+import dream_postgres/internal/driver/deadline.{Unbounded}
 import dream_postgres/internal/driver/login.{
   CleartextLogin, GssLogin, KerberosV5Login, Md5Login, SaslLogin, ScramLogin,
   ScramServerFinalFailed, ScramServerFirstFailed, ServerRejectedLogin, SspiLogin,
@@ -63,16 +58,16 @@ import dream_postgres/internal/driver/transport.{
   DnsLookupFailed, HostNameMismatch, OtherTlsFailure, SendFailed,
   ServerRefusedTls, SocketClosed,
 }
-import dream_postgres/internal/query/definition.{parameter, query}
 import dream_postgres/internal/query/query_end.{
   EndsAt, NoEnd, get_next_call_deadline, monotonic_milliseconds,
 }
-import dream_postgres/internal/query/runner.{
-  DatabaseLayer, StatementChanged, affected, load_optional_row, one,
-}
+import dream_postgres/internal/query/runner.{StatementChanged}
 import dream_postgres/posix.{Ehostunreach}
+import dream_postgres/query.{
+  affected, all, load_optional_row, one, parameter, query, run_sql,
+}
 import dream_postgres/raw.{StatementDescription, Text}
-import dream_postgres/row.{column, row, row_to_hidden, single}
+import dream_postgres/row.{column, row, single}
 import dream_postgres/sql_state.{SyntaxError, UniqueViolation}
 import dream_test/context.{setup}
 import dream_test/matchers.{
@@ -85,9 +80,9 @@ import fixtures/driver_errors.{
   undecodable_message, unexpected_message, unexpected_message_in_phase,
 }
 import fixtures/driver_outcomes.{insert_outcome}
-import fixtures/executor_sessions.{choose_version, start, stop}
 import fixtures/postgres_failure.{run_refused_query}
 import fixtures/reported_errors.{duplicate_error, shutdown_error}
+import fixtures/server_pools.{choose_version, start, stop}
 import fixtures/server_reports.{administrator_shutdown, unique_violation}
 import fixtures/server_versions.{group_name}
 import gleam/dynamic.{string}
@@ -114,9 +109,7 @@ import matchers/map_request_failure.{map_request_failure}
 import matchers/map_run_error.{map_run_error}
 import matchers/map_run_failure.{map_run_failure}
 import matchers/map_simple_query_error.{map_simple_query_error}
-import matchers/run_on_executor.{run_on_executor}
-import matchers/run_on_executor_with_deadline.{run_on_executor_with_deadline}
-import matchers/run_simple_query_on_server.{run_simple_query_on_server}
+import matchers/run_on_configured_pool.{run_on_configured_pool}
 
 /// The runners on the executor of a driver connection to each server.
 pub fn tests() -> TestSuite {
@@ -133,8 +126,8 @@ pub fn tests() -> TestSuite {
             let actual_value =
               sessions
               |> should
-              |> run_on_executor(fn(executor) {
-                runner.all(
+              |> run_on_configured_pool(set_pool_size(_, 1), fn(connection) {
+                all(
                   query(
                     "SELECT * FROM (VALUES "
                     <> "(1, 'one'::text, NULL::int4, 1.50::numeric, ARRAY[1, 2]), "
@@ -148,10 +141,8 @@ pub fn tests() -> TestSuite {
                     use amount <- column(numeric)
                     use items <- column(array(int))
                     row(#(id, name, maybe, amount, items))
-                  }
-                    |> row_to_hidden,
-                  DatabaseLayer(executor),
-                  [],
+                  },
+                  connection,
                 )
               })
 
@@ -170,13 +161,12 @@ pub fn tests() -> TestSuite {
           let actual_value =
             sessions
             |> should
-            |> run_on_executor(fn(executor) {
+            |> run_on_configured_pool(set_pool_size(_, 1), fn(connection) {
               one(
                 query("SELECT 41 + $1")
-                  |> parameter(codec_to_hidden(int), 1),
-                row_to_hidden(single(int)),
-                DatabaseLayer(executor),
-                [],
+                  |> parameter(int, 1),
+                single(int),
+                connection,
               )
             })
 
@@ -191,13 +181,12 @@ pub fn tests() -> TestSuite {
           let actual_value =
             sessions
             |> should
-            |> run_on_executor(fn(executor) {
+            |> run_on_configured_pool(set_pool_size(_, 1), fn(connection) {
               load_optional_row(
                 query("SELECT generate_series(1, $1)")
-                  |> parameter(codec_to_hidden(int), 0),
-                row_to_hidden(single(int)),
-                DatabaseLayer(executor),
-                [],
+                  |> parameter(int, 0),
+                single(int),
+                connection,
               )
             })
 
@@ -212,13 +201,12 @@ pub fn tests() -> TestSuite {
           let actual_value =
             sessions
             |> should
-            |> run_on_executor(fn(executor) {
+            |> run_on_configured_pool(set_pool_size(_, 1), fn(connection) {
               load_optional_row(
                 query("SELECT generate_series(1, $1)")
-                  |> parameter(codec_to_hidden(int), 1),
-                row_to_hidden(single(int)),
-                DatabaseLayer(executor),
-                [],
+                  |> parameter(int, 1),
+                single(int),
+                connection,
               )
             })
 
@@ -234,13 +222,12 @@ pub fn tests() -> TestSuite {
           let actual_value =
             sessions
             |> should
-            |> run_on_executor(fn(executor) {
+            |> run_on_configured_pool(set_pool_size(_, 1), fn(connection) {
               load_optional_row(
                 query("SELECT generate_series(1, $1)")
-                  |> parameter(codec_to_hidden(int), 2),
-                row_to_hidden(single(int)),
-                DatabaseLayer(executor),
-                [],
+                  |> parameter(int, 2),
+                single(int),
+                connection,
               )
             })
 
@@ -257,32 +244,27 @@ pub fn tests() -> TestSuite {
           let actual_value =
             sessions
             |> should
-            |> run_simple_query_on_server(
-              "CREATE TEMP TABLE executor_counts (id int4)",
-            )
+            |> run_on_configured_pool(set_pool_size(_, 1), fn(connection) {
+              use Nil <- try(run_sql(
+                "CREATE TEMP TABLE executor_counts (id int4)",
+                connection,
+              ))
 
-          // Assert
-          actual_value
-          |> run_on_executor(fn(executor) {
-            use inserted <- try(
-              affected(
+              use inserted <- try(affected(
                 query(
                   "INSERT INTO executor_counts SELECT generate_series(1, 3)",
                 ),
-                DatabaseLayer(executor),
-                [],
-              ),
-            )
-            use updated <- try(
-              affected(
+                connection,
+              ))
+              use updated <- try(affected(
                 query("UPDATE executor_counts SET id = id + 10 WHERE id > $1")
-                  |> parameter(codec_to_hidden(int), 1),
-                DatabaseLayer(executor),
-                [],
-              ),
-            )
-            Ok(#(inserted, updated))
-          })
+                  |> parameter(int, 1),
+                connection,
+              ))
+              Ok(#(inserted, updated))
+            })
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal(#(3, 2))
           |> or_fail_with("Expected 3 rows inserted and 2 rows updated")
@@ -294,30 +276,27 @@ pub fn tests() -> TestSuite {
             let actual_value =
               sessions
               |> should
-              |> run_simple_query_on_server(
-                "CREATE TEMP TABLE executor_mismatch (id int4)",
-              )
+              |> run_on_configured_pool(set_pool_size(_, 1), fn(connection) {
+                use Nil <- try(run_sql(
+                  "CREATE TEMP TABLE executor_mismatch (id int4)",
+                  connection,
+                ))
 
+                let inserted =
+                  affected(
+                    query("INSERT INTO executor_mismatch VALUES ($1)")
+                      |> parameter(text, "1"),
+                    connection,
+                  )
+                use count <- try(one(
+                  query("SELECT count(*) FROM executor_mismatch"),
+                  single(int),
+                  connection,
+                ))
+                Ok(#(inserted, count))
+              })
             // Assert
             actual_value
-            |> run_on_executor(fn(executor) {
-              let inserted =
-                affected(
-                  query("INSERT INTO executor_mismatch VALUES ($1)")
-                    |> parameter(codec_to_hidden(text), "1"),
-                  DatabaseLayer(executor),
-                  [],
-                )
-              use count <- try(
-                one(
-                  query("SELECT count(*) FROM executor_mismatch"),
-                  row_to_hidden(single(int)),
-                  DatabaseLayer(executor),
-                  [],
-                ),
-              )
-              Ok(#(inserted, count))
-            })
             |> be_ok()
             |> be_equal(#(
               Error(
@@ -343,32 +322,29 @@ pub fn tests() -> TestSuite {
             let actual_value =
               sessions
               |> should
-              |> run_simple_query_on_server(
-                "CREATE TEMP TABLE executor_returning (id int4)",
-              )
+              |> run_on_configured_pool(set_pool_size(_, 1), fn(connection) {
+                use Nil <- try(run_sql(
+                  "CREATE TEMP TABLE executor_returning (id int4)",
+                  connection,
+                ))
 
+                let inserted =
+                  one(
+                    query(
+                      "INSERT INTO executor_returning VALUES (5) RETURNING id",
+                    ),
+                    single(text),
+                    connection,
+                  )
+                use count <- try(one(
+                  query("SELECT count(*) FROM executor_returning"),
+                  single(int),
+                  connection,
+                ))
+                Ok(#(inserted, count))
+              })
             // Assert
             actual_value
-            |> run_on_executor(fn(executor) {
-              let inserted =
-                one(
-                  query(
-                    "INSERT INTO executor_returning VALUES (5) RETURNING id",
-                  ),
-                  row_to_hidden(single(text)),
-                  DatabaseLayer(executor),
-                  [],
-                )
-              use count <- try(
-                one(
-                  query("SELECT count(*) FROM executor_returning"),
-                  row_to_hidden(single(int)),
-                  DatabaseLayer(executor),
-                  [],
-                ),
-              )
-              Ok(#(inserted, count))
-            })
             |> be_ok()
             |> be_equal(#(
               Error(
@@ -397,12 +373,11 @@ pub fn tests() -> TestSuite {
             let actual_value =
               sessions
               |> should
-              |> run_on_executor(fn(executor) {
+              |> run_on_configured_pool(set_pool_size(_, 1), fn(connection) {
                 one(
                   query("SELECT NULL::int4 AS total"),
-                  row_to_hidden(single(int)),
-                  DatabaseLayer(executor),
-                  [],
+                  single(int),
+                  connection,
                 )
               })
 
@@ -422,22 +397,22 @@ pub fn tests() -> TestSuite {
             let actual_value =
               sessions
               |> should
-              |> run_simple_query_on_server(
-                "CREATE TEMP TABLE executor_unique (id int4); "
-                <> "CREATE UNIQUE INDEX executor_unique_id ON executor_unique (id); "
-                <> "INSERT INTO executor_unique VALUES (1)",
-              )
+              |> run_on_configured_pool(set_pool_size(_, 1), fn(connection) {
+                use Nil <- try(run_sql(
+                  "CREATE TEMP TABLE executor_unique (id int4); "
+                    <> "CREATE UNIQUE INDEX executor_unique_id ON executor_unique (id); "
+                    <> "INSERT INTO executor_unique VALUES (1)",
+                  connection,
+                ))
 
+                affected(
+                  query("INSERT INTO executor_unique VALUES ($1)")
+                    |> parameter(int, 1),
+                  connection,
+                )
+              })
             // Assert
             actual_value
-            |> run_on_executor(fn(executor) {
-              affected(
-                query("INSERT INTO executor_unique VALUES ($1)")
-                  |> parameter(codec_to_hidden(int), 1),
-                DatabaseLayer(executor),
-                [],
-              )
-            })
             |> be_error()
             |> have_kind_and_sql_state()
             |> be_equal(#("conflict", Some(UniqueViolation)))
@@ -449,13 +424,8 @@ pub fn tests() -> TestSuite {
           let actual_value =
             sessions
             |> should
-            |> run_on_executor(fn(executor) {
-              runner.all(
-                query("SELEC 1"),
-                row_to_hidden(single(int)),
-                DatabaseLayer(executor),
-                [],
-              )
+            |> run_on_configured_pool(set_pool_size(_, 1), fn(connection) {
+              all(query("SELEC 1"), single(int), connection)
             })
 
           // Assert
@@ -476,13 +446,12 @@ pub fn tests() -> TestSuite {
             let actual_value =
               sessions
               |> should
-              |> run_on_executor_with_deadline(Within(500), fn(executor) {
-                affected(
-                  query("SELECT pg_sleep(5)"),
-                  DatabaseLayer(executor),
-                  [],
-                )
-              })
+              |> run_on_configured_pool(
+                set_query_timeout(_, TimeoutAfter(500)),
+                fn(connection) {
+                  affected(query("SELECT pg_sleep(5)"), connection)
+                },
+              )
 
             // Assert
             actual_value
@@ -502,36 +471,22 @@ pub fn tests() -> TestSuite {
             let actual_value =
               sessions
               |> should
-              |> run_simple_query_on_server(
-                "CREATE TEMP TABLE changing_table (id int4); INSERT INTO changing_table VALUES (1)",
-              )
+              |> run_on_configured_pool(set_pool_size(_, 1), fn(connection) {
+                use Nil <- try(run_sql(
+                  "CREATE TEMP TABLE changing_table (id int4); INSERT INTO changing_table VALUES (1)",
+                  connection,
+                ))
 
+                let select_all = query("SELECT * FROM changing_table")
+                use _first <- try(all(select_all, single(int), connection))
+                use _altered <- try(affected(
+                  query("ALTER TABLE changing_table ADD COLUMN note text"),
+                  connection,
+                ))
+                all(select_all, single(int), connection)
+              })
             // Assert
             actual_value
-            |> run_on_executor(fn(executor) {
-              let select_all = query("SELECT * FROM changing_table")
-              use _first <- try(
-                runner.all(
-                  select_all,
-                  row_to_hidden(single(int)),
-                  DatabaseLayer(executor),
-                  [],
-                ),
-              )
-              use _altered <- try(
-                affected(
-                  query("ALTER TABLE changing_table ADD COLUMN note text"),
-                  DatabaseLayer(executor),
-                  [],
-                ),
-              )
-              runner.all(
-                select_all,
-                row_to_hidden(single(int)),
-                DatabaseLayer(executor),
-                [],
-              )
-            })
             |> be_error()
             |> have_cause()
             |> have_reason()
@@ -544,8 +499,8 @@ pub fn tests() -> TestSuite {
           let actual_value =
             sessions
             |> should
-            |> run_on_executor(fn(executor) {
-              affected(query("SELECT 1\u{0000}"), DatabaseLayer(executor), [])
+            |> run_on_configured_pool(set_pool_size(_, 1), fn(connection) {
+              affected(query("SELECT 1\u{0000}"), connection)
             })
 
           // Assert
@@ -561,12 +516,8 @@ pub fn tests() -> TestSuite {
           let actual_value =
             sessions
             |> should
-            |> run_on_executor(fn(executor) {
-              affected(
-                query("COPY (SELECT 1) TO STDOUT"),
-                DatabaseLayer(executor),
-                [],
-              )
+            |> run_on_configured_pool(set_pool_size(_, 1), fn(connection) {
+              affected(query("COPY (SELECT 1) TO STDOUT"), connection)
             })
 
           // Assert
