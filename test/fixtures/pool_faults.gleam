@@ -1,16 +1,17 @@
 //// Crash only processes in a dedicated OTP tree. Observe recovery through
 //// queries made on the same application handle and through OTP exit reports.
 
-import dream_errors.{get_cause}
+import dream_errors.{type Error, get_cause}
 import dream_postgres/codec.{int}
 import dream_postgres/config.{
   set_cancel_timeout, set_pool_size, set_setup_timeout,
 }
+import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{
-  create_named_connection, create_pool_child, create_pool_name,
+  type Connection, create_named_connection, create_pool_child, create_pool_name,
   run_with_connection,
 }
-import dream_postgres/query.{one, query}
+import dream_postgres/query.{one, query, run_sql}
 import dream_postgres/row.{single}
 import dream_postgres/transaction.{
   create_rollback_failure, run_transaction, transaction,
@@ -72,19 +73,36 @@ pub fn read_stalled_commit() {
 
 /// A request on the same held handle after its worker exits must fail.
 pub fn read_lost_statement() {
-  supervised(query_after_shutdown)
+  supervised(fn(root, pool) {
+    query_after_shutdown(root, pool, one(
+      query("SELECT pg_backend_pid()"),
+      single(int),
+      _,
+    ))
+  })
 }
 
-fn query_after_shutdown(root, pool) {
-  run_with_connection(pool, run: read_stopped(root, _))
+/// A simple query on a held connection must see the same lost process.
+pub fn read_lost_command() {
+  supervised(fn(root, pool) {
+    query_after_shutdown(root, pool, run_sql("SELECT 1", _))
+  })
+}
+
+fn query_after_shutdown(root, pool, run) {
+  run_with_connection(pool, run: read_stopped(root, run, _))
   |> map_error(inspect)
   |> flatten
 }
 
-fn read_stopped(root, held) {
+fn read_stopped(
+  root,
+  run: fn(Connection) -> Result(a, Error(PostgresError)),
+  held,
+) {
   use _initial <- try(backend(held))
   use _exit <- try(interrupt(root, Shutdown))
-  case one(query("SELECT pg_backend_pid()"), single(int), held) {
+  case run(held) {
     Error(failure) -> Ok(get_cause(failure).reason)
     Ok(_) -> Error("A held connection silently changed backends")
   }

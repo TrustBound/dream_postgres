@@ -21,11 +21,11 @@ import dream_postgres/error.{
   ChannelBindingRequiresTls, CircularDomain, CloseComplete, ClosedAfterDeadline,
   ClosedByServer, ColumnCountMismatch, ColumnTypeMismatch, CommandComplete,
   ConnectClosed, ConnectFailed, ConnectReset, ConnectTimedOut, ConnectionBroke,
-  CopyBothResponse, CopyData, CopyDone, CopyInResponse, CopyNotRunning,
-  CopyNotStarted, CopyOutResponse, CopyQueryHasParameters, CopyStatementRefused,
-  CopyingIn, DataRow, EmptyQueryResponse, EmptyUser, ErrorResponse,
-  ErrorSeverity, FunctionCallResponse, HostNotFound, InvalidConfig,
-  InvalidHealthCheckInterval, InvalidHost, InvalidIterationCount,
+  ConnectionProcessDown, CopyBothResponse, CopyData, CopyDone, CopyInResponse,
+  CopyNotRunning, CopyNotStarted, CopyOutResponse, CopyQueryHasParameters,
+  CopyStatementRefused, CopyingIn, DataRow, EmptyQueryResponse, EmptyUser,
+  EncodeFailed, ErrorResponse, ErrorSeverity, FunctionCallResponse, HostNotFound,
+  InvalidConfig, InvalidHealthCheckInterval, InvalidHost, InvalidIterationCount,
   InvalidMessageBody, InvalidMessageLength, InvalidPoolSize, InvalidPort,
   InvalidReportNumber, InvalidSalt, InvalidSecretKeyLength,
   InvalidServerFinalMessage, InvalidServerFirstMessage, InvalidUtf8,
@@ -55,9 +55,8 @@ import dream_postgres/internal/driver/connection/event.{
   LoginRequiresTls, SocketFailed, TransportRefused,
 } as connection_event
 import dream_postgres/internal/driver/connection/request_failure.{
-  AppFailed, ChunkCopyNotRunning, ChunkFailed, ConnectionEnded, CopyFailed,
-  CopyUnencodable, DeadlinePassed, SimpleQueryRequestFailed,
-} as connection_request_failure
+  ConnectionEnded,
+}
 
 import dream_postgres/internal/driver/login.{
   CleartextLogin, Md5Login, ScramLogin, TrustLogin,
@@ -92,13 +91,17 @@ import fixtures/catalog_peer.{
 }
 import fixtures/catalog_race.{BuiltIns, expire_lookup}
 import fixtures/catalog_restart.{restart_catalog}
+import fixtures/copy_interruptions.{
+  read_bound_copy, read_chunk_timeout, read_closed_copy, read_copy_timeout,
+  read_failed_producer, read_invalid_copy,
+}
 import fixtures/endpoint_faults.{
   read_blocked_login, read_blocked_send, read_closed_query, read_invalid_record,
   read_reset,
 }
 import fixtures/pool_deadline.{set_pool_deadline}
 import fixtures/pool_faults.{
-  read_lost_commit, read_lost_statement, read_stalled_commit,
+  read_lost_command, read_lost_commit, read_lost_statement, read_stalled_commit,
 }
 import fixtures/postgres_failure.{run_refused_query}
 import fixtures/protocol_peer.{
@@ -140,13 +143,10 @@ import matchers/have_cause.{have_cause}
 import matchers/have_kind_and_sql_state.{have_kind_and_sql_state}
 import matchers/have_reason.{have_reason}
 import matchers/have_sql_state_message_position.{have_sql_state_message_position}
-import matchers/map_chunk_error.{map_chunk_error}
 import matchers/map_connect_failure.{map_connect_failure}
-import matchers/map_copy_error.{map_copy_error}
 import matchers/map_login_config_fault.{map_login_config_fault}
 import matchers/map_pool_start_error.{map_pool_start_error}
 import matchers/map_request_failure.{map_request_failure}
-import matchers/map_simple_query_error.{map_simple_query_error}
 import matchers/run_on_configured_pool.{run_on_configured_pool}
 
 /// The runners on the executor of a driver connection to each server.
@@ -730,10 +730,7 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("a chunk for a COPY that ended is CopyNotRunning", fn() {
         // Act
-        let actual_value =
-          ChunkCopyNotRunning
-          |> should
-          |> map_chunk_error()
+        let actual_value = read_closed_copy() |> should |> be_ok()
 
         // Assert
         actual_value
@@ -742,22 +739,25 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("a failed COPY function gives its own reason", fn() {
         // Act
-        let actual_value =
-          AppFailed(CopyQueryHasParameters(1))
-          |> should
-          |> map_copy_error()
+        let answer = read_failed_producer()
+        // Assert
+        answer
+        |> should
+        |> be_equal(Ok(EncodeFailed(1, "3000000000 is out of range for int4")))
+        |> or_fail_with("Expected the producer range error from the second row")
+      }),
+      unit.it("a parameterized COPY query gives its own reason", fn() {
+        // Act
+        let actual_value = read_bound_copy() |> should |> be_ok()
 
         // Assert
         actual_value
         |> be_equal(CopyQueryHasParameters(1))
-        |> or_fail_with("Expected the reason of the function")
+        |> or_fail_with("Expected the parameter count")
       }),
       unit.it("a COPY that failed on its connection gives its reason", fn() {
         // Act
-        let actual_value =
-          CopyFailed(DeadlinePassed(False))
-          |> should
-          |> map_copy_error()
+        let actual_value = read_copy_timeout() |> should |> be_ok()
 
         // Assert
         actual_value
@@ -773,7 +773,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(error.ConnectionProcessDown)
+        |> be_equal(ConnectionProcessDown)
         |> or_fail_with("Expected ConnectionProcessDown")
       }),
       unit.it("an undecodable message is UndecodableServerMessage", fn() {
@@ -894,7 +894,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(error.ConnectionProcessDown)
+        |> be_equal(ConnectionProcessDown)
         |> or_fail_with("Expected ConnectionProcessDown")
       }),
       unit.it("reports a refused endpoint before PrepareQuery", fn() {
@@ -994,7 +994,7 @@ pub fn mapping_tests() -> TestSuite {
         actual_value
         |> should
         |> be_ok
-        |> be_equal(error.ConnectionProcessDown)
+        |> be_equal(ConnectionProcessDown)
         |> or_fail_with("Expected ConnectionProcessDown on the original handle")
       }),
       unit.it("reports a refused endpoint before FetchRow", fn() {
@@ -1046,16 +1046,11 @@ pub fn mapping_tests() -> TestSuite {
     unit.group("run_sql errors", [
       unit.it("a failed request is its reason", fn() {
         // Act
-        let actual_value =
-          SimpleQueryRequestFailed(
-            connection_request_failure.ConnectionProcessDown,
-          )
-          |> should
-          |> map_simple_query_error()
+        let actual_value = read_lost_command() |> should |> be_ok()
 
         // Assert
         actual_value
-        |> be_equal(error.ConnectionProcessDown)
+        |> be_equal(ConnectionProcessDown)
         |> or_fail_with("Expected ConnectionProcessDown")
       }),
       unit.it("reports a refused endpoint before SimpleStatement", fn() {
@@ -1130,10 +1125,7 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("an unwritable COPY is RequestNotWritable", fn() {
         // Act
-        let actual_value =
-          CopyUnencodable(ZeroByteInString("query"))
-          |> should
-          |> map_copy_error()
+        let actual_value = read_invalid_copy() |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1155,10 +1147,7 @@ pub fn mapping_tests() -> TestSuite {
     unit.group("chunk errors", [
       unit.it("a failed request is its reason", fn() {
         // Act
-        let actual_value =
-          ChunkFailed(DeadlinePassed(False))
-          |> should
-          |> map_chunk_error()
+        let actual_value = read_chunk_timeout() |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1184,7 +1173,7 @@ pub fn mapping_tests() -> TestSuite {
         actual_value
         |> should
         |> be_ok
-        |> be_equal(#(Some("COMMIT"), error.ConnectionProcessDown))
+        |> be_equal(#(Some("COMMIT"), ConnectionProcessDown))
         |> or_fail_with("Expected ConnectionProcessDown")
       }),
       unit.it("no answer in time is QueryTimeout", fn() {
