@@ -1,4 +1,6 @@
 -module(driver_fake_server_ffi).
+%% Process entry points for this test server.
+-export([listen/3]).
 -export([start/1, client_closed/1, start_silent/0, start_deaf/1,
          start_deaf_then_reset/1, next_socket_message/0,
          start_tls_then_bad_record/2, send_bad_record/1]).
@@ -43,41 +45,25 @@
 %% fake server's own report, or {error, Text} after 5 seconds.
 
 start(Behavior) ->
-    Caller = self(),
-    Reference = make_ref(),
-    open(Caller, Reference, fun(Listen) ->
-        Caller ! {Reference, serve(Listen, Behavior)},
-        second_connection(Listen)
-    end).
+    open(self(), make_ref(), {report, Behavior}).
 
 start_silent() ->
-    Silent = fun(Listen) ->
-        then(gen_tcp:accept(Listen, ?WAIT), fun(Socket) ->
-            wait_for_close(gen_tcp, Socket)
-        end),
-        gen_tcp:close(Listen)
-    end,
-    case open(self(), make_ref(), Silent) of
+    open_port_only(silent).
+
+open_port_only(Behavior) ->
+    case open(self(), make_ref(), Behavior) of
         {ok, {Port, _Reference}} -> {ok, Port};
         {error, Reason} -> {error, Reason}
     end.
+
 
 %% start_deaf(Bytes) gives {ok, Port} of a server that accepts one
 %% connection, sends Bytes at once, and never reads a byte, so the
 %% client's sends fill the buffers and block. It closes the connection
 %% after ten seconds.
 start_deaf(Bytes) ->
-    Deaf = fun(Listen) ->
-        then(gen_tcp:accept(Listen, ?WAIT), fun(Socket) ->
-            gen_tcp:send(Socket, Bytes),
-            receive after 10000 -> gen_tcp:close(Socket) end
-        end),
-        gen_tcp:close(Listen)
-    end,
-    case open(self(), make_ref(), Deaf) of
-        {ok, {Port, _Reference}} -> {ok, Port};
-        {error, Reason} -> {error, Reason}
-    end.
+    open_port_only({deaf, Bytes}).
+
 
 %% start_deaf_then_reset(Bytes) gives {ok, Port} of a server that
 %% accepts one connection, sends Bytes, and reads nothing, as start_deaf
@@ -88,22 +74,19 @@ start_deaf(Bytes) ->
 %% still waiting when the reset comes. The trace starts before Bytes go
 %% out, so no p can come before it.
 start_deaf_then_reset(Bytes) ->
-    Deaf = fun(Listen) ->
-        then(gen_tcp:accept(Listen, ?WAIT), fun(Socket) ->
-            then(inet:peername(Socket), fun(Peer) ->
-                then(client_port(Peer), fun(ClientPort) ->
-                    erlang:trace(ClientPort, true, ['receive']),
-                    gen_tcp:send(Socket, Bytes),
-                    reset_after(wait_for_password_send(), Socket)
-                end)
-            end)
-        end),
-        gen_tcp:close(Listen)
-    end,
-    case open(self(), make_ref(), Deaf) of
-        {ok, {Port, _Reference}} -> {ok, Port};
-        {error, Reason} -> {error, Reason}
-    end.
+    open_port_only({deaf_reset, Bytes}).
+
+run_server(Listen, Caller, Reference, {report, Behavior}) ->
+    Caller ! {Reference, serve(Listen, Behavior)},
+    second_connection(Listen);
+run_server(Listen, Caller, Reference, {bad_record, Options}) ->
+    Caller ! {Reference, {server, self()}},
+    serve(Listen, {bad_record, Options}),
+    gen_tcp:close(Listen);
+run_server(Listen, _Caller, _Reference, Behavior) ->
+    serve(Listen, Behavior),
+    gen_tcp:close(Listen).
+
 
 %% The client's socket: the port of this VM whose own address is the
 %% server's peer.
@@ -158,22 +141,11 @@ next_socket_message() ->
 start_tls_then_bad_record(CertificateFile, KeyFile) ->
     Caller = self(),
     Reference = make_ref(),
-    Serve = fun(Listen) ->
-        Caller ! {Reference, {server, self()}},
-        Options = [{certfile, binary_to_list(CertificateFile)},
-                   {keyfile, binary_to_list(KeyFile)},
-                   {log_level, none}],
-        then(gen_tcp:accept(Listen, ?WAIT), fun(Socket) ->
-            then(gen_tcp:recv(Socket, 8, ?WAIT), fun(_Request) ->
-                then(gen_tcp:send(Socket, <<"S">>), fun(_) ->
-                    then(ssl:handshake(Socket, Options, ?WAIT), fun(TlsSocket) ->
-                        send_record_on_command(Socket, TlsSocket)
-                    end)
-                end)
-            end)
-        end),
-        gen_tcp:close(Listen)
-    end,
+    Options = [{certfile, binary_to_list(CertificateFile)},
+               {keyfile, binary_to_list(KeyFile)},
+               {log_level, none}],
+    Serve = {bad_record, Options},
+
     case open(Caller, Reference, Serve) of
         {ok, {Port, Reference}} -> server_of(Port, Reference);
         {error, Reason} -> {error, Reason}
@@ -207,10 +179,10 @@ send_bad_record(Server) ->
     after ?WAIT -> {error, <<"the server did not send the record within 5 seconds">>}
     end.
 
-%% Starts a process that listens on a free port and then runs Serve with
+%% Starts a process that listens on a free port and then uses the selected behavior on
 %% the listen socket. Gives {ok, {Port, Reference}} once it listens.
 open(Caller, Reference, Serve) ->
-    spawn(fun() -> listen(Caller, Reference, Serve) end),
+    spawn(?MODULE, listen, [Caller, Reference, Serve]),
     receive
         {Reference, {ready, Port}} -> {ok, {Port, Reference}};
         {Reference, {failed, Reason}} -> {error, Reason}
@@ -234,51 +206,74 @@ listen(Caller, Reference, Serve) ->
 
 listening(Caller, Reference, Serve, Listen, {ok, Port}) ->
     Caller ! {Reference, {ready, Port}},
-    Serve(Listen);
+    run_server(Listen, Caller, Reference, Serve);
 listening(Caller, Reference, _Serve, Listen, {error, Reason}) ->
     gen_tcp:close(Listen),
     Caller ! {Reference, failed(Reason)}.
 
 serve(Listen, Behavior) ->
-    then(gen_tcp:accept(Listen, ?WAIT), fun(Socket) ->
-        then(gen_tcp:recv(Socket, 8, ?WAIT), fun(_Request) ->
-            behave(Socket, Behavior)
-        end)
-    end).
+    maybe
+        {ok, Socket} ?= gen_tcp:accept(Listen, ?WAIT),
+        {ok, Outcome} ?= handle_socket(Socket, Behavior),
+        Outcome
+    else
+        {error, Reason} -> failed(Reason)
+    end.
+
+handle_socket(Socket, silent) ->
+    {ok, wait_for_close(gen_tcp, Socket)};
+handle_socket(Socket, {deaf, Bytes}) ->
+    gen_tcp:send(Socket, Bytes),
+    receive after 10000 -> {ok, gen_tcp:close(Socket)} end;
+handle_socket(Socket, {deaf_reset, Bytes}) ->
+    maybe
+        {ok, Peer} ?= inet:peername(Socket),
+        {ok, ClientPort} ?= client_port(Peer),
+        erlang:trace(ClientPort, true, ['receive']),
+        gen_tcp:send(Socket, Bytes),
+        {ok, reset_after(wait_for_password_send(), Socket)}
+    end;
+handle_socket(Socket, Behavior) ->
+    maybe
+        {ok, _Request} ?= gen_tcp:recv(Socket, 8, ?WAIT),
+        behave(Socket, Behavior)
+    end.
 
 behave(Socket, {answer, Bytes}) ->
-    then(gen_tcp:send(Socket, Bytes), fun(_) ->
-        wait_for_close(gen_tcp, Socket)
-    end);
+    maybe
+        ok ?= gen_tcp:send(Socket, Bytes),
+        {ok, wait_for_close(gen_tcp, Socket)}
+    end;
 behave(Socket, reset) ->
-    then(inet:setopts(Socket, [{linger, {true, 0}}]), fun(_) ->
+    maybe
+        ok ?= inet:setopts(Socket, [{linger, {true, 0}}]),
         gen_tcp:close(Socket),
-        closed
-    end);
+        {ok, closed}
+    end;
 behave(Socket, not_tls) ->
-    then(gen_tcp:send(Socket, <<"S">>), fun(_) ->
-        then(gen_tcp:recv(Socket, 0, ?WAIT), fun(_Hello) ->
-            then(gen_tcp:send(Socket, <<"this is not TLS">>), fun(_) ->
-                wait_for_close(gen_tcp, Socket)
-            end)
-        end)
-    end);
+    maybe
+        ok ?= gen_tcp:send(Socket, <<"S">>),
+        {ok, _Hello} ?= gen_tcp:recv(Socket, 0, ?WAIT),
+        behave(Socket, {answer, <<"this is not TLS">>})
+    end;
+behave(Socket, {bad_record, Options}) ->
+    maybe
+        ok ?= gen_tcp:send(Socket, <<"S">>),
+        {ok, TlsSocket} ?= ssl:handshake(Socket, Options, ?WAIT),
+        {ok, send_record_on_command(Socket, TlsSocket)}
+    end;
 behave(Socket, {tls, CertificateFile, KeyFile}) ->
     Options = [{certfile, binary_to_list(CertificateFile)},
                {keyfile, binary_to_list(KeyFile)},
                {log_level, none}],
-    then(gen_tcp:send(Socket, <<"S">>), fun(_) ->
-        tls_handshake(ssl:handshake(Socket, Options, ?WAIT), Socket)
-    end).
+    maybe
+        ok ?= gen_tcp:send(Socket, <<"S">>),
+        {ok, tls_handshake(ssl:handshake(Socket, Options, ?WAIT), Socket)}
+    end.
 
 tls_handshake({ok, TlsSocket}, _Socket) -> wait_for_close(ssl, TlsSocket);
 tls_handshake({error, _Reason}, Socket) -> wait_for_close(gen_tcp, Socket).
 
-%% Runs Next with the value of a step that worked, or gives the failure of
-%% a step that failed.
-then(ok, Next) -> Next(ok);
-then({ok, Value}, Next) -> Next(Value);
-then({error, Reason}, _Next) -> failed(Reason).
 
 failed(Reason) ->
     {failed, unicode:characters_to_binary(io_lib:format("~p", [Reason]))}.

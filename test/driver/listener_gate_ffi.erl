@@ -1,4 +1,6 @@
 -module(listener_gate_ffi).
+%% Process entry points for this test server.
+-export([init/3, accept/2, relay_start/2]).
 -export([start/1, break/1, cut_first_query/1, answer_first_query/2,
          hold_first_query/1, wait_held/1, wait_refused/1, open/1, stop/1]).
 
@@ -34,7 +36,7 @@
 start(ServerPort) ->
     Caller = self(),
     Ready = make_ref(),
-    Gate = spawn(fun() -> init(Caller, Ready, ServerPort) end),
+    Gate = spawn(?MODULE, init, [Caller, Ready, ServerPort]),
     receive
         {Ready, {ok, Port}} -> {ok, {Port, Gate}};
         {Ready, {error, Reason}} -> {error, describe(Reason)}
@@ -66,7 +68,7 @@ init(Caller, Ready, ServerPort) ->
 
 listening(Caller, Ready, ServerPort, Listen, {ok, Port}) ->
     Gate = self(),
-    spawn_link(fun() -> accept(Listen, Gate) end),
+    spawn_link(?MODULE, accept, [Listen, Gate]),
     Caller ! {Ready, {ok, Port}},
     gate(Listen, ServerPort, open, [], none, pass, not_held);
 listening(Caller, Ready, _ServerPort, Listen, {error, Reason}) ->
@@ -95,7 +97,7 @@ give_client(Client, _Gate, {error, _Reason}) -> gen_tcp:close(Client).
 gate(Listen, ServerPort, Position, Relays, Waiter, Cut, Held) ->
     receive
         {accepted, Client} when Position =:= open ->
-            Relay = spawn(fun() -> relay_start(ServerPort, Cut) end),
+            Relay = spawn(?MODULE, relay_start, [ServerPort, Cut]),
             Owned = gen_tcp:controlling_process(Client, Relay),
             Next = start_relay(Client, Relay, Owned, Relays),
             gate(Listen, ServerPort, Position, Next, Waiter, pass, Held);

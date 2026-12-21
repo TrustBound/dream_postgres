@@ -21,7 +21,7 @@ import gleam/string.{inspect}
 /// ## Example
 ///
 /// ```gleam
-/// normalize.generated_uuids(keep: [])(request, fn(_request) { answer })
+/// normalize.apply_normalizer(request, normalize.create_uuid_normalizer(keep: []), fn(_request) { answer })
 /// |> should
 /// |> extract_answer_rows()
 /// |> be_equal([[Binary(placeholder_bytes)]])

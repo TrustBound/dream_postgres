@@ -1,4 +1,6 @@
 -module(driver_proxy_ffi).
+%% Process entry points for this test server.
+-export([listen/3]).
 -export([start/1, inject/2, close_client/1, reset_client/1, stop_reading/1,
          stop_listening/1, answer_next_request/2, freeze/1, next_kept/1,
          watch_client_end/1, client_end/1, stop/1]).
@@ -42,7 +44,7 @@
 start(ServerPort) ->
     Caller = self(),
     Ready = make_ref(),
-    Proxy = spawn(fun() -> listen(Caller, Ready, ServerPort) end),
+    Proxy = spawn(?MODULE, listen, [Caller, Ready, ServerPort]),
     receive
         {Ready, {ok, Port}} -> {ok, {Port, Proxy}};
         {Ready, {error, Reason}} -> {error, describe(Reason)}

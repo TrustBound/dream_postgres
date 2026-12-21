@@ -10,7 +10,7 @@ import dream_postgres/error.{
   SecretColumnNotReplaced,
 }
 import dream_postgres/interceptor.{SqlAnswer, command}
-import dream_postgres/normalize.{timestamps_near_now}
+import dream_postgres/normalize.{apply_normalizer, create_timestamp_normalizer}
 import dream_postgres/pool.{
   add_connection_interceptor, create_named_connection, create_pool_child,
   create_pool_name, pool_name_to_hidden, start_pool, stop_pool,
@@ -1197,7 +1197,13 @@ pub fn tests() -> TestSuite {
           |> should
           |> run_with_recorder(
             server_pools.config(server_port)
-              |> intercept(timestamps_near_now(window_days: 1)),
+              |> intercept(fn(request, next) {
+                apply_normalizer(
+                  request,
+                  create_timestamp_normalizer(window_days: 1),
+                  next,
+                )
+              }),
             read_series,
           )
 

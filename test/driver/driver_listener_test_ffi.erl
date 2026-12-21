@@ -110,6 +110,10 @@ holds_tag(Tag, Tag) ->
     true;
 holds_tag(Message, Tag) when is_tuple(Message), tuple_size(Message) > 0 ->
     element(1, Message) =:= Tag orelse
-        lists:any(fun(Part) -> holds_tag(Part, Tag) end, tl(tuple_to_list(Message)));
+        any_part_holds_tag(tl(tuple_to_list(Message)), Tag);
 holds_tag(_Message, _Tag) ->
     false.
+
+any_part_holds_tag([], _Tag) -> false;
+any_part_holds_tag([Part | Rest], Tag) ->
+    holds_tag(Part, Tag) orelse any_part_holds_tag(Rest, Tag).

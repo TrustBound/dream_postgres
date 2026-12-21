@@ -11,9 +11,11 @@
 %% Sends Request and returns the one byte that answers it: the answer to an
 %% SSLRequest or a GSSENCRequest.
 ssl_answer(Port, Request) ->
-    with_connection(Port, Request, fun(Socket) ->
-        gen_tcp:recv(Socket, 1, ?TIMEOUT)
-    end).
+    with_connection(Port, Request, fun read_answer/1).
+
+read_answer(Socket) ->
+    gen_tcp:recv(Socket, 1, ?TIMEOUT).
+
 
 %% Sends Request and returns the first whole message of the answer: its
 %% type byte, its length and its body.

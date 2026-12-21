@@ -30,12 +30,12 @@ wait_for_message(Pid, Tags, Attempts) ->
     GiveUp = iolist_to_binary(
         [<<"no message with the tag ">>, lists:join(<<" or ">>, Tags),
          <<" came">>]),
-    wait_for(fun() -> has_message(Pid, Atoms) end, Attempts, GiveUp).
+    wait_for({message, Pid, Atoms}, Attempts, GiveUp).
 
 has_message(Pid, Atoms) ->
     case erlang:process_info(Pid, messages) of
         {messages, Messages} ->
-            lists:any(fun(Message) -> is_tagged(Message, Atoms) end, Messages);
+            has_tagged_message(Messages, Atoms);
         undefined ->
             {error, not_alive(Pid)}
     end.
@@ -53,7 +53,7 @@ is_tagged(_Message, _Atoms) ->
 wait_for_mailbox_length(Pid, Length, Attempts) ->
     GiveUp = iolist_to_binary(
         io_lib:format("the mailbox did not reach ~b messages", [Length])),
-    wait_for(fun() -> has_mailbox_length(Pid, Length) end, Attempts, GiveUp).
+    wait_for({mailbox, Pid, Length}, Attempts, GiveUp).
 
 has_mailbox_length(Pid, Length) ->
     case erlang:process_info(Pid, message_queue_len) of
@@ -67,7 +67,7 @@ has_mailbox_length(Pid, Length) ->
 wait_for_reset(Pid, Attempts) ->
     case tcp_sockets(Pid) of
         {ok, [Socket | _]} ->
-            wait_for(fun() -> element(1, inet:peername(Socket)) =:= error end,
+            wait_for({reset, Socket},
                      Attempts, <<"the reset did not reach the socket">>);
         {ok, []} ->
             {error, <<"the process has no TCP socket">>};
@@ -90,7 +90,7 @@ tcp_sockets(Pid) ->
 %% one.
 wait_for(_Check, 0, GiveUp) -> {error, GiveUp};
 wait_for(Check, Attempts, GiveUp) ->
-    case Check() of
+    case poll(Check) of
         true -> {ok, nil};
         false -> erlang:yield(), wait_for(Check, Attempts - 1, GiveUp);
         {error, Reason} -> {error, Reason}
@@ -98,3 +98,11 @@ wait_for(Check, Attempts, GiveUp) ->
 
 not_alive(Pid) ->
     iolist_to_binary(io_lib:format("the process ~p is not alive", [Pid])).
+
+poll({message, Pid, Atoms}) -> has_message(Pid, Atoms);
+poll({mailbox, Pid, Length}) -> has_mailbox_length(Pid, Length);
+poll({reset, Socket}) -> element(1, inet:peername(Socket)) =:= error.
+
+has_tagged_message([], _Atoms) -> false;
+has_tagged_message([Message | Rest], Atoms) ->
+    is_tagged(Message, Atoms) orelse has_tagged_message(Rest, Atoms).

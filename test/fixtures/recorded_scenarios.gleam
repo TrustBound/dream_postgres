@@ -9,7 +9,9 @@ import dream_postgres/config.{type Config}
 import dream_postgres/copy.{run_copy_from, run_copy_to}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/interceptor.{type Request, SqlAnswer}
-import dream_postgres/normalize.{generated_uuids, timestamps_near_now}
+import dream_postgres/normalize.{
+  apply_normalizer, create_timestamp_normalizer, create_uuid_normalizer,
+}
 import dream_postgres/pool.{
   type Connection, type PoolName, create_pool_child, run_with_connection,
   start_pool, stop_pool,
@@ -249,9 +251,11 @@ pub fn start_when_free(path: String) -> Result(Recorder, Error(PostgresError)) {
 /// recorder.new(file: path) |> recorded_scenarios.normalized
 /// ```
 pub fn normalized(builder: RecorderBuilder) -> RecorderBuilder {
+  let ids = create_uuid_normalizer(keep: [])
+  let times = create_timestamp_normalizer(window_days: 400)
   builder
-  |> intercept(generated_uuids(keep: []))
-  |> intercept(timestamps_near_now(window_days: 400))
+  |> intercept(fn(request, next) { apply_normalizer(request, ids, next) })
+  |> intercept(fn(request, next) { apply_normalizer(request, times, next) })
 }
 
 /// The key of a request by its name, or its SQL when it has no name: an

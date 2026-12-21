@@ -1,4 +1,6 @@
 -module(driver_cancel_gate_ffi).
+%% Process entry points for this test server.
+-export([init/3, accept_loop/2, relay_loop/2]).
 -export([start/1, record/1, release/1, events/1, stop/1]).
 
 %% A proxy for the cancel tests. The first client is the connection: the
@@ -22,7 +24,7 @@
 start(ServerPort) ->
     Caller = self(),
     Ready = make_ref(),
-    Gate = spawn(fun() -> init(Caller, Ready, ServerPort) end),
+    Gate = spawn(?MODULE, init, [Caller, Ready, ServerPort]),
     receive
         {Ready, {ok, Port}} -> {ok, {Port, Gate}};
         {Ready, {error, Reason}} -> {error, describe(Reason)}
@@ -55,7 +57,7 @@ init(Caller, Ready, ServerPort) ->
 listening(Caller, Ready, ServerPort, Listen, {ok, Port}) ->
     Caller ! {Ready, {ok, Port}},
     Gate = self(),
-    spawn_link(fun() -> accept_loop(Listen, Gate) end),
+    spawn_link(?MODULE, accept_loop, [Listen, Gate]),
     loop(#{server_port => ServerPort, main => none, held => [],
            recording => false, events => []});
 listening(Caller, Ready, _ServerPort, Listen, {error, Reason}) ->
@@ -140,14 +142,14 @@ note(State, _Event) ->
 %% Each held cancel gets its own upstream socket; the gate relays the
 %% cancel's bytes and the server's close back to the driver.
 release_held(State = #{held := Held, server_port := ServerPort}) ->
-    lists:foreach(fun(Cancel) -> relay(Cancel, ServerPort) end, Held),
+    relay_all(Held, ServerPort),
     note(State#{held := []}, cancel_passed).
 
 %% A cancel that the relay cannot own, or whose server connection fails,
 %% is closed, so the driver sees its cancel fail.
 relay(Cancel, ServerPort) ->
     Owner = self(),
-    Pid = spawn(fun() -> relay_loop(Cancel, ServerPort) end),
+    Pid = spawn(?MODULE, relay_loop, [Cancel, ServerPort]),
     start_relay(Cancel, Pid, Owner, gen_tcp:controlling_process(Cancel, Pid)).
 
 start_relay(_Cancel, Pid, Owner, ok) ->
@@ -182,3 +184,8 @@ forward_cancel(_Other, _Bytes, _State) ->
 
 describe(Reason) ->
     unicode:characters_to_binary(io_lib:format("~p", [Reason])).
+
+relay_all([], _ServerPort) -> ok;
+relay_all([Cancel | Rest], ServerPort) ->
+    relay(Cancel, ServerPort),
+    relay_all(Rest, ServerPort).

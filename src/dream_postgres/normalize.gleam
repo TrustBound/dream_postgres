@@ -36,7 +36,7 @@
 
 import dream_postgres/codec.{type Field, field_to_hidden, hidden_to_field}
 import dream_postgres/interceptor.{
-  type Answer, type Interceptor, type Request, type RequestKind, CopyFrom,
+  type Answer, type Outcome, type Request, type RequestKind, CopyFrom,
   CopyFromAnswer, CopyTo, CopyToAnswer, Request, Sql, SqlAnswer, Statement,
   StatementAnswer, copy_rows_to_hidden, hidden_to_copy_rows, hidden_to_row_feed,
   row_feed_to_hidden,
@@ -78,13 +78,13 @@ const text_types = ["text", "varchar", "bpchar", "name", "json", "xml"]
 
 // --- UUIDs --------------------------------------------------------------------------
 
-/// The UUIDs that a `generated_uuids` interceptor knows, with the number
+/// The UUIDs that a UUID normalizer knows, with the number
 /// of the placeholder of each, and the number of the next placeholder.
 type UuidMap {
   UuidMap(numbers: Dict(String, Int), next_number: Int)
 }
 
-/// What a `generated_uuids` interceptor does with one UUID.
+/// What a UUID normalizer does with one UUID.
 type UuidChange {
   /// A UUID of `keep`: it stays as it was.
   Kept
@@ -92,7 +92,14 @@ type UuidChange {
   Placeholder(number: Int)
 }
 
-/// An interceptor that replaces each random UUID with a placeholder:
+/// A normalization policy. Reuse one value across the requests and
+/// responses of a recording so repeated UUIDs keep the same placeholders.
+pub opaque type Normalizer {
+  UuidNormalizer(key: Reference, kept: List(String))
+  TimestampNormalizer(window: Int)
+}
+
+/// A policy that replaces each random UUID with a placeholder:
 /// `deadbeef-dead-4eef-8ead-beef00000001` for the first UUID it sees,
 /// `...00000002` for the second, and so on. The same UUID gets the same
 /// placeholder each time, as 16 bytes of a `uuid` cell and as text in a
@@ -124,17 +131,11 @@ type UuidChange {
 ///   |> start_recorder
 /// }
 /// ```
-pub fn generated_uuids(keep keep: List(String)) -> Interceptor {
-  let map_key = reference.new()
-  let kept = list.map(keep, lowercase)
-  let change_uuid = uuid_change(map_key, kept, _)
-  let change_text = apply_uuid_replacements(_, change_uuid)
-  changing_cells(change_text, fn(type_description, cell) {
-    uuid_cell(type_description, cell, change_uuid, change_text)
-  })
+pub fn create_uuid_normalizer(keep keep: List(String)) -> Normalizer {
+  UuidNormalizer(reference.new(), list.map(keep, lowercase))
 }
 
-/// An interceptor that replaces each `timestamp` and `timestamptz` cell
+/// A policy that replaces each `timestamp` and `timestamptz` cell
 /// within `window_days` days of now with 2024-01-01 00:00:00 UTC.
 ///
 /// ### Start the recorder of one test <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_api_key_recorder.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
@@ -161,44 +162,98 @@ pub fn generated_uuids(keep keep: List(String)) -> Interceptor {
 ///   |> start_recorder
 /// }
 /// ```
-pub fn timestamps_near_now(window_days window_days: Int) -> Interceptor {
-  let window = window_days * microseconds_in_a_day
-  changing_cells(fn(text) { text }, fn(type_description, cell) {
-    timestamp_cell(type_description, cell, window)
-  })
+pub fn create_timestamp_normalizer(window_days window_days: Int) -> Normalizer {
+  TimestampNormalizer(window_days * microseconds_in_a_day)
 }
 
-// --- Cells --------------------------------------------------------------------------
+/// Apply the policy to the request, pass it to the rest of the chain
+/// once and apply the same policy to its answer. An error passes through
+/// unchanged. Use this function in a recorder or a connection interceptor.
+///
+/// ### Start the recorder of one test <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_api_key_recorder.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/normalize.{generated_uuids, timestamps_near_now}
+/// import dream_postgres/recorder.{
+///   type Mode, type Recorder, intercept, match_on, mode, recorder,
+///   sql_and_parameters, start_recorder,
+/// }
+///
+/// /// Starts the recorder of the test that creates an API key. The test
+/// /// gives the mode, which it reads from its own config.
+/// pub fn start_api_key_recorder(
+///   recorder_mode: Mode,
+/// ) -> Result(Recorder, Error(PostgresError)) {
+///   recorder(file: "test/recordings/api_key_create.json")
+///   |> mode(recorder_mode)
+///   |> match_on(sql_and_parameters)
+///   |> intercept(generated_uuids(keep: []))
+///   |> intercept(timestamps_near_now(window_days: 400))
+///   |> start_recorder
+/// }
+/// ```
+pub fn apply_normalizer(
+  request: Request,
+  policy: Normalizer,
+  next: fn(Request) -> Outcome,
+) -> Outcome {
+  let changed =
+    Request(
+      ..request,
+      sql: apply_sql_policy(request.sql, policy),
+      parameters: list.map(request.parameters, apply_parameter_change(_, policy)),
+      kind: changed_kind(request, policy),
+    )
+  next(changed) |> result.map(changed_answer(_, policy))
+}
 
-// An interceptor that changes the SQL and the written cells of the
-// request, then the cells of the answer. A cell of a `run_sql` call answer has no
-// type.
-fn changing_cells(
-  change_text: fn(String) -> String,
-  change_cell: fn(Option(TypeDescription), Cell) -> Cell,
-) -> Interceptor {
-  fn(request: Request, next) {
-    let typed_change = fn(type_description, cell) {
-      change_cell(Some(type_description), cell)
-    }
-    let changed =
-      Request(
-        ..request,
-        sql: change_text(request.sql),
-        parameters: list.map(request.parameters, apply_parameter_change(
-          _,
-          typed_change,
-        )),
-        kind: changed_kind(request, typed_change),
-      )
-    next(changed) |> result.map(changed_answer(_, change_cell))
+fn apply_sql_policy(text: String, policy: Normalizer) -> String {
+  case policy {
+    UuidNormalizer(key, kept) ->
+      apply_uuid_replacements(text, uuid_change(key, kept, _))
+    TimestampNormalizer(_) -> text
   }
 }
 
-fn changed_kind(
-  request: Request,
-  change: fn(TypeDescription, Cell) -> Cell,
-) -> RequestKind {
+fn apply_cell_policy(
+  type_description: Option(TypeDescription),
+  cell: Cell,
+  policy: Normalizer,
+) -> Cell {
+  case policy {
+    UuidNormalizer(key, kept) ->
+      uuid_cell(
+        type_description,
+        cell,
+        uuid_change(key, kept, _),
+        apply_sql_policy(_, policy),
+      )
+    TimestampNormalizer(window) ->
+      timestamp_cell(type_description, cell, window)
+  }
+}
+
+fn apply_typed_policy(
+  description: TypeDescription,
+  cell: Cell,
+  policy: Normalizer,
+) -> Cell {
+  apply_cell_policy(Some(description), cell, policy)
+}
+
+fn apply_field_policy(value, policy: Normalizer) {
+  definition.apply_cell_change(value, fn(description, cell) {
+    apply_typed_policy(description, cell, policy)
+  })
+}
+
+fn apply_copy_policy(values, policy: Normalizer) {
+  list.map(values, apply_field_policy(_, policy))
+}
+
+fn changed_kind(request: Request, policy: Normalizer) -> RequestKind {
   case request.kind {
     CopyFrom(table:, columns:, rows:) ->
       CopyFrom(
@@ -207,9 +262,7 @@ fn changed_kind(
         rows: hidden_to_row_feed(
           request.get_map_rows(
             row_feed_to_hidden(rows),
-            fn(_row_number, values) {
-              list.map(values, definition.apply_cell_change(_, change))
-            },
+            fn(_row_number, values) { apply_copy_policy(values, policy) },
           ),
         ),
       )
@@ -217,10 +270,7 @@ fn changed_kind(
   }
 }
 
-fn changed_answer(
-  answer: Answer,
-  change: fn(Option(TypeDescription), Cell) -> Cell,
-) -> Answer {
+fn changed_answer(answer: Answer, policy: Normalizer) -> Answer {
   case answer {
     StatementAnswer(description:, types:, result:) ->
       StatementAnswer(
@@ -231,7 +281,7 @@ fn changed_answer(
           rows: apply_row_changes(
             result.rows,
             get_column_types(description, types),
-            change,
+            policy,
           ),
         ),
       )
@@ -240,7 +290,7 @@ fn changed_answer(
         results: list.map(results, fn(sql_result: CommandResult) {
           CommandResult(
             ..sql_result,
-            rows: apply_row_changes(sql_result.rows, [], change),
+            rows: apply_row_changes(sql_result.rows, [], policy),
           )
         }),
       )
@@ -252,7 +302,7 @@ fn changed_answer(
         rows: hidden_to_copy_rows(
           request.get_change_recorded_rows(
             copy_rows_to_hidden(rows),
-            apply_row_changes(_, get_column_types(description, types), change),
+            apply_row_changes(_, get_column_types(description, types), policy),
           ),
         ),
       )
@@ -275,11 +325,11 @@ fn get_column_types(
 fn apply_row_changes(
   rows: List(List(Cell)),
   types: List(Option(TypeDescription)),
-  change: fn(Option(TypeDescription), Cell) -> Cell,
+  policy: Normalizer,
 ) -> List(List(Cell)) {
   list.map(rows, fn(row) {
     index_map(row, fn(row_cell, position) {
-      change(get_type_at(types, position), row_cell)
+      apply_cell_policy(get_type_at(types, position), row_cell, policy)
     })
   })
 }
@@ -508,12 +558,9 @@ fn now_microseconds() -> Int {
 }
 
 /// The parameter with each cell changed.
-fn apply_parameter_change(
-  parameter: Field,
-  change: fn(TypeDescription, Cell) -> Cell,
-) -> Field {
+fn apply_parameter_change(parameter: Field, policy: Normalizer) -> Field {
   parameter
   |> field_to_hidden
-  |> definition.apply_cell_change(change)
+  |> apply_field_policy(policy)
   |> hidden_to_field
 }

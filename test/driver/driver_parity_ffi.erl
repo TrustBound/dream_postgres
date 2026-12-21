@@ -1,4 +1,6 @@
 -module(driver_parity_ffi).
+%% Process entry points for this test server.
+-export([listen/3]).
 -export([start_login_refusing_server/0, start_closing_server/0,
          printed_status/1, stop_process/1]).
 
@@ -26,7 +28,7 @@ start_closing_server() ->
 start(Behave) ->
     Caller = self(),
     Reference = make_ref(),
-    spawn(fun() -> listen(Caller, Reference, Behave) end),
+    spawn(?MODULE, listen, [Caller, Reference, Behave]),
     receive
         {Reference, {ready, Port}} -> {ok, {Port, Reference}};
         {Reference, {failed, Reason}} -> {error, Reason}
@@ -50,31 +52,29 @@ listening(Caller, Reference, _Behave, Listen, {error, Reason}) ->
     Caller ! {Reference, failed(Reason)}.
 
 serve(Listen, Behave) ->
-    then(gen_tcp:accept(Listen, ?WAIT), fun(Socket) ->
-        then(Behave(Socket), fun(_) -> wait_for_close(Socket) end)
-    end).
+    maybe
+        {ok, Socket} ?= gen_tcp:accept(Listen, ?WAIT),
+        ok ?= Behave(Socket),
+        wait_for_close(Socket)
+    else
+        {error, Reason} -> failed(Reason)
+    end.
 
 refuse_login(Socket) ->
-    then(gen_tcp:recv(Socket, 4, ?WAIT), fun(<<Size:32>>) ->
-        then(gen_tcp:recv(Socket, Size - 4, ?WAIT), fun(_Startup) ->
-            Fields = <<"SFATAL", 0, "VFATAL", 0, "C28P01", 0,
-                       "Mpassword authentication failed", 0, 0>>,
-            gen_tcp:send(Socket,
-                         <<"E", (byte_size(Fields) + 4):32, Fields/binary>>)
-        end)
-    end).
+    maybe
+        {ok, <<Size:32>>} ?= gen_tcp:recv(Socket, 4, ?WAIT),
+        {ok, _Startup} ?= gen_tcp:recv(Socket, Size - 4, ?WAIT),
+        Fields = <<"SFATAL", 0, "VFATAL", 0, "C28P01", 0,
+                   "Mpassword authentication failed", 0, 0>>,
+        gen_tcp:send(Socket, <<"E", (byte_size(Fields) + 4):32, Fields/binary>>)
+    end.
 
 close_after_tls_request(Socket) ->
-    then(gen_tcp:recv(Socket, 8, ?WAIT), fun(_Request) ->
+    maybe
+        {ok, _Request} ?= gen_tcp:recv(Socket, 8, ?WAIT),
         gen_tcp:shutdown(Socket, write)
-    end).
+    end.
 
-%% Runs Next with the value of a step that worked, or gives the failure of
-%% a step that failed.
-then(ok, Next) -> Next(ok);
-then({ok, Value}, Next) -> Next(Value);
-then({error, Reason}, _Next) -> failed(Reason);
-then({failed, Reason}, _Next) -> {failed, Reason}.
 
 failed(Reason) ->
     {failed, unicode:characters_to_binary(io_lib:format("~p", [Reason]))}.
