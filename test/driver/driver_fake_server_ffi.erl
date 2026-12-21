@@ -204,6 +204,19 @@ handle_socket(Socket, {deaf_reset, Bytes}) ->
         gen_tcp:send(Socket, Bytes),
         {ok, reset_after(wait_for_password_send(), Socket)}
     end;
+handle_socket(Socket, {byte_session, Query, Reply}) ->
+    maybe
+        {ok, <<Length:32, 3:16, 0:16>>} ?= gen_tcp:recv(Socket, 8, ?WAIT),
+        true ?= Length > 8 andalso Length < 65536,
+        {ok, Options} ?= gen_tcp:recv(Socket, Length - 8, ?WAIT),
+        true ?= lists:member(<<"client_encoding", 0, "SQL_ASCII">>,
+                             startup_pairs(binary:split(Options, <<0>>, [global]))),
+        ok ?= gen_tcp:send(Socket, <<"R", 8:32, 0:32, "Z", 5:32, "I">>),
+        ok ?= driver_script_ffi:respond(Socket, none, [{describe_bytes, Query, Reply}]),
+        {ok, wait_for_close(gen_tcp, Socket)}
+    else
+        _ -> {error, wrong_session_or_query}
+    end;
 handle_socket(Socket, {ssl_reply, Answer}) ->
     case gen_tcp:recv(Socket, 8, ?WAIT) of
         {ok, <<8:32, 1234:16, 5679:16>>} -> behave(Socket, {answer, Answer});
@@ -214,6 +227,10 @@ handle_socket(Socket, Behavior) ->
         {ok, _Request} ?= gen_tcp:recv(Socket, 8, ?WAIT),
         behave(Socket, Behavior)
     end.
+
+startup_pairs([Key, Value | Rest]) ->
+    [<<Key/binary, 0, Value/binary>> | startup_pairs(Rest)];
+startup_pairs(_) -> [].
 
 behave(Socket, {answer, Bytes}) ->
     maybe

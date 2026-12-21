@@ -4,10 +4,10 @@
 //// expected texts are the ones Python's `bytes.decode("utf-8", "replace")`
 //// gives for the same bytes.
 
-import dream_test/matchers.{be_equal, or_fail_with, should}
+import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import matchers/read_with_replacements.{read_with_replacements}
+import fixtures/text_peer.{read_message}
 
 /// The tests of the text with replacements.
 pub fn tests() -> TestSuite {
@@ -16,8 +16,9 @@ pub fn tests() -> TestSuite {
       // Act
       let actual_value =
         <<"café":utf8>>
+        |> read_message
         |> should
-        |> read_with_replacements()
+        |> be_ok
 
       // Assert
       actual_value
@@ -30,8 +31,9 @@ pub fn tests() -> TestSuite {
         // Act
         let actual_value =
           <<"a":utf8, 0xE6, 0x9C>>
+          |> read_message
           |> should
-          |> read_with_replacements()
+          |> be_ok
 
         // Assert
         actual_value
@@ -43,8 +45,9 @@ pub fn tests() -> TestSuite {
       // Act
       let actual_value =
         <<0xAC, "b":utf8>>
+        |> read_message
         |> should
-        |> read_with_replacements()
+        |> be_ok
 
       // Assert
       actual_value
@@ -55,8 +58,9 @@ pub fn tests() -> TestSuite {
       // Act
       let actual_value =
         <<0xC0, 0x80>>
+        |> read_message
         |> should
-        |> read_with_replacements()
+        |> be_ok
 
       // Assert
       actual_value
@@ -67,8 +71,9 @@ pub fn tests() -> TestSuite {
       // Act
       let actual_value =
         <<0xC3, "x":utf8>>
+        |> read_message
         |> should
-        |> read_with_replacements()
+        |> be_ok
 
       // Assert
       actual_value
@@ -79,8 +84,9 @@ pub fn tests() -> TestSuite {
       // Act
       let actual_value =
         <<0xE0, 0x80, "x":utf8>>
+        |> read_message
         |> should
-        |> read_with_replacements()
+        |> be_ok
 
       // Assert
       actual_value
@@ -91,8 +97,9 @@ pub fn tests() -> TestSuite {
       // Act
       let actual_value =
         <<0xED, 0xA0, 0x80>>
+        |> read_message
         |> should
-        |> read_with_replacements()
+        |> be_ok
 
       // Assert
       actual_value
@@ -103,8 +110,9 @@ pub fn tests() -> TestSuite {
       // Act
       let actual_value =
         <<0xF0, 0x90, 0x80, "x":utf8>>
+        |> read_message
         |> should
-        |> read_with_replacements()
+        |> be_ok
 
       // Assert
       actual_value
@@ -115,8 +123,9 @@ pub fn tests() -> TestSuite {
       // Act
       let actual_value =
         <<0xF4, 0x90, 0x80, 0x80>>
+        |> read_message
         |> should
-        |> read_with_replacements()
+        |> be_ok
 
       // Assert
       actual_value
@@ -127,8 +136,9 @@ pub fn tests() -> TestSuite {
       // Act
       let actual_value =
         <<0xF1, 0x80, "x":utf8>>
+        |> read_message
         |> should
-        |> read_with_replacements()
+        |> be_ok
 
       // Assert
       actual_value

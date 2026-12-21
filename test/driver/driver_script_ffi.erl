@@ -64,6 +64,11 @@ finish_copy({Owner, Ref}, [{$S, <<>>}, {$c, <<>>} | Chunks], Reply) ->
     {ok, Reply};
 finish_copy(_Watch, _Frames, _Reply) -> {error, incomplete_copy}.
 
+answer({describe_bytes, Sql, Reply}, [{$P, Parse}, {$D, _}, {$S, _}], _Listen) ->
+    case binary:split(Parse, <<0>>, [global]) of
+        [_Name, Sql, <<>>, <<>>, <<>>] -> {ok, Reply};
+        _ -> {error, wrong_sql_bytes}
+    end;
 answer({copy_reply, Reply}, [{$P, _}, {$B, _}, {$E, _}, {$S, _}], _Listen) ->
     {ok, Reply};
 answer({simple, Reply}, [{$Q, _}], _Listen) -> {ok, Reply};

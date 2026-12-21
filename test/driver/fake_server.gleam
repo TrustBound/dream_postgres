@@ -8,6 +8,8 @@ pub type FakeServer
 /// What the fake server does after the first 8 bytes of the client (the
 /// SSLRequest or the start of the StartupMessage).
 pub type FakeBehavior {
+  /// Check the startup encoding and the exact bytes of the Parse request.
+  ByteSession(BitArray, BitArray)
   /// Verify an SSLRequest byte for byte before sending the response.
   SslReply(BitArray)
   /// Sends these bytes.
