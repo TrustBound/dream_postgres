@@ -8,6 +8,7 @@ import dream_postgres/config.{
 }
 import dream_postgres/copy.{run_copy_from}
 import dream_postgres/error.{type PostgresError, type Reason}
+import dream_postgres/pool.{start_pool, stop_pool}
 import dream_postgres/query.{affected, query, run_sql}
 import dream_postgres/raw.{StatementDescription}
 import dream_postgres/server_text.{start_connection, stop_connection}
@@ -34,6 +35,129 @@ pub fn frame(tag, body) {
 /// An ordinary server error which must be followed by ReadyForQuery.
 pub fn refusal() {
   frame(69, <<"SERROR", 0, "VERROR", 0, "C42601", 0, "Msyntax error", 0, 0>>)
+}
+
+/// Return a complete server diagnostic, including the terminating ReadyForQuery.
+pub fn shutdown_reply() {
+  let failure =
+    frame(69, <<
+      "SFATAL",
+      0,
+      "VFATAL",
+      0,
+      "C57P01",
+      0,
+      "Mterminating connection due to administrator command",
+      0,
+      0,
+    >>)
+  <<failure:bits, "Z", 5:32, "I">>
+}
+
+/// An error containing each known field and one unknown field, as sent on the wire.
+pub fn duplicate_reply() {
+  let failure =
+    frame(69, <<
+      "SFEHLER",
+      0,
+      "VERROR",
+      0,
+      "C23505",
+      0,
+      "Mduplicate key value violates unique constraint",
+      0,
+      "DKey (email)=(a@b) already exists.",
+      0,
+      "Ha hint",
+      0,
+      "P8",
+      0,
+      "p3",
+      0,
+      "qselect 1",
+      0,
+      "WSQL function",
+      0,
+      "spublic",
+      0,
+      "tusers",
+      0,
+      "cemail",
+      0,
+      "dtext",
+      0,
+      "nusers_email_key",
+      0,
+      "Fnbtinsert.c",
+      0,
+      "L666",
+      0,
+      "R_bt_check_unique",
+      0,
+      "Za field of a newer server",
+      0,
+      0,
+    >>)
+  <<failure:bits, "Z", 5:32, "I">>
+}
+
+/// A successful statement preceding a later failure in the same batch.
+pub fn insert_reply() {
+  frame(67, <<"INSERT 0 1", 0>>)
+}
+
+/// A COPY TO that a regular query must drain and refuse.
+pub fn copy_reply() {
+  <<
+    "H",
+    9:32,
+    1,
+    1:16,
+    1:16,
+    "c",
+    4:32,
+    "C",
+    11:32,
+    "COPY 0",
+    0,
+    "Z",
+    5:32,
+    "I",
+  >>
+}
+
+/// Submit invalid settings to the same pool constructor as the application.
+pub fn config_failure(settings) {
+  case start_pool(settings) {
+    Error(failure) -> Ok(get_cause(failure).reason)
+    Ok(pool) -> {
+      stop_pool(pool)
+      Error("Invalid settings started a pool")
+    }
+  }
+}
+
+/// Keep an actual session while the client validates the SQL text locally.
+pub fn invalid_query() {
+  read_failure(run_script([], affected(query("a\u{0000}b"), _)))
+}
+
+/// Check the simple query encoder on the same input.
+pub fn invalid_sql() {
+  read_failure(run_script([], run_sql("a\u{0000}b", _)))
+}
+
+/// Observe a refusal before the first COPY chunk.
+pub fn copy_failure(bytes) {
+  read_failure(
+    run_script([description(), CopyReply(bytes)], run_copy_from(
+      _,
+      into: table("items"),
+      columns: ["answer"],
+      rows: [1],
+      write: fields,
+    )),
+  )
 }
 
 /// Observe a failure during Parse and Describe.

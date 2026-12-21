@@ -39,22 +39,20 @@ import dream_postgres/internal/driver/catalog.{LoadFailed}
 import dream_postgres/internal/driver/catalog_table
 import dream_postgres/internal/driver/channel_binding
 import dream_postgres/internal/driver/connection/event.{
-  LoginRequiresTls, LoginSocketFailed, LoginUndecodable, ProtocolViolation,
-  ServerEndedConnection, ServerStoppedReading, SetupExited, SocketFailed,
-  TransportRefused,
+  LoginRequiresTls, LoginSocketFailed, ProtocolViolation, ServerEndedConnection,
+  ServerStoppedReading, SetupExited, SocketFailed, TransportRefused,
 } as connection_event
 import dream_postgres/internal/driver/connection/outcome as connection_outcome
 import dream_postgres/internal/driver/connection/request_failure.{
-  AppFailed, ChunkCopyNotRunning, ChunkFailed, ChunkRefused, ConnectionEnded,
-  CopyFailed, CopyNotConnected, CopyRefused, CopyUnencodable, DeadlinePassed,
+  AppFailed, ChunkCopyNotRunning, ChunkFailed, ConnectionEnded, CopyFailed,
+  CopyNotConnected, CopyUnencodable, DeadlinePassed,
   FixedStatementAnswerUnexpected, FixedStatementFailed,
   FixedStatementNotConnected, FixedStatementRefused, NoAnswerInTime,
-  PrepareFailed, PrepareNotConnected, PrepareRefused, PrepareUnencodable,
-  ProcessGone, RunCopyRefused, RunNotConnected, RunRefused, RunStatementChanged,
-  RunUnencodable, SimpleQueryCopyRefused, SimpleQueryFailed,
-  SimpleQueryNotConnected, SimpleQueryRefused, SimpleQueryRequestFailed,
-  SimpleQueryUnencodable,
+  PrepareFailed, PrepareNotConnected, ProcessGone, RunNotConnected,
+  RunStatementChanged, RunUnencodable, SimpleQueryNotConnected,
+  SimpleQueryRequestFailed,
 } as connection_request_failure
+
 import dream_postgres/internal/driver/deadline.{Unbounded}
 import dream_postgres/internal/driver/login.{
   CleartextLogin, Md5Login, ScramLogin, TrustLogin,
@@ -63,7 +61,7 @@ import dream_postgres/internal/driver/login.{
 import dream_postgres/internal/driver/login/login_config
 import dream_postgres/internal/driver/message.{Idle}
 import dream_postgres/internal/driver/pool/pool_failure.{
-  HoldDeadlinePassed, InvalidSize, NoDatabase, PoolProcessStartFailed,
+  HoldDeadlinePassed, NoDatabase, PoolProcessStartFailed,
 }
 import dream_postgres/internal/driver/transport.{
   BytesBeforeTls, ConnectRefused, ConnectUnlisted, ConnectionReset,
@@ -88,16 +86,17 @@ import dream_test/matchers.{
 import dream_test/suite.{type TestSuite}
 import dream_test/unit
 import dream_test/unit_context.{before_all, describe, group, it}
-import fixtures/driver_outcomes.{insert_outcome}
 import fixtures/postgres_failure.{run_refused_query}
 import fixtures/protocol_peer.{
-  challenge_failure, close_failure, execute_failure, final_failure, frame,
-  login_failure, long_password, missing_password, portal_failure,
-  prepare_failure, read_notice, refusal, sql_failure, write_failure,
+  challenge_failure, close_failure, config_failure, copy_failure, copy_reply,
+  duplicate_reply, execute_failure, final_failure, frame, insert_reply,
+  invalid_query, invalid_sql, login_failure, long_password, missing_password,
+  portal_failure, prepare_failure, read_notice, refusal, shutdown_reply,
+  sql_failure, write_failure,
 }
 import fixtures/reported_errors.{duplicate_error, shutdown_error}
-import fixtures/server_pools.{choose_version, start, stop}
-import fixtures/server_reports.{administrator_shutdown, unique_violation}
+import fixtures/server_pools.{choose_version, config, start, stop}
+import fixtures/server_reports.{administrator_shutdown}
 import fixtures/server_versions.{group_name}
 import gleam/dynamic.{string}
 import gleam/erlang/process.{Abnormal, Killed, Normal}
@@ -110,7 +109,6 @@ import matchers/have_cause.{have_cause}
 import matchers/have_kind_and_sql_state.{have_kind_and_sql_state}
 import matchers/have_reason.{have_reason}
 import matchers/have_sql_state_message_position.{have_sql_state_message_position}
-import matchers/map_address_fault.{map_address_fault}
 import matchers/map_catalog_error.{map_catalog_error}
 import matchers/map_checkout_error.{map_checkout_error}
 import matchers/map_chunk_error.{map_chunk_error}
@@ -553,14 +551,11 @@ pub fn mapping_tests() -> TestSuite {
   unit.describe("the client reason of each driver error", [
     unit.group("driver errors", [
       unit.it("a refused statement is Server", fn() {
-        // Arrange
-        let report = administrator_shutdown()
-
         // Act
         let actual_value =
-          RunRefused(report, Idle)
+          execute_failure(<<"2", 4:32, { shutdown_reply() }:bits>>)
           |> should
-          |> map_run_error()
+          |> be_ok()
 
         // Assert
         actual_value
@@ -570,20 +565,17 @@ pub fn mapping_tests() -> TestSuite {
       unit.it(
         "a failed later statement of a `run_sql` call is SqlStatementFailed",
         fn() {
-          // Arrange
-          let report = administrator_shutdown()
-
           // Act
           let actual_value =
-            SimpleQueryFailed([insert_outcome()], report, Idle)
+            sql_failure(<<{ insert_reply() }:bits, { duplicate_reply() }:bits>>)
             |> should
-            |> map_simple_query_error()
+            |> be_ok()
 
           // Assert
           actual_value
           |> be_equal(SqlStatementFailed(
             statements_run: 1,
-            server_error: shutdown_error(),
+            server_error: duplicate_error(ErrorSeverity),
           ))
           |> or_fail_with(
             "Expected SqlStatementFailed after 1 statement with the report",
@@ -662,11 +654,18 @@ pub fn mapping_tests() -> TestSuite {
         fn() {
           // Act
           let actual_value =
-            connection_request_failure.CopyNotStarted(
-              completed: Some(insert_outcome()),
-            )
+            copy_failure(<<
+              "1",
+              4:32,
+              "2",
+              4:32,
+              { insert_reply() }:bits,
+              "Z",
+              5:32,
+              "I",
+            >>)
             |> should
-            |> map_copy_error()
+            |> be_ok()
 
           // Assert
           actual_value
@@ -692,9 +691,23 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("SQL that starts no COPY is CopyNotStarted", fn() {
         // Act
         let actual_value =
-          connection_request_failure.CopyNotStarted(completed: None)
+          copy_failure(<<
+            "1",
+            4:32,
+            "2",
+            4:32,
+            "H",
+            9:32,
+            1,
+            1:16,
+            1:16,
+            { refusal() }:bits,
+            "Z",
+            5:32,
+            "I",
+          >>)
           |> should
-          |> map_copy_error()
+          |> be_ok()
 
         // Assert
         actual_value
@@ -918,10 +931,7 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("an unwritable statement is RequestNotWritable", fn() {
         // Act
-        let actual_value =
-          PrepareUnencodable(message.ZeroByteInString("query"))
-          |> should
-          |> map_prepare_error()
+        let actual_value = invalid_query() |> should |> be_ok()
 
         // Assert
         actual_value
@@ -933,9 +943,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("a refused statement is Server", fn() {
         // Act
         let actual_value =
-          PrepareRefused(administrator_shutdown(), Idle)
-          |> should
-          |> map_prepare_error()
+          prepare_failure(shutdown_reply()) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -945,9 +953,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("a refused statement keeps every field of its report", fn() {
         // Act
         let actual_value =
-          PrepareRefused(unique_violation("ERROR"), Idle)
-          |> should
-          |> map_prepare_error()
+          prepare_failure(duplicate_reply()) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -987,9 +993,9 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("a COPY statement is CopyStatementRefused", fn() {
         // Act
         let actual_value =
-          RunCopyRefused
+          execute_failure(<<"2", 4:32, { copy_reply() }:bits>>)
           |> should
-          |> map_run_error()
+          |> be_ok()
 
         // Assert
         actual_value
@@ -1062,25 +1068,25 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("a refused statement is RunFailed", fn() {
         // Act
         let actual_value =
-          RunRefused(administrator_shutdown(), Idle)
+          execute_failure(<<"2", 4:32, { shutdown_reply() }:bits>>)
           |> should
-          |> map_run_failure()
+          |> be_ok()
 
         // Assert
         actual_value
-        |> be_equal(runner.RunFailed(Server(shutdown_error())))
+        |> be_equal(Server(shutdown_error()))
         |> or_fail_with("Expected RunFailed with the report as a Server reason")
       }),
       unit.it("a COPY statement is RunFailed", fn() {
         // Act
         let actual_value =
-          RunCopyRefused
+          execute_failure(<<"2", 4:32, { copy_reply() }:bits>>)
           |> should
-          |> map_run_failure()
+          |> be_ok()
 
         // Assert
         actual_value
-        |> be_equal(runner.RunFailed(CopyStatementRefused(statements_run: 0)))
+        |> be_equal(CopyStatementRefused(statements_run: 0))
         |> or_fail_with("Expected RunFailed(CopyStatementRefused)")
       }),
     ]),
@@ -1117,10 +1123,7 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("an unwritable simple query is RequestNotWritable", fn() {
         // Act
-        let actual_value =
-          SimpleQueryUnencodable(message.ZeroByteInString("query"))
-          |> should
-          |> map_simple_query_error()
+        let actual_value = invalid_sql() |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1131,10 +1134,7 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("a refused first statement is Server", fn() {
         // Act
-        let actual_value =
-          SimpleQueryRefused(administrator_shutdown(), Idle)
-          |> should
-          |> map_simple_query_error()
+        let actual_value = sql_failure(shutdown_reply()) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1146,12 +1146,13 @@ pub fn mapping_tests() -> TestSuite {
         fn() {
           // Act
           let actual_value =
-            SimpleQueryCopyRefused([
-              insert_outcome(),
-              insert_outcome(),
-            ])
+            sql_failure(<<
+              { insert_reply() }:bits,
+              { insert_reply() }:bits,
+              { copy_reply() }:bits,
+            >>)
             |> should
-            |> map_simple_query_error()
+            |> be_ok()
 
           // Assert
           actual_value
@@ -1161,10 +1162,7 @@ pub fn mapping_tests() -> TestSuite {
       ),
       unit.it("a COPY statement is CopyStatementRefused", fn() {
         // Act
-        let actual_value =
-          SimpleQueryCopyRefused([])
-          |> should
-          |> map_simple_query_error()
+        let actual_value = sql_failure(copy_reply()) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1205,10 +1203,7 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("a refused COPY is Server", fn() {
         // Act
-        let actual_value =
-          CopyRefused(administrator_shutdown(), Idle)
-          |> should
-          |> map_copy_error()
+        let actual_value = copy_failure(shutdown_reply()) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1231,10 +1226,7 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("a refused chunk is Server", fn() {
         // Act
-        let actual_value =
-          ChunkRefused(administrator_shutdown(), Idle)
-          |> should
-          |> map_chunk_error()
+        let actual_value = write_failure(shutdown_reply()) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -2462,9 +2454,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("an invalid size", fn() {
         // Act
         let actual_value =
-          InvalidSize(0)
-          |> should
-          |> map_pool_start_error()
+          config_failure(config(5436) |> set_pool_size(0)) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -2474,9 +2464,9 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("an invalid health check interval", fn() {
         // Act
         let actual_value =
-          pool_failure.InvalidHealthCheckInterval(0)
+          config_failure(config(5436) |> config.set_health_check_interval(0))
           |> should
-          |> map_pool_start_error()
+          |> be_ok()
 
         // Assert
         actual_value
@@ -2556,49 +2546,44 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("an invalid host", fn() {
         // Act
         let actual_value =
-          transport.InvalidHost("a b")
+          config_failure(config(5436) |> config.host("a b"))
           |> should
-          |> map_address_fault()
+          |> be_ok()
 
         // Assert
         actual_value
-        |> be_equal(error.InvalidHost("a b"))
+        |> be_equal(InvalidConfig(error.InvalidHost("a b")))
         |> or_fail_with("Expected InvalidHost(\"a b\")")
       }),
       unit.it("an invalid port", fn() {
         // Act
-        let actual_value =
-          transport.InvalidPort(0)
-          |> should
-          |> map_address_fault()
+        let actual_value = config_failure(config(0)) |> should |> be_ok()
 
         // Assert
         actual_value
-        |> be_equal(error.InvalidPort(0))
+        |> be_equal(InvalidConfig(error.InvalidPort(0)))
         |> or_fail_with("Expected InvalidPort(0)")
       }),
       unit.it("an empty user", fn() {
         // Act
         let actual_value =
-          login_config.EmptyUser
-          |> should
-          |> map_login_config_fault()
+          config_failure(config(5436) |> config.user("")) |> should |> be_ok()
 
         // Assert
         actual_value
-        |> be_equal(error.EmptyUser)
+        |> be_equal(InvalidConfig(error.EmptyUser))
         |> or_fail_with("Expected EmptyUser")
       }),
       unit.it("a zero byte in the password", fn() {
         // Act
         let actual_value =
-          login_config.ZeroByteInPassword
+          config_failure(config(5436) |> config.password("a\u{0000}b"))
           |> should
-          |> map_login_config_fault()
+          |> be_ok()
 
         // Assert
         actual_value
-        |> be_equal(error.ZeroByteInPassword)
+        |> be_equal(InvalidConfig(error.ZeroByteInPassword))
         |> or_fail_with("Expected ZeroByteInPassword")
       }),
       unit.it("a zero byte in a parameter", fn() {
@@ -2918,14 +2903,15 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("an undecodable login message", fn() {
         // Act
-        let actual_value =
-          LoginUndecodable(message.UnknownMessageType(1))
-          |> should
-          |> map_connect_failure("db", 5432)
+        let actual_value = login_failure(<<1, 4:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
-        |> be_equal(UndecodableLoginMessage(error.UnknownMessageType(1)))
+        |> be_equal(
+          error.ConnectFailed(
+            UndecodableLoginMessage(error.UnknownMessageType(1)),
+          ),
+        )
         |> or_fail_with(
           "Expected UndecodableLoginMessage(UnknownMessageType(1))",
         )
