@@ -29,23 +29,25 @@ import dream_postgres/error.{
   InvalidMessageBody, InvalidMessageLength, InvalidPoolSize, InvalidPort,
   InvalidReportNumber, InvalidSalt, InvalidSecretKeyLength,
   InvalidServerFinalMessage, InvalidServerFirstMessage, InvalidUtf8,
-  MandatoryExtension, MissingPart, MissingReportField, NegotiateProtocolVersion,
-  NoConnection, NoData, NotificationResponse, OsError, OsRefused,
-  ParameterDescription, ParameterStatus, ParameterTypeMismatch, ParseComplete,
-  PasswordRequired, PasswordTooLong, PoolHasNoDatabase, PoolInitFailed,
-  PoolProcessExited, PoolStartFailed, PoolStartTimedOut, PoolStopped,
-  PortalSuspended, PostgresError, QueryTimeout, ReadingCopyOut,
-  ReadingExecuteRows, ReadingSqlRows, ReadyForQuery, RequestNotWritable, Reset,
-  RowDescription, ScramFailed, Server, ServerHasNoTls, ServerNonceMismatch,
+  MandatoryExtension, MessageTooLong, MissingPart, MissingReportField,
+  NegotiateProtocolVersion, NoConnection, NoData, NotificationResponse,
+  NumberOutOfRange, OsError, OsRefused, ParameterDescription, ParameterStatus,
+  ParameterTypeMismatch, ParseComplete, PasswordRequired, PasswordTooLong,
+  PoolHasNoDatabase, PoolInitFailed, PoolProcessExited, PoolStartFailed,
+  PoolStartTimedOut, PoolStopped, PortalSuspended, PostgresError, QueryTimeout,
+  ReadingCopyOut, ReadingExecuteRows, ReadingSqlRows, ReadyForQuery,
+  RequestNotWritable, Reset, RowDescription, ScramFailed,
+  SecretKeyLengthOutOfRange, Server, ServerHasNoTls, ServerNonceMismatch,
   ServerNonceTooLong, ServerReportedError, ServerSignatureMismatch,
   SetupProcessExited, SetupTimedOut, SqlStatementFailed,
-  StatementChangedDuringRun, TlsAlert, TlsRequestAnsweredWithError, TooManyRows,
-  UndecodableLoginMessage, UndecodableServerMessage, UnexpectedCatalogAnswer,
-  UnexpectedLoginMessage, UnexpectedNull, UnexpectedServerMessage,
-  UnexpectedTlsAnswer, UnknownAuthenticationRequest, UnknownAuthority,
-  UnknownFormatCode, UnknownMessageType, UnknownTransactionStatus, UnknownType,
-  UnknownTypeKind, UnreadableCatalog, UnreadableRow, UnsupportedProtocolVersion,
-  ZeroByteInParameter, ZeroByteInPassword,
+  StatementChangedDuringRun, TlsAlert, TlsRequestAnsweredWithError, TooManyItems,
+  TooManyRows, UndecodableLoginMessage, UndecodableServerMessage,
+  UnexpectedCatalogAnswer, UnexpectedLoginMessage, UnexpectedNull,
+  UnexpectedServerMessage, UnexpectedTlsAnswer, UnknownAuthenticationRequest,
+  UnknownAuthority, UnknownFormatCode, UnknownMessageType,
+  UnknownTransactionStatus, UnknownType, UnknownTypeKind, UnreadableCatalog,
+  UnreadableRow, UnsupportedProtocolVersion, ZeroByteInParameter,
+  ZeroByteInPassword, ZeroByteInString,
 }
 import dream_postgres/internal/driver/channel_binding
 import dream_postgres/internal/driver/connection/event.{
@@ -538,7 +540,7 @@ pub fn tests() -> TestSuite {
           |> be_error()
           |> have_cause()
           |> have_reason()
-          |> be_equal(RequestNotWritable(error.ZeroByteInString("query")))
+          |> be_equal(RequestNotWritable(ZeroByteInString("query")))
           |> or_fail_with("Expected the zero byte in the query to be refused")
         }),
         it("a COPY statement is CopyStatementRefused", fn(sessions) {
@@ -935,7 +937,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(RequestNotWritable(error.ZeroByteInString("query")))
+        |> be_equal(RequestNotWritable(ZeroByteInString("query")))
         |> or_fail_with(
           "Expected RequestNotWritable(ZeroByteInString(\"query\"))",
         )
@@ -1037,7 +1039,7 @@ pub fn mapping_tests() -> TestSuite {
         actual
         |> should
         |> be_ok
-        |> be_equal(RequestNotWritable(error.ZeroByteInString("query")))
+        |> be_equal(RequestNotWritable(ZeroByteInString("query")))
         |> or_fail_with("Expected a typed refusal before sending the statement")
       }),
       unit.it("a refused statement is RunFailed", fn() {
@@ -1096,7 +1098,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(RequestNotWritable(error.ZeroByteInString("query")))
+        |> be_equal(RequestNotWritable(ZeroByteInString("query")))
         |> or_fail_with(
           "Expected RequestNotWritable(ZeroByteInString(\"query\"))",
         )
@@ -1153,13 +1155,13 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("an unwritable COPY is RequestNotWritable", fn() {
         // Act
         let actual_value =
-          CopyUnencodable(error.ZeroByteInString("query"))
+          CopyUnencodable(ZeroByteInString("query"))
           |> should
           |> map_copy_error()
 
         // Assert
         actual_value
-        |> be_equal(RequestNotWritable(error.ZeroByteInString("query")))
+        |> be_equal(RequestNotWritable(ZeroByteInString("query")))
         |> or_fail_with(
           "Expected RequestNotWritable(ZeroByteInString(\"query\"))",
         )
@@ -2147,7 +2149,7 @@ pub fn mapping_tests() -> TestSuite {
       // Assert
       answer
       |> should
-      |> be_equal(Ok(RequestNotWritable(error.MessageTooLong(2_147_483_648))))
+      |> be_equal(Ok(RequestNotWritable(MessageTooLong(2_147_483_648))))
       |> or_fail_with("Expected the full frame size without building the frame")
     }),
     // The encoder uses RequestFault directly. An interceptor can also
@@ -2160,7 +2162,7 @@ pub fn mapping_tests() -> TestSuite {
           PostgresError(
             query_name: Some("orders"),
             sql: Some("SELECT 1"),
-            reason: RequestNotWritable(error.ZeroByteInString("query")),
+            reason: RequestNotWritable(ZeroByteInString("query")),
           )
 
         // Act
@@ -2180,7 +2182,7 @@ pub fn mapping_tests() -> TestSuite {
           PostgresError(
             query_name: Some("orders"),
             sql: Some("SELECT 1"),
-            reason: RequestNotWritable(error.TooManyItems("parameters", 70_000)),
+            reason: RequestNotWritable(TooManyItems("parameters", 70_000)),
           )
 
         // Act
@@ -2200,7 +2202,7 @@ pub fn mapping_tests() -> TestSuite {
           PostgresError(
             query_name: Some("orders"),
             sql: Some("SELECT 1"),
-            reason: RequestNotWritable(error.NumberOutOfRange("type OID", -1)),
+            reason: RequestNotWritable(NumberOutOfRange("type OID", -1)),
           )
 
         // Act
@@ -2220,7 +2222,7 @@ pub fn mapping_tests() -> TestSuite {
           PostgresError(
             query_name: Some("orders"),
             sql: Some("SELECT 1"),
-            reason: RequestNotWritable(error.SecretKeyLengthOutOfRange(2)),
+            reason: RequestNotWritable(SecretKeyLengthOutOfRange(2)),
           )
 
         // Act
@@ -2240,7 +2242,7 @@ pub fn mapping_tests() -> TestSuite {
           PostgresError(
             query_name: Some("orders"),
             sql: Some("SELECT 1"),
-            reason: RequestNotWritable(error.MessageTooLong(5_000_000_000)),
+            reason: RequestNotWritable(MessageTooLong(5_000_000_000)),
           )
 
         // Act

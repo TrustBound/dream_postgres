@@ -240,7 +240,7 @@ fn bind(
   |> prepend(statement_name)
   |> prepend(portal_name)
   |> append(formats)
-  |> frame_values("B")
+  |> serialize_frame_values("B")
 }
 
 fn serialize_function_call(
@@ -253,13 +253,13 @@ fn serialize_function_call(
   values
   |> prepend(function)
   |> append(<<format_code(result_format):16>>)
-  |> frame_values("F")
+  |> serialize_frame_values("F")
 }
 
 /// Validate the aggregate length before copying any parameter payload.
 /// Reusing a few large binaries can otherwise cause a multi-gigabyte
 /// allocation even when the frame cannot be sent.
-fn frame_values(
+fn serialize_frame_values(
   body: BytesTree,
   tag: String,
 ) -> Result(BitArray, RequestFault) {
