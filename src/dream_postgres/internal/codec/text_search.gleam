@@ -92,11 +92,7 @@ pub fn deserialize_text_search_query(
   _lookup: TypeLookup,
 ) -> Result(TsQuery, DecodeIssue) {
   use bytes <- try(serialize_binary_bytes(value))
-  case bytes {
-    <<0:size(32)>> -> Ok(EmptyQuery)
-    <<_count:size(32), items:bits>> -> deserialize_whole_query(items)
-    _ -> Error(create_size_error(description, bytes))
-  }
+  deserialize_query_bytes(bytes, description)
 }
 
 fn serialize_lexeme(
@@ -109,17 +105,7 @@ fn serialize_lexeme(
     True -> Error("the lexeme " <> lexeme.word <> " is in the vector twice")
     False -> Ok(Nil)
   })
-  use Nil <- try(case length(lexeme.positions) > max_positions {
-    True ->
-      Error(
-        "the lexeme "
-        <> lexeme.word
-        <> " has more than "
-        <> to_string(max_positions)
-        <> " positions",
-      )
-    False -> Ok(Nil)
-  })
+  use Nil <- try(serialize_positions(lexeme))
   use #(positions, _last) <- try(
     try_fold(lexeme.positions, #(<<>>, 0), fn(packed, position) {
       serialize_position(packed, position, lexeme.word)
@@ -144,24 +130,7 @@ fn serialize_position(
 ) -> Result(#(BitArray, Int), String) {
   let #(bytes, last) = packed
   let #(number, weight) = position
-  case number < 1 || number > max_position, number <= last {
-    True, _ ->
-      Error(
-        "the position "
-        <> to_string(number)
-        <> " of "
-        <> word
-        <> " is outside 1 to "
-        <> to_string(max_position),
-      )
-    False, True ->
-      Error("the positions of " <> word <> " must go up, each once")
-    False, False ->
-      Ok(#(
-        <<bytes:bits, get_position_weight(weight):size(2), number:size(14)>>,
-        number,
-      ))
-  }
+  serialize_position_number(number, last, word, bytes, weight)
 }
 
 fn get_position_weight(weight: Weight) -> Int {
@@ -191,14 +160,7 @@ fn deserialize_lexemes(
   case remaining, bytes {
     0, <<>> -> Ok(reverse(lexemes))
     0, _ -> Error(Malformed("the vector has bytes after its last lexeme"))
-    _, _ -> {
-      use #(word, rest) <- try(parse_word(bytes, <<>>))
-      use #(positions, rest) <- try(parse_positions(word, rest))
-      deserialize_lexemes(rest, remaining - 1, [
-        Lexeme(word, positions),
-        ..lexemes
-      ])
-    }
+    _, _ -> deserialize_lexeme(bytes, remaining, lexemes)
   }
 }
 
@@ -238,10 +200,7 @@ fn serialize_items(query: TsQuery) -> Result(#(BitArray, Int), String) {
     EmptyQuery ->
       Error("an empty query can only be the whole query, not a part of one")
     Term(word:, weights:, prefix:) -> serialize_term(word, weights, prefix)
-    Not(operand) -> {
-      use #(items, count) <- try(serialize_items(operand))
-      Ok(#(<<2, 1, items:bits>>, count + 1))
-    }
+    Not(operand) -> serialize_negation(operand)
     And(left, right) -> serialize_operator(<<2, 2>>, left, right)
     Or(left, right) -> serialize_operator(<<2, 3>>, left, right)
     Phrase(distance:, left:, right:) -> serialize_phrase(distance, left, right)
@@ -254,10 +213,7 @@ fn serialize_term(
   prefix: Bool,
 ) -> Result(#(BitArray, Int), String) {
   use bytes <- try(serialize_word_bytes(word))
-  let weight_bits =
-    fold(weights, 0, fn(bits, weight) {
-      bitwise_or(bits, get_query_weight(weight))
-    })
+  let weight_bits = fold(weights, 0, add_weight)
   Ok(#(<<1, weight_bits, get_prefix_flag(prefix), bytes:bits, 0>>, 1))
 }
 
@@ -273,7 +229,7 @@ fn serialize_phrase(
   left: TsQuery,
   right: TsQuery,
 ) -> Result(#(BitArray, Int), String) {
-  case distance < 0 || distance > max_phrase_distance {
+  case has_invalid_distance(distance) {
     True ->
       Error(
         "the phrase distance "
@@ -319,21 +275,9 @@ fn deserialize_item(
   bytes: BitArray,
 ) -> Result(#(TsQuery, BitArray), DecodeIssue) {
   case bytes {
-    <<1, weight_bits, get_prefix_flag, rest:bits>> -> {
-      use #(word, rest) <- try(parse_word(rest, <<>>))
-      Ok(#(
-        Term(
-          word:,
-          weights: get_query_weights(weight_bits),
-          prefix: get_prefix_flag != 0,
-        ),
-        rest,
-      ))
-    }
-    <<2, 1, rest:bits>> -> {
-      use #(operand, rest) <- try(deserialize_item(rest))
-      Ok(#(Not(operand), rest))
-    }
+    <<1, weight_bits, get_prefix_flag, rest:bits>> ->
+      deserialize_term(rest, weight_bits, get_prefix_flag)
+    <<2, 1, rest:bits>> -> deserialize_negation(rest)
     <<2, 2, rest:bits>> -> deserialize_operands(rest, And)
     <<2, 3, rest:bits>> -> deserialize_operands(rest, Or)
     <<2, 4, distance:size(16), rest:bits>> ->
@@ -355,12 +299,7 @@ fn deserialize_operands(
 
 fn get_query_weights(bits: Int) -> List(Weight) {
   [#(8, WeightA), #(4, WeightB), #(2, WeightC), #(1, WeightD)]
-  |> filter_map(fn(flag) {
-    case bitwise_and(bits, flag.0) {
-      0 -> Error(Nil)
-      _ -> Ok(flag.1)
-    }
-  })
+  |> filter_map(get_set_weight(_, bits))
 }
 
 // --- Words ------------------------------------------------------------------------
@@ -369,19 +308,7 @@ fn get_query_weights(bits: Int) -> List(Weight) {
 // cannot hold one, cannot be empty, and has at most 2047 bytes.
 fn serialize_word_bytes(word: String) -> Result(BitArray, String) {
   let bytes = from_string(word)
-  case byte_size(bytes), has_zero_byte(bytes) {
-    0, _ -> Error("a lexeme or a query word cannot be empty")
-    size, _ if size > max_word_bytes ->
-      Error(
-        "the word "
-        <> word
-        <> " is longer than "
-        <> to_string(max_word_bytes)
-        <> " bytes",
-      )
-    _, True -> Error("a lexeme or a query word cannot hold a 0 byte")
-    _, False -> Ok(bytes)
-  }
+  validate_word_bytes(bytes, word)
 }
 
 fn has_zero_byte(bytes: BitArray) -> Bool {
@@ -398,11 +325,125 @@ fn parse_word(
   word: BitArray,
 ) -> Result(#(String, BitArray), DecodeIssue) {
   case bytes {
-    <<0, rest:bits>> -> {
-      use text <- try(serialize_utf8_text(word))
-      Ok(#(text, rest))
-    }
+    <<0, rest:bits>> -> parse_word_end(word, rest)
     <<byte, rest:bits>> -> parse_word(rest, <<word:bits, byte>>)
     _ -> Error(Malformed("a word has no 0 byte at its end"))
   }
+}
+
+fn add_weight(bits, weight) {
+  bitwise_or(bits, get_query_weight(weight))
+}
+
+fn get_set_weight(flag: #(Int, Weight), bits) {
+  case bitwise_and(bits, flag.0) {
+    0 -> Error(Nil)
+    _ -> Ok(flag.1)
+  }
+}
+
+fn deserialize_query_bytes(bytes: BitArray, description: TypeDescription) {
+  case bytes {
+    <<0:size(32)>> -> Ok(EmptyQuery)
+    <<_count:size(32), items:bits>> -> deserialize_whole_query(items)
+    _ -> Error(create_size_error(description, bytes))
+  }
+}
+
+fn serialize_positions(lexeme: Lexeme) {
+  case length(lexeme.positions) > max_positions {
+    True ->
+      Error(
+        "the lexeme "
+        <> lexeme.word
+        <> " has more than "
+        <> to_string(max_positions)
+        <> " positions",
+      )
+    False -> Ok(Nil)
+  }
+}
+
+fn has_invalid_position(number: Int) -> Bool {
+  number < 1 || number > max_position
+}
+
+fn serialize_position_number(
+  number: Int,
+  last: Int,
+  word: String,
+  bytes: BitArray,
+  weight: Weight,
+) {
+  case has_invalid_position(number), number <= last {
+    True, _ ->
+      Error(
+        "the position "
+        <> to_string(number)
+        <> " of "
+        <> word
+        <> " is outside 1 to "
+        <> to_string(max_position),
+      )
+    False, True ->
+      Error("the positions of " <> word <> " must go up, each once")
+    False, False ->
+      Ok(#(
+        <<bytes:bits, get_position_weight(weight):size(2), number:size(14)>>,
+        number,
+      ))
+  }
+}
+
+fn deserialize_lexeme(bytes: BitArray, remaining: Int, lexemes: List(Lexeme)) {
+  use #(word, rest) <- try(parse_word(bytes, <<>>))
+  use #(positions, rest) <- try(parse_positions(word, rest))
+  deserialize_lexemes(rest, remaining - 1, [Lexeme(word, positions), ..lexemes])
+}
+
+fn serialize_negation(operand: TsQuery) {
+  use #(items, count) <- try(serialize_items(operand))
+  Ok(#(<<2, 1, items:bits>>, count + 1))
+}
+
+fn has_invalid_distance(distance: Int) -> Bool {
+  distance < 0 || distance > max_phrase_distance
+}
+
+fn deserialize_term(rest: BitArray, weight_bits: Int, get_prefix_flag: Int) {
+  use #(word, rest) <- try(parse_word(rest, <<>>))
+  Ok(#(
+    Term(
+      word:,
+      weights: get_query_weights(weight_bits),
+      prefix: get_prefix_flag != 0,
+    ),
+    rest,
+  ))
+}
+
+fn deserialize_negation(rest: BitArray) {
+  use #(operand, rest) <- try(deserialize_item(rest))
+  Ok(#(Not(operand), rest))
+}
+
+fn validate_word_bytes(bytes: BitArray, word: String) {
+  case byte_size(bytes), has_zero_byte(bytes) {
+    0, _ -> Error("a lexeme or a query word cannot be empty")
+    size, _ if size > max_word_bytes ->
+      Error(
+        "the word "
+        <> word
+        <> " is longer than "
+        <> to_string(max_word_bytes)
+        <> " bytes",
+      )
+    _, True -> Error("a lexeme or a query word cannot hold a 0 byte")
+    _, False -> Ok(bytes)
+  }
+}
+
+fn parse_word_end(word: BitArray, rest: BitArray) {
+  use text <- try(serialize_utf8_text(word))
+  Ok(#(text, rest))
 }

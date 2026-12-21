@@ -3,7 +3,7 @@
 
 import dream_postgres/error.{type Reason}
 import dream_postgres/internal/query/definition.{
-  type Query, type WrittenParameters,
+  type Query, type WrittenParameters, serialize_parameters,
 }
 import dream_postgres/raw.{type TypeDescription}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
@@ -30,6 +30,6 @@ pub fn write_parameters(
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(subject) ->
-      MatchOk(definition.serialize_parameters(subject, parameter_types, lookup))
+      MatchOk(serialize_parameters(subject, parameter_types, lookup))
   }
 }

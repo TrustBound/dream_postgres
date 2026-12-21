@@ -38,7 +38,7 @@ pub fn interval_to_string(interval: Interval) -> String {
     |> add_interval_part(months / 12, "year")
     |> add_interval_part(months % 12, "mon")
     |> add_interval_part(days, "day")
-  case microseconds == 0 && text != "" {
+  case has_only_date_parts(microseconds, text) {
     True -> text
     False ->
       text
@@ -79,7 +79,7 @@ fn get_part_space(text: String) -> String {
 }
 
 fn format_plus_after_negative(value: Int, after_negative: Bool) -> String {
-  case after_negative && value > 0 {
+  case has_plus_sign(after_negative, value) {
     True -> "+"
     False -> ""
   }
@@ -135,4 +135,12 @@ fn trim_trailing_zeros(digits: String) -> String {
     True -> trim_trailing_zeros(drop_end(digits, 1))
     False -> digits
   }
+}
+
+fn has_only_date_parts(microseconds: Int, text: String) -> Bool {
+  microseconds == 0 && text != ""
+}
+
+fn has_plus_sign(after_negative: Bool, value: Int) -> Bool {
+  after_negative && value > 0
 }

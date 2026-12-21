@@ -6,9 +6,9 @@
 
 import dream_postgres/error.{type Reason}
 import dream_postgres/interceptor.{
-  type Interceptor, type Outcome, type Request, type RowFeed, CopyFrom,
-  CopyFromAnswer, CopyTo, CopyToAnswer, Request, Sql, SqlAnswer, Statement,
-  StatementAnswer, get_next_copy_row, refuse,
+  type Answer, type Interceptor, type Outcome, type Request, type RowFeed,
+  CopyFrom, CopyFromAnswer, CopyTo, CopyToAnswer, Request, Sql, SqlAnswer,
+  Statement, StatementAnswer, get_next_copy_row, refuse,
 }
 import gleam/erlang/process.{type Subject, send}
 import gleam/int.{to_string}
@@ -136,20 +136,7 @@ pub fn refuse_rollback() -> Interceptor {
 pub fn send_tags_to(seen: Subject(Result(String, Reason))) -> Interceptor {
   fn(request: Request, next: fn(Request) -> Outcome) {
     let outcome = next(request)
-    send(
-      seen,
-      result.map(outcome, fn(answer) {
-        case answer {
-          StatementAnswer(result: command_result, ..) -> command_result.tag
-          SqlAnswer(results:) ->
-            results
-            |> list.map(fn(command_result) { command_result.tag })
-            |> join(", ")
-          CopyFromAnswer(count:) -> "COPY " <> to_string(count)
-          CopyToAnswer(..) -> "COPY"
-        }
-      }),
-    )
+    send(seen, result.map(outcome, fn(answer) { get_answer_tags(answer) }))
     outcome
   }
 }
@@ -191,5 +178,17 @@ fn first_row_size(rows: RowFeed) -> Int {
   case get_next_copy_row(rows) {
     Some(#(fields, _rest)) -> length(fields)
     None -> 0
+  }
+}
+
+fn get_answer_tags(answer: Answer) {
+  case answer {
+    StatementAnswer(result: command_result, ..) -> command_result.tag
+    SqlAnswer(results:) ->
+      results
+      |> list.map(fn(command_result) { command_result.tag })
+      |> join(", ")
+    CopyFromAnswer(count:) -> "COPY " <> to_string(count)
+    CopyToAnswer(..) -> "COPY"
   }
 }

@@ -11,10 +11,11 @@ import dream_postgres/internal/driver/listener.{
 import dream_postgres/internal/driver/listener/process_message.{
   type ListenerMessage, type ListenerProcessMessage, ListenerConfig,
 }
+import dream_postgres/internal/driver/pool/pool_settings.{type PoolConfig}
 import dream_postgres/internal/driver/sink.{to}
 import dream_postgres/internal/error/failure.{create_queryless_failure}
 import dream_postgres/internal/pool/connection_state.{
-  get_host, get_port, get_query_deadline,
+  type Settings, get_host, get_port, get_query_deadline,
 }
 import dream_postgres/internal/query/driver_executor.{
   create_listen_failure_reason, create_listener_error_reason,
@@ -140,13 +141,7 @@ pub fn start_listener(
     deadline: get_query_deadline(checked.attachment),
   ))
   |> map(Listener)
-  |> map_error(fn(start_error) {
-    create_queryless_failure(create_listener_start_error_reason(
-      start_error,
-      get_host(checked.attachment),
-      get_port(checked.attachment),
-    ))
-  })
+  |> map_error(create_start_failure(_, checked))
 }
 
 /// The child specification of a listener under the app's supervisor,
@@ -270,9 +265,7 @@ pub fn start_listener_monitor(
   listener: Listener,
 ) -> Result(Monitor, Error(PostgresError)) {
   start_registry_monitor(listener.listener)
-  |> map_error(fn(listener_error) {
-    create_queryless_failure(create_listener_error_reason(listener_error))
-  })
+  |> map_error(create_listener_failure)
 }
 
 /// Stops the listener and its connection. Its subscribers get no message.
@@ -337,9 +330,7 @@ pub fn listen(
 ) -> Result(Subscription, Error(PostgresError)) {
   subscribe(listener.listener, channel, to(subject, listen_message))
   |> map(Subscription(_, channel:))
-  |> map_error(fn(listener_error) {
-    create_queryless_failure(create_listener_error_reason(listener_error))
-  })
+  |> map_error(create_listener_failure)
 }
 
 /// Ends the subscription. When it was the last one of its channel, the
@@ -370,9 +361,7 @@ pub fn unlisten(
   subscription: Subscription,
 ) -> Result(Nil, Error(PostgresError)) {
   unsubscribe(listener.listener, subscription.subscription)
-  |> map_error(fn(unsubscribe_error) {
-    create_queryless_failure(create_unsubscribe_error_reason(unsubscribe_error))
-  })
+  |> map_error(create_unsubscribe_failure)
 }
 
 /// The listen message of the client for a message of the driver's
@@ -394,4 +383,20 @@ pub fn listen_message(message: ListenerMessage) -> ListenMessage {
         error: create_queryless_failure(create_listen_failure_reason(failure)),
       )
   }
+}
+
+fn create_start_failure(start_error, checked: PoolConfig(Settings)) {
+  create_queryless_failure(create_listener_start_error_reason(
+    start_error,
+    get_host(checked.attachment),
+    get_port(checked.attachment),
+  ))
+}
+
+fn create_listener_failure(listener_error) {
+  create_queryless_failure(create_listener_error_reason(listener_error))
+}
+
+fn create_unsubscribe_failure(unsubscribe_error) {
+  create_queryless_failure(create_unsubscribe_error_reason(unsubscribe_error))
 }

@@ -84,11 +84,7 @@ pub fn deserialize_date(
   _lookup: TypeLookup,
 ) -> Result(Date, DecodeIssue) {
   use days <- try(get_int32_cell(value, description))
-  case days {
-    2_147_483_647 -> Error(OutOfRange("infinity"))
-    -2_147_483_648 -> Error(OutOfRange("-infinity"))
-    _ -> Ok(date_of_days(days))
-  }
+  deserialize_finite_days(days)
 }
 
 pub fn deserialize_infinite_date(
@@ -97,11 +93,7 @@ pub fn deserialize_infinite_date(
   _lookup: TypeLookup,
 ) -> Result(MaybeInfinite(Date), DecodeIssue) {
   use days <- try(get_int32_cell(value, description))
-  case days {
-    2_147_483_647 -> Ok(PositiveInfinity)
-    -2_147_483_648 -> Ok(NegativeInfinity)
-    _ -> Ok(Finite(date_of_days(days)))
-  }
+  deserialize_days(days)
 }
 
 // --- time ---------------------------------------------------------------------
@@ -147,7 +139,7 @@ pub fn serialize_time_with_offset(
 ) -> Result(Cell, String) {
   use microseconds <- try(get_microseconds_of_time(value.time))
   // PostgreSQL's limit for a time zone offset is 15:59:59.
-  case value.offset_seconds > -57_600 && value.offset_seconds < 57_600 {
+  case is_valid_offset(value) {
     True ->
       Ok(
         Binary(<<microseconds:size(64), { 0 - value.offset_seconds }:size(32)>>),
@@ -202,7 +194,7 @@ pub fn serialize_timestamp(
     { seconds - postgres_epoch_unix_seconds }
     * microseconds_per_second
     + round_to_microseconds(nanoseconds)
-  case microseconds > int64_smallest && microseconds < int64_largest {
+  case is_finite_timestamp(microseconds) {
     True -> Ok(Binary(<<microseconds:size(64)>>))
     False -> Error("the timestamp is out of range for PostgreSQL")
   }
@@ -226,11 +218,7 @@ pub fn deserialize_timestamp(
   _lookup: TypeLookup,
 ) -> Result(Timestamp, DecodeIssue) {
   use microseconds <- try(get_int64_cell(value, description))
-  case microseconds {
-    9_223_372_036_854_775_807 -> Error(OutOfRange("infinity"))
-    -9_223_372_036_854_775_808 -> Error(OutOfRange("-infinity"))
-    _ -> Ok(timestamp_of_microseconds(microseconds))
-  }
+  deserialize_finite_time(microseconds)
 }
 
 pub fn deserialize_infinite_timestamp(
@@ -239,11 +227,7 @@ pub fn deserialize_infinite_timestamp(
   _lookup: TypeLookup,
 ) -> Result(MaybeInfinite(Timestamp), DecodeIssue) {
   use microseconds <- try(get_int64_cell(value, description))
-  case microseconds {
-    9_223_372_036_854_775_807 -> Ok(PositiveInfinity)
-    -9_223_372_036_854_775_808 -> Ok(NegativeInfinity)
-    _ -> Ok(Finite(timestamp_of_microseconds(microseconds)))
-  }
+  deserialize_timestamp_value(microseconds)
 }
 
 // --- interval -----------------------------------------------------------------
@@ -320,13 +304,7 @@ pub fn deserialize_infinite_interval(
     value,
     description,
   ))
-  case months, days, microseconds {
-    2_147_483_647, 2_147_483_647, 9_223_372_036_854_775_807 ->
-      Ok(PositiveInfinity)
-    -2_147_483_648, -2_147_483_648, -9_223_372_036_854_775_808 ->
-      Ok(NegativeInfinity)
-    _, _, _ -> Ok(Finite(Interval(months:, days:, microseconds:)))
-  }
+  deserialize_interval_parts(months, days, microseconds)
 }
 
 fn get_days_of_date(value: Date) -> Result(Int, String) {
@@ -341,7 +319,7 @@ fn validate_day(value: Date) -> Result(Int, String) {
     from_calendar(date: value, time: TimeOfDay(0, 0, 0, 0), offset: utc_offset)
     |> to_unix_seconds_and_nanoseconds
   let days = { seconds - postgres_epoch_unix_seconds } / seconds_per_day
-  case days > int32_smallest && days < int32_largest {
+  case is_finite_day(days) {
     True -> Ok(days)
     False -> Error(format_date_text(value) <> " is out of range for date")
   }
@@ -370,13 +348,7 @@ fn get_microseconds_of_time(value: TimeOfDay) -> Result(Int, String) {
     { hours * 3600 + minutes * 60 + seconds }
     * microseconds_per_second
     + round_to_microseconds(nanoseconds)
-  case
-    hours >= 0
-    && minutes >= 0
-    && seconds >= 0
-    && nanoseconds >= 0
-    && microseconds <= microseconds_per_day
-  {
+  case is_valid_time(hours, minutes, seconds, nanoseconds, microseconds) {
     True -> Ok(microseconds)
     False ->
       Error("the time of day " <> format_time_text(value) <> " is out of range")
@@ -419,16 +391,13 @@ fn timestamp_of_microseconds(microseconds: Int) -> Timestamp {
 }
 
 fn is_infinite_interval(months: Int, days: Int, microseconds: Int) -> Bool {
-  {
-    months == int32_largest
-    && days == int32_largest
-    && microseconds == int64_largest
-  }
-  || {
-    months == int32_smallest
-    && days == int32_smallest
-    && microseconds == int64_smallest
-  }
+  is_positive_infinity(months, days, microseconds)
+  || is_negative_infinity(months, days, microseconds)
+}
+
+fn is_negative_infinity(months: Int, days: Int, microseconds: Int) -> Bool {
+  #(months, days, microseconds)
+  == #(int32_smallest, int32_smallest, int64_smallest)
 }
 
 fn serialize_finite_interval(
@@ -436,12 +405,7 @@ fn serialize_finite_interval(
   days: Int,
   microseconds: Int,
 ) -> Result(Cell, String) {
-  case
-    is_int32(months)
-    && is_int32(days)
-    && microseconds >= int64_smallest
-    && microseconds <= int64_largest
-  {
+  case is_valid_interval(months, days, microseconds) {
     True ->
       Ok(Binary(<<microseconds:size(64), days:size(32), months:size(32)>>))
     False -> Error("a part of the interval is out of range for PostgreSQL")
@@ -508,4 +472,111 @@ fn get_int64_cell(
     <<number:signed-size(64)>> -> Ok(number)
     _ -> Error(create_size_error(description, bytes))
   }
+}
+
+fn deserialize_finite_days(days: Int) {
+  case days {
+    2_147_483_647 -> Error(OutOfRange("infinity"))
+    -2_147_483_648 -> Error(OutOfRange("-infinity"))
+    _ -> Ok(date_of_days(days))
+  }
+}
+
+fn deserialize_days(days: Int) {
+  case days {
+    2_147_483_647 -> Ok(PositiveInfinity)
+    -2_147_483_648 -> Ok(NegativeInfinity)
+    _ -> Ok(Finite(date_of_days(days)))
+  }
+}
+
+fn is_valid_offset(value: TimeWithOffset) -> Bool {
+  value.offset_seconds > -57_600 && value.offset_seconds < 57_600
+}
+
+fn is_finite_timestamp(microseconds: Int) -> Bool {
+  microseconds > int64_smallest && microseconds < int64_largest
+}
+
+fn deserialize_finite_time(microseconds: Int) {
+  case microseconds {
+    9_223_372_036_854_775_807 -> Error(OutOfRange("infinity"))
+    -9_223_372_036_854_775_808 -> Error(OutOfRange("-infinity"))
+    _ -> Ok(timestamp_of_microseconds(microseconds))
+  }
+}
+
+fn deserialize_timestamp_value(microseconds: Int) {
+  case microseconds {
+    9_223_372_036_854_775_807 -> Ok(PositiveInfinity)
+    -9_223_372_036_854_775_808 -> Ok(NegativeInfinity)
+    _ -> Ok(Finite(timestamp_of_microseconds(microseconds)))
+  }
+}
+
+fn deserialize_interval_parts(months: Int, days: Int, microseconds: Int) {
+  case months, days, microseconds {
+    2_147_483_647, 2_147_483_647, 9_223_372_036_854_775_807 ->
+      Ok(PositiveInfinity)
+    -2_147_483_648, -2_147_483_648, -9_223_372_036_854_775_808 ->
+      Ok(NegativeInfinity)
+    _, _, _ -> Ok(Finite(Interval(months:, days:, microseconds:)))
+  }
+}
+
+fn is_finite_day(days: Int) -> Bool {
+  days > int32_smallest && days < int32_largest
+}
+
+fn has_nonnegative_hours_minutes(hours: Int, minutes: Int) -> Bool {
+  hours >= 0 && minutes >= 0
+}
+
+fn has_nonnegative_seconds(hours: Int, minutes: Int, seconds: Int) -> Bool {
+  has_nonnegative_hours_minutes(hours, minutes) && seconds >= 0
+}
+
+fn has_nonnegative_components(
+  hours: Int,
+  minutes: Int,
+  seconds: Int,
+  nanoseconds: Int,
+) -> Bool {
+  has_nonnegative_seconds(hours, minutes, seconds) && nanoseconds >= 0
+}
+
+fn is_valid_time(
+  hours: Int,
+  minutes: Int,
+  seconds: Int,
+  nanoseconds: Int,
+  microseconds: Int,
+) -> Bool {
+  has_nonnegative_components(hours, minutes, seconds, nanoseconds)
+  && microseconds <= microseconds_per_day
+}
+
+fn has_maximum_date(months: Int, days: Int) -> Bool {
+  months == int32_largest && days == int32_largest
+}
+
+fn is_positive_infinity(months: Int, days: Int, microseconds: Int) -> Bool {
+  has_maximum_date(months, days) && microseconds == int64_largest
+}
+
+fn has_valid_date_parts(months: Int, days: Int) -> Bool {
+  is_int32(months) && is_int32(days)
+}
+
+fn is_above_interval_minimum(
+  months: Int,
+  days: Int,
+  microseconds: Int,
+) -> Bool {
+  has_valid_date_parts(months, days) && microseconds >= int64_smallest
+}
+
+fn is_valid_interval(months: Int, days: Int, microseconds: Int) -> Bool {
+  is_above_interval_minimum(months, days, microseconds)
+  && microseconds <= int64_largest
 }

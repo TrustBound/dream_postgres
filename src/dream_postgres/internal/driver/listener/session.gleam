@@ -23,12 +23,12 @@ import dream_postgres/internal/driver/connection/simple_query.{
 }
 import dream_postgres/internal/driver/deadline.{type RequestDeadline}
 import dream_postgres/internal/driver/listener/process_message.{
-  type Listened, type ListenerConfig, type SessionMessage, ChannelHasZeroByte,
-  CloseRequest, ConnectionChanged, ConnectionNotified, ListenAnswerUnexpected,
-  ListenDeadlinePassed, ListenLost, ListenNotDone, ListenRefused, ListenRequest,
-  ListenWorked, ListenerConnectionDown, NotificationReceived,
-  SessionConnectFailed, SessionLost, SessionStarted, SessionUp, UnlistenRequest,
-  reply, send_to_registry,
+  type Listened, type ListenerConfig, type ReplyTo, type SessionMessage,
+  ChannelHasZeroByte, CloseRequest, ConnectionChanged, ConnectionNotified,
+  ListenAnswerUnexpected, ListenDeadlinePassed, ListenLost, ListenNotDone,
+  ListenRefused, ListenRequest, ListenWorked, ListenerConnectionDown,
+  NotificationReceived, SessionConnectFailed, SessionLost, SessionStarted,
+  SessionUp, UnlistenRequest, reply, send_to_registry,
 }
 import dream_postgres/internal/driver/sink.{to}
 import gleam/erlang/process.{
@@ -122,28 +122,13 @@ fn handle_session_message(
   message: SessionMessage,
 ) -> Next(SessionState, SessionMessage) {
   case message {
-    ListenRequest(channel:, reply: reply_to) -> {
-      reply(reply_to, run_listen(state, channel))
-      continue(state)
-    }
-    UnlistenRequest(channel:, reply: reply_to) -> {
-      run_unlisten(state, channel)
-      reply(reply_to, Nil)
-      continue(state)
-    }
-    CloseRequest(reply: reply_to) -> {
-      connection.stop(state.connection)
-      reply(reply_to, Nil)
-      actor.stop()
-    }
-    ConnectionNotified(notification) -> {
-      send_to_registry(state.registry, NotificationReceived(notification))
-      continue(state)
-    }
-    ConnectionChanged(event) -> {
-      report(state, event)
-      continue(state)
-    }
+    ListenRequest(channel:, reply: reply_to) ->
+      handle_listen(reply_to, state, channel)
+    UnlistenRequest(channel:, reply: reply_to) ->
+      handle_unlisten(state, channel, reply_to)
+    CloseRequest(reply: reply_to) -> stop_session(state, reply_to)
+    ConnectionNotified(notification) -> handle_notification(state, notification)
+    ConnectionChanged(event) -> handle_event(state, event)
   }
 }
 
@@ -205,4 +190,42 @@ fn run(
 /// The channel as a quoted identifier, so its name stays exact.
 fn quoted(channel: String) -> String {
   "\"" <> replace_text(channel, "\"", "\"\"") <> "\""
+}
+
+fn handle_listen(
+  reply_to: ReplyTo(Listened),
+  state: SessionState,
+  channel: String,
+) {
+  reply(reply_to, run_listen(state, channel))
+  continue(state)
+}
+
+fn handle_unlisten(
+  state: SessionState,
+  channel: String,
+  reply_to: ReplyTo(Nil),
+) {
+  run_unlisten(state, channel)
+  reply(reply_to, Nil)
+  continue(state)
+}
+
+fn stop_session(state: SessionState, reply_to: ReplyTo(Nil)) {
+  connection.stop(state.connection)
+  reply(reply_to, Nil)
+  actor.stop()
+}
+
+fn handle_notification(
+  state: SessionState,
+  notification: Notification(String),
+) {
+  send_to_registry(state.registry, NotificationReceived(notification))
+  continue(state)
+}
+
+fn handle_event(state: SessionState, event: ConnectionEvent(String)) {
+  report(state, event)
+  continue(state)
 }

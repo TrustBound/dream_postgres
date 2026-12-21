@@ -35,32 +35,10 @@ pub fn array(element: Codec(a)) -> Codec(List(a)) {
       is_array_compatible(element, description, lookup)
     },
     encode: fn(values, description, lookup) {
-      use element_type <- try(get_array_element_type(description, lookup))
-      case format(element) {
-        BinaryFormat ->
-          serialize_binary_array(
-            element,
-            values,
-            description,
-            element_type,
-            lookup,
-          )
-        TextFormat ->
-          serialize_text_array(element, values, element_type, lookup)
-      }
+      serialize_array(values, description, lookup, element)
     },
     decode: fn(value, description, lookup) {
-      use element_type <- try(
-        get_array_element_type(description, lookup)
-        |> map_error(Malformed),
-      )
-      case value {
-        Null -> Error(NullValue)
-        Binary(bytes:) ->
-          deserialize_binary_array(element, bytes, element_type, lookup)
-        Text(bytes:) ->
-          deserialize_text_array(element, bytes, element_type, lookup)
-      }
+      deserialize_array(value, description, lookup, element)
     },
     placeholder: [],
     reading: wrapped_reading(element, ListOrigin, fn(content, origin) {
@@ -151,23 +129,9 @@ fn serialize_binary_array(
     False -> 0
   }
   use get_lower_bound <- try(get_lower_bound(array_type, cells, has_null))
-  let header = case cells {
-    [] -> <<0:size(32), 0:size(32), element_type.id:size(32)>>
-    _ -> <<
-      1:size(32),
-      has_null:size(32),
-      element_type.id:size(32),
-      { list.length(cells) }:size(32),
-      get_lower_bound:size(32),
-    >>
-  }
-  Ok(
-    Binary(
-      fold(cells, header, fn(bytes, cell) {
-        append(bytes, get_binary_element(cell))
-      }),
-    ),
-  )
+  let header =
+    serialize_array_header(cells, element_type, has_null, get_lower_bound)
+  Ok(Binary(fold(cells, header, append_element)))
 }
 
 // An array counts from 1. The vector types int2vector and oidvector count
@@ -188,8 +152,7 @@ fn get_lower_bound(
 }
 
 fn is_base_vector(array_type: TypeDescription) -> Bool {
-  array_type.schema == "pg_catalog"
-  && { array_type.name == "int2vector" || array_type.name == "oidvector" }
+  array_type.schema == "pg_catalog" && { has_vector_name(array_type) }
 }
 
 fn get_binary_element(cell: Cell) -> BitArray {
@@ -343,13 +306,7 @@ fn deserialize_text_array(
 ) -> Result(List(a), DecodeIssue) {
   use text <- try(serialize_utf8_text(bytes))
   use items <- try(parse_text_array(text))
-  try_map(items, fn(item) {
-    let cell = case item {
-      None -> Null
-      Some(item_text) -> Text(from_string(item_text))
-    }
-    decode(element, cell, element_type, lookup)
-  })
+  try_map(items, deserialize_item(_, element, element_type, lookup))
 }
 
 // Reads a one-dimensional array literal into its elements: `None` for an
@@ -378,14 +335,8 @@ fn parse_items(
       Error(Malformed(
         "the array has more than one dimension, and a List holds one",
       ))
-    ["\"", ..rest] -> {
-      use #(item, after) <- try(parse_quoted(rest, ""))
-      parse_final_item(after, [Some(item), ..items])
-    }
-    _ -> {
-      let #(item, after) = parse_unquoted(characters, "")
-      parse_final_item(after, [parse_unquoted_item(item), ..items])
-    }
+    ["\"", ..rest] -> parse_quoted_item(rest, items)
+    _ -> parse_plain_item(characters, items)
   }
 }
 
@@ -428,5 +379,80 @@ fn parse_unquoted(
     [",", ..] | [] -> #(item, characters)
     ["\\", escaped, ..rest] -> parse_unquoted(rest, item <> escaped)
     [character, ..rest] -> parse_unquoted(rest, item <> character)
+  }
+}
+
+fn serialize_array(values, description, lookup, element) {
+  use element_type <- try(get_array_element_type(description, lookup))
+  case format(element) {
+    BinaryFormat ->
+      serialize_binary_array(element, values, description, element_type, lookup)
+    TextFormat -> serialize_text_array(element, values, element_type, lookup)
+  }
+}
+
+fn deserialize_array(value, description, lookup, element) {
+  use element_type <- try(
+    get_array_element_type(description, lookup)
+    |> map_error(Malformed),
+  )
+  deserialize_array_cell(value, element, element_type, lookup)
+}
+
+fn append_element(bytes, cell) {
+  append(bytes, get_binary_element(cell))
+}
+
+fn deserialize_item(item, element, element_type, lookup) {
+  let cell = case item {
+    None -> Null
+    Some(item_text) -> Text(from_string(item_text))
+  }
+  decode(element, cell, element_type, lookup)
+}
+
+fn serialize_array_header(
+  cells: List(Cell),
+  element_type: TypeDescription,
+  has_null: Int,
+  get_lower_bound: Int,
+) {
+  case cells {
+    [] -> <<0:size(32), 0:size(32), element_type.id:size(32)>>
+    _ -> <<
+      1:size(32),
+      has_null:size(32),
+      element_type.id:size(32),
+      { list.length(cells) }:size(32),
+      get_lower_bound:size(32),
+    >>
+  }
+}
+
+fn has_vector_name(array_type: TypeDescription) -> Bool {
+  array_type.name == "int2vector" || array_type.name == "oidvector"
+}
+
+fn parse_quoted_item(rest: List(String), items: List(Option(String))) {
+  use #(item, after) <- try(parse_quoted(rest, ""))
+  parse_final_item(after, [Some(item), ..items])
+}
+
+fn parse_plain_item(characters: List(String), items: List(Option(String))) {
+  let #(item, after) = parse_unquoted(characters, "")
+  parse_final_item(after, [parse_unquoted_item(item), ..items])
+}
+
+fn deserialize_array_cell(
+  value: Cell,
+  element: Codec(a),
+  element_type: TypeDescription,
+  lookup: fn(Int) -> Result(TypeDescription, Nil),
+) {
+  case value {
+    Null -> Error(NullValue)
+    Binary(bytes:) ->
+      deserialize_binary_array(element, bytes, element_type, lookup)
+    Text(bytes:) -> deserialize_text_array(element, bytes, element_type, lookup)
   }
 }

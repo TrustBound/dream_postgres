@@ -49,7 +49,8 @@ import dream_postgres/internal/row/reader.{
 }
 import dream_postgres/internal/secrets.{type Secrets}
 import dream_postgres/raw.{
-  type Cell, type StatementDescription, type TypeDescription, Binary, Null, Text,
+  type Cell, type ColumnDescription, type StatementDescription,
+  type TypeDescription, Binary, Null, Text,
 }
 import dream_postgres/table.{hidden_to_table, table_to_hidden}
 import gleam/bit_array.{byte_size}
@@ -139,33 +140,14 @@ pub fn copy_from(
 /// COPY starts. A later row that cannot be written ends the COPY with no
 /// row stored.
 pub fn copy_from_database(
+  request: Request,
   catalog: Catalog,
   endpoint: Endpoint,
   secrets: Secrets,
   deadline: RequestDeadline,
   connection: Connection(String),
-) -> fn(Request) -> Outcome {
-  fn(request: Request) {
-    case request.kind {
-      CopyFrom(table:, columns:, rows:) ->
-        store_rows(
-          catalog,
-          endpoint,
-          secrets,
-          deadline,
-          request.sql,
-          table_to_hidden(table),
-          columns,
-          row_feed_to_hidden(rows),
-          connection,
-        )
-        |> result.map(CopyFromAnswer)
-      Statement | Sql | CopyTo ->
-        Error(InterceptorFailed(
-          reason: "an interceptor changed a COPY FROM into another kind of request",
-        ))
-    }
-  }
+) -> Outcome {
+  run_copy_request(request, catalog, endpoint, secrets, deadline, connection)
 }
 
 /// Checks and writes the fields of a row of a binary COPY against the
@@ -180,12 +162,12 @@ pub fn serialize_row_fields(
 ) -> Result(List(Option(BitArray)), Reason) {
   use written <- try(serialize_values(values, types, lookup))
   zip(zip(values, names), written.values)
-  |> index_map(fn(field, index) { #(index + 1, field) })
+  |> index_map(get_numbered_field)
   |> try_map(get_binary_field)
 }
 
 /// The cell of a field of a binary COPY.
-pub fn field_cell(field: Option(BitArray)) -> Cell {
+pub fn create_field_cell(field: Option(BitArray)) -> Cell {
   case field {
     Some(bytes) -> Binary(bytes:)
     None -> Null
@@ -218,7 +200,7 @@ pub fn copy_to(
   use Nil <- try(validate_no_parameters(length(description.parameters)))
   use #(column_types, lookup) <- try(get_answer_types(
     types,
-    list.map(description.columns, fn(column) { column.type_id }),
+    list.map(description.columns, get_column_type_id),
   ))
   use checked <- try(reader.check(
     reader,
@@ -252,40 +234,14 @@ pub fn copy_to(
 /// COPY itself starts when the reader is checked, and must end before the
 /// deadline that starts here.
 pub fn copy_to_database(
+  request: Request,
   catalog: Catalog,
   endpoint: Endpoint,
   secrets: Secrets,
   deadline: RequestDeadline,
   connection: Connection(String),
-) -> fn(Request) -> Outcome {
-  fn(request: Request) {
-    let query_end = get_from_deadline(deadline)
-    let executor =
-      driver_executor.executor(catalog, endpoint, secrets, deadline, connection)
-    use description <- try(executor.prepare(request.sql, request.name))
-    use types <- try(get_describe_every_type(
-      executor,
-      list.map(description.columns, fn(column) { column.type_id }),
-    ))
-    Ok(CopyToAnswer(
-      description:,
-      types:,
-      rows: hidden_to_copy_rows(
-        copy_rows(
-          DatabaseRows(
-            connection:,
-            sql: request.sql,
-            name: request.name,
-            query_end:,
-            host: endpoint.host,
-            port: endpoint.port,
-            secrets:,
-          ),
-          [],
-        ),
-      ),
-    ))
-  }
+) -> Outcome {
+  run_copy_query(request, deadline, catalog, endpoint, secrets, connection)
 }
 
 fn store_rows(
@@ -328,10 +284,10 @@ fn target(
   ))
   use #(types, lookup) <- try(get_describe_types(
     executor,
-    list.map(description.columns, fn(column) { column.type_id }),
+    list.map(description.columns, get_column_type_id),
   ))
   Ok(Target(
-    names: list.map(description.columns, fn(column) { column.name }),
+    names: list.map(description.columns, get_column_name),
     types:,
     lookup:,
   ))
@@ -346,7 +302,7 @@ fn start_stream(
     None -> Ok(#(header(), rows))
     Some(#(first, rest)) ->
       serialize_row(first, target)
-      |> result.map(fn(tuple) { #(<<header():bits, tuple:bits>>, rest) })
+      |> result.map(add_header(_, rest))
   }
 }
 
@@ -395,16 +351,7 @@ fn get_binary_field(
   numbered: #(Int, #(#(Value, String), Cell)),
 ) -> Result(Option(BitArray), Reason) {
   let #(position, #(#(value, name), written)) = numbered
-  case written {
-    Binary(bytes:) -> Ok(Some(bytes))
-    Null -> Ok(None)
-    Text(..) ->
-      Error(CopyNeedsBinaryCodec(
-        position:,
-        name:,
-        codec: format_codec_name(value),
-      ))
-  }
+  serialize_written_field(written, value, position, name)
 }
 
 fn copy_to_answer(
@@ -432,7 +379,7 @@ fn stop_watchers(
 ) -> Result(accumulator, Reason) {
   let watchers =
     streamed
-    |> result.map(fn(copy_out) { copy_out.watchers })
+    |> result.map(get_watchers)
     |> unwrap(first_watchers)
   let ending = replace(streamed, Nil)
   let finished = try_each(watchers, fn(watcher) { watcher.finish(ending) })
@@ -501,4 +448,102 @@ fn parse_row(
       watchers:,
     ),
   )
+}
+
+fn run_copy_request(
+  request: Request,
+  catalog,
+  endpoint,
+  secrets,
+  deadline,
+  connection,
+) {
+  case request.kind {
+    CopyFrom(table:, columns:, rows:) ->
+      store_rows(
+        catalog,
+        endpoint,
+        secrets,
+        deadline,
+        request.sql,
+        table_to_hidden(table),
+        columns,
+        row_feed_to_hidden(rows),
+        connection,
+      )
+      |> result.map(CopyFromAnswer)
+    Statement | Sql | CopyTo ->
+      Error(InterceptorFailed(
+        reason: "an interceptor changed a COPY FROM into another kind of request",
+      ))
+  }
+}
+
+fn get_numbered_field(field: #(#(Value, String), Cell), index) {
+  #(index + 1, field)
+}
+
+fn get_column_type_id(column: ColumnDescription(String)) {
+  column.type_id
+}
+
+fn run_copy_query(
+  request: Request,
+  deadline,
+  catalog,
+  endpoint: Endpoint,
+  secrets,
+  connection,
+) {
+  let query_end = get_from_deadline(deadline)
+  let executor =
+    driver_executor.executor(catalog, endpoint, secrets, deadline, connection)
+  use description <- try(executor.prepare(request.sql, request.name))
+  use types <- try(get_describe_every_type(
+    executor,
+    list.map(description.columns, get_column_type_id),
+  ))
+  Ok(CopyToAnswer(
+    description:,
+    types:,
+    rows: hidden_to_copy_rows(
+      copy_rows(
+        DatabaseRows(
+          connection:,
+          sql: request.sql,
+          name: request.name,
+          query_end:,
+          host: endpoint.host,
+          port: endpoint.port,
+          secrets:,
+        ),
+        [],
+      ),
+    ),
+  ))
+}
+
+fn get_column_name(column: ColumnDescription(String)) {
+  column.name
+}
+
+fn add_header(tuple, rest) {
+  #(<<header():bits, tuple:bits>>, rest)
+}
+
+fn get_watchers(copy_out: CopyOut(accumulator)) {
+  copy_out.watchers
+}
+
+fn serialize_written_field(written: Cell, value: Value, position, name) {
+  case written {
+    Binary(bytes:) -> Ok(Some(bytes))
+    Null -> Ok(None)
+    Text(..) ->
+      Error(CopyNeedsBinaryCodec(
+        position:,
+        name:,
+        codec: format_codec_name(value),
+      ))
+  }
 }

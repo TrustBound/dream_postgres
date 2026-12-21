@@ -105,7 +105,7 @@ pub type ConfigError {
 ///
 /// The password, in a function.
 pub fn password(text: String) -> Password {
-  Password(read: fn() { text })
+  Password(read: fn() { get_password(text) })
 }
 
 /// Makes a password that a function gives each time the server asks for
@@ -383,4 +383,8 @@ fn find_parameter(
       find_parameter(rest, name)
     }
   }
+}
+
+fn get_password(text) {
+  text
 }

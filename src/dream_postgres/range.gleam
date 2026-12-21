@@ -65,7 +65,7 @@ fn format_upper_bound_text(
 }
 
 fn format_bound_value_text(text: String) -> String {
-  case text == "" || any(to_utf_codepoints(text), has_special_characters) {
+  case is_quoted_bound(text) {
     True -> "\"" <> serialize_quoted_text(text) <> "\""
     False -> text
   }
@@ -84,4 +84,8 @@ fn has_special_characters(character: UtfCodepoint) -> Bool {
     [34, 92, 40, 41, 91, 93, 44, 32, 9, 10, 11, 12, 13],
     utf_codepoint_to_int(character),
   )
+}
+
+fn is_quoted_bound(text: String) -> Bool {
+  text == "" || any(to_utf_codepoints(text), has_special_characters)
 }

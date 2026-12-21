@@ -256,9 +256,7 @@ fn run_with_executor(
   run body: fn(LowestLayer, List(Interceptor)) ->
     Result(a, Error(PostgresError)),
 ) -> Result(a, Error(PostgresError)) {
-  hold(connection_to_hidden(connection), run: fn(held) {
-    body(lowest_layer(held), get_chain_of(held))
-  })
+  hold(connection_to_hidden(connection), run: run_on_held(_, body))
   |> map_error(failure(
     definition.name(query.hidden),
     Some(definition.sql(query.hidden)),
@@ -266,4 +264,8 @@ fn run_with_executor(
   ))
   |> flatten
   |> map_error(secret_free_error(_, connection_to_hidden(connection)))
+}
+
+fn run_on_held(held, body) {
+  body(lowest_layer(held), get_chain_of(held))
 }

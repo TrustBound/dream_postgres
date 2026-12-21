@@ -55,11 +55,7 @@ pub fn copy_result(
 ) -> #(State(text), Result(Int, CopyFault(text))) {
   case outcome.result {
     Ok(CopyCompleted(count:)) -> #(state, Ok(count))
-    Ok(NoCopyStarted(result:)) -> {
-      let #(state, completed) =
-        get_pending(state, Outcome([], result, [], [], outcome.status))
-      #(state, Error(CopyFaultNotStarted(Some(completed))))
-    }
+    Ok(NoCopyStarted(result:)) -> handle_completed_copy(state, result, outcome)
     Error(CopyNotSupported(..)) -> #(state, Error(CopyFaultNotStarted(None)))
     Error(ServerError(report)) -> #(
       state,
@@ -163,4 +159,14 @@ fn stop_session(
       None
     }
   }
+}
+
+fn handle_completed_copy(
+  state: State(text),
+  result,
+  outcome: query_step.Outcome(CopyResult, Failure(text), text),
+) {
+  let #(state, completed) =
+    get_pending(state, Outcome([], result, [], [], outcome.status))
+  #(state, Error(CopyFaultNotStarted(Some(completed))))
 }

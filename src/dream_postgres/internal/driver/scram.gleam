@@ -343,12 +343,7 @@ pub fn validate_server_final(
   server_final_message: BitArray,
 ) -> Result(Nil, ServerFinalError) {
   let attributes = to_string(server_final_message) |> map(split(_, ","))
-  case attributes {
-    Ok(["v=" <> signature, ..]) ->
-      validate_signature(final, signature, server_final_message)
-    Ok(["e=" <> error, ..]) -> Error(ServerReportedError(error))
-    _ -> Error(InvalidServerFinalMessage(server_final_message))
-  }
+  validate_server_attributes(attributes, final, server_final_message)
 }
 
 fn get_gs2_header(channel_binding: ChannelBinding) -> String {
@@ -487,4 +482,17 @@ fn compare_signature(
     && is_equal_in_constant_time(received, expected)
   use <- guard(!same, Error(ServerSignatureMismatch))
   Ok(Nil)
+}
+
+fn validate_server_attributes(
+  attributes: Result(List(String), Nil),
+  final: ClientFinal,
+  server_final_message: BitArray,
+) {
+  case attributes {
+    Ok(["v=" <> signature, ..]) ->
+      validate_signature(final, signature, server_final_message)
+    Ok(["e=" <> error, ..]) -> Error(ServerReportedError(error))
+    _ -> Error(InvalidServerFinalMessage(server_final_message))
+  }
 }

@@ -837,11 +837,7 @@ pub fn wait_for_member_free_count(
   count: Int,
 ) -> Result(Nil, String) {
   use <- guard(when: count == 0, return: Ok(Nil))
-  case receive(pool_events, 5000) {
-    Ok(MemberFree(..)) -> wait_for_member_free_count(pool_events, count - 1)
-    Ok(_other) -> wait_for_member_free_count(pool_events, count)
-    Error(Nil) -> Error("no MemberFree within 5 seconds")
-  }
+  handle_free_count(pool_events, count)
 }
 
 /// The events of the pool up to and with the next `MemberFree` of
@@ -1097,6 +1093,25 @@ fn wait_for_last_query_until(
 ) -> Result(String, String) {
   let sql = "SELECT query FROM pg_stat_activity WHERE pid = " <> pid
   let expired = now_milliseconds() > deadline
+  handle_query_wait(sql, expired, wanted, pid, deadline, control)
+}
+
+fn handle_free_count(pool_events: Subject(PoolEvent), count: Int) {
+  case receive(pool_events, 5000) {
+    Ok(MemberFree(..)) -> wait_for_member_free_count(pool_events, count - 1)
+    Ok(_other) -> wait_for_member_free_count(pool_events, count)
+    Error(Nil) -> Error("no MemberFree within 5 seconds")
+  }
+}
+
+fn handle_query_wait(
+  sql: String,
+  expired: Bool,
+  wanted: String,
+  pid: String,
+  deadline: Int,
+  control: Connection(String),
+) {
   case query_text(sql, control), expired {
     Ok(query), _ if query == wanted -> Ok(query)
     Error(error), _ -> Error(error)

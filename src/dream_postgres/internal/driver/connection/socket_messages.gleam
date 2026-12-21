@@ -14,7 +14,7 @@ import dream_postgres/internal/driver/connection/state.{
 }
 import dream_postgres/internal/driver/transport.{
   type Connection, type SocketEvent, BytesReceived, NotThisSocket, SocketClosed,
-  SocketEnded,
+  SocketEnded, socket_event,
 }
 import gleam/bool.{guard}
 import gleam/dynamic.{type Dynamic}
@@ -29,7 +29,7 @@ pub fn handle_socket_message(
       get_socket_event(
         state,
         bytes,
-        transport.socket_event(socket_message, socket),
+        socket_event(socket_message, socket),
         socket,
       )
     Lost(..) -> state

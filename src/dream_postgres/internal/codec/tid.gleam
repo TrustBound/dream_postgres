@@ -25,7 +25,7 @@ pub fn serialize_tid(
   _lookup: TypeLookup,
 ) -> Result(Cell, String) {
   let Tid(block:, offset:) = value
-  case block >= 0 && block <= 4_294_967_295 && offset >= 0 && offset <= 65_535 {
+  case is_valid_tid(block, offset) {
     True -> Ok(Binary(<<block:size(32), offset:size(16)>>))
     False ->
       Error(
@@ -48,4 +48,16 @@ pub fn deserialize_tid(
     <<block:size(32), offset:size(16)>> -> Ok(Tid(block:, offset:))
     _ -> Error(create_size_error(description, bytes))
   }
+}
+
+fn is_valid_block(block: Int) -> Bool {
+  block >= 0 && block <= 4_294_967_295
+}
+
+fn has_nonnegative_offset(block: Int, offset: Int) -> Bool {
+  is_valid_block(block) && offset >= 0
+}
+
+fn is_valid_tid(block: Int, offset: Int) -> Bool {
+  has_nonnegative_offset(block, offset) && offset <= 65_535
 }

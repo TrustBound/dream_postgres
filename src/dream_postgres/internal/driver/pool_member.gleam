@@ -41,9 +41,9 @@ import dream_postgres/internal/driver/sink.{
   type Delivery, Delivered, MapFailed, deliver, to,
 }
 import gleam/erlang/process.{
-  type ExitMessage, type Pid, type Subject, ExitMessage, Normal, new_selector,
-  new_subject, receive, select, select_map, select_trapped_exits, self, send,
-  send_after, trap_exits,
+  type ExitMessage, type ExitReason, type Pid, type Subject, ExitMessage, Normal,
+  new_selector, new_subject, receive, select, select_map, select_trapped_exits,
+  self, send, send_after, trap_exits,
 }
 import gleam/function.{identity}
 import gleam/option.{type Option, None, Some, map}
@@ -243,10 +243,7 @@ fn handle_message(state: State, message: Message) -> Next(State, Message) {
       continue(connect(state, attempt, previous_wait_milliseconds))
     Reset(connection:) -> continue(restore_connection(state, connection))
     CheckHealth(connection:) -> continue(validate_connection(state, connection))
-    EventReceived(event:) -> {
-      map(get_report_of_event(state.slot, event), report(state, _))
-      continue(tell(state, event))
-    }
+    EventReceived(event:) -> relay_event(state, event)
     ExitReceived(exit:) -> exit_received(state, exit)
   }
 }
@@ -358,18 +355,7 @@ fn get_report_of_event(
 /// connection process, the only other process that the member links to.
 fn exit_received(state: State, exit: ExitMessage) -> Next(State, Message) {
   let ExitMessage(pid:, reason:) = exit
-  case pid == state.parent, reason {
-    True, _ -> {
-      map(state.connection, connection.stop)
-      stop()
-    }
-    False, Normal -> continue(state)
-    False, _crashed -> {
-      let state = omit_stale_events(state)
-      report(state, MemberReplacing(state.slot))
-      continue(connect(state, 0, 0))
-    }
-  }
+  handle_member_exit(pid, state, reason)
 }
 
 fn report(state: State, member_report: MemberReport) -> Nil {
@@ -394,5 +380,29 @@ fn add_events(state: State, delivery: Delivery) -> State {
       let connection = ConnectionConfig(..state.config.connection, events: None)
       State(..state, config: MemberConfig(..state.config, connection:))
     }
+  }
+}
+
+fn relay_event(state: State, event: ConnectionEvent(String)) {
+  map(get_report_of_event(state.slot, event), report(state, _))
+  continue(tell(state, event))
+}
+
+fn stop_member(state: State) {
+  map(state.connection, connection.stop)
+  stop()
+}
+
+fn replace_member(state: State) {
+  let state = omit_stale_events(state)
+  report(state, MemberReplacing(state.slot))
+  continue(connect(state, 0, 0))
+}
+
+fn handle_member_exit(pid: Pid, state: State, reason: ExitReason) {
+  case pid == state.parent, reason {
+    True, _ -> stop_member(state)
+    False, Normal -> continue(state)
+    False, _crashed -> replace_member(state)
   }
 }

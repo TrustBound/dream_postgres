@@ -339,13 +339,7 @@ fn load_type_with_resolution(
   use answer <- try(
     ask(catalog, Lookup(connection.pid, type_id, resolution, _)),
   )
-  case answer {
-    Found(description:) -> Ok(description)
-    LoadNeeded(load: BuiltInTypes, load_number:) ->
-      load_built_in_and_find(catalog, lookup, load_number)
-    LoadNeeded(load: UserType, load_number: _) ->
-      find_catalog_entry(catalog, lookup)
-  }
+  handle_resolved_type(answer, catalog, lookup)
 }
 
 /// Runs the load of the built-in types, gives the table to the catalog, and
@@ -427,23 +421,19 @@ fn handle_message(state: State, message: Message) -> Next(State, Message) {
   case message {
     Lookup(connection:, type_id:, resolution:, reply:) ->
       continue(find_catalog_type(state, connection, type_id, resolution, reply))
-    InstallBuiltInAndFind(load_number:, table:, type_id:, resolution:, reply:) -> {
-      let state = add_built_in_types(state, load_number, table)
-      send(reply, find_in(state.built_in, type_id, resolution))
-      continue(state)
-    }
-    RememberAndFind(connection:, table:, type_id:, resolution:, reply:) -> {
-      let state = remember(state, connection, table)
-      let found =
-        find_in(get_user_types_of(state, connection), type_id, resolution)
-      send(reply, found)
-      continue(state)
-    }
+    InstallBuiltInAndFind(load_number:, table:, type_id:, resolution:, reply:) ->
+      handle_loaded_catalog(
+        state,
+        load_number,
+        table,
+        reply,
+        type_id,
+        resolution,
+      )
+    RememberAndFind(connection:, table:, type_id:, resolution:, reply:) ->
+      handle_loaded_type(state, connection, table, type_id, resolution, reply)
     ConnectionDown(monitor:) -> continue(forget(state, monitor))
-    Stop(reply:) -> {
-      send(reply, Nil)
-      actor.stop()
-    }
+    Stop(reply:) -> stop_catalog(reply)
   }
 }
 
@@ -546,4 +536,50 @@ fn find_in(
     AsNamed -> find(table, type_id)
     ThroughDomains -> find_underlying(table, type_id)
   }
+}
+
+fn handle_resolved_type(
+  answer: LookupAnswer,
+  catalog: Catalog,
+  lookup: TypeLookup,
+) {
+  case answer {
+    Found(description:) -> Ok(description)
+    LoadNeeded(load: BuiltInTypes, load_number:) ->
+      load_built_in_and_find(catalog, lookup, load_number)
+    LoadNeeded(load: UserType, load_number: _) ->
+      find_catalog_entry(catalog, lookup)
+  }
+}
+
+fn handle_loaded_catalog(
+  state: State,
+  load_number: Int,
+  table: CatalogTable,
+  reply: Subject(Option(TypeDescription)),
+  type_id: Int,
+  resolution: Resolution,
+) {
+  let state = add_built_in_types(state, load_number, table)
+  send(reply, find_in(state.built_in, type_id, resolution))
+  continue(state)
+}
+
+fn handle_loaded_type(
+  state: State,
+  connection: Pid,
+  table: CatalogTable,
+  type_id: Int,
+  resolution: Resolution,
+  reply: Subject(Option(TypeDescription)),
+) {
+  let state = remember(state, connection, table)
+  let found = find_in(get_user_types_of(state, connection), type_id, resolution)
+  send(reply, found)
+  continue(state)
+}
+
+fn stop_catalog(reply: Subject(Nil)) {
+  send(reply, Nil)
+  actor.stop()
 }

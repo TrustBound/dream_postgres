@@ -36,12 +36,23 @@ fn wait_for_new_pool(
   deadline: Int,
 ) -> Result(Nil, String) {
   let expired = now_milliseconds() > deadline
+  handle_pool(pool_name, expired, old_pid, deadline)
+}
+
+fn retry_pool(pool_name: Name(message), old_pid: Pid, deadline: Int) {
+  sleep(10)
+  wait_for_new_pool(pool_name, old_pid, deadline)
+}
+
+fn handle_pool(
+  pool_name: Name(message),
+  expired: Bool,
+  old_pid: Pid,
+  deadline: Int,
+) {
   case named(pool_name), expired {
     Ok(pool_pid), _ if pool_pid != old_pid -> Ok(Nil)
-    _, False -> {
-      sleep(10)
-      wait_for_new_pool(pool_name, old_pid, deadline)
-    }
+    _, False -> retry_pool(pool_name, old_pid, deadline)
     _, True -> Error("no new pool ran under the name within 5 seconds")
   }
 }

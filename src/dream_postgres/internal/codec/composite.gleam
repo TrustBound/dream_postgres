@@ -48,12 +48,10 @@ pub fn composite(
       accepts(type_name, reader, description, lookup)
     },
     encode: fn(value, description, lookup) {
-      encode(to_fields(value), description, lookup)
-      |> map_error(fn(reason) { type_name <> ": " <> reason })
+      serialize_composite(value, description, lookup, to_fields, type_name)
     },
     decode: fn(value, description, lookup) {
-      decode(reader, value, description, lookup)
-      |> map_error(fn(issue) { create_name_issue(type_name, issue) })
+      deserialize_composite(value, description, lookup, reader, type_name)
     },
     placeholder:,
     reading: ReadByParts(
@@ -157,9 +155,7 @@ fn accepts(
   && {
     get_described_fields(description, lookup)
     |> replace_error(Nil)
-    |> try(fn(fields) {
-      reader.check(reader, fields, lookup) |> replace_error(Nil)
-    })
+    |> try(validate_fields(_, reader, lookup))
     |> result.map(reader.is_binary_only)
     |> unwrap(False)
   }
@@ -171,7 +167,7 @@ fn encode(
   lookup: TypeLookup,
 ) -> Result(Cell, String) {
   use described <- try(get_described_fields(description, lookup))
-  let types = list.map(described, fn(field) { field.type_description })
+  let types = list.map(described, get_field_type)
   use written <- try(
     serialize_values(fields, types, lookup)
     |> map_error(format_reason_message),
@@ -189,22 +185,7 @@ fn serialize_field(
 ) -> Result(BitArray, String) {
   let #(described, value) = field
   let type_id = described.column.type_id
-  case value {
-    Binary(bytes:) ->
-      Ok(<<
-        body:bits,
-        type_id:size(32),
-        { byte_size(bytes) }:size(32),
-        bytes:bits,
-      >>)
-    Null -> Ok(<<body:bits, type_id:size(32), -1:size(32)>>)
-    Text(..) ->
-      Error(
-        "the field "
-        <> described.column.name
-        <> " has a codec in the text format, and a composite field needs one in the binary format",
-      )
-  }
+  serialize_composite_field(value, body, type_id, described)
 }
 
 fn decode(
@@ -223,7 +204,7 @@ fn decode(
   })
   reader.check(reader, described, lookup)
   |> try(reader.read(_, cells, lookup))
-  |> map_error(fn(reason) { Malformed(format_reason_message(reason)) })
+  |> map_error(create_malformed)
 }
 
 fn deserialize_fields(
@@ -246,5 +227,55 @@ fn deserialize_fields(
       >>
     -> deserialize_fields(rest, remaining - 1, [Binary(field), ..cells])
     _, _ -> Error(Malformed("the fields of the composite value are cut short"))
+  }
+}
+
+fn format_type_error(reason, type_name) {
+  type_name <> ": " <> reason
+}
+
+fn serialize_composite(value, description, lookup, to_fields, type_name) {
+  encode(to_fields(value), description, lookup)
+  |> map_error(format_type_error(_, type_name))
+}
+
+fn deserialize_composite(value, description, lookup, reader, type_name) {
+  decode(reader, value, description, lookup)
+  |> map_error(fn(issue) { create_name_issue(type_name, issue) })
+}
+
+fn validate_fields(fields, reader, lookup) {
+  reader.check(reader, fields, lookup) |> replace_error(Nil)
+}
+
+fn get_field_type(field: DescribedColumn) {
+  field.type_description
+}
+
+fn create_malformed(reason) {
+  Malformed(format_reason_message(reason))
+}
+
+fn serialize_composite_field(
+  value: Cell,
+  body: BitArray,
+  type_id: Int,
+  described: DescribedColumn,
+) {
+  case value {
+    Binary(bytes:) ->
+      Ok(<<
+        body:bits,
+        type_id:size(32),
+        { byte_size(bytes) }:size(32),
+        bytes:bits,
+      >>)
+    Null -> Ok(<<body:bits, type_id:size(32), -1:size(32)>>)
+    Text(..) ->
+      Error(
+        "the field "
+        <> described.column.name
+        <> " has a codec in the text format, and a composite field needs one in the binary format",
+      )
   }
 }

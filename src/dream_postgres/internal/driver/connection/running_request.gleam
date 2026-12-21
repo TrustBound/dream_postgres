@@ -47,8 +47,8 @@ import dream_postgres/internal/driver/connection/request_deadline.{
   handle_deadline, has_deadline_passed, stop_current,
 }
 import dream_postgres/internal/driver/connection/request_failure.{
-  type FixedStatementError, type PrepareError, type RunError, type SettleError,
-  type SimpleQueryError, RunRefused, RunStatementChanged,
+  type FixedStatementError, type PrepareError, type Refusal, type RunError,
+  type SettleError, type SimpleQueryError, RunRefused, RunStatementChanged,
 }
 import dream_postgres/internal/driver/connection/settings.{
   CacheStatements, UnnamedStatements,
@@ -134,22 +134,10 @@ pub fn handle_messages(state: State(text)) -> State(text) {
 /// the main loop). The next request therefore never meets an old cancel.
 pub fn handle_request(state: State(text), ticket: Ticket(text)) -> State(text) {
   case state.current, state.copy, state.link {
-    None, None, Open(socket:, ..) -> {
-      let current = Current(ticket.id, ticket.timer, False, False, False)
-      State(
-        ..state,
-        current: Some(current),
-        pending: filter(state.pending, is_notification),
-        warning_code: None,
-      )
-      |> begin(ticket.request, socket)
-    }
+    None, None, Open(socket:, ..) -> start_request(ticket, state, socket)
     Some(_in_progress), _, _ | _, Some(_copy), _ ->
       State(..state, waiting: [ticket, ..state.waiting])
-    None, None, Lost(refusal:) -> {
-      handle_ticket_refusal(ticket, refusal)
-      state
-    }
+    None, None, Lost(refusal:) -> handle_refusal(ticket, refusal, state)
   }
 }
 
@@ -170,11 +158,7 @@ pub fn handle_socket_error(
 /// starts, if one waits.
 pub fn run_next_request(state: State(text)) -> State(text) {
   use <- guard(is_some(state.copy), state)
-  case state.running, state.current {
-    Some(_running), _ -> state
-    None, Some(Current(deadline_passed: True, cancel_done: False, ..)) -> state
-    None, _ -> start_waiting(stop_current(state))
-  }
+  run_pending_request(state)
 }
 
 pub fn sent(
@@ -586,23 +570,12 @@ fn get_cached_run_refused(
   status: TransactionStatus,
   socket: Connection,
 ) -> State(text) {
-  let stale = report.code == "0A000" || report.code == "26000"
+  let stale = is_stale_plan(report)
   let state = case stale {
     True -> State(..state, cache: forget(state.cache, details.sql))
     False -> state
   }
-  case stale, details.previous, status {
-    True, None, Idle ->
-      find_catalog_type(
-        state,
-        RunStatement(RunDetails(..details, previous: Some(cached.description))),
-        socket,
-      )
-    _, _, _ -> {
-      reply(details.reply, Error(RunRefused(report, status)))
-      state
-    }
-  }
+  retry_cached_run(stale, details, status, state, cached, report, socket)
 }
 
 fn get_finish_cached_run(
@@ -614,28 +587,7 @@ fn get_finish_cached_run(
 ) -> State(text) {
   let state = handle_step(state, outcome.asynchronous_messages)
   let state = State(..state, tracker: apply_step(state.tracker, outcome))
-  case outcome.result {
-    Ok(command) -> {
-      let outcome =
-        Outcome(cached.description.columns, command, [], [], outcome.status)
-      let #(state, single) = get_pending(state, outcome)
-      reply(details.reply, Ok(single))
-      state
-    }
-    Error(ServerError(report)) ->
-      get_cached_run_refused(
-        state,
-        details,
-        cached,
-        report,
-        outcome.status,
-        socket,
-      )
-    Error(CopyNotSupported(..) as failure) -> {
-      reply(details.reply, Error(run_failure(failure, outcome.status)))
-      state
-    }
-  }
+  handle_cached_result(outcome, cached, state, details, socket)
 }
 
 fn get_finish_named_prepare(
@@ -713,10 +665,7 @@ fn handle_copy_result(
     Ok(CopySend(bytes, copy_state)) ->
       get_running_copy(state, copy_state, session)
       |> sent(send(bytes, socket), socket)
-    Ok(CopyStarted(copy_state)) -> {
-      map(session.start, reply(_, Ok(Nil)))
-      get_running_copy(state, copy_state, CopySession(..session, start: None))
-    }
+    Ok(CopyStarted(copy_state)) -> handle_copy_start(session, state, copy_state)
     Ok(CopyRow(row, copy_state)) -> copy_row(state, copy_state, session, row)
     Ok(CopyFinished(outcome)) -> copy_finished(state, session, outcome)
     Ok(CopyConnectionEnded(report, messages)) ->
@@ -885,14 +834,10 @@ fn run_cached_statement(
   socket: Connection,
 ) -> State(text) {
   case statement {
-    PrepareStatement(source: CachedDescription, reply: reply_to, ..) -> {
-      reply(reply_to, Ok(Prepared(cached.description, warning_code: None)))
-      run_next_request(state)
-    }
-    PrepareStatement(sql:, source: ServerDescription, ..) -> {
-      let cache = forget(state.cache, sql)
-      run_named_prepare(State(..state, cache:), statement, socket)
-    }
+    PrepareStatement(source: CachedDescription, reply: reply_to, ..) ->
+      handle_cached_statement(reply_to, cached, state)
+    PrepareStatement(sql:, source: ServerDescription, ..) ->
+      prepare_uncached_statement(state, sql, statement, socket)
     RunStatement(details) -> run_cached(state, details, cached, socket)
   }
 }
@@ -957,4 +902,142 @@ fn failed(
   socket: Connection,
 ) -> State(text) {
   lose(State(..state, running: Some(current)), end, socket)
+}
+
+fn start_request(ticket: Ticket(text), state: State(text), socket: Connection) {
+  let current = Current(ticket.id, ticket.timer, False, False, False)
+  State(
+    ..state,
+    current: Some(current),
+    pending: filter(state.pending, is_notification),
+    warning_code: None,
+  )
+  |> begin(ticket.request, socket)
+}
+
+fn handle_refusal(
+  ticket: Ticket(text),
+  refusal: Refusal(text),
+  state: State(text),
+) {
+  handle_ticket_refusal(ticket, refusal)
+  state
+}
+
+fn run_pending_request(state: State(text)) {
+  case state.running, state.current {
+    Some(_running), _ -> state
+    None, Some(Current(deadline_passed: True, cancel_done: False, ..)) -> state
+    None, _ -> start_waiting(stop_current(state))
+  }
+}
+
+fn is_stale_plan(report: ServerReport(text)) -> Bool {
+  report.code == "0A000" || report.code == "26000"
+}
+
+fn handle_cached_refusal(
+  details: RunDetails(text),
+  report: ServerReport(text),
+  status: TransactionStatus,
+  state: State(text),
+) {
+  reply(details.reply, Error(RunRefused(report, status)))
+  state
+}
+
+fn retry_cached_run(
+  stale: Bool,
+  details: RunDetails(text),
+  status: TransactionStatus,
+  state: State(text),
+  cached: CachedStatement(text),
+  report: ServerReport(text),
+  socket: Connection,
+) {
+  case stale, details.previous, status {
+    True, None, Idle ->
+      find_catalog_type(
+        state,
+        RunStatement(RunDetails(..details, previous: Some(cached.description))),
+        socket,
+      )
+    _, _, _ -> handle_cached_refusal(details, report, status, state)
+  }
+}
+
+fn handle_cached_success(
+  cached: CachedStatement(text),
+  command: CommandResult,
+  outcome: query_step.Outcome(CommandResult, Failure(text), text),
+  state: State(text),
+  details: RunDetails(text),
+) {
+  let outcome =
+    Outcome(cached.description.columns, command, [], [], outcome.status)
+  let #(state, single) = get_pending(state, outcome)
+  reply(details.reply, Ok(single))
+  state
+}
+
+fn handle_cached_failure(
+  details: RunDetails(text),
+  failure: Failure(text),
+  outcome: query_step.Outcome(CommandResult, Failure(text), text),
+  state: State(text),
+) {
+  reply(details.reply, Error(run_failure(failure, outcome.status)))
+  state
+}
+
+fn handle_cached_result(
+  outcome: query_step.Outcome(CommandResult, Failure(text), text),
+  cached: CachedStatement(text),
+  state: State(text),
+  details: RunDetails(text),
+  socket: Connection,
+) {
+  case outcome.result {
+    Ok(command) ->
+      handle_cached_success(cached, command, outcome, state, details)
+    Error(ServerError(report)) ->
+      get_cached_run_refused(
+        state,
+        details,
+        cached,
+        report,
+        outcome.status,
+        socket,
+      )
+    Error(CopyNotSupported(..) as failure) ->
+      handle_cached_failure(details, failure, outcome, state)
+  }
+}
+
+fn handle_copy_start(
+  session: CopySession(text),
+  state: State(text),
+  copy_state: CopyState(text),
+) {
+  map(session.start, reply(_, Ok(Nil)))
+  get_running_copy(state, copy_state, CopySession(..session, start: None))
+}
+
+fn handle_cached_statement(
+  reply_to: ReplyTo(Result(Prepared(text), PrepareError(text))),
+  cached: CachedStatement(text),
+  state: State(text),
+) {
+  reply(reply_to, Ok(Prepared(cached.description, warning_code: None)))
+  run_next_request(state)
+}
+
+fn prepare_uncached_statement(
+  state: State(text),
+  sql: text,
+  statement: StatementRequest(text),
+  socket: Connection,
+) {
+  let cache = forget(state.cache, sql)
+  run_named_prepare(State(..state, cache:), statement, socket)
 }

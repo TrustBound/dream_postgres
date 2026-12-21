@@ -189,16 +189,7 @@ fn add_row(
   cells: List(Cell),
 ) -> Result(SortedRows, RowError) {
   use row <- try(parse_row(cells))
-  Ok(case row {
-    TypeRow(facts:) -> SortedRows(..sorted, types: [facts, ..sorted.types])
-    LabelRow(type_id:, label:) ->
-      SortedRows(..sorted, labels: prepend(sorted.labels, type_id, label))
-    FieldRow(type_id:, name:, field_type_id:) ->
-      SortedRows(
-        ..sorted,
-        fields: prepend(sorted.fields, type_id, #(name, field_type_id)),
-      )
-  })
+  Ok(add_catalog_row(row, sorted))
 }
 
 fn prepend(
@@ -439,5 +430,18 @@ fn find_base_type(
     Ok(TypeDescription(kind: Domain(base_type_id:), ..)), _steps_left ->
       find_base_type(types, base_type_id, domain_id, steps_left - 1)
     _not_a_domain, _steps_left -> Ok(type_id)
+  }
+}
+
+fn add_catalog_row(row: Row, sorted: SortedRows) {
+  case row {
+    TypeRow(facts:) -> SortedRows(..sorted, types: [facts, ..sorted.types])
+    LabelRow(type_id:, label:) ->
+      SortedRows(..sorted, labels: prepend(sorted.labels, type_id, label))
+    FieldRow(type_id:, name:, field_type_id:) ->
+      SortedRows(
+        ..sorted,
+        fields: prepend(sorted.fields, type_id, #(name, field_type_id)),
+      )
   }
 }

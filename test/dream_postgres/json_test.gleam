@@ -3,12 +3,12 @@
 import dream_postgres/json.{
   deserialize_json, gleam_json_to_json, json_to_string, parse_json,
 }
-import dream_test/matchers.{be_equal, be_ok, be_true, or_fail_with, should}
+import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
 import gleam/dynamic/decode
-import gleam/json.{object} as gleam_json
-import gleam/result.{is_error, map}
+import gleam/json.{UnexpectedEndOfInput, object} as gleam_json
+import gleam/result.{map}
 
 pub fn tests() -> TestSuite {
   describe("json", [
@@ -38,12 +38,13 @@ pub fn tests() -> TestSuite {
     }),
     it("refuses text that is not JSON", fn() {
       // Act
-      let refused = parse_json("[1,") |> is_error
+      let refused = parse_json("[1,")
 
       // Assert
       refused
       |> should
-      |> be_true()
+      |> be_error()
+      |> be_equal(UnexpectedEndOfInput)
       |> or_fail_with("Expected an error for text that is not JSON")
     }),
     it("decodes a document", fn() {

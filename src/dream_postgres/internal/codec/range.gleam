@@ -61,34 +61,13 @@ pub fn range(element: Codec(a)) -> Codec(Range(a)) {
     gleam_type: "Range(" <> get_gleam_type(element) <> ")",
     format: format(element),
     accepts: fn(description, lookup) {
-      get_range_element_type(description, lookup)
-      |> map(accepts(element, _, lookup))
-      |> unwrap(False)
+      is_compatible_range(description, lookup, element)
     },
     encode: fn(value, description, lookup) {
-      use element_type <- try(get_range_element_type(description, lookup))
-      case format(element) {
-        BinaryFormat ->
-          serialize_binary_range(element, value, element_type, lookup)
-          |> map(Binary)
-        TextFormat ->
-          serialize_text_range(element, value, element_type, lookup)
-          |> map(Text)
-      }
+      serialize_range(value, description, lookup, element)
     },
     decode: fn(value, description, lookup) {
-      use element_type <- try(
-        get_range_element_type(description, lookup) |> map_error(Malformed),
-      )
-      case value {
-        Null -> Error(NullValue)
-        Binary(bytes:) ->
-          deserialize_binary_range(element, bytes, element_type, lookup)
-        Text(bytes:) -> {
-          use text <- try(serialize_utf8_text(bytes))
-          deserialize_text_range(element, text, element_type, lookup)
-        }
-      }
+      deserialize_range(value, description, lookup, element)
     },
     placeholder: EmptyRange,
     reading: wrapped_reading(element, RangeOrigin, fn(content, origin) {
@@ -105,33 +84,13 @@ pub fn multirange(element: Codec(a)) -> Codec(List(Range(a))) {
     gleam_type: "List(Range(" <> get_gleam_type(element) <> "))",
     format: format(element),
     accepts: fn(description, lookup) {
-      get_multirange_element_type(description, lookup)
-      |> map(accepts(element, _, lookup))
-      |> unwrap(False)
+      is_compatible_multirange(description, lookup, element)
     },
     encode: fn(values, description, lookup) {
-      use element_type <- try(get_multirange_element_type(description, lookup))
-      case format(element) {
-        BinaryFormat ->
-          serialize_binary_multirange(element, values, element_type, lookup)
-        TextFormat ->
-          serialize_text_multirange(element, values, element_type, lookup)
-      }
+      serialize_multirange(values, description, lookup, element)
     },
     decode: fn(value, description, lookup) {
-      use element_type <- try(
-        get_multirange_element_type(description, lookup)
-        |> map_error(Malformed),
-      )
-      case value {
-        Null -> Error(NullValue)
-        Binary(bytes:) ->
-          deserialize_binary_multirange(element, bytes, element_type, lookup)
-        Text(bytes:) -> {
-          use text <- try(serialize_utf8_text(bytes))
-          deserialize_text_multirange(element, text, element_type, lookup)
-        }
-      }
+      deserialize_multirange(value, description, lookup, element)
     },
     placeholder: [],
     reading: wrapped_reading(element, multirange_origin, fn(content, origin) {
@@ -162,10 +121,7 @@ fn serialize_binary_multirange(
   use ranges <- try(
     try_map(values, serialize_binary_range(element, _, element_type, lookup)),
   )
-  let body =
-    fold(ranges, <<>>, fn(bytes, one) {
-      <<bytes:bits, { byte_size(one) }:size(32), one:bits>>
-    })
+  let body = fold(ranges, <<>>, append_range)
   Ok(Binary(<<{ list.length(ranges) }:size(32), body:bits>>))
 }
 
@@ -331,24 +287,16 @@ fn get_binary_bound(
 ) -> Result(#(Int, BitArray), String) {
   case bound {
     Unbounded -> Ok(#(infinite_flag, <<>>))
-    Inclusive(value) -> {
-      use bytes <- try(serialize_bound_bytes(
+    Inclusive(value) ->
+      serialize_inclusive_bound(
         element,
         value,
         element_type,
         lookup,
-      ))
-      Ok(#(inclusive_flag, bytes))
-    }
-    Exclusive(value) -> {
-      use bytes <- try(serialize_bound_bytes(
-        element,
-        value,
-        element_type,
-        lookup,
-      ))
-      Ok(#(0, bytes))
-    }
+        inclusive_flag,
+      )
+    Exclusive(value) ->
+      serialize_exclusive_bound(element, value, element_type, lookup)
   }
 }
 
@@ -449,10 +397,16 @@ fn deserialize_bound(
 ) -> Result(#(Bound(a), BitArray), DecodeIssue) {
   case bitwise_and(flags, infinite_flag) != 0, bytes {
     True, _ -> Ok(#(Unbounded, bytes))
-    False, <<length:size(32), value:bytes-size(length), rest:bits>> -> {
-      use found <- try(decode(element, Binary(value), element_type, lookup))
-      Ok(#(get_bound_of(found, bitwise_and(flags, inclusive_flag) != 0), rest))
-    }
+    False, <<length:size(32), value:bytes-size(length), rest:bits>> ->
+      deserialize_finite_bound(
+        element,
+        value,
+        element_type,
+        lookup,
+        flags,
+        inclusive_flag,
+        rest,
+      )
     False, _ -> Error(Malformed("a range bound is cut short"))
   }
 }
@@ -468,22 +422,16 @@ fn deserialize_binary_ranges(
   case remaining, bytes {
     0, <<>> -> Ok(reverse(ranges))
     0, _ -> Error(Malformed("the multirange has bytes after its last range"))
-    _, <<length:size(32), one:bytes-size(length), rest:bits>> -> {
-      use found <- try(deserialize_binary_range(
+    _, <<length:size(32), one:bytes-size(length), rest:bits>> ->
+      deserialize_next_range(
         element,
         one,
         element_type,
         lookup,
-      ))
-      deserialize_binary_ranges(
-        element,
         rest,
-        remaining - 1,
-        element_type,
-        lookup,
-        [found, ..ranges],
+        remaining,
+        ranges,
       )
-    }
     _, _ -> Error(Malformed("the multirange's ranges are cut short"))
   }
 }
@@ -536,14 +484,22 @@ fn get_text_bound(
 ) -> Result(#(String, BitArray), String) {
   case bound {
     Unbounded -> Ok(#(exclusive_mark, <<>>))
-    Inclusive(value) -> {
-      use text <- try(get_quoted_bound(element, value, element_type, lookup))
-      Ok(#(inclusive_mark, text))
-    }
-    Exclusive(value) -> {
-      use text <- try(get_quoted_bound(element, value, element_type, lookup))
-      Ok(#(exclusive_mark, text))
-    }
+    Inclusive(value) ->
+      serialize_inclusive_text(
+        element,
+        value,
+        element_type,
+        lookup,
+        inclusive_mark,
+      )
+    Exclusive(value) ->
+      serialize_exclusive_text(
+        element,
+        value,
+        element_type,
+        lookup,
+        exclusive_mark,
+      )
   }
 }
 
@@ -656,22 +612,11 @@ fn get_text_bound_value(
 fn parse_range(
   characters: List(String),
 ) -> Result(#(ParsedRange, List(String)), DecodeIssue) {
-  use #(lower_inclusive, rest) <- try(case characters {
-    ["[", ..rest] -> Ok(#(True, rest))
-    ["(", ..rest] -> Ok(#(False, rest))
-    _ -> Error(Malformed("the range text does not start with [ or ("))
-  })
+  use #(lower_inclusive, rest) <- try(parse_opening(characters))
   use #(lower, rest) <- try(parse_bound(rest))
-  use rest <- try(case rest {
-    [",", ..rest] -> Ok(rest)
-    _ -> Error(Malformed("the range text has no comma between its bounds"))
-  })
+  use rest <- try(parse_separator(rest))
   use #(upper, rest) <- try(parse_bound(rest))
-  use #(upper_inclusive, rest) <- try(case rest {
-    ["]", ..rest] -> Ok(#(True, rest))
-    [")", ..rest] -> Ok(#(False, rest))
-    _ -> Error(Malformed("the range text does not end with ] or )"))
-  })
+  use #(upper_inclusive, rest) <- try(parse_closing(rest))
   Ok(#(ParsedRange(lower_inclusive:, lower:, upper:, upper_inclusive:), rest))
 }
 
@@ -681,16 +626,10 @@ fn parse_bound(
   characters: List(String),
 ) -> Result(#(Result(String, Nil), List(String)), DecodeIssue) {
   case characters {
-    ["\"", ..rest] -> {
-      use #(text, rest) <- try(parse_quoted(rest, ""))
-      Ok(#(Ok(text), rest))
-    }
+    ["\"", ..rest] -> parse_quoted_bound(rest)
     ["," as next, ..rest] | ["]" as next, ..rest] | [")" as next, ..rest] ->
       Ok(#(Error(Nil), [next, ..rest]))
-    _ -> {
-      let #(text, rest) = parse_unquoted(characters, "")
-      Ok(#(Ok(text), rest))
-    }
+    _ -> parse_plain_bound(characters)
   }
 }
 
@@ -743,12 +682,7 @@ fn parse_ranges(
     Error(Nil) -> Ok(EmptyRange)
     Ok(parsed) -> get_text_range_value(element, parsed, element_type, lookup)
   })
-  case rest {
-    [",", ..rest] ->
-      parse_ranges(element, rest, element_type, lookup, [value, ..ranges])
-    ["}"] -> Ok(reverse([value, ..ranges]))
-    _ -> Error(Malformed("the multirange text has a character after a range"))
-  }
+  parse_range_separator(rest, element, element_type, lookup, value, ranges)
 }
 
 // One range of a multirange: Error(Nil) for `empty`.
@@ -761,5 +695,229 @@ fn parse_one_range(
       use #(parsed, rest) <- try(parse_range(characters))
       Ok(#(Ok(parsed), rest))
     }
+  }
+}
+
+fn is_compatible_range(description, lookup, element) -> Bool {
+  get_range_element_type(description, lookup)
+  |> map(accepts(element, _, lookup))
+  |> unwrap(False)
+}
+
+fn serialize_range(value, description, lookup, element) {
+  use element_type <- try(get_range_element_type(description, lookup))
+  case format(element) {
+    BinaryFormat ->
+      serialize_binary_range(element, value, element_type, lookup)
+      |> map(Binary)
+    TextFormat ->
+      serialize_text_range(element, value, element_type, lookup)
+      |> map(Text)
+  }
+}
+
+fn deserialize_range(value, description, lookup, element) {
+  use element_type <- try(
+    get_range_element_type(description, lookup) |> map_error(Malformed),
+  )
+  deserialize_range_cell(value, element, element_type, lookup)
+}
+
+fn is_compatible_multirange(description, lookup, element) -> Bool {
+  get_multirange_element_type(description, lookup)
+  |> map(accepts(element, _, lookup))
+  |> unwrap(False)
+}
+
+fn serialize_multirange(values, description, lookup, element) {
+  use element_type <- try(get_multirange_element_type(description, lookup))
+  case format(element) {
+    BinaryFormat ->
+      serialize_binary_multirange(element, values, element_type, lookup)
+    TextFormat ->
+      serialize_text_multirange(element, values, element_type, lookup)
+  }
+}
+
+fn deserialize_multirange(value, description, lookup, element) {
+  use element_type <- try(
+    get_multirange_element_type(description, lookup)
+    |> map_error(Malformed),
+  )
+  deserialize_multirange_cell(value, element, element_type, lookup)
+}
+
+fn append_range(bytes, one) {
+  <<bytes:bits, { byte_size(one) }:size(32), one:bits>>
+}
+
+fn serialize_inclusive_bound(
+  element: Codec(a),
+  value: a,
+  element_type: TypeDescription,
+  lookup: fn(Int) -> Result(TypeDescription, Nil),
+  inclusive_flag: Int,
+) {
+  use bytes <- try(serialize_bound_bytes(element, value, element_type, lookup))
+  Ok(#(inclusive_flag, bytes))
+}
+
+fn serialize_exclusive_bound(
+  element: Codec(a),
+  value: a,
+  element_type: TypeDescription,
+  lookup: fn(Int) -> Result(TypeDescription, Nil),
+) {
+  use bytes <- try(serialize_bound_bytes(element, value, element_type, lookup))
+  Ok(#(0, bytes))
+}
+
+fn deserialize_finite_bound(
+  element: Codec(a),
+  value: BitArray,
+  element_type: TypeDescription,
+  lookup: fn(Int) -> Result(TypeDescription, Nil),
+  flags: Int,
+  inclusive_flag: Int,
+  rest: BitArray,
+) {
+  use found <- try(decode(element, Binary(value), element_type, lookup))
+  Ok(#(get_bound_of(found, bitwise_and(flags, inclusive_flag) != 0), rest))
+}
+
+fn deserialize_next_range(
+  element: Codec(a),
+  one: BitArray,
+  element_type: TypeDescription,
+  lookup: fn(Int) -> Result(TypeDescription, Nil),
+  rest: BitArray,
+  remaining: Int,
+  ranges: List(Range(a)),
+) {
+  use found <- try(deserialize_binary_range(element, one, element_type, lookup))
+  deserialize_binary_ranges(element, rest, remaining - 1, element_type, lookup, [
+    found,
+    ..ranges
+  ])
+}
+
+fn serialize_inclusive_text(
+  element: Codec(a),
+  value: a,
+  element_type: TypeDescription,
+  lookup: fn(Int) -> Result(TypeDescription, Nil),
+  inclusive_mark: String,
+) {
+  use text <- try(get_quoted_bound(element, value, element_type, lookup))
+  Ok(#(inclusive_mark, text))
+}
+
+fn serialize_exclusive_text(
+  element: Codec(a),
+  value: a,
+  element_type: TypeDescription,
+  lookup: fn(Int) -> Result(TypeDescription, Nil),
+  exclusive_mark: String,
+) {
+  use text <- try(get_quoted_bound(element, value, element_type, lookup))
+  Ok(#(exclusive_mark, text))
+}
+
+fn parse_opening(characters: List(String)) {
+  case characters {
+    ["[", ..rest] -> Ok(#(True, rest))
+    ["(", ..rest] -> Ok(#(False, rest))
+    _ -> Error(Malformed("the range text does not start with [ or ("))
+  }
+}
+
+fn parse_separator(rest: List(String)) {
+  case rest {
+    [",", ..rest] -> Ok(rest)
+    _ -> Error(Malformed("the range text has no comma between its bounds"))
+  }
+}
+
+fn parse_closing(rest: List(String)) {
+  case rest {
+    ["]", ..rest] -> Ok(#(True, rest))
+    [")", ..rest] -> Ok(#(False, rest))
+    _ -> Error(Malformed("the range text does not end with ] or )"))
+  }
+}
+
+fn parse_quoted_bound(rest: List(String)) {
+  use #(text, rest) <- try(parse_quoted(rest, ""))
+  Ok(#(Ok(text), rest))
+}
+
+fn parse_plain_bound(characters: List(String)) {
+  let #(text, rest) = parse_unquoted(characters, "")
+  Ok(#(Ok(text), rest))
+}
+
+fn parse_range_separator(
+  rest: List(String),
+  element: Codec(a),
+  element_type: TypeDescription,
+  lookup: fn(Int) -> Result(TypeDescription, Nil),
+  value: Range(a),
+  ranges: List(Range(a)),
+) {
+  case rest {
+    [",", ..rest] ->
+      parse_ranges(element, rest, element_type, lookup, [value, ..ranges])
+    ["}"] -> Ok(reverse([value, ..ranges]))
+    _ -> Error(Malformed("the multirange text has a character after a range"))
+  }
+}
+
+fn deserialize_range_bytes(
+  bytes: BitArray,
+  element: Codec(a),
+  element_type: TypeDescription,
+  lookup: fn(Int) -> Result(TypeDescription, Nil),
+) {
+  use text <- try(serialize_utf8_text(bytes))
+  deserialize_text_range(element, text, element_type, lookup)
+}
+
+fn deserialize_range_cell(
+  value: Cell,
+  element: Codec(a),
+  element_type: TypeDescription,
+  lookup: fn(Int) -> Result(TypeDescription, Nil),
+) {
+  case value {
+    Null -> Error(NullValue)
+    Binary(bytes:) ->
+      deserialize_binary_range(element, bytes, element_type, lookup)
+    Text(bytes:) ->
+      deserialize_range_bytes(bytes, element, element_type, lookup)
+  }
+}
+
+fn deserialize_multirange_bytes(
+  bytes: BitArray,
+  element: Codec(a),
+  element_type: TypeDescription,
+  lookup: fn(Int) -> Result(TypeDescription, Nil),
+) {
+  use text <- try(serialize_utf8_text(bytes))
+  deserialize_text_multirange(element, text, element_type, lookup)
+}
+
+fn deserialize_multirange_cell(
+  value: Cell,
+  element: Codec(a),
+  element_type: TypeDescription,
+  lookup: fn(Int) -> Result(TypeDescription, Nil),
+) {
+  case value {
+    Null -> Error(NullValue)
+    Binary(bytes:) ->
+      deserialize_binary_multirange(element, bytes, element_type, lookup)
+    Text(bytes:) ->
+      deserialize_multirange_bytes(bytes, element, element_type, lookup)
   }
 }

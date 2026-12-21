@@ -61,12 +61,7 @@ pub fn hidden_to_connection(hidden: connection_state.Connection) -> Connection {
 pub fn start_pool(config: Config) -> Result(Connection, Error(PostgresError)) {
   use _checked <- try(validate_times(config))
   let settings = pool_settings(config, [], None)
-  case recorder_attachment(config) {
-    RecordingPool(interceptor:) -> start_driver_pool(config, [interceptor])
-    PlainPool -> start_driver_pool(config, [])
-    NoPool(replay:, recorder: test_recorder) ->
-      Ok(Connection(replayed(settings, replay, test_recorder)))
-  }
+  start_attached_pool(config, settings)
 }
 
 /// A new pool name, made from the prefix and a unique number. Each name is
@@ -132,17 +127,7 @@ pub fn create_pool_child(
   name name: PoolName,
 ) -> Result(ChildSpecification(Connection), Error(PostgresError)) {
   use _checked <- try(validate_times(config))
-  case recorder_attachment(config) {
-    RecordingPool(interceptor:) ->
-      create_pool_config(config, [interceptor], None)
-      |> map(supervised(_, get_connection_count(config), name.hidden))
-    PlainPool ->
-      create_pool_config(config, [], None)
-      |> map(supervised(_, get_connection_count(config), name.hidden))
-    NoPool(replay:, ..) ->
-      create_pool_config(config, [], Some(replay))
-      |> map(supervised_without_database(_, name.hidden))
-  }
+  create_attached_child(config, name)
   |> map(map_data(_, create_pooled_connection))
 }
 
@@ -216,9 +201,7 @@ fn start_driver_pool(
   start(checked, get_connection_count(config))
   |> map(pooled)
   |> map(Connection)
-  |> map_error(fn(start_error) {
-    create_queryless_failure(start_error_reason(start_error))
-  })
+  |> map_error(create_start_failure)
 }
 
 /// The connection of a pool that the driver started.
@@ -234,4 +217,31 @@ fn call_with_connection(
   run callback: fn(Connection) -> a,
 ) -> a {
   callback(Connection(hidden))
+}
+
+fn create_start_failure(start_error) {
+  create_queryless_failure(start_error_reason(start_error))
+}
+
+fn start_attached_pool(config: Config, settings: Settings) {
+  case recorder_attachment(config) {
+    RecordingPool(interceptor:) -> start_driver_pool(config, [interceptor])
+    PlainPool -> start_driver_pool(config, [])
+    NoPool(replay:, recorder: test_recorder) ->
+      Ok(Connection(replayed(settings, replay, test_recorder)))
+  }
+}
+
+fn create_attached_child(config: Config, name: PoolName) {
+  case recorder_attachment(config) {
+    RecordingPool(interceptor:) ->
+      create_pool_config(config, [interceptor], None)
+      |> map(supervised(_, get_connection_count(config), name.hidden))
+    PlainPool ->
+      create_pool_config(config, [], None)
+      |> map(supervised(_, get_connection_count(config), name.hidden))
+    NoPool(replay:, ..) ->
+      create_pool_config(config, [], Some(replay))
+      |> map(supervised_without_database(_, name.hidden))
+  }
 }

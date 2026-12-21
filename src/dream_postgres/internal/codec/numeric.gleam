@@ -200,7 +200,7 @@ fn format_finite_text(
 ) -> String {
   let decimal =
     digits
-    |> map(fn(digit) { pad_start(int.to_string(digit), 4, "0") })
+    |> map(format_digit)
     |> concat
   let point = 4 * { weight + 1 }
   let whole_digits =
@@ -248,12 +248,7 @@ fn format_fraction_text(fraction: String) -> String {
 fn parse_numeric_text(bytes: BitArray) -> Result(BitArray, Refusal) {
   let text = trim_spaces(bytes)
   let #(negative, unsigned) = parse_sign(text)
-  case unsigned {
-    <<character, _:bytes>> if character >= 48 && character <= 57 ->
-      parse_number(negative, unsigned)
-    <<".":utf8, _:bytes>> -> parse_number(negative, unsigned)
-    _ -> parse_special(text, negative, unsigned)
-  }
+  parse_unsigned_number(unsigned, negative, text)
 }
 
 // The C isspace characters: space, tab, line feed, vertical tab, form feed
@@ -309,16 +304,7 @@ fn get_special_value(
     True -> negative_infinity_code
     False -> positive_infinity_code
   }
-  case
-    trim_word(text, <<"nan":utf8>>),
-    trim_word(unsigned, <<"infinity":utf8>>),
-    trim_word(unsigned, <<"inf":utf8>>)
-  {
-    Ok(rest), _, _ -> Ok(#(not_a_number_code, rest))
-    _, Ok(rest), _ -> Ok(#(infinity_code, rest))
-    _, _, Ok(rest) -> Ok(#(infinity_code, rest))
-    _, _, _ -> Error(NotNumericText)
-  }
+  parse_special_value(text, unsigned, infinity_code)
 }
 
 // Removes a lowercase ASCII word from the front of the bytes, in any case.
@@ -445,10 +431,7 @@ fn parse_decimal_digits(
     <<".":utf8, "_":utf8, _:bytes>> -> Error(NotNumericText)
     <<".":utf8, rest:bytes>> ->
       parse_decimal_digits(rest, DecimalDigits(..state, has_point: True))
-    <<"_":utf8, rest:bytes>> -> {
-      use Nil <- try(require_digit(rest))
-      parse_decimal_digits(rest, state)
-    }
+    <<"_":utf8, rest:bytes>> -> parse_decimal_separator(rest, state)
     _ -> Ok(#(state, bytes))
   }
 }
@@ -487,10 +470,7 @@ fn parse_exponent_digits(
   case bytes {
     <<character, rest:bytes>> if character >= 48 && character <= 57 ->
       validate_exponent(size * 10 + character - 48, rest)
-    <<"_":utf8, rest:bytes>> -> {
-      use Nil <- try(require_digit(rest))
-      parse_exponent_digits(rest, size)
-    }
+    <<"_":utf8, rest:bytes>> -> parse_exponent_separator(rest, size)
     _ -> Ok(#(size, bytes))
   }
 }
@@ -532,7 +512,7 @@ fn serialize_finite_bytes(
   let digits =
     leading_stripped
     |> reverse
-    |> drop_while(fn(digit) { digit == 0 })
+    |> drop_while(is_zero_digit)
     |> reverse
   serialize_numeric_bytes(negative, digits, weight, display_scale)
 }
@@ -579,29 +559,90 @@ fn serialize_numeric_bytes(
   weight: Int,
   display_scale: Int,
 ) -> Result(BitArray, Refusal) {
-  let #(sign_code, weight) = case digits, negative {
+  let #(sign_code, weight) = get_sign_and_weight(digits, negative, weight)
+  let fits = is_valid_header(weight, display_scale)
+  serialize_numeric_digits(fits, digits, weight, sign_code, display_scale)
+}
+
+fn format_digit(digit) {
+  pad_start(int.to_string(digit), 4, "0")
+}
+
+fn is_zero_digit(digit) -> Bool {
+  digit == 0
+}
+
+fn append_digit(bytes, digit) {
+  <<bytes:bits, digit:16>>
+}
+
+fn parse_unsigned_number(unsigned: BitArray, negative: Bool, text: BitArray) {
+  case unsigned {
+    <<character, _:bytes>> if character >= 48 && character <= 57 ->
+      parse_number(negative, unsigned)
+    <<".":utf8, _:bytes>> -> parse_number(negative, unsigned)
+    _ -> parse_special(text, negative, unsigned)
+  }
+}
+
+fn parse_special_value(text: BitArray, unsigned: BitArray, infinity_code: Int) {
+  case
+    trim_word(text, <<"nan":utf8>>),
+    trim_word(unsigned, <<"infinity":utf8>>),
+    trim_word(unsigned, <<"inf":utf8>>)
+  {
+    Ok(rest), _, _ -> Ok(#(not_a_number_code, rest))
+    _, Ok(rest), _ -> Ok(#(infinity_code, rest))
+    _, _, Ok(rest) -> Ok(#(infinity_code, rest))
+    _, _, _ -> Error(NotNumericText)
+  }
+}
+
+fn parse_decimal_separator(rest: BitArray, state: DecimalDigits) {
+  use Nil <- try(require_digit(rest))
+  parse_decimal_digits(rest, state)
+}
+
+fn parse_exponent_separator(rest: BitArray, size: Int) {
+  use Nil <- try(require_digit(rest))
+  parse_exponent_digits(rest, size)
+}
+
+fn get_sign_and_weight(digits: List(Int), negative: Bool, weight: Int) {
+  case digits, negative {
     [], _ -> #(positive_code, 0)
     _, True -> #(negative_code, weight)
     _, False -> #(positive_code, weight)
   }
-  let fits =
-    weight <= largest_weight
-    && weight >= smallest_weight
-    && display_scale <= largest_display_scale
+}
+
+fn is_valid_weight(weight: Int) -> Bool {
+  weight <= largest_weight && weight >= smallest_weight
+}
+
+fn is_valid_header(weight: Int, display_scale: Int) -> Bool {
+  is_valid_weight(weight) && display_scale <= largest_display_scale
+}
+
+fn serialize_numeric_digits(
+  fits: Bool,
+  digits: List(Int),
+  weight: Int,
+  sign_code: Int,
+  display_scale: Int,
+) {
   case fits {
     True ->
-      Ok(
-        fold(
-          digits,
-          <<
-            list.length(digits):16,
-            weight:16,
-            sign_code:16,
-            display_scale:16,
-          >>,
-          fn(bytes, digit) { <<bytes:bits, digit:16>> },
-        ),
-      )
+      Ok(fold(
+        digits,
+        <<
+          list.length(digits):16,
+          weight:16,
+          sign_code:16,
+          display_scale:16,
+        >>,
+        append_digit,
+      ))
     False -> Error(OutsideNumericRange)
   }
 }

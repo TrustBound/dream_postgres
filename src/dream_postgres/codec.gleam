@@ -31,8 +31,8 @@
 import dream_postgres/internal/codec/array
 import dream_postgres/internal/codec/codec_type.{
   type Origin, type ReadIssue, NotSameType, OptionOrigin, coerce, format,
-  get_decoder, get_encoder, get_type_validator, name, new, read, text_reading,
-  tid_codec, timestamp_codec, wrapped_reading,
+  get_decoder, get_encoder, get_gleam_type, get_type_validator, name, new, read,
+  text_reading, tid_codec, timestamp_codec, wrapped_reading,
 }
 import dream_postgres/internal/codec/hstore
 import dream_postgres/internal/codec/range as range_codecs
@@ -303,21 +303,14 @@ pub fn nullable(inner: Codec(a)) -> Codec(Option(a)) {
   let inner_decode = get_decoder(hidden_inner)
   new(
     name: "nullable " <> name(hidden_inner),
-    gleam_type: "Option(" <> codec_type.get_gleam_type(hidden_inner) <> ")",
+    gleam_type: "Option(" <> get_gleam_type(hidden_inner) <> ")",
     format: format(hidden_inner),
     accepts: get_type_validator(hidden_inner),
     encode: fn(value, description, lookup) {
-      case value {
-        Some(present) -> inner_encode(present, description, lookup)
-        None -> Ok(Null)
-      }
+      serialize_optional(value, description, lookup, inner_encode)
     },
     decode: fn(value, description, lookup) {
-      case value {
-        Null -> Ok(None)
-        Binary(..) | Text(..) ->
-          inner_decode(value, description, lookup) |> result.map(Some)
-      }
+      deserialize_optional(value, description, lookup, inner_decode)
     },
     placeholder: None,
     reading: wrapped_reading(hidden_inner, OptionOrigin, fn(content, origin) {
@@ -374,7 +367,7 @@ pub fn enum(
   rest: List(#(a, String)),
 ) -> Codec(a) {
   let values = [first, ..rest]
-  let labels = list.map(values, fn(pair) { pair.1 })
+  let labels = list.map(values, get_enum_text)
   new(
     name: "enum " <> type_name,
     gleam_type: type_name,
@@ -385,10 +378,7 @@ pub fn enum(
     encode: fn(value, _description, _lookup) {
       serialize_enum_label(values, value, type_name)
     },
-    decode: fn(value, _description, _lookup) {
-      use label <- try(parse_utf8_text(value))
-      deserialize_enum_label(values, label)
-    },
+    decode: fn(value, _description, _lookup) { deserialize_enum(value, values) },
     placeholder: first.0,
     reading: text_reading(
       find_enum_label(values, _, type_name),
@@ -446,13 +436,12 @@ pub fn custom(
     name: type_name,
     gleam_type: type_name,
     format: TextFormat,
-    accepts: fn(description, _lookup) { description.name == type_name },
+    accepts: fn(description, _lookup) { is_named_type(description, type_name) },
     encode: fn(value, _description, _lookup) {
-      Ok(Text(from_string(to_text(value))))
+      serialize_custom(value, to_text)
     },
     decode: fn(value, _description, _lookup) {
-      use text <- try(parse_utf8_text(value))
-      from_text(text) |> map_error(Malformed)
+      deserialize_custom(value, from_text)
     },
     placeholder:,
     reading: text_reading(create_custom_text(to_text, _), from_text),
@@ -770,7 +759,7 @@ fn serialize_enum_label(
   type_name: String,
 ) -> Result(Cell, String) {
   find_enum_label(values, value, type_name)
-  |> result.map(fn(label) { Binary(from_string(label)) })
+  |> result.map(serialize_label)
 }
 
 fn find_enum_label(
@@ -778,7 +767,7 @@ fn find_enum_label(
   value: a,
   type_name: String,
 ) -> Result(String, String) {
-  case find(values, fn(pair) { pair.0 == value }) {
+  case find(values, has_value(_, value)) {
     Ok(#(_, label)) -> Ok(label)
     Error(Nil) -> Error("the value is not one of the labels of " <> type_name)
   }
@@ -795,7 +784,7 @@ fn parse_enum_label(
   values: List(#(a, String)),
   label: String,
 ) -> Result(a, String) {
-  case find(values, fn(pair) { pair.1 == label }) {
+  case find(values, has_label(_, label)) {
     Ok(#(found, _)) -> Ok(found)
     Error(Nil) -> Error("the label " <> label <> " is not a label of the codec")
   }
@@ -816,8 +805,57 @@ fn mapping(
 ) -> CodecMapping {
   CodecMapping(
     postgres_types:,
-    gleam_type: codec_type.get_gleam_type(codec.hidden),
+    gleam_type: get_gleam_type(codec.hidden),
     code:,
     imports:,
   )
+}
+
+fn serialize_optional(value, description, lookup, inner_encode) {
+  case value {
+    Some(present) -> inner_encode(present, description, lookup)
+    None -> Ok(Null)
+  }
+}
+
+fn deserialize_optional(value, description, lookup, inner_decode) {
+  case value {
+    Null -> Ok(None)
+    Binary(..) | Text(..) ->
+      inner_decode(value, description, lookup) |> result.map(Some)
+  }
+}
+
+fn get_enum_text(pair: #(a, String)) {
+  pair.1
+}
+
+fn deserialize_enum(value, values) {
+  use label <- try(parse_utf8_text(value))
+  deserialize_enum_label(values, label)
+}
+
+fn is_named_type(description: TypeDescription, type_name) -> Bool {
+  description.name == type_name
+}
+
+fn serialize_custom(value, to_text) {
+  Ok(Text(from_string(to_text(value))))
+}
+
+fn deserialize_custom(value, from_text) {
+  use text <- try(parse_utf8_text(value))
+  from_text(text) |> map_error(Malformed)
+}
+
+fn serialize_label(label) {
+  Binary(from_string(label))
+}
+
+fn has_value(pair: #(a, String), value) -> Bool {
+  pair.0 == value
+}
+
+fn has_label(pair: #(a, String), label) -> Bool {
+  pair.1 == label
 }

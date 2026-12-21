@@ -4,7 +4,7 @@
 import dream_errors.{type Error}
 import dream_postgres/codec.{type Field, serialize_hidden_fields}
 import dream_postgres/error.{type PostgresError}
-import dream_postgres/internal/copy/executor.{copy_from_sql}
+import dream_postgres/internal/copy/executor.{copy_from, copy_from_sql, copy_to}
 import dream_postgres/internal/error/failure.{failure}
 import dream_postgres/internal/pool/connection_state.{
   copy_from_end, copy_to_end, get_chain_of, hold, secret_free_error,
@@ -82,16 +82,13 @@ pub fn run_copy_from(
   rows rows: List(a),
   write write: fn(a) -> List(Field),
 ) -> Result(Int, Error(PostgresError)) {
-  hold(connection_to_hidden(connection), run: fn(held) {
-    executor.copy_from(
-      get_chain_of(held),
-      copy_from_end(held),
-      table_to_hidden(table),
-      columns,
-      rows,
-      serialize_hidden_fields(_, write),
-    )
-  })
+  hold(connection_to_hidden(connection), run: run_copy_writer(
+    _,
+    table,
+    columns,
+    rows,
+    write,
+  ))
   |> flatten
   |> map_error(failure(
     None,
@@ -145,16 +142,13 @@ pub fn run_copy_to(
   from initial: accumulator,
   with fold: fn(accumulator, a) -> accumulator,
 ) -> Result(accumulator, Error(PostgresError)) {
-  hold(connection_to_hidden(connection), run: fn(held) {
-    executor.copy_to(
-      get_chain_of(held),
-      copy_to_end(held),
-      query_to_hidden(query),
-      row_to_hidden(reader),
-      initial,
-      fold,
-    )
-  })
+  hold(connection_to_hidden(connection), run: run_copy_reader(
+    _,
+    query,
+    reader,
+    initial,
+    fold,
+  ))
   |> flatten
   |> map_error(failure(
     name(query_to_hidden(query)),
@@ -162,4 +156,26 @@ pub fn run_copy_to(
     _,
   ))
   |> map_error(secret_free_error(_, connection_to_hidden(connection)))
+}
+
+fn run_copy_writer(held, table, columns, rows, write) {
+  copy_from(
+    get_chain_of(held),
+    copy_from_end(_, held),
+    table_to_hidden(table),
+    columns,
+    rows,
+    serialize_hidden_fields(_, write),
+  )
+}
+
+fn run_copy_reader(held, query, reader, initial, fold) {
+  copy_to(
+    get_chain_of(held),
+    copy_to_end(_, held),
+    query_to_hidden(query),
+    row_to_hidden(reader),
+    initial,
+    fold,
+  )
 }

@@ -2,7 +2,7 @@
 //// FROM STDIN, and the next row to the caller for a COPY TO STDOUT.
 
 import dream_postgres/internal/driver/connection/copy_exchange.{
-  type CopySession, CopySession,
+  type CopySession, type EndedCopy, CopySession,
 }
 import dream_postgres/internal/driver/connection/copy_process.{
   create_chunk_answer, get_running_copy, handle_chunk_refusal,
@@ -70,14 +70,9 @@ pub fn handle_chunk_received(
     Some(RunningCopy(state: copy_state, session:)), _, Open(socket:, ..)
       if session.id == id
     -> get_send_copy_chunk(state, copy_state, session, chunk, reply_to, socket)
-    _, Some(ended), _ if ended.id == id -> {
-      reply(reply_to, create_chunk_answer(ended.result))
-      state
-    }
-    _, _, _ -> {
-      handle_chunk_refusal(reply_to)
-      state
-    }
+    _, Some(ended), _ if ended.id == id ->
+      handle_chunk_answer(reply_to, ended, state)
+    _, _, _ -> handle_refused_chunk(reply_to, state)
   }
 }
 
@@ -101,7 +96,7 @@ fn get_send_copy_chunk(
         ..session.waiting_chunks
       ]),
     )
-  case is_copy_data_allowed(copy_state) && !has_deadline_passed(state) {
+  case is_writable_copy(copy_state, state) {
     True ->
       send(copy_data(chunk), socket)
       |> handle_chunk_sent(state, waiting, reply_to, _, socket)
@@ -126,4 +121,25 @@ fn handle_chunk_sent(
     Error(error) ->
       handle_write_failure(waiting, run_loss_delivery(error), socket)
   }
+}
+
+fn handle_chunk_answer(
+  reply_to: ReplyTo(Result(Nil, ChunkError(text))),
+  ended: EndedCopy(text),
+  state: State(text),
+) {
+  reply(reply_to, create_chunk_answer(ended.result))
+  state
+}
+
+fn handle_refused_chunk(
+  reply_to: ReplyTo(Result(Nil, ChunkError(text))),
+  state: State(text),
+) {
+  handle_chunk_refusal(reply_to)
+  state
+}
+
+fn is_writable_copy(copy_state: CopyState(text), state: State(text)) -> Bool {
+  is_copy_data_allowed(copy_state) && !has_deadline_passed(state)
 }

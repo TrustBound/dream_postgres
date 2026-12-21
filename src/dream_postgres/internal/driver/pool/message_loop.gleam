@@ -18,7 +18,7 @@ import dream_postgres/internal/driver/pool/pool_message.{
   MonitorFired, StatusRequest, StopRequest, WaiterExpired,
 }
 import dream_postgres/internal/driver/pool/pool_state.{type State}
-import gleam/erlang/process.{send}
+import gleam/erlang/process.{type Subject, send}
 import gleam/otp/actor.{type Next, continue}
 
 pub fn handle_message(
@@ -30,18 +30,9 @@ pub fn handle_message(
       handle_checkout(state, caller, deadline_milliseconds, reply) |> next
     CheckIn(lease_id:) -> handle_check_in(state, lease_id) |> next
     WaiterExpired(waiter_id:) -> expire(state, waiter_id) |> next
-    StatusRequest(reply:) -> {
-      send(reply, get_status_of(state))
-      continue(state)
-    }
-    CatalogRequest(reply:) -> {
-      send(reply, state.catalog)
-      continue(state)
-    }
-    AttachmentRequest(reply:) -> {
-      send(reply, state.settings.attachment)
-      continue(state)
-    }
+    StatusRequest(reply:) -> send_status(reply, state)
+    CatalogRequest(reply:) -> send_catalog(reply, state)
+    AttachmentRequest(reply:) -> send_attachment(reply, state)
     StopRequest(deadline_milliseconds:, reply:) ->
       drain(state, deadline_milliseconds, [reply]) |> next
     DrainDeadlinePassed -> shut_down(state)
@@ -50,4 +41,19 @@ pub fn handle_message(
     MonitorFired(monitor:) -> handle_down(state, monitor) |> next
     ExitReceived(exit:) -> exit_received(state, exit)
   }
+}
+
+fn send_status(reply, state: State(attachment)) {
+  send(reply, get_status_of(state))
+  continue(state)
+}
+
+fn send_catalog(reply, state: State(attachment)) {
+  send(reply, state.catalog)
+  continue(state)
+}
+
+fn send_attachment(reply: Subject(attachment), state: State(attachment)) {
+  send(reply, state.settings.attachment)
+  continue(state)
 }

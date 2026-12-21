@@ -192,10 +192,10 @@ fn start_connection_process(
 fn start_child(
   config: ConnectionConfig(text),
 ) -> Result(Started(Connection(text)), StartError) {
-  new_with_initialiser(config.setup_timeout_milliseconds, fn(subject) {
-    send(subject, OpenAttempt(0, 0))
-    initialise(subject, config)
-  })
+  new_with_initialiser(config.setup_timeout_milliseconds, start_opening(
+    _,
+    config,
+  ))
   |> on_message(handle_message)
   |> actor.start
 }
@@ -224,4 +224,9 @@ fn initialise(
     session_text: session_text(config.login),
   ))
   |> Ok
+}
+
+fn start_opening(subject, config) {
+  send(subject, OpenAttempt(0, 0))
+  initialise(subject, config)
 }

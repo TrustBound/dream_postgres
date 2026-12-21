@@ -36,11 +36,7 @@ pub fn relative_links_to_missing_targets(
 
 fn reaches(link: RelativeLink) -> Bool {
   let path = target_path(link)
-  case read(from: path), link.anchor {
-    Error(_), _ -> False
-    Ok(_), None -> True
-    Ok(content), Some(anchor) -> contains(anchors_of(content), anchor)
-  }
+  has_link_target(path, link)
 }
 
 fn target_path(link: RelativeLink) -> String {
@@ -65,4 +61,12 @@ fn anchors_of(content: String) -> List(String) {
   |> split("\n")
   |> filter(starts_with(_, "#"))
   |> map(heading_anchor)
+}
+
+fn has_link_target(path: String, link: RelativeLink) -> Bool {
+  case read(from: path), link.anchor {
+    Error(_), _ -> False
+    Ok(_), None -> True
+    Ok(content), Some(anchor) -> contains(anchors_of(content), anchor)
+  }
 }

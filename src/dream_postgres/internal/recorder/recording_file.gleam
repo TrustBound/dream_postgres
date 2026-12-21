@@ -18,7 +18,7 @@ pub fn save_recording(
 pub fn load_recording(path: String) -> Result(List(RecordedEntry), Reason) {
   use bytes <- try(load_file(path) |> map_error(RecordingNotRead(path, _)))
   parse_recording(bytes)
-  |> map(fn(read) { read.entries })
+  |> map(get_entries)
   |> map_error(fn(decode_error: DecodeError) {
     RecordingNotDecoded(path:, reason: decode_error)
   })
@@ -32,3 +32,7 @@ fn save_file(path: String, bytes: BitArray) -> Result(Nil, Posix)
 
 @external(erlang, "dream_postgres_recorder_ffi", "read_file")
 fn load_file(path: String) -> Result(BitArray, Posix)
+
+fn get_entries(read: recording.Recording) {
+  read.entries
+}

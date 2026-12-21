@@ -86,13 +86,7 @@ fn format_float_text(
     1 -> "-"
     _ -> ""
   }
-  case parts.exponent, parts.fraction {
-    0, 0 -> sign <> "0"
-    _, _ -> {
-      let #(digits, exponent) = serialize_shortest_digits(neighbourhood(parts))
-      sign <> serialize_placed_digits(digits, exponent, largest_fixed_exponent)
-    }
-  }
+  format_float_parts(parts, sign, largest_fixed_exponent)
 }
 
 // The float's significand and the power of two it is scaled by, then the
@@ -108,15 +102,9 @@ fn neighbourhood(parts: FloatParts) -> Neighbourhood {
       exponent - bias - fraction_bits,
     )
   }
-  let lower_gap = case fraction == 0 && exponent > 1 {
-    True -> 1
-    False -> 2
-  }
+  let lower_gap = get_lower_margin(fraction, exponent)
   let scaled_power = power - 2
-  let #(multiplier, denominator) = case scaled_power >= 0 {
-    True -> #(serialize_power_of(2, scaled_power), 1)
-    False -> #(1, serialize_power_of(2, 0 - scaled_power))
-  }
+  let #(multiplier, denominator) = get_scaled_bounds(scaled_power)
   Neighbourhood(
     value: 4 * significand * multiplier,
     lowest: { 4 * significand - lower_gap } * multiplier,
@@ -144,19 +132,8 @@ fn serialize_digits_of_length(
     True -> serialize_smallest_whole_from(lowest)
     False -> serialize_smallest_whole_above(lowest)
   }
-  let last = case around.ends_included {
-    True -> serialize_largest_whole_to(highest)
-    False -> serialize_largest_whole_below(highest)
-  }
-  case first <= last {
-    True -> {
-      let digits =
-        nearest_half_to_even(scaled(around.value, around.denominator, unit))
-        |> clamp(min: first, max: last)
-      serialize_digits_and_exponent(digits, exponent, length)
-    }
-    False -> serialize_digits_of_length(around, exponent, length + 1)
-  }
+  let last = get_last_digit(around, highest)
+  find_digits(first, last, around, unit, exponent, length)
 }
 
 // The digits without the zeros at the end. A rounding up to the next power
@@ -224,11 +201,7 @@ fn nearest_half_to_even(fraction: #(Int, Int)) -> Int {
   let #(numerator, denominator) = fraction
   let whole = numerator / denominator
   let twice_rest = 2 * { numerator % denominator }
-  case twice_rest > denominator, twice_rest == denominator {
-    True, _ -> whole + 1
-    False, True -> whole + whole % 2
-    False, False -> whole
-  }
+  get_rounded_digits(twice_rest, denominator, whole)
 }
 
 fn serialize_power_of(base: Int, exponent: Int) -> Int {
@@ -246,7 +219,7 @@ fn serialize_placed_digits(
   exponent: Int,
   largest_fixed_exponent: Int,
 ) -> String {
-  case exponent < -4 || exponent > largest_fixed_exponent {
+  case is_scientific(exponent, largest_fixed_exponent) {
     True -> format_scientific_text(digits, exponent)
     False -> format_fixed_text(digits, exponent)
   }
@@ -257,10 +230,7 @@ fn format_scientific_text(digits: String, exponent: Int) -> String {
     "" -> digits
     rest -> slice(digits, 0, 1) <> "." <> rest
   }
-  let exponent_sign = case exponent < 0 {
-    True -> "-"
-    False -> "+"
-  }
+  let exponent_sign = get_exponent_sign(exponent)
   mantissa
   <> "e"
   <> exponent_sign
@@ -269,6 +239,102 @@ fn format_scientific_text(digits: String, exponent: Int) -> String {
 
 fn format_fixed_text(digits: String, exponent: Int) -> String {
   let length = string.length(digits)
+  format_fixed_digits(exponent, length, digits)
+}
+
+fn format_finite_float(
+  parts: FloatParts,
+  sign: String,
+  largest_fixed_exponent: Int,
+) {
+  let #(digits, exponent) = serialize_shortest_digits(neighbourhood(parts))
+  sign <> serialize_placed_digits(digits, exponent, largest_fixed_exponent)
+}
+
+fn format_float_parts(
+  parts: FloatParts,
+  sign: String,
+  largest_fixed_exponent: Int,
+) {
+  case parts.exponent, parts.fraction {
+    0, 0 -> sign <> "0"
+    _, _ -> format_finite_float(parts, sign, largest_fixed_exponent)
+  }
+}
+
+fn has_shorter_lower_bound(fraction: Int, exponent: Int) -> Bool {
+  fraction == 0 && exponent > 1
+}
+
+fn get_lower_margin(fraction: Int, exponent: Int) {
+  case has_shorter_lower_bound(fraction, exponent) {
+    True -> 1
+    False -> 2
+  }
+}
+
+fn get_scaled_bounds(scaled_power: Int) {
+  case scaled_power >= 0 {
+    True -> #(serialize_power_of(2, scaled_power), 1)
+    False -> #(1, serialize_power_of(2, 0 - scaled_power))
+  }
+}
+
+fn get_last_digit(around: Neighbourhood, highest: #(Int, Int)) {
+  case around.ends_included {
+    True -> serialize_largest_whole_to(highest)
+    False -> serialize_largest_whole_below(highest)
+  }
+}
+
+fn format_nearest_digits(
+  around: Neighbourhood,
+  unit: Int,
+  first: Int,
+  last: Int,
+  exponent: Int,
+  length: Int,
+) {
+  let digits =
+    nearest_half_to_even(scaled(around.value, around.denominator, unit))
+    |> clamp(min: first, max: last)
+  serialize_digits_and_exponent(digits, exponent, length)
+}
+
+fn find_digits(
+  first: Int,
+  last: Int,
+  around: Neighbourhood,
+  unit: Int,
+  exponent: Int,
+  length: Int,
+) {
+  case first <= last {
+    True -> format_nearest_digits(around, unit, first, last, exponent, length)
+    False -> serialize_digits_of_length(around, exponent, length + 1)
+  }
+}
+
+fn get_rounded_digits(twice_rest: Int, denominator: Int, whole: Int) {
+  case twice_rest > denominator, twice_rest == denominator {
+    True, _ -> whole + 1
+    False, True -> whole + whole % 2
+    False, False -> whole
+  }
+}
+
+fn is_scientific(exponent: Int, largest_fixed_exponent: Int) -> Bool {
+  exponent < -4 || exponent > largest_fixed_exponent
+}
+
+fn get_exponent_sign(exponent: Int) {
+  case exponent < 0 {
+    True -> "-"
+    False -> "+"
+  }
+}
+
+fn format_fixed_digits(exponent: Int, length: Int, digits: String) {
   case exponent < 0, exponent + 1 >= length {
     True, _ -> "0." <> repeat("0", -1 - exponent) <> digits
     False, True -> digits <> repeat("0", exponent + 1 - length)

@@ -63,7 +63,9 @@ import dream_postgres/internal/codec/codec_type.{
 import dream_postgres/internal/copy/request.{
   RecordedRows, copy_rows, get_next_row,
 }
-import dream_postgres/internal/query/definition.{read, serialize_values}
+import dream_postgres/internal/query/definition.{
+  type WrittenParameters, format_codec_name, read, serialize_values,
+}
 import dream_postgres/raw.{
   type Cell, type ColumnDescription, type CommandResult,
   type StatementDescription, type TypeDescription, Base, ColumnDescription,
@@ -546,16 +548,8 @@ fn parameter_read_error(
   codec: Codec(a),
   issue: ReadIssue,
 ) -> ParameterReadError {
-  let field_codec = definition.format_codec_name(field_to_hidden(parameter))
-  case issue {
-    SecretValue -> SecretParameter(codec_name: field_codec)
-    NotSameType ->
-      DifferentType(field_codec:, read_codec: get_codec_name(codec))
-    codec_type.UnreadableText(reason:) ->
-      UnreadableText(read_codec: get_codec_name(codec), reason:)
-    NamedPart(name:) ->
-      NamedPartNotReadable(read_codec: get_codec_name(codec), name:)
-  }
+  let field_codec = format_codec_name(field_to_hidden(parameter))
+  create_read_failure(issue, field_codec, codec)
 }
 
 /// Writes each row of an answer with the codecs of its fields, checked
@@ -612,5 +606,21 @@ fn serialize_answer_row(
   row_values
   |> list.map(field_to_hidden)
   |> serialize_values(types, fn(_type_id) { Error(Nil) })
-  |> result.map(fn(written) { written.values })
+  |> result.map(get_written_values)
+}
+
+fn get_written_values(written: WrittenParameters) {
+  written.values
+}
+
+fn create_read_failure(issue: ReadIssue, field_codec: String, codec: Codec(a)) {
+  case issue {
+    SecretValue -> SecretParameter(codec_name: field_codec)
+    NotSameType ->
+      DifferentType(field_codec:, read_codec: get_codec_name(codec))
+    codec_type.UnreadableText(reason:) ->
+      UnreadableText(read_codec: get_codec_name(codec), reason:)
+    NamedPart(name:) ->
+      NamedPartNotReadable(read_codec: get_codec_name(codec), name:)
+  }
 }

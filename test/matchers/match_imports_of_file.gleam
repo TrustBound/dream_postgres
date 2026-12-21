@@ -45,18 +45,7 @@ fn compare(
     Ok(text) -> file_items(text)
     Error(_) -> []
   }
-  case mapped == in_file {
-    True -> MatchOk(mapped)
-    False ->
-      MatchFailed(AssertionFailure(
-        operator: "match_imports_of_file",
-        message: "",
-        payload: Some(CustomMatcherFailure(
-          actual: inspect(in_file),
-          description: "expected the imports " <> inspect(mapped),
-        )),
-      ))
-  }
+  compare_imports(mapped, in_file)
 }
 
 // The import lines of a file, each as one line, then their items.
@@ -87,5 +76,20 @@ fn import_items(line: String) -> List(String) {
       |> filter(fn(name) { name != "" })
       |> map(fn(name) { module <> "." <> name })
     Error(Nil) -> []
+  }
+}
+
+fn compare_imports(mapped: List(String), in_file: List(String)) {
+  case mapped == in_file {
+    True -> MatchOk(mapped)
+    False ->
+      MatchFailed(AssertionFailure(
+        operator: "match_imports_of_file",
+        message: "",
+        payload: Some(CustomMatcherFailure(
+          actual: inspect(in_file),
+          description: "expected the imports " <> inspect(mapped),
+        )),
+      ))
   }
 }

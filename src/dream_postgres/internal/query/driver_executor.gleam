@@ -45,7 +45,7 @@ import dream_postgres/internal/driver/connection/extended_query.{
   load_current_type, prepare, run,
 }
 import dream_postgres/internal/driver/connection/outcome.{
-  type Violation, UndecodableMessage,
+  type Outcome, type Violation, UndecodableMessage,
 } as connection_outcome
 import dream_postgres/internal/driver/connection/request_failure.{
   type ChunkError, type ConnectionStateError, type CopyError,
@@ -137,37 +137,23 @@ pub fn executor(
   let query_end = get_from_deadline(deadline)
   Executor(
     prepare: fn(sql, name) {
-      use call_deadline <- try(get_next_call_deadline(query_end))
-      prepare(statement(sql, name, secrets), call_deadline, connection)
-      |> map_error(create_prepare_error_reason(_, endpoint, identity))
+      prepare_statement(sql, name, query_end, secrets, connection, endpoint)
     },
     describe_current: fn(sql, name) {
-      use call_deadline <- try(get_next_call_deadline(query_end))
-      load_current_type(
-        statement(sql, name, secrets),
-        call_deadline,
-        connection,
-      )
-      |> map_error(create_prepare_error_reason(_, endpoint, identity))
+      load_statement_type(sql, name, query_end, secrets, connection, endpoint)
     },
-    describe_type: fn(type_id) {
-      use call_deadline <- try(get_next_call_deadline(query_end))
-      catalog.describe(catalog, type_id, call_deadline, connection)
-      |> map_error(create_catalog_error_reason(_, endpoint))
-    },
+    describe_type: load_description(_, query_end, catalog, connection, endpoint),
     run: fn(sql, name, parameters, result_formats) {
-      use call_deadline <- try(
-        get_next_call_deadline(query_end) |> map_error(RunFailed),
-      )
-      run(
-        statement(sql, name, secrets),
+      run_statement(
+        sql,
+        name,
         parameters,
         result_formats,
-        call_deadline,
+        query_end,
+        secrets,
         connection,
+        endpoint,
       )
-      |> map(fn(outcome) { outcome.result })
-      |> map_error(run_failure(_, endpoint))
     },
   )
 }
@@ -576,7 +562,7 @@ fn send_lost_reason(send_error: SendError) -> LostReason {
 // that the type does not list is `Unlisted(name)`.
 fn create_posix_error(name: String) -> Posix {
   get_codes()
-  |> find(fn(code) { get_name(code) == name })
+  |> find(has_posix_name(_, name))
   |> unwrap(posix.Unlisted(name:))
 }
 
@@ -836,4 +822,54 @@ fn server_final_fault(server_final_error: ServerFinalError) -> ScramFault {
       error.ServerReportedError(error: scram_error_text)
     scram.ServerSignatureMismatch -> error.ServerSignatureMismatch
   }
+}
+
+fn prepare_statement(sql, name, query_end, secrets, connection, endpoint) {
+  use call_deadline <- try(get_next_call_deadline(query_end))
+  prepare(statement(sql, name, secrets), call_deadline, connection)
+  |> map_error(create_prepare_error_reason(_, endpoint, identity))
+}
+
+fn load_statement_type(sql, name, query_end, secrets, connection, endpoint) {
+  use call_deadline <- try(get_next_call_deadline(query_end))
+  load_current_type(statement(sql, name, secrets), call_deadline, connection)
+  |> map_error(create_prepare_error_reason(_, endpoint, identity))
+}
+
+fn load_description(type_id, query_end, catalog, connection, endpoint) {
+  use call_deadline <- try(get_next_call_deadline(query_end))
+  catalog.describe(catalog, type_id, call_deadline, connection)
+  |> map_error(create_catalog_error_reason(_, endpoint))
+}
+
+fn get_statement_result(outcome: Outcome(String)) {
+  outcome.result
+}
+
+fn run_statement(
+  sql,
+  name,
+  parameters,
+  result_formats,
+  query_end,
+  secrets,
+  connection,
+  endpoint,
+) {
+  use call_deadline <- try(
+    get_next_call_deadline(query_end) |> map_error(RunFailed),
+  )
+  run(
+    statement(sql, name, secrets),
+    parameters,
+    result_formats,
+    call_deadline,
+    connection,
+  )
+  |> map(get_statement_result)
+  |> map_error(run_failure(_, endpoint))
+}
+
+fn has_posix_name(code, name) -> Bool {
+  get_name(code) == name
 }

@@ -64,7 +64,7 @@ pub fn exit_received(
   state: State(attachment),
   exit: ExitMessage,
 ) -> Next(State(attachment), PoolMessage(attachment)) {
-  case exit.pid == state.supervisor || exit.pid == state.catalog_pid {
+  case is_owner_exit(exit, state) {
     True -> stop_with_error("a process of the pool stopped")
     False ->
       drain(state, state.settings.shutdown_deadline_milliseconds, []) |> next
@@ -108,4 +108,8 @@ fn stop_with_error(
 
 fn handle_untracked_down(_down: Down) -> Nil {
   Nil
+}
+
+fn is_owner_exit(exit: ExitMessage, state: State(attachment)) -> Bool {
+  exit.pid == state.supervisor || exit.pid == state.catalog_pid
 }

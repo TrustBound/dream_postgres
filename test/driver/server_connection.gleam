@@ -1324,18 +1324,7 @@ fn wait_for_text(
 ) -> Result(Nil, String) {
   let reached = query_text(sql, control) == Ok(text)
   let expired = now_milliseconds() > deadline
-  case reached, expired {
-    True, _ -> Ok(Nil)
-    False, True ->
-      Error(
-        "the answer to "
-        <> sql
-        <> " did not become "
-        <> text
-        <> " within 30 seconds",
-      )
-    False, False -> wait_for_text(sql, text, deadline, control)
-  }
+  handle_text_wait(reached, expired, sql, text, deadline, control)
 }
 
 fn lock_waiters(key: Int, column: String) -> String {
@@ -1352,13 +1341,7 @@ fn wait_for_one(
 ) -> Result(Nil, String) {
   let answer = run_simple_query(statement(sql), Within(5000), control)
   let expired = now_milliseconds() > deadline
-  case answer, expired {
-    Ok([Outcome(result: CommandResult(rows: [[Text(<<"1">>)]], ..), ..)]), _ ->
-      Ok(Nil)
-    Error(error), _ -> Error("could not ask for waiters: " <> inspect(error))
-    _, True -> Error("no session waited within 5 seconds: " <> sql)
-    _, False -> wait_for_one(sql, deadline, control)
-  }
+  handle_row_wait(answer, expired, sql, deadline, control)
 }
 
 fn wait_for_value(
@@ -1369,18 +1352,7 @@ fn wait_for_value(
 ) -> Result(Nil, String) {
   let reached = get_server_parameter(name, connection) == Ok(Some(value))
   let expired = now_milliseconds() > deadline
-  case reached, expired {
-    True, _ -> Ok(Nil)
-    False, True ->
-      Error(
-        "the parameter "
-        <> name
-        <> " did not become "
-        <> value
-        <> " within 5 seconds",
-      )
-    False, False -> wait_for_value(name, value, deadline, connection)
-  }
+  handle_value_wait(reached, expired, name, value, deadline, connection)
 }
 
 fn announce_and_call(call: fn() -> answer, calling: Subject(Nil)) -> answer {
@@ -1395,3 +1367,63 @@ fn owner_body(start: fn() -> answer, answers: Subject(answer)) -> Nil {
 
 @external(erlang, "driver_parity_ffi", "stop_process")
 fn stop_process(pid: Pid) -> Nil
+
+fn handle_text_wait(
+  reached: Bool,
+  expired: Bool,
+  sql: String,
+  text: String,
+  deadline: Int,
+  control: Connection(String),
+) {
+  case reached, expired {
+    True, _ -> Ok(Nil)
+    False, True ->
+      Error(
+        "the answer to "
+        <> sql
+        <> " did not become "
+        <> text
+        <> " within 30 seconds",
+      )
+    False, False -> wait_for_text(sql, text, deadline, control)
+  }
+}
+
+fn handle_row_wait(
+  answer: Result(List(Outcome(String)), SimpleQueryError(String)),
+  expired: Bool,
+  sql: String,
+  deadline: Int,
+  control: Connection(String),
+) {
+  case answer, expired {
+    Ok([Outcome(result: CommandResult(rows: [[Text(<<"1">>)]], ..), ..)]), _ ->
+      Ok(Nil)
+    Error(error), _ -> Error("could not ask for waiters: " <> inspect(error))
+    _, True -> Error("no session waited within 5 seconds: " <> sql)
+    _, False -> wait_for_one(sql, deadline, control)
+  }
+}
+
+fn handle_value_wait(
+  reached: Bool,
+  expired: Bool,
+  name: String,
+  value: String,
+  deadline: Int,
+  connection: Connection(String),
+) {
+  case reached, expired {
+    True, _ -> Ok(Nil)
+    False, True ->
+      Error(
+        "the parameter "
+        <> name
+        <> " did not become "
+        <> value
+        <> " within 5 seconds",
+      )
+    False, False -> wait_for_value(name, value, deadline, connection)
+  }
+}

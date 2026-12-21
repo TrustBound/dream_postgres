@@ -267,14 +267,7 @@ pub fn write_text(
     |> map_error(inspect),
   )
   use first <- try(first_cell(outcome))
-  case first {
-    Text(bytes:) ->
-      bit_array.to_string(bytes)
-      |> result.map(Some)
-      |> replace_error("the server text is not UTF-8")
-    Null -> Ok(None)
-    Binary(..) -> Error("the server sent binary for a text column")
-  }
+  get_first_text(first)
 }
 
 fn check_accepts(
@@ -405,19 +398,7 @@ fn type_kind(
   fields: String,
 ) -> Result(TypeKind, String) {
   use parsed <- try(try_map(type_ids, catalog_int))
-  case type_code, category, parsed {
-    "b", "A", [element, _, _, _] -> Ok(Array(element))
-    "b", _, _ -> Ok(Base)
-    "e", _, _ -> Ok(Enum(split(labels, ",")))
-    "c", _, _ ->
-      split(fields, ",")
-      |> try_map(composite_field)
-      |> result.map(Composite)
-    "d", _, [_, base, _, _] -> Ok(Domain(base))
-    "r", _, [_, _, subtype, _] -> Ok(Range(subtype))
-    "m", _, [_, _, _, range_type] -> Ok(Multirange(range_type))
-    _, _, _ -> Ok(Pseudo)
-  }
+  create_type_kind(type_code, category, parsed, labels, fields)
 }
 
 fn composite_field(text: String) -> Result(#(String, Int), String) {
@@ -439,4 +420,37 @@ fn catalog_text(value: Cell) -> Result(String, String) {
 
 fn catalog_int(text: String) -> Result(Int, String) {
   parse(text) |> replace_error("not an integer: " <> text)
+}
+
+fn get_first_text(first: Cell) {
+  case first {
+    Text(bytes:) ->
+      bit_array.to_string(bytes)
+      |> result.map(Some)
+      |> replace_error("the server text is not UTF-8")
+    Null -> Ok(None)
+    Binary(..) -> Error("the server sent binary for a text column")
+  }
+}
+
+fn create_type_kind(
+  type_code: String,
+  category: String,
+  parsed: List(Int),
+  labels: String,
+  fields: String,
+) {
+  case type_code, category, parsed {
+    "b", "A", [element, _, _, _] -> Ok(Array(element))
+    "b", _, _ -> Ok(Base)
+    "e", _, _ -> Ok(Enum(split(labels, ",")))
+    "c", _, _ ->
+      split(fields, ",")
+      |> try_map(composite_field)
+      |> result.map(Composite)
+    "d", _, [_, base, _, _] -> Ok(Domain(base))
+    "r", _, [_, _, subtype, _] -> Ok(Range(subtype))
+    "m", _, [_, _, _, range_type] -> Ok(Multirange(range_type))
+    _, _, _ -> Ok(Pseudo)
+  }
 }

@@ -124,10 +124,7 @@ pub fn parse_mac_address(text: String) -> Result(MacAddress, NotAMacAddress) {
   split(text, separator)
   |> try_map(serialize_hex_byte)
   |> replace_error(NotAMacAddress)
-  |> try(fn(bytes) {
-    fold(bytes, <<>>, fn(all, byte) { <<all:bits, byte>> })
-    |> bit_array_to_mac_address
-  })
+  |> try(serialize_address_bytes)
 }
 
 /// The text of a MAC address, as PostgreSQL writes it: `08:00:2b:01:02:03`.
@@ -158,12 +155,7 @@ fn parse_network_text(text: String) -> Result(IpNetwork, Nil) {
     }
     Error(Nil) ->
       parse_address(text)
-      |> result.map(fn(address) {
-        IpNetwork(
-          address: address,
-          prefix_length: get_full_prefix_length(address),
-        )
-      })
+      |> result.map(create_network)
   }
 }
 
@@ -171,10 +163,7 @@ fn validate_network(
   network: IpNetwork,
   length_text: String,
 ) -> Result(IpNetwork, Nil) {
-  case
-    to_string(network.prefix_length) == length_text
-    && is_valid_ip_network(network)
-  {
+  case is_valid_network(network, length_text) {
     True -> Ok(network)
     False -> Error(Nil)
   }
@@ -204,13 +193,9 @@ fn is_in_range(value: Int, lowest: Int, highest: Int) -> Bool {
 // before a part `ffff`, the last 2 parts are an IPv4 address.
 fn format_ipv6_text(parts: List(Int)) -> String {
   let #(start, length) = find_longest_zero_run(parts, 0, #(0, 0), #(0, 0))
-  let ipv4_end =
-    start == 0
-    && {
-      length == 6 || { length == 5 && drop(parts, 5) |> first == Ok(0xffff) }
-    }
+  let ipv4_end = has_ipv4_prefix(start, length, parts)
   let text = format_ipv6_parts_text(parts, 0, start, length, ipv4_end, "")
-  case length > 0 && start + length == 8 {
+  case has_trailing_run(length, start) {
     True -> text <> ":"
     False -> text
   }
@@ -303,10 +288,8 @@ fn format_ipv6_parts_text(
         list.map([high / 256, high % 256, low / 256, low % 256], to_string),
         ".",
       )
-    [part, ..rest] -> {
-      let text = text <> get_part_separator(index) <> lowercase(to_base16(part))
-      format_ipv6_parts_text(rest, index + 1, start, length, ipv4_end, text)
-    }
+    [part, ..rest] ->
+      format_next_part(text, index, part, rest, start, length, ipv4_end)
   }
 }
 
@@ -329,4 +312,51 @@ fn get_bytes(bytes: BitArray) -> List(Int) {
     <<byte, rest:bytes>> -> [byte, ..get_bytes(rest)]
     _ -> []
   }
+}
+
+fn append_byte(all, byte) {
+  <<all:bits, byte>>
+}
+
+fn serialize_address_bytes(bytes) {
+  fold(bytes, <<>>, append_byte)
+  |> bit_array_to_mac_address
+}
+
+fn create_network(address) {
+  IpNetwork(address: address, prefix_length: get_full_prefix_length(address))
+}
+
+fn is_valid_network(network: IpNetwork, length_text: String) -> Bool {
+  to_string(network.prefix_length) == length_text
+  && is_valid_ip_network(network)
+}
+
+fn has_embedded_ipv4_suffix(length: Int, parts: List(Int)) -> Bool {
+  length == 5 && drop(parts, 5) |> first == Ok(0xffff)
+}
+
+fn has_ipv4_run(length: Int, parts: List(Int)) -> Bool {
+  length == 6 || { has_embedded_ipv4_suffix(length, parts) }
+}
+
+fn has_trailing_run(length: Int, start: Int) -> Bool {
+  length > 0 && start + length == 8
+}
+
+fn format_next_part(
+  text: String,
+  index: Int,
+  part: Int,
+  rest: List(Int),
+  start: Int,
+  length: Int,
+  ipv4_end: Bool,
+) {
+  let text = text <> get_part_separator(index) <> lowercase(to_base16(part))
+  format_ipv6_parts_text(rest, index + 1, start, length, ipv4_end, text)
+}
+
+fn has_ipv4_prefix(start: Int, length: Int, parts: List(Int)) -> Bool {
+  start == 0 && has_ipv4_run(length, parts)
 }

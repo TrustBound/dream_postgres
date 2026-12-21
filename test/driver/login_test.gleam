@@ -279,11 +279,7 @@ fn build(settings: Settings) -> Result(LoginConfig(String), ConfigError) {
   new(
     user: settings.user,
     database: settings.database,
-    password: case settings.password {
-      TextPassword(text:) -> password(text)
-      FunctionPassword(read:) -> get_password_function(read)
-      NoPasswordGiven -> no_password()
-    },
+    password: create_password(settings),
     parameters: settings.parameters,
     channel_binding: settings.channel_binding,
     protocol_version: settings.protocol_version,
@@ -1179,4 +1175,12 @@ fn state_cases() -> List(StateCase) {
       ParameterStatus("server_version", "17.0"),
     ]),
   ]
+}
+
+fn create_password(settings: Settings) {
+  case settings.password {
+    TextPassword(text:) -> password(text)
+    FunctionPassword(read:) -> get_password_function(read)
+    NoPasswordGiven -> no_password()
+  }
 }

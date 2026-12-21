@@ -62,29 +62,14 @@ pub fn copy_end_answer(
     ExtendedProtocol -> AwaitingReadyForQuery
     SimpleProtocol -> AwaitingStatementResult
   }
-  case message {
-    CommandComplete(tag:) ->
-      handle_command_completion(machine, tag)
-      |> map(get_with_phase(_, phase))
-      |> map(get_wait_with)
-    _ -> unexpected(machine, message)
-  }
+  handle_end_message(message, machine, phase)
 }
 
 /// The copy step's `COPY ... FROM STDIN` reads data now, unless the app
 /// abandoned it before it started: then it gets CopyFail and Sync at once.
 fn copy_in_started(machine: Machine(text)) -> Transition(text) {
   let began = Machine(..machine, phase: CopyingIn, copy_began: True)
-  case machine.copy_mode, machine.copy_abandoned {
-    ExpectCopy(CopyFrom), False ->
-      get_wait_with(Machine(..began, copy_signal: CopyBeganSignal))
-    ExpectCopy(CopyFrom), True ->
-      Continue(
-        send: <<copy_abandonment():bits, sync():bits>>,
-        machine: Machine(..began, copy_in_ended: True),
-      )
-    _, _ -> handle_copy_refusal(machine, copy_refusal(), AwaitingCopyComplete)
-  }
+  handle_copy_in(machine, began)
 }
 
 /// The rows of the copy step's `COPY ... TO STDOUT` follow now. The step
@@ -94,17 +79,7 @@ fn copy_out_started(machine: Machine(text)) -> Transition(text) {
     True -> NoCopySignal
     False -> CopyBeganSignal
   }
-  case machine.copy_mode {
-    ExpectCopy(CopyTo) ->
-      Machine(
-        ..machine,
-        phase: ReadingCopyOut,
-        copy_began: True,
-        copy_signal: signal,
-      )
-      |> get_wait_with
-    _ -> handle_copy_out_refusal(machine)
-  }
+  handle_copy_out(machine, signal)
 }
 
 fn handle_copy_refusal(
@@ -129,8 +104,53 @@ fn handle_copy_out_refusal(machine: Machine(text)) -> Transition(text) {
 /// unless the app abandoned the COPY. The rows of a refused COPY are
 /// dropped.
 fn get_copied_row(machine: Machine(text), row: BitArray) -> Machine(text) {
-  case machine.copy_began && !machine.copy_abandoned {
+  case is_copy_active(machine) {
     True -> Machine(..machine, copy_signal: CopyRowSignal(row))
     False -> machine
   }
+}
+
+fn handle_end_message(
+  message: BackendMessage(text),
+  machine: Machine(text),
+  phase: Phase,
+) {
+  case message {
+    CommandComplete(tag:) ->
+      handle_command_completion(machine, tag)
+      |> map(get_with_phase(_, phase))
+      |> map(get_wait_with)
+    _ -> unexpected(machine, message)
+  }
+}
+
+fn handle_copy_in(machine: Machine(text), began: Machine(text)) {
+  case machine.copy_mode, machine.copy_abandoned {
+    ExpectCopy(CopyFrom), False ->
+      get_wait_with(Machine(..began, copy_signal: CopyBeganSignal))
+    ExpectCopy(CopyFrom), True ->
+      Continue(
+        send: <<copy_abandonment():bits, sync():bits>>,
+        machine: Machine(..began, copy_in_ended: True),
+      )
+    _, _ -> handle_copy_refusal(machine, copy_refusal(), AwaitingCopyComplete)
+  }
+}
+
+fn handle_copy_out(machine: Machine(text), signal: machine.CopySignal) {
+  case machine.copy_mode {
+    ExpectCopy(CopyTo) ->
+      Machine(
+        ..machine,
+        phase: ReadingCopyOut,
+        copy_began: True,
+        copy_signal: signal,
+      )
+      |> get_wait_with
+    _ -> handle_copy_out_refusal(machine)
+  }
+}
+
+fn is_copy_active(machine: Machine(text)) -> Bool {
+  machine.copy_began && !machine.copy_abandoned
 }

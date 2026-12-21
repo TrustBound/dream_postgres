@@ -438,11 +438,8 @@ pub fn serialize_login_message(message: LoginMessage(text)) -> BitArray {
     StartupMessage(config:) -> serialize_startup_message_bytes(config)
     PasswordMessage(password:) ->
       format_typed_message("p", <<password:utf8, 0>>)
-    SaslInitialResponse(mechanism:, first:) -> {
-      let data = format_client_first_message(first)
-      let data_length = byte_size(data)
-      format_typed_message("p", <<mechanism:utf8, 0, data_length:32, data:bits>>)
-    }
+    SaslInitialResponse(mechanism:, first:) ->
+      serialize_client_first(first, mechanism)
     SaslResponse(final:) ->
       format_typed_message("p", format_client_final_message(final))
   }
@@ -673,21 +670,7 @@ fn get_binding_with_tls(
   mechanisms: List(String),
 ) -> Result(ChannelBinding, LoginError(text)) {
   let offers_plus = contains(mechanisms, scram_plus_mechanism)
-  case setting, offers_plus {
-    DisableChannelBinding, _ ->
-      get_scram_without_plus(mechanisms, ClientWithoutChannelBinding)
-    PreferChannelBinding, True | RequireChannelBinding, True ->
-      get_end_point_binding(certificate)
-    PreferChannelBinding, False ->
-      get_scram_without_plus(mechanisms, ServerWithoutChannelBinding)
-    RequireChannelBinding, False -> {
-      use _ <- try(get_scram_without_plus(
-        mechanisms,
-        ClientWithoutChannelBinding,
-      ))
-      Error(ChannelBindingNotOffered(SaslLogin(mechanisms)))
-    }
-  }
+  get_tls_binding(setting, offers_plus, mechanisms, certificate)
 }
 
 fn get_scram_without_plus(
@@ -769,18 +752,7 @@ fn handle_ready_for_query(
   message: BackendMessage(text),
 ) -> Result(LoginStep(text), LoginError(text)) {
   let progress = state.progress
-  case message {
-    ParameterStatus(name:, value:) -> {
-      let server_parameters = insert(progress.parameters, name, value)
-      apply_progress(state, Progress(..progress, parameters: server_parameters))
-    }
-    BackendKeyData(process_id:, secret_key:) -> {
-      let cancel_key = Some(CancelKey(process_id:, secret_key:))
-      apply_progress(state, Progress(..progress, cancel_key:))
-    }
-    ReadyForQuery(status:) -> Ok(LoggedIn(outcome(progress, status)))
-    _ -> Error(UnexpectedMessage(message))
-  }
+  handle_ready_message(message, progress, state)
 }
 
 fn apply_progress(
@@ -841,4 +813,67 @@ fn get_version_code(version: ProtocolVersion) -> Int {
 fn format_typed_message(type_byte: String, body: BitArray) -> BitArray {
   let length = byte_size(body) + 4
   <<type_byte:utf8, length:32, body:bits>>
+}
+
+fn serialize_client_first(first: ClientFirst, mechanism: String) {
+  let data = format_client_first_message(first)
+  let data_length = byte_size(data)
+  format_typed_message("p", <<mechanism:utf8, 0, data_length:32, data:bits>>)
+}
+
+fn validate_non_plus(mechanisms: List(String)) {
+  use _ <- try(get_scram_without_plus(mechanisms, ClientWithoutChannelBinding))
+  Error(ChannelBindingNotOffered(SaslLogin(mechanisms)))
+}
+
+fn get_tls_binding(
+  setting: ChannelBindingSetting,
+  offers_plus: Bool,
+  mechanisms: List(String),
+  certificate: BitArray,
+) {
+  case setting, offers_plus {
+    DisableChannelBinding, _ ->
+      get_scram_without_plus(mechanisms, ClientWithoutChannelBinding)
+    PreferChannelBinding, True | RequireChannelBinding, True ->
+      get_end_point_binding(certificate)
+    PreferChannelBinding, False ->
+      get_scram_without_plus(mechanisms, ServerWithoutChannelBinding)
+    RequireChannelBinding, False -> validate_non_plus(mechanisms)
+  }
+}
+
+fn handle_status(
+  progress: Progress(text),
+  name: String,
+  value: text,
+  state: LoginState(text),
+) {
+  let server_parameters = insert(progress.parameters, name, value)
+  apply_progress(state, Progress(..progress, parameters: server_parameters))
+}
+
+fn handle_key(
+  state: LoginState(text),
+  progress: Progress(text),
+  process_id,
+  secret_key,
+) {
+  let cancel_key = Some(CancelKey(process_id:, secret_key:))
+  apply_progress(state, Progress(..progress, cancel_key:))
+}
+
+fn handle_ready_message(
+  message: BackendMessage(text),
+  progress: Progress(text),
+  state: LoginState(text),
+) {
+  case message {
+    ParameterStatus(name:, value:) ->
+      handle_status(progress, name, value, state)
+    BackendKeyData(process_id:, secret_key:) ->
+      handle_key(state, progress, process_id, secret_key)
+    ReadyForQuery(status:) -> Ok(LoggedIn(outcome(progress, status)))
+    _ -> Error(UnexpectedMessage(message))
+  }
 }

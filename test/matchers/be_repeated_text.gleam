@@ -44,12 +44,11 @@ fn check_text(
     text
     |> drop_start(length(prefix))
     |> drop_end(length(suffix))
-  let has_edges = starts_with(text, prefix) && ends_with(text, suffix)
-  let is_repeated =
-    length(middle) == count && replace(middle, character, "") == ""
-  case has_edges && is_repeated {
-    True -> MatchOk(text)
-    False -> repeated_text_failure(text)
+  let has_edges = has_boundaries(text, prefix, suffix)
+  let is_repeated = is_repeated_text(middle, count, character)
+  case has_edges, is_repeated {
+    True, True -> MatchOk(text)
+    _, _ -> repeated_text_failure(text)
   }
 }
 
@@ -62,4 +61,12 @@ fn repeated_text_failure(text: String) -> MatchResult(String) {
       description: "Expected the prefix, the repeated character and the suffix",
     )),
   ))
+}
+
+fn has_boundaries(text: String, prefix: String, suffix: String) -> Bool {
+  starts_with(text, prefix) && ends_with(text, suffix)
+}
+
+fn is_repeated_text(middle: String, count: Int, character: String) -> Bool {
+  length(middle) == count && replace(middle, character, "") == ""
 }

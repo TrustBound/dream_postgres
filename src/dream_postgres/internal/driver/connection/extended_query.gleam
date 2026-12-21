@@ -6,7 +6,7 @@ import dream_postgres/internal/driver/connection/call.{
 }
 import dream_postgres/internal/driver/connection/outcome.{type Outcome}
 import dream_postgres/internal/driver/connection/process_message.{
-  CachedDescription, FixedStatementRunRequest, ServerDescription,
+  type Prepared, CachedDescription, FixedStatementRunRequest, ServerDescription,
 }
 import dream_postgres/internal/driver/connection/request_failure.{
   type FixedStatementError, type PrepareError, type RunError,
@@ -70,7 +70,7 @@ pub fn prepare(
       run: PrepareFailed,
     )
   }
-  |> map(fn(prepared) { prepared.description })
+  |> map(get_description)
 }
 
 /// Prepares a statement and gives the server's description of it now. A
@@ -118,7 +118,7 @@ pub fn load_current_type(
       run: PrepareFailed,
     )
   }
-  |> map(fn(prepared) { prepared.description })
+  |> map(get_description)
 }
 
 /// Runs a statement with its parameters. Each cell carries its own format.
@@ -256,4 +256,8 @@ fn run_without_span(
     connection,
     run: RunFailed,
   )
+}
+
+fn get_description(prepared: Prepared(text)) {
+  prepared.description
 }

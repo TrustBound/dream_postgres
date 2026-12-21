@@ -42,10 +42,11 @@ import dream_postgres/interceptor.{
   row_feed_to_hidden,
 }
 import dream_postgres/internal/copy/request
-import dream_postgres/internal/query/definition
+import dream_postgres/internal/query/definition.{apply_cell_change}
 import dream_postgres/raw.{
-  type Cell, type CommandResult, type StatementDescription, type TypeDescription,
-  Binary, CommandResult, Null, Text,
+  type Cell, type ColumnDescription, type CommandResult,
+  type StatementDescription, type TypeDescription, Binary, CommandResult, Null,
+  Text,
 }
 import dream_uuid
 import gleam/bit_array.{base16_encode}
@@ -224,14 +225,14 @@ fn apply_cell_policy(
 ) -> Cell {
   case policy {
     UuidNormalizer(key, kept) ->
-      uuid_cell(
+      apply_uuid_cell(
         type_description,
         cell,
         uuid_change(key, kept, _),
         apply_sql_policy(_, policy),
       )
     TimestampNormalizer(window) ->
-      timestamp_cell(type_description, cell, window)
+      apply_timestamp_cell(type_description, cell, window)
   }
 }
 
@@ -244,7 +245,7 @@ fn apply_typed_policy(
 }
 
 fn apply_field_policy(value, policy: Normalizer) {
-  definition.apply_cell_change(value, fn(description, cell) {
+  apply_cell_change(value, fn(description, cell) {
     apply_typed_policy(description, cell, policy)
   })
 }
@@ -286,14 +287,7 @@ fn changed_answer(answer: Answer, policy: Normalizer) -> Answer {
         ),
       )
     SqlAnswer(results:) ->
-      SqlAnswer(
-        results: list.map(results, fn(sql_result: CommandResult) {
-          CommandResult(
-            ..sql_result,
-            rows: apply_row_changes(sql_result.rows, [], policy),
-          )
-        }),
-      )
+      SqlAnswer(results: list.map(results, apply_result_changes(_, policy)))
     CopyFromAnswer(..) -> answer
     CopyToAnswer(description:, types:, rows:) ->
       CopyToAnswer(
@@ -314,12 +308,7 @@ fn get_column_types(
   description: StatementDescription(String),
   types: List(TypeDescription),
 ) -> List(Option(TypeDescription)) {
-  list.map(description.columns, fn(answer_column) {
-    find(types, fn(type_description) {
-      type_description.id == answer_column.type_id
-    })
-    |> from_result
-  })
+  list.map(description.columns, get_column_type(_, types))
 }
 
 fn apply_row_changes(
@@ -329,7 +318,7 @@ fn apply_row_changes(
 ) -> List(List(Cell)) {
   list.map(rows, fn(row) {
     index_map(row, fn(row_cell, position) {
-      apply_cell_policy(get_type_at(types, position), row_cell, policy)
+      apply_row_change(row_cell, position, types, policy)
     })
   })
 }
@@ -347,7 +336,7 @@ fn get_type_at(
 
 // The cell with each UUID in it replaced: the bytes of a `uuid` cell, and
 // the text of a text cell.
-fn uuid_cell(
+fn apply_uuid_cell(
   type_description: Option(TypeDescription),
   cell: Cell,
   change_uuid: fn(String) -> UuidChange,
@@ -358,13 +347,13 @@ fn uuid_cell(
       Binary(apply_uuid_byte_change(bytes, change_uuid(serialize_uuid(bytes))))
     "jsonb", Binary(<<1, json:bytes>>) ->
       Binary(<<1, apply_text_changes(json, change_text):bits>>)
-    name, Binary(bytes) -> text_type_cell(name, bytes, change_text)
+    name, Binary(bytes) -> apply_text_type_cell(name, bytes, change_text)
     _, Text(bytes) -> Text(apply_text_changes(bytes, change_text))
     _, Null -> Null
   }
 }
 
-fn text_type_cell(
+fn apply_text_type_cell(
   name: String,
   bytes: BitArray,
   change_text: fn(String) -> String,
@@ -377,7 +366,7 @@ fn text_type_cell(
 
 fn get_type_name(type_description: Option(TypeDescription)) -> String {
   type_description
-  |> option.map(fn(described) { described.name })
+  |> option.map(get_description_name)
   |> unwrap("")
 }
 
@@ -387,7 +376,7 @@ fn apply_text_changes(
   change_text: fn(String) -> String,
 ) -> BitArray {
   bit_array.to_string(bytes)
-  |> result.map(fn(text) { bit_array.from_string(change_text(text)) })
+  |> result.map(apply_utf8_change(_, change_text))
   |> result.unwrap(bytes)
 }
 
@@ -405,16 +394,7 @@ fn apply_uuid_replacements_from(
   done: List(String),
 ) -> String {
   let candidate = slice(text, 0, 36)
-  case dream_uuid.from_string(candidate), pop_grapheme(text) {
-    Ok(_uuid), _ ->
-      apply_uuid_replacements_from(drop_start(text, 36), change_uuid, [
-        apply_uuid_text_change(candidate, change_uuid(candidate)),
-        ..done
-      ])
-    Error(_not_uuid), Ok(#(first, rest)) ->
-      apply_uuid_replacements_from(rest, change_uuid, [first, ..done])
-    Error(_not_uuid), Error(Nil) -> concat(reverse(done))
-  }
+  apply_uuid_candidate(candidate, text, change_uuid, done)
 }
 
 fn apply_uuid_text_change(uuid_text: String, change: UuidChange) -> String {
@@ -531,7 +511,7 @@ fn store_map(map_key: Reference, uuid_map: UuidMap) -> Nil
 
 // --- Timestamps ---------------------------------------------------------------------
 
-fn timestamp_cell(
+fn apply_timestamp_cell(
   type_description: Option(TypeDescription),
   cell: Cell,
   window: Int,
@@ -539,12 +519,12 @@ fn timestamp_cell(
   case get_type_name(type_description), cell {
     "timestamp", Binary(<<microseconds:signed-size(64)>>)
     | "timestamptz", Binary(<<microseconds:signed-size(64)>>)
-    -> near_now_cell(microseconds, window)
+    -> apply_near_now_cell(microseconds, window)
     _, Binary(..) | _, Text(..) | _, Null -> cell
   }
 }
 
-fn near_now_cell(microseconds: Int, window: Int) -> Cell {
+fn apply_near_now_cell(microseconds: Int, window: Int) -> Cell {
   case absolute_value(microseconds - now_microseconds()) <= window {
     True -> Binary(<<fixed_timestamp_microseconds:size(64)>>)
     False -> Binary(<<microseconds:size(64)>>)
@@ -563,4 +543,53 @@ fn apply_parameter_change(parameter: Field, policy: Normalizer) -> Field {
   |> field_to_hidden
   |> apply_field_policy(policy)
   |> hidden_to_field
+}
+
+fn apply_result_changes(sql_result: CommandResult, policy) {
+  CommandResult(
+    ..sql_result,
+    rows: apply_row_changes(sql_result.rows, [], policy),
+  )
+}
+
+fn has_column_type(
+  type_description: TypeDescription,
+  answer_column: ColumnDescription(String),
+) -> Bool {
+  type_description.id == answer_column.type_id
+}
+
+fn get_column_type(answer_column, types) {
+  find(types, has_column_type(_, answer_column))
+  |> from_result
+}
+
+fn apply_row_change(row_cell, position, types, policy) {
+  apply_cell_policy(get_type_at(types, position), row_cell, policy)
+}
+
+fn get_description_name(described: TypeDescription) {
+  described.name
+}
+
+fn apply_utf8_change(text, change_text) {
+  bit_array.from_string(change_text(text))
+}
+
+fn apply_uuid_candidate(
+  candidate: String,
+  text: String,
+  change_uuid: fn(String) -> UuidChange,
+  done: List(String),
+) {
+  case dream_uuid.from_string(candidate), pop_grapheme(text) {
+    Ok(_uuid), _ ->
+      apply_uuid_replacements_from(drop_start(text, 36), change_uuid, [
+        apply_uuid_text_change(candidate, change_uuid(candidate)),
+        ..done
+      ])
+    Error(_not_uuid), Ok(#(first, rest)) ->
+      apply_uuid_replacements_from(rest, change_uuid, [first, ..done])
+    Error(_not_uuid), Error(Nil) -> concat(reverse(done))
+  }
 }

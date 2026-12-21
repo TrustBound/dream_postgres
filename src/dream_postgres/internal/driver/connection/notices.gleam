@@ -35,14 +35,7 @@ pub fn add_asynchronous_messages(
     ->
       deliver(subscriber, Notification(process_id:, channel:, payload:))
       |> add_notifications(state, _)
-    Notice(report:), _subscriber -> {
-      let state = run_notice_delivery(state, report)
-      State(
-        ..state,
-        pending: [message, ..state.pending],
-        warning_code: get_later_warning_code(state.warning_code, report.code),
-      )
-    }
+    Notice(report:), _subscriber -> handle_notice(state, report, message)
     query_step.Notification(..), None | ParameterChanged(..), _subscriber ->
       State(..state, pending: [message, ..state.pending])
   }
@@ -176,4 +169,17 @@ fn handle_message(
       State(..state, parameters: insert(state.parameters, name, value))
     _notice_or_notification -> add_asynchronous_messages(state, message)
   }
+}
+
+fn handle_notice(
+  state: State(text),
+  report: ServerReport(text),
+  message: AsynchronousMessage(text),
+) {
+  let state = run_notice_delivery(state, report)
+  State(
+    ..state,
+    pending: [message, ..state.pending],
+    warning_code: get_later_warning_code(state.warning_code, report.code),
+  )
 }

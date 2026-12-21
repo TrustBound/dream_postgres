@@ -641,10 +641,8 @@ fn parse_report_fields(
 ) -> Result(List(#(Int, BitArray)), ProtocolError) {
   case bytes {
     <<0>> -> Ok(reverse(collected))
-    <<code, after_code:bytes>> if code != 0 -> {
-      use #(value, rest) <- try(parse_bytes(after_code, type_byte))
-      parse_report_fields(rest, type_byte, [#(code, value), ..collected])
-    }
+    <<code, after_code:bytes>> if code != 0 ->
+      parse_report_field(after_code, type_byte, code, collected)
     _ -> Error(InvalidMessageBody(type_byte))
   }
 }
@@ -833,4 +831,14 @@ fn parse_end_of_body(
     <<>> -> Ok(value)
     _ -> Error(InvalidMessageBody(type_byte))
   }
+}
+
+fn parse_report_field(
+  after_code: BitArray,
+  type_byte: Int,
+  code: Int,
+  collected: List(#(Int, BitArray)),
+) {
+  use #(value, rest) <- try(parse_bytes(after_code, type_byte))
+  parse_report_fields(rest, type_byte, [#(code, value), ..collected])
 }

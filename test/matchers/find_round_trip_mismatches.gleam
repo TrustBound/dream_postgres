@@ -2,8 +2,8 @@
 //// the SqlState type.
 
 import dream_postgres/sql_state.{
-  UnlistedClass, get_sql_state_class, get_sql_state_name, parse_sql_state,
-  sql_state_to_string,
+  type SqlState, UnlistedClass, get_sql_state_class, get_sql_state_name,
+  parse_sql_state, sql_state_to_string,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/list.{filter}
@@ -36,7 +36,15 @@ pub fn find_round_trip_mismatches(
 fn does_not_round_trip(named_code: #(String, String)) -> Bool {
   let #(code, condition_name) = named_code
   let parsed = parse_sql_state(code)
+  has_name_mismatch(parsed, code, condition_name)
+  || get_sql_state_class(parsed) == UnlistedClass(slice(code, 0, 2))
+}
+
+fn has_name_mismatch(
+  parsed: SqlState,
+  code: String,
+  condition_name: String,
+) -> Bool {
   sql_state_to_string(parsed) != code
   || get_sql_state_name(parsed) != Ok(condition_name)
-  || get_sql_state_class(parsed) == UnlistedClass(slice(code, 0, 2))
 }

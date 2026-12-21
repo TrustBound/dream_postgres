@@ -59,13 +59,7 @@ pub fn deserialize_int(
   _lookup: TypeLookup,
 ) -> Result(Int, DecodeIssue) {
   use bytes <- try(serialize_binary_bytes(value))
-  case description.name, bytes {
-    "oid", <<number:unsigned-size(32)>> -> Ok(number)
-    _, <<number:signed-size(16)>> -> Ok(number)
-    _, <<number:signed-size(32)>> -> Ok(number)
-    _, <<number:signed-size(64)>> -> Ok(number)
-    _, _ -> Error(create_size_error(description, bytes))
-  }
+  deserialize_int_bytes(description, bytes)
 }
 
 // --- money ---------------------------------------------------------------------
@@ -168,15 +162,7 @@ pub fn deserialize_float(
   _lookup: TypeLookup,
 ) -> Result(Float, DecodeIssue) {
   use bytes <- try(serialize_binary_bytes(value))
-  case bytes {
-    <<number:float-size(32)>> -> Ok(number)
-    <<number:float-size(64)>> -> Ok(number)
-    <<sign:size(1), 255:size(8), fraction:size(23)>> ->
-      Error(OutOfRange(parse_special_float(sign, fraction)))
-    <<sign:size(1), 2047:size(11), fraction:size(52)>> ->
-      Error(OutOfRange(parse_special_float(sign, fraction)))
-    _ -> Error(create_size_error(description, bytes))
-  }
+  deserialize_float_bytes(bytes, description)
 }
 
 // --- bool ----------------------------------------------------------------------
@@ -205,11 +191,7 @@ pub fn deserialize_bool(
   _lookup: TypeLookup,
 ) -> Result(Bool, DecodeIssue) {
   use bytes <- try(serialize_binary_bytes(value))
-  case bytes {
-    <<1>> -> Ok(True)
-    <<0>> -> Ok(False)
-    _ -> Error(create_size_error(description, bytes))
-  }
+  deserialize_bool_bytes(bytes, description)
 }
 
 // --- text ----------------------------------------------------------------------
@@ -306,15 +288,53 @@ fn validate_range(
   highest: Int,
   type_name: String,
 ) -> Result(Nil, String) {
-  case value >= lowest && value <= highest {
+  case is_in_range(value, lowest, highest) {
     True -> Ok(Nil)
     False -> Error(int.to_string(value) <> " is out of range for " <> type_name)
   }
 }
 
 fn serialize_float4(value: Float) -> Result(Cell, String) {
-  case value >. largest_float4 || value <. 0.0 -. largest_float4 {
+  case is_float4_overflow(value) {
     True -> Error(float.to_string(value) <> " is out of range for float4")
     False -> Ok(Binary(<<value:float-size(32)>>))
   }
+}
+
+fn deserialize_int_bytes(description: TypeDescription, bytes: BitArray) {
+  case description.name, bytes {
+    "oid", <<number:unsigned-size(32)>> -> Ok(number)
+    _, <<number:signed-size(16)>> -> Ok(number)
+    _, <<number:signed-size(32)>> -> Ok(number)
+    _, <<number:signed-size(64)>> -> Ok(number)
+    _, _ -> Error(create_size_error(description, bytes))
+  }
+}
+
+fn deserialize_float_bytes(bytes: BitArray, description: TypeDescription) {
+  case bytes {
+    <<number:float-size(32)>> -> Ok(number)
+    <<number:float-size(64)>> -> Ok(number)
+    <<sign:size(1), 255:size(8), fraction:size(23)>> ->
+      Error(OutOfRange(parse_special_float(sign, fraction)))
+    <<sign:size(1), 2047:size(11), fraction:size(52)>> ->
+      Error(OutOfRange(parse_special_float(sign, fraction)))
+    _ -> Error(create_size_error(description, bytes))
+  }
+}
+
+fn deserialize_bool_bytes(bytes: BitArray, description: TypeDescription) {
+  case bytes {
+    <<1>> -> Ok(True)
+    <<0>> -> Ok(False)
+    _ -> Error(create_size_error(description, bytes))
+  }
+}
+
+fn is_in_range(value: Int, lowest: Int, highest: Int) -> Bool {
+  value >= lowest && value <= highest
+}
+
+fn is_float4_overflow(value: Float) -> Bool {
+  value >. largest_float4 || value <. 0.0 -. largest_float4
 }

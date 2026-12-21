@@ -53,9 +53,9 @@ import dream_postgres/error.{
   RecordingNotFound, RecordingNotWritten,
 }
 import dream_postgres/interceptor.{
-  type Interceptor, type Outcome, type Request, CopyFrom, CopyFromAnswer, CopyTo,
-  CopyToAnswer, Sql, SqlAnswer, Statement, StatementAnswer, copy_rows_to_hidden,
-  hidden_to_copy_rows, row_feed_to_hidden,
+  type Answer, type Interceptor, type Outcome, type Request, CopyFrom,
+  CopyFromAnswer, CopyTo, CopyToAnswer, Sql, SqlAnswer, Statement,
+  StatementAnswer, copy_rows_to_hidden, hidden_to_copy_rows, row_feed_to_hidden,
 }
 import dream_postgres/internal/copy/request.{
   type RowFeed, type RowWatcher, RecordedRows, RowWatcher, copy_rows,
@@ -65,9 +65,9 @@ import dream_postgres/internal/query/definition.{
 }
 import dream_postgres/internal/recorder/recorder_process.{handle_message}
 import dream_postgres/internal/recorder/recorder_state.{
-  type Message, type Session, type State, AbortedBy, OwnerDown, PassingThrough,
-  PlayingBack, Save, Saving, State, Stop, Take, claim, handle_recorder_down,
-  start_failure,
+  type Message, type Session, type State, type WriteSeen, AbortedBy, OwnerDown,
+  PassingThrough, PlayingBack, Save, Saving, State, Stop, Take, claim,
+  handle_recorder_down, start_failure,
 }
 import dream_postgres/internal/recorder/recording_file.{
   is_file, load_recording, save_recording,
@@ -313,9 +313,7 @@ pub fn start_recorder(
   builder: RecorderBuilder,
 ) -> Result(Recorder, Error(PostgresError)) {
   let owner = self()
-  new_with_initialiser(5000, fn(subject) {
-    Ok(initialised(builder, owner, subject))
-  })
+  new_with_initialiser(5000, start_session(_, builder, owner))
   |> on_message(handle_message)
   |> start
   |> map_error(RecorderNotStarted)
@@ -335,9 +333,7 @@ pub fn attachment(active_recorder: Recorder, secrets: Secrets) -> Attachment {
     PlayingBack ->
       NoPool(
         Replay(
-          answer: fn(request) {
-            ask(active_recorder, Take(request, secrets, _)) |> flatten
-          },
+          answer: load_request(_, active_recorder, secrets),
           aborted_by: fn() { ask(active_recorder, AbortedBy) },
         ),
         recorder: active_recorder,
@@ -353,7 +349,7 @@ pub fn stop(active_recorder: Recorder) -> Nil {
   let monitor = process.monitor(active_recorder.pid)
   send(active_recorder.subject, Stop)
   new_selector()
-  |> select_specific_monitor(monitor, fn(_down: Down) { Nil })
+  |> select_specific_monitor(monitor, ignore_down)
   |> selector_receive_forever
 }
 
@@ -393,19 +389,11 @@ pub fn stop(active_recorder: Recorder) -> Nil {
 /// }
 /// ```
 pub fn create_sql_and_parameters_key(request: Request) -> String {
-  let parameter_lines =
-    index_map(request.parameters, fn(parameter, position) {
-      "$" <> to_string(position + 1) <> " " <> format_field_text(parameter)
-    })
+  let parameter_lines = index_map(request.parameters, format_parameter)
   let row_lines = case request.kind {
     CopyFrom(rows:, ..) ->
       run_row_feed(row_feed_to_hidden(rows), [])
-      |> index_map(fn(row, number) {
-        "row "
-        <> to_string(number + 1)
-        <> " "
-        <> join(list.map(row, format_parameter_text), ", ")
-      })
+      |> index_map(format_row)
     Statement | Sql | CopyTo -> []
   }
   join([create_sql_key(request), ..append(parameter_lines, row_lines)], "\n")
@@ -506,16 +494,16 @@ fn initialised(
     key: builder.key,
     interceptors: builder.interceptors,
     saved: [],
-    waiting: result.map(loaded, fn(session) { session.1 })
+    waiting: result.map(loaded, get_session_entries)
       |> unwrap([]),
     aborted_by: None,
   ))
   |> selecting(
     new_selector()
     |> select(subject)
-    |> select_specific_monitor(owner_monitor, fn(_down: Down) { OwnerDown }),
+    |> select_specific_monitor(owner_monitor, create_owner_down),
   )
-  |> returning(#(subject, result.map(loaded, fn(session) { session.0 })))
+  |> returning(#(subject, result.map(loaded, get_session_mode)))
 }
 
 // Takes the path for this process, then makes the file or reads it.
@@ -527,17 +515,7 @@ fn load(
     True -> Ok(Nil)
     False -> Error(RecordingInUse(path:))
   })
-  case builder.mode, is_file(path) {
-    Record, _ | RecordMissing, False ->
-      save_recording(path, [])
-      |> replace(#(Saving, []))
-      |> map_error(RecordingNotWritten(path, _))
-    Playback, True | RecordMissing, True ->
-      load_recording(path)
-      |> result.map(fn(entries) { #(PlayingBack, entries) })
-    Playback, False -> Error(RecordingNotFound(path:))
-    Passthrough, _ -> Ok(#(PassingThrough, []))
-  }
+  load_by_mode(builder, path)
 }
 
 // Sends a message to the recorder and waits for its answer. A recorder
@@ -576,6 +554,138 @@ fn record(
   let outcome = next(watched_request(request, seen))
   let events = load_all(seen, [])
   let copy = written_request(request, events)
+  record_outcome(outcome, active_recorder, secrets, copy, events)
+}
+
+fn save(
+  active_recorder: Recorder,
+  secrets: Secrets,
+  copy: Request,
+  outcome: Outcome,
+  types: List(TypeDescription),
+) -> Outcome {
+  ask(active_recorder, Save(copy, outcome, types, secrets, _))
+  |> flatten
+  |> try(get_saved_outcome(_, outcome))
+}
+
+// Sees each row of a `copy_to`, and saves the stream when it ends.
+fn stream_watcher(
+  active_recorder: Recorder,
+  secrets: Secrets,
+  copy: Request,
+  description: StatementDescription(String),
+  types: List(TypeDescription),
+  rows: List(List(Cell)),
+) -> RowWatcher {
+  RowWatcher(
+    take: fn(cells) {
+      stream_watcher(active_recorder, secrets, copy, description, types, [
+        cells,
+        ..rows
+      ])
+    },
+    finish: save_stream(
+      _,
+      rows,
+      active_recorder,
+      secrets,
+      copy,
+      types,
+      description,
+    ),
+  )
+}
+
+// --- Saving -------------------------------------------------------------------------
+
+// --- Playback -----------------------------------------------------------------------
+
+fn start_session(subject, builder, owner) {
+  Ok(initialised(builder, owner, subject))
+}
+
+fn load_request(request, active_recorder, secrets) {
+  ask(active_recorder, Take(request, secrets, _)) |> flatten
+}
+
+fn ignore_down(_down: Down) {
+  Nil
+}
+
+fn format_parameter(parameter, position) {
+  "$" <> to_string(position + 1) <> " " <> format_field_text(parameter)
+}
+
+fn format_row(row, number) {
+  "row "
+  <> to_string(number + 1)
+  <> " "
+  <> join(list.map(row, format_parameter_text), ", ")
+}
+
+fn get_session_entries(session: #(Session, List(RecordedEntry))) {
+  session.1
+}
+
+fn create_owner_down(_down: Down) {
+  OwnerDown
+}
+
+fn get_session_mode(session: #(Session, List(RecordedEntry))) {
+  session.0
+}
+
+fn create_playback(entries) {
+  #(PlayingBack, entries)
+}
+
+fn get_saved_outcome(_saved, outcome) {
+  outcome
+}
+
+fn save_stream(
+  ending,
+  rows,
+  active_recorder,
+  secrets,
+  copy,
+  types,
+  description,
+) {
+  let outcome =
+    Ok(CopyToAnswer(
+      description:,
+      types:,
+      rows: hidden_to_copy_rows(
+        copy_rows(RecordedRows(rows: reverse(rows), ending:), []),
+      ),
+    ))
+  save(active_recorder, secrets, copy, outcome, get_every_type([], types))
+  |> replace(Nil)
+}
+
+fn load_by_mode(builder: RecorderBuilder, path: String) {
+  case builder.mode, is_file(path) {
+    Record, _ | RecordMissing, False ->
+      save_recording(path, [])
+      |> replace(#(Saving, []))
+      |> map_error(RecordingNotWritten(path, _))
+    Playback, True | RecordMissing, True ->
+      load_recording(path)
+      |> result.map(create_playback)
+    Playback, False -> Error(RecordingNotFound(path:))
+    Passthrough, _ -> Ok(#(PassingThrough, []))
+  }
+}
+
+fn record_outcome(
+  outcome: Result(Answer, Reason),
+  active_recorder: Recorder,
+  secrets: Secrets,
+  copy: Request,
+  events: List(WriteSeen),
+) {
   case outcome {
     Ok(CopyToAnswer(description:, types:, rows:)) ->
       Ok(CopyToAnswer(
@@ -599,49 +709,3 @@ fn record(
       save(active_recorder, secrets, copy, outcome, get_every_type(events, []))
   }
 }
-
-fn save(
-  active_recorder: Recorder,
-  secrets: Secrets,
-  copy: Request,
-  outcome: Outcome,
-  types: List(TypeDescription),
-) -> Outcome {
-  ask(active_recorder, Save(copy, outcome, types, secrets, _))
-  |> flatten
-  |> try(fn(_saved) { outcome })
-}
-
-// Sees each row of a `copy_to`, and saves the stream when it ends.
-fn stream_watcher(
-  active_recorder: Recorder,
-  secrets: Secrets,
-  copy: Request,
-  description: StatementDescription(String),
-  types: List(TypeDescription),
-  rows: List(List(Cell)),
-) -> RowWatcher {
-  RowWatcher(
-    take: fn(cells) {
-      stream_watcher(active_recorder, secrets, copy, description, types, [
-        cells,
-        ..rows
-      ])
-    },
-    finish: fn(ending) {
-      let outcome =
-        Ok(CopyToAnswer(
-          description:,
-          types:,
-          rows: hidden_to_copy_rows(
-            copy_rows(RecordedRows(rows: reverse(rows), ending:), []),
-          ),
-        ))
-      save(active_recorder, secrets, copy, outcome, get_every_type([], types))
-      |> replace(Nil)
-    },
-  )
-}
-// --- Saving -------------------------------------------------------------------------
-
-// --- Playback -----------------------------------------------------------------------

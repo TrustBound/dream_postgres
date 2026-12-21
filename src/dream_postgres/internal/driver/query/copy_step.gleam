@@ -233,12 +233,7 @@ fn get_continued_copy(
   machine: Machine(text),
 ) -> CopyStep(text) {
   let state = CopyState(Machine(..machine, copy_signal: NoCopySignal))
-  case machine.copy_signal, send {
-    CopyBeganSignal, _ -> CopyStarted(state)
-    CopyRowSignal(row:), _ -> CopyRow(row, state)
-    NoCopySignal, <<>> -> CopyWait(state)
-    NoCopySignal, _ -> CopySend(send, state)
-  }
+  handle_copy_signal(machine, send, state)
 }
 
 fn copy_outcome(
@@ -251,9 +246,26 @@ fn copy_outcome(
   }
   // A refused COPY that ended with no error is a COPY TO STDOUT that ran
   // to its end: it completed, as a statement that is not a COPY does.
+  create_copy_outcome(machine, copy_result)
+  |> outcome(machine, status, _)
+}
+
+fn handle_copy_signal(
+  machine: Machine(text),
+  send: BitArray,
+  state: CopyState(text),
+) {
+  case machine.copy_signal, send {
+    CopyBeganSignal, _ -> CopyStarted(state)
+    CopyRowSignal(row:), _ -> CopyRow(row, state)
+    NoCopySignal, <<>> -> CopyWait(state)
+    NoCopySignal, _ -> CopySend(send, state)
+  }
+}
+
+fn create_copy_outcome(machine: Machine(text), copy_result: CopyResult) {
   case machine.copy_refused, machine.error {
     True, None -> Ok(copy_result)
     _, _ -> handle_result(machine, copy_result)
   }
-  |> outcome(machine, status, _)
 }

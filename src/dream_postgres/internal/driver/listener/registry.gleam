@@ -182,16 +182,9 @@ fn handle_registry_message(
   case message {
     SubscribeRequest(channel:, subscriber:, owner:, reply: reply_to) ->
       continue(add_subscriber(state, channel, subscriber, owner, reply_to))
-    UnsubscribeRequest(subscription:, reply: reply_to) -> {
-      let state = remove_subscriber(state, subscription.monitor)
-      reply(reply_to, Nil)
-      continue(state)
-    }
-    StopRequest(reply: reply_to) -> {
-      stop_session(state)
-      reply(reply_to, Nil)
-      stop()
-    }
+    UnsubscribeRequest(subscription:, reply: reply_to) ->
+      handle_unsubscribe(state, subscription, reply_to)
+    StopRequest(reply: reply_to) -> stop_registry(state, reply_to)
     SessionStarted(session:, pid:) ->
       continue(handle_session_start(state, session, pid))
     SessionUp -> continue(handle_session_ready(state))
@@ -404,11 +397,7 @@ fn deliver(
 fn tell(
   message: ListenerMessage,
 ) -> fn(RegistryState, #(Monitor, Subscriber)) -> RegistryState {
-  fn(state: RegistryState, entry: #(Monitor, Subscriber)) {
-    let #(monitor, subscriber) = entry
-    sink.deliver(subscriber.sink, message)
-    |> store_subscriber(state, monitor, _)
-  }
+  fn(state, entry) { notify_subscriber(state, entry, message) }
 }
 
 fn store_subscriber(
@@ -517,4 +506,30 @@ fn find_subscribers(state: RegistryState, channel: String) -> List(Subscriber) {
 
 fn is_on_channel(subscriber: Subscriber, channel: String) -> Bool {
   subscriber.channel == channel
+}
+
+fn notify_subscriber(
+  state: RegistryState,
+  entry: #(Monitor, Subscriber),
+  message,
+) {
+  let #(monitor, subscriber) = entry
+  sink.deliver(subscriber.sink, message)
+  |> store_subscriber(state, monitor, _)
+}
+
+fn handle_unsubscribe(
+  state: RegistryState,
+  subscription: Subscription,
+  reply_to: ReplyTo(Nil),
+) {
+  let state = remove_subscriber(state, subscription.monitor)
+  reply(reply_to, Nil)
+  continue(state)
+}
+
+fn stop_registry(state: RegistryState, reply_to: ReplyTo(Nil)) {
+  stop_session(state)
+  reply(reply_to, Nil)
+  stop()
 }

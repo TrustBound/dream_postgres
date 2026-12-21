@@ -855,14 +855,7 @@ fn start_when_free_until(
     |> mode(Passthrough)
     |> start_recorder
   let expired = now_milliseconds() > deadline
-  case started, expired {
-    Ok(test_recorder), _ -> Ok(test_recorder)
-    Error(failure), True -> Error(failure)
-    Error(_held), False -> {
-      sleep(10)
-      start_when_free_until(path, deadline)
-    }
-  }
+  handle_start(started, expired, path, deadline)
 }
 
 // Records one scenario. Its result is not checked here: the tests check
@@ -898,4 +891,22 @@ fn series_query(count: Int) -> Query {
 
 fn inspected(found: Result(a, Error(PostgresError))) -> ScenarioResult {
   map(found, inspect)
+}
+
+fn retry_start(path: String, deadline: Int) {
+  sleep(10)
+  start_when_free_until(path, deadline)
+}
+
+fn handle_start(
+  started: Result(Recorder, Error(PostgresError)),
+  expired: Bool,
+  path: String,
+  deadline: Int,
+) {
+  case started, expired {
+    Ok(test_recorder), _ -> Ok(test_recorder)
+    Error(failure), True -> Error(failure)
+    Error(_held), False -> retry_start(path, deadline)
+  }
 }

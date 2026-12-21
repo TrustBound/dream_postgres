@@ -67,10 +67,7 @@ pub fn returning_for_name(
     describe_current: prepare,
     describe_type:,
     run: fn(_sql, given_name, _parameters, _formats) {
-      case given_name == name {
-        True -> Ok(command_result(rows))
-        False -> Ok(command_result([]))
-      }
+      get_named_rows(given_name, name, rows)
     },
   )
 }
@@ -99,7 +96,14 @@ pub fn returning_for(
     describe_current: fn(_sql, _name) { Ok(statement) },
     describe_type:,
     run: fn(_sql, _name, given_parameters, given_formats) {
-      case given_parameters == parameters && given_formats == formats {
+      case
+        has_expected_arguments(
+          given_parameters,
+          parameters,
+          given_formats,
+          formats,
+        )
+      {
         True -> Ok(command_result(rows))
         False -> Ok(command_result([]))
       }
@@ -185,4 +189,24 @@ fn describe_type(type_id: Int) -> Result(TypeDescription, Reason) {
   [int4_multirange(), positive_int(), pair(), ..all()]
   |> find(fn(description) { description.id == type_id })
   |> replace_error(QueryTimeout(stopped_on_server: True))
+}
+
+fn get_named_rows(
+  given_name: Option(String),
+  name: Option(String),
+  rows: List(List(Cell)),
+) {
+  case given_name == name {
+    True -> Ok(command_result(rows))
+    False -> Ok(command_result([]))
+  }
+}
+
+fn has_expected_arguments(
+  given_parameters: List(Cell),
+  parameters: List(Cell),
+  given_formats: List(Format),
+  formats: List(Format),
+) -> Bool {
+  given_parameters == parameters && given_formats == formats
 }

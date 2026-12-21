@@ -685,12 +685,15 @@ fn wait_for_expected_statement(
   let statement = listener_statement(application_name, control)
   let reached = statement == Ok(expected)
   let expired = now_milliseconds() > deadline
-  case reached, expired {
-    True, _ -> statement
-    False, True -> statement
-    False, False ->
-      wait_for_expected_statement(application_name, expected, deadline, control)
-  }
+  handle_statement_wait(
+    reached,
+    expired,
+    statement,
+    application_name,
+    expected,
+    deadline,
+    control,
+  )
 }
 
 fn wait_for_no_backend(
@@ -705,14 +708,41 @@ fn wait_for_no_backend(
       control,
     )
   let expired = now_milliseconds() > deadline
+  handle_backend_wait(count, expired, application_name, deadline, control)
+}
+
+fn literal(text: String) -> String {
+  "'" <> replace_text(text, "'", "''") <> "'"
+}
+
+fn handle_statement_wait(
+  reached: Bool,
+  expired: Bool,
+  statement: Result(String, String),
+  application_name: String,
+  expected: String,
+  deadline: Int,
+  control: Connection(String),
+) {
+  case reached, expired {
+    True, _ -> statement
+    False, True -> statement
+    False, False ->
+      wait_for_expected_statement(application_name, expected, deadline, control)
+  }
+}
+
+fn handle_backend_wait(
+  count: Result(String, String),
+  expired: Bool,
+  application_name: String,
+  deadline: Int,
+  control: Connection(String),
+) {
   case count, expired {
     Ok("0"), _ -> Ok(Nil)
     Error(error), _ -> Error(error)
     _, True -> Error("the backend of the listener did not end within 5 seconds")
     _, False -> wait_for_no_backend(application_name, deadline, control)
   }
-}
-
-fn literal(text: String) -> String {
-  "'" <> replace_text(text, "'", "''") <> "'"
 }

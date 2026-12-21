@@ -38,11 +38,9 @@ fn check_peak(
   bound: Int,
   queue_bound: Int,
 ) -> MatchResult(Int) {
-  let within =
-    peak.connection < bound && peak.caller < bound && peak.queue <= queue_bound
-  case within {
-    True -> MatchOk(count)
-    False -> peak_failure(peak, bound, queue_bound)
+  case has_bounded_memory(peak, bound), peak.queue <= queue_bound {
+    True, True -> MatchOk(count)
+    _, _ -> peak_failure(peak, bound, queue_bound)
   }
 }
 
@@ -67,4 +65,8 @@ fn peak_failure(
         <> to_string(queue_bound),
     )),
   ))
+}
+
+fn has_bounded_memory(peak: MemoryPeak, bound: Int) -> Bool {
+  peak.connection < bound && peak.caller < bound
 }

@@ -821,7 +821,7 @@ fn handle_reconnect_delays_refusal(
   longest: Int,
   next: fn() -> Result(Nil, Error(PostgresError)),
 ) -> Result(Nil, Error(PostgresError)) {
-  case first < 1 || longest < first {
+  case has_invalid_delays(first, longest) {
     True ->
       Error(
         create_queryless_failure(
@@ -934,9 +934,7 @@ pub fn create_driver_pool_config(
 
 fn get_address(config: Config) -> Result(Address, Error(PostgresError)) {
   transport.address(config.host, config.port)
-  |> map_error(fn(address_error) {
-    create_queryless_failure(error.InvalidConfig(address_fault(address_error)))
-  })
+  |> map_error(create_address_failure)
 }
 
 fn create_login_config(
@@ -953,11 +951,7 @@ fn create_login_config(
     protocol_version: message.Protocol30,
     text:,
   )
-  |> map_error(fn(config_error) {
-    create_queryless_failure(
-      error.InvalidConfig(login_config_fault(config_error)),
-    )
-  })
+  |> map_error(create_login_failure)
 }
 
 fn create_connection_config(
@@ -1179,4 +1173,18 @@ pub fn apply_url_parts(
     database: unwrap(database, url_user),
     tls:,
   )
+}
+
+fn create_address_failure(address_error) {
+  create_queryless_failure(error.InvalidConfig(address_fault(address_error)))
+}
+
+fn create_login_failure(config_error) {
+  create_queryless_failure(
+    error.InvalidConfig(login_config_fault(config_error)),
+  )
+}
+
+fn has_invalid_delays(first: Int, longest: Int) -> Bool {
+  first < 1 || longest < first
 }

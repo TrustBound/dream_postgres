@@ -6,7 +6,7 @@ import dream_postgres/codec.{
   array, bool, bytea, codec_to_hidden, float, get_codec_name,
   get_codec_placeholder, jsonb, nullable, uuid,
 }
-import dream_postgres/internal/codec/codec_type
+import dream_postgres/internal/codec/codec_type.{get_gleam_type}
 import dream_postgres/internal/codec/value_reading.{
   Malformed, NullValue, OutOfRange,
 }
@@ -70,7 +70,7 @@ pub fn tests() -> TestSuite {
         let subject = nullable(codec.text)
 
         // Act
-        let gleam_type = codec_type.get_gleam_type(codec_to_hidden(subject))
+        let gleam_type = get_gleam_type(codec_to_hidden(subject))
 
         // Assert
         gleam_type
@@ -1011,7 +1011,9 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the server sent text that is not JSON"))
+        |> be_equal(Malformed(
+          "the server sent text that is not JSON (UnexpectedEndOfInput)",
+        ))
         |> or_fail_with("Expected the text { to be no JSON")
       }),
       it("writes jsonb with its version byte", fn() {

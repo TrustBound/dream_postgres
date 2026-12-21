@@ -49,10 +49,7 @@ pub fn handle_message(
     CancelFinished(id:, result: cancel_result) ->
       continue(handle_cancel_completion(state, id, cancel_result))
     CancelOver(id:) -> continue(handle_cancel_timeout(state, id))
-    SnapshotRequest(reply_to) -> {
-      reply(reply_to, get_snapshot(state))
-      continue(state)
-    }
+    SnapshotRequest(reply_to) -> send_snapshot(reply_to, state)
     StopRequest(reply_to) -> stop_process(state, Some(reply_to))
     ExitSignal(_exit) -> stop_process(state, None)
     SocketMessage(socket_message) ->
@@ -113,4 +110,9 @@ fn create_request(
   let id = state.next_id
   let timer = start_timer(state.subject, deadline, id)
   handle_request(State(..state, next_id: id + 1), Ticket(id:, request:, timer:))
+}
+
+fn send_snapshot(reply_to: ReplyTo(Snapshot(text)), state: State(text)) {
+  reply(reply_to, get_snapshot(state))
+  continue(state)
 }

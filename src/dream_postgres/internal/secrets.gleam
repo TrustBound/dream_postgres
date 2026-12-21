@@ -98,22 +98,19 @@ pub fn apply_column_replacements(
 ) -> Result(List(List(Cell)), Reason) {
   let by_id =
     types
-    |> list.map(fn(type_description) {
-      #(type_description.id, type_description)
-    })
+    |> list.map(get_type_entry)
     |> from_list
-  let lookup = get(by_id, _)
   use replacements <- result.map(
     description.columns
     |> index_map(fn(answer_column, position) {
-      get_column_replacements(declared, answer_column, position, lookup)
+      get_column_replacements(declared, answer_column, position, by_id)
     })
     |> all,
   )
   let by_position = from_list(flatten(replacements))
   list.map(rows, fn(row) {
     index_map(row, fn(row_cell, position) {
-      replaced_cell(row_cell, get(by_position, position))
+      apply_replacement(row_cell, position, by_position)
     })
   })
 }
@@ -124,19 +121,11 @@ fn get_column_replacements(
   declared: Secrets,
   answer_column: ColumnDescription(String),
   position: Int,
-  lookup: TypeLookup,
+  by_id,
 ) -> Result(List(#(Int, Cell)), Reason) {
   declared.columns
-  |> filter(fn(secret_column) { secret_column.name == answer_column.name })
-  |> try_map(fn(secret_column) {
-    lookup(answer_column.type_id)
-    |> replace_error(SecretColumnNotReplaced(
-      column: secret_column.name,
-      reason: "the answer has no type for the column",
-    ))
-    |> try(get_replacement_cell(secret_column, _, lookup))
-    |> result.map(fn(cell) { #(position, cell) })
-  })
+  |> filter(has_column_name(_, answer_column))
+  |> try_map(create_replacement(_, get(by_id, _), answer_column, position))
 }
 
 fn get_replacement_cell(
@@ -163,10 +152,44 @@ fn get_replacement_cell(
 }
 
 // A NULL has no value to hide, so it stays NULL.
-fn replaced_cell(row_cell: Cell, replacement: Result(Cell, Nil)) -> Cell {
+fn get_replaced_cell(row_cell: Cell, replacement: Result(Cell, Nil)) -> Cell {
   case row_cell, replacement {
     Binary(..), Ok(cell) | Text(..), Ok(cell) -> cell
     Null, Ok(_) -> Null
     Binary(..), Error(Nil) | Text(..), Error(Nil) | Null, Error(Nil) -> row_cell
   }
+}
+
+fn get_type_entry(type_description: TypeDescription) {
+  #(type_description.id, type_description)
+}
+
+fn apply_replacement(row_cell, position, by_position) {
+  get_replaced_cell(row_cell, get(by_position, position))
+}
+
+fn has_column_name(
+  secret_column: SecretColumn,
+  answer_column: ColumnDescription(String),
+) -> Bool {
+  secret_column.name == answer_column.name
+}
+
+fn get_replacement_entry(cell, position) {
+  #(position, cell)
+}
+
+fn create_replacement(
+  secret_column: SecretColumn,
+  lookup,
+  answer_column: ColumnDescription(String),
+  position,
+) {
+  lookup(answer_column.type_id)
+  |> replace_error(SecretColumnNotReplaced(
+    column: secret_column.name,
+    reason: "the answer has no type for the column",
+  ))
+  |> try(get_replacement_cell(secret_column, _, lookup))
+  |> result.map(get_replacement_entry(_, position))
 }

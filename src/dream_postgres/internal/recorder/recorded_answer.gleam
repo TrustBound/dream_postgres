@@ -7,7 +7,9 @@ import dream_postgres/interceptor.{
   type Interceptor, type Outcome, type Request, CopyFrom, CopyTo, Request, Sql,
   Statement, hidden_to_row_feed, row_feed_to_hidden,
 }
-import dream_postgres/internal/copy/executor.{field_cell, serialize_row_fields}
+import dream_postgres/internal/copy/executor.{
+  create_field_cell, serialize_row_fields,
+}
 import dream_postgres/internal/copy/request.{type RowFeed}
 import dream_postgres/internal/query/definition.{
   type Value, get_written_as, serialize_values,
@@ -41,10 +43,7 @@ pub fn get_intercepted_copy(
 ) -> #(Request, Outcome) {
   let reached_end = new_subject()
   let changed_outcome =
-    intercept(interceptors, request, fn(final_request) {
-      send(reached_end, final_request)
-      outcome
-    })
+    intercept(interceptors, request, mark_copy_end(_, reached_end, outcome))
   let final_request = receive(reached_end, 0) |> unwrap(request)
   #(final_request, changed_outcome)
 }
@@ -94,12 +93,7 @@ fn create_answer_of_entry(
   let not_matched = RequestNotMatched(recorded_sql:, sql: request.sql)
   use written <- try(
     apply_recorded_values(request, entry.request)
-    |> map_error(fn(reason) {
-      case request.sql == recorded_sql {
-        True -> reason
-        False -> not_matched
-      }
-    }),
+    |> map_error(get_matching_error(_, request, recorded_sql, not_matched)),
   )
   let outcome = recorded_outcome(entry.request)
   let #(final_request, _changed_outcome) =
@@ -149,18 +143,13 @@ fn apply_recorded_values(
   case request.kind {
     CopyFrom(table:, columns:, rows:) ->
       apply_recorded_rows(row_feed_to_hidden(rows), columns, recorded)
-      |> result.map(fn(rows) {
-        Request(
-          ..request,
-          kind: CopyFrom(table:, columns:, rows: hidden_to_row_feed(rows)),
-        )
-      })
+      |> result.map(set_copy_rows(_, request, table, columns))
     Statement | Sql | CopyTo ->
       request.parameters
       |> list.map(field_to_hidden)
       |> apply_recorded_parameters(recorded)
       |> result.map(list.map(_, hidden_to_field))
-      |> result.map(fn(parameters) { Request(..request, parameters:) })
+      |> result.map(set_parameters(_, request))
   }
 }
 
@@ -173,14 +162,7 @@ fn apply_recorded_parameters(
       parameters: Some(WrittenParameters(types: parameter_types, ..)),
       types:,
       ..,
-    ) ->
-      serialize_values(values, parameter_types, get_lookup_of(types))
-      |> result.map(fn(written) {
-        zip(values, parameter_types)
-        |> map2(written.values, fn(pair, cell) {
-          get_written_as(pair.0, pair.1, cell)
-        })
-      })
+    ) -> serialize_recorded_parameters(values, parameter_types, types)
     RecordedStatement(parameters: None, ..)
     | RecordedSql(..)
     | RecordedCopyFrom(..)
@@ -198,23 +180,7 @@ fn apply_recorded_rows(
       rows: Some(WrittenRows(types: column_types, ..)),
       types:,
       ..,
-    ) ->
-      run_row_feed(rows, [])
-      |> try_map(fn(values) {
-        serialize_row_fields(
-          values,
-          column_types,
-          get_lookup_of(types),
-          columns,
-        )
-        |> result.map(fn(fields) {
-          zip(values, column_types)
-          |> map2(fields, fn(pair, field) {
-            get_written_as(pair.0, pair.1, field_cell(field))
-          })
-        })
-      })
-      |> result.map(request.feed(_, fn(values) { values }))
+    ) -> serialize_recorded_rows(rows, column_types, columns, types)
     RecordedCopyFrom(rows: None, ..)
     | RecordedStatement(..)
     | RecordedSql(..)
@@ -222,14 +188,71 @@ fn apply_recorded_rows(
   }
 }
 
-fn get_lookup_of(
-  types: List(TypeDescription),
-) -> fn(Int) -> Result(TypeDescription, Nil) {
-  let by_id =
-    types
-    |> list.map(fn(type_description) {
-      #(type_description.id, type_description)
-    })
-    |> from_list
-  get(by_id, _)
+fn mark_copy_end(final_request, reached_end, outcome) {
+  send(reached_end, final_request)
+  outcome
+}
+
+fn get_matching_error(reason, request: Request, recorded_sql, not_matched) {
+  case request.sql == recorded_sql {
+    True -> reason
+    False -> not_matched
+  }
+}
+
+fn set_copy_rows(rows, request, table, columns) {
+  Request(
+    ..request,
+    kind: CopyFrom(table:, columns:, rows: hidden_to_row_feed(rows)),
+  )
+}
+
+fn set_parameters(parameters, request) {
+  Request(..request, parameters:)
+}
+
+fn apply_written_cells(
+  written: definition.WrittenParameters,
+  values,
+  parameter_types,
+) {
+  zip(values, parameter_types)
+  |> map2(written.values, fn(pair, cell) {
+    get_written_as(pair.0, pair.1, cell)
+  })
+}
+
+fn apply_written_cell(pair: #(Value, TypeDescription), field) {
+  get_written_as(pair.0, pair.1, create_field_cell(field))
+}
+
+fn apply_row_cells(fields, values, column_types) {
+  zip(values, column_types)
+  |> map2(fields, apply_written_cell)
+}
+
+fn serialize_recorded_parameters(values, parameter_types, types) {
+  let by_id = from_list(list.map(types, get_type_entry))
+  serialize_values(values, parameter_types, get(by_id, _))
+  |> result.map(apply_written_cells(_, values, parameter_types))
+}
+
+fn serialize_recorded_rows(rows, column_types, columns, types) {
+  let by_id = from_list(list.map(types, get_type_entry))
+  run_row_feed(rows, [])
+  |> try_map(serialize_recorded_row(_, column_types, columns, by_id))
+  |> result.map(request.feed(_, identity))
+}
+
+fn serialize_recorded_row(values, column_types, columns, by_id) {
+  serialize_row_fields(values, column_types, get(by_id, _), columns)
+  |> result.map(apply_row_cells(_, values, column_types))
+}
+
+fn identity(values) {
+  values
+}
+
+fn get_type_entry(type_description: TypeDescription) {
+  #(type_description.id, type_description)
 }

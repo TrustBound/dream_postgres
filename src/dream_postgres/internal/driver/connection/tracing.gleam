@@ -117,8 +117,8 @@ fn create_worked_ending(outcome: Outcome(text)) -> SpanEnd {
 /// The last warning code of the notices of the outcomes, in order.
 fn get_warning_code(outcomes: List(Outcome(text))) -> Option(String) {
   outcomes
-  |> flat_map(fn(outcome) { outcome.notices })
-  |> map(fn(notice) { notice.code })
+  |> flat_map(get_notices)
+  |> map(get_notice_code)
   |> get_last_warning_code
 }
 
@@ -255,4 +255,12 @@ fn copy_report(error: CopyError(reason, text)) -> Option(ServerReport(text)) {
     | CopyUnencodable(..)
     | CopyNotStarted(..) -> None
   }
+}
+
+fn get_notices(outcome: Outcome(text)) {
+  outcome.notices
+}
+
+fn get_notice_code(notice: ServerReport(text)) {
+  notice.code
 }

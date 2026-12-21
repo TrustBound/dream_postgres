@@ -108,10 +108,8 @@ fn get_login_step(
 ) -> Result(Session(text), ConnectError(text)) {
   case step {
     LoggedIn(outcome) -> Ok(Session(socket:, bytes: rest, outcome:))
-    Continue(state:, reply: Some(message)) -> {
-      use Nil <- try(run_login_write(message, socket))
-      get_login_messages(state, rest, setup_deadline, socket)
-    }
+    Continue(state:, reply: Some(message)) ->
+      send_login_message(message, state, rest, setup_deadline, socket)
     Continue(state:, reply: None) ->
       get_login_messages(state, rest, setup_deadline, socket)
   }
@@ -147,4 +145,15 @@ fn login_receive_error(error: ReceiveError) -> ConnectError(text) {
     ReceiveTimedOut -> SetupTimedOut
     ReceiveFailed(error) -> LoginSocketFailed(error)
   }
+}
+
+fn send_login_message(
+  message: LoginMessage(text),
+  state: LoginState(text),
+  rest: BitArray,
+  setup_deadline: Deadline,
+  socket: Connection,
+) {
+  use Nil <- try(run_login_write(message, socket))
+  get_login_messages(state, rest, setup_deadline, socket)
 }

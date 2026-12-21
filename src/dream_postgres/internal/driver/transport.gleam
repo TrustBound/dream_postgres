@@ -330,14 +330,7 @@ pub fn connect(
 ) -> Result(Connection, TransportError) {
   let opening = Opening(config:, deadline:)
   use socket <- try(start_tcp(opening))
-  case config.tls {
-    NoTls -> Ok(PlainConnection(socket))
-    PreferTls -> start_preferred_tls(socket, opening)
-    RequireTls(check:, negotiation: PostgresNegotiation) ->
-      require_tls(socket, check, opening)
-    RequireTls(check:, negotiation: DirectNegotiation) ->
-      start_tls(socket, check, opening)
-  }
+  connect_with_tls(config, socket, opening)
 }
 
 /// Sends bytes.
@@ -541,12 +534,7 @@ pub fn socket_event(message: Dynamic, connection: Connection) -> SocketEvent {
     PlainConnection(socket:) -> get_socket_event_of(message, socket)
     TlsConnection(socket:) -> get_socket_event_of(message, socket)
   }
-  case event {
-    Received(bytes) -> BytesReceived(bytes)
-    Ended -> SocketEnded
-    Failed(reason) -> SocketFailed(create_socket_error(reason))
-    Other -> NotThisSocket
-  }
+  create_socket_event(event)
 }
 
 @external(erlang, "dream_postgres_transport_ffi", "tcp_connect")
@@ -869,5 +857,29 @@ fn tls_error(reason: SocketFailure) -> TransportError {
     "closed" -> ConnectClosed
     "timeout" -> ConnectTimedOut
     name -> TlsFailed(OtherTlsFailure(name))
+  }
+}
+
+fn connect_with_tls(
+  config: TransportConfig,
+  socket: TcpSocket,
+  opening: Opening,
+) {
+  case config.tls {
+    NoTls -> Ok(PlainConnection(socket))
+    PreferTls -> start_preferred_tls(socket, opening)
+    RequireTls(check:, negotiation: PostgresNegotiation) ->
+      require_tls(socket, check, opening)
+    RequireTls(check:, negotiation: DirectNegotiation) ->
+      start_tls(socket, check, opening)
+  }
+}
+
+fn create_socket_event(event: FfiSocketEvent) {
+  case event {
+    Received(bytes) -> BytesReceived(bytes)
+    Ended -> SocketEnded
+    Failed(reason) -> SocketFailed(create_socket_error(reason))
+    Other -> NotThisSocket
   }
 }

@@ -46,11 +46,7 @@ pub fn run_in_rolled_back_transaction(
 ) -> MatchResult(a) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(pools) ->
-      case chosen(pools) {
-        Ok(pool) -> roll_back(pool.connection, run: work)
-        Error(reason) -> not_run(reason)
-      }
+    MatchOk(pools) -> run_with_pool(pools, work)
   }
 }
 
@@ -67,14 +63,7 @@ fn roll_back(
     |> run_transaction(fn(held) {
       Error(Failed("rolled back", WorkDone(work(held))))
     })
-  case result.map_error(ended, get_cause) {
-    Error(WorkDone(value:)) -> MatchOk(value)
-    Error(DatabaseFailed(error: failure)) ->
-      not_run(format_error(postgres_error_to_dream_error(failure)))
-    Error(RollbackFailed(rollback_error:, ..)) ->
-      not_run(format_error(postgres_error_to_dream_error(rollback_error)))
-    Ok(Nil) -> not_run("the transaction committed")
-  }
+  handle_rollback(ended)
 }
 
 fn not_run(reason: String) -> MatchResult(a) {
@@ -86,4 +75,22 @@ fn not_run(reason: String) -> MatchResult(a) {
       description: "expected the work to run in a transaction",
     )),
   ))
+}
+
+fn run_with_pool(pools: ServerPools, work: fn(Connection) -> a) {
+  case chosen(pools) {
+    Ok(pool) -> roll_back(pool.connection, run: work)
+    Error(reason) -> not_run(reason)
+  }
+}
+
+fn handle_rollback(ended: Result(Nil, Error(Ending(a)))) {
+  case result.map_error(ended, get_cause) {
+    Error(WorkDone(value:)) -> MatchOk(value)
+    Error(DatabaseFailed(error: failure)) ->
+      not_run(format_error(postgres_error_to_dream_error(failure)))
+    Error(RollbackFailed(rollback_error:, ..)) ->
+      not_run(format_error(postgres_error_to_dream_error(rollback_error)))
+    Ok(Nil) -> not_run("the transaction committed")
+  }
 }

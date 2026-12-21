@@ -108,7 +108,7 @@ pub fn copy_from(
         stop_copy_session(sender, AbandonCopy) |> abandoned(reason)
     }
   }
-  |> result.map(fn(done) { done.value })
+  |> result.map(get_copy_from_value)
 }
 
 /// Sends one chunk of the data of a `copy_from`, and returns when the
@@ -197,7 +197,7 @@ pub fn copy_to(
     use Nil <- try(start_copy(sender, CopyTo, statement.sql, deadline))
     parse_rows(sender, initial, fold)
   }
-  |> result.map(fn(done) { done.value })
+  |> result.map(get_copy_to_value)
 }
 
 /// Runs `copy` with a new sender, and turns the sender's pushes off after
@@ -366,4 +366,12 @@ fn stop_copy_session(
     Error(failure) ->
       Error(stop_copy_stream(sender, CopyFailed(handle_call_error(failure))))
   }
+}
+
+fn get_copy_from_value(done: CopyDone(Int)) {
+  done.value
+}
+
+fn get_copy_to_value(done: CopyDone(value)) {
+  done.value
 }

@@ -490,11 +490,7 @@ fn send_until_error_before(
   deadline: Int,
 ) -> Result(Nil, ChunkError(String)) {
   let expired = now_milliseconds() > deadline
-  case run_chunk_write(sender, chunk), expired {
-    Ok(Nil), True -> Ok(Nil)
-    Ok(Nil), False -> send_until_error_before(sender, chunk, deadline)
-    Error(error), _ -> Error(error)
-  }
+  handle_chunk_wait(sender, chunk, expired, deadline)
 }
 
 fn with_no_next(
@@ -594,4 +590,17 @@ fn refuse_and_hang(
 fn hang_at_row(started: Subject(String)) -> Result(Nil, Nil) {
   send(started, "row")
   receive_forever(new_subject())
+}
+
+fn handle_chunk_wait(
+  sender: CopySender(String),
+  chunk: BitArray,
+  expired: Bool,
+  deadline: Int,
+) {
+  case run_chunk_write(sender, chunk), expired {
+    Ok(Nil), True -> Ok(Nil)
+    Ok(Nil), False -> send_until_error_before(sender, chunk, deadline)
+    Error(error), _ -> Error(error)
+  }
 }

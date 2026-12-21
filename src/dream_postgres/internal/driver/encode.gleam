@@ -74,10 +74,7 @@ pub fn encode(
     Sync -> Ok(sync())
     Flush -> Ok(<<"H", 4:32>>)
     Close(target:) -> serialize_target_message("C", target)
-    Query(query:) -> {
-      use body <- try(serialize_text_field(session_text, "query", query))
-      framed(body, "Q")
-    }
+    Query(query:) -> serialize_binding(session_text, query)
     FunctionCall(function_id:, arguments:, result_format:) ->
       serialize_function_call(function_id, arguments, result_format)
     CopyData(data:) -> framed(data, "d")
@@ -420,4 +417,9 @@ fn serialize_message_length(body: BitArray) -> Result(BitArray, EncodeError) {
 
 fn serialize_encoded_length(byte_count: Int) -> Result(BitArray, EncodeError) {
   serialize_length_field(byte_count) |> map_error(MessageTooLong)
+}
+
+fn serialize_binding(session_text: SessionText(text), query: text) {
+  use body <- try(serialize_text_field(session_text, "query", query))
+  framed(body, "Q")
 }

@@ -191,27 +191,13 @@ pub fn apply_cell_change(
 /// of it. The value checks and writes as before. The write of a secret
 /// value gives `SecretWritten`, with no cell.
 pub fn watch(value: Value, watcher: fn(WriteEvent) -> Nil) -> Value {
-  let watched_lookup = fn(lookup: TypeLookup) {
-    fn(type_id) {
-      lookup(type_id)
-      |> result.map(fn(type_description) {
-        watcher(TypeLookedUp(type_description))
-        type_description
-      })
-    }
-  }
   Value(
     ..value,
     accepts: fn(description, lookup) {
-      watcher(TypeChecked(description))
-      value.accepts(description, watched_lookup(lookup))
+      validate_watched_value(description, lookup, watcher, value)
     },
     encode: fn(description, lookup) {
-      value.encode(description, watched_lookup(lookup))
-      |> result.map(fn(cell) {
-        watcher(write_event(value, cell))
-        cell
-      })
+      serialize_watched_value(description, lookup, value, watcher)
     },
   )
 }
@@ -276,7 +262,7 @@ pub fn serialize_values(
   )
   let formats =
     zip(values, cells)
-    |> list.map(fn(pair) { cell_format(pair.1, { pair.0 }.format) })
+    |> list.map(get_value_format)
   Ok(WrittenParameters(formats:, values: cells))
 }
 
@@ -293,7 +279,7 @@ fn get_numbered_values(
   types: List(TypeDescription),
 ) -> List(#(Int, Value, TypeDescription)) {
   zip(values, types)
-  |> index_map(fn(pair, index) { #(index + 1, pair.0, pair.1) })
+  |> index_map(get_numbered_parameter)
 }
 
 // The format of a written value is the format of its bytes. A NULL has no
@@ -329,4 +315,37 @@ fn serialize_value(
   let #(position, value, description) = numbered
   value.encode(description, lookup)
   |> map_error(fn(reason) { EncodeFailed(position:, reason:) })
+}
+
+fn record_lookup(type_description, watcher) {
+  watcher(TypeLookedUp(type_description))
+  type_description
+}
+
+fn get_watched_type(type_id, lookup, watcher) {
+  lookup(type_id)
+  |> result.map(record_lookup(_, watcher))
+}
+
+fn validate_watched_value(description, lookup, watcher, value: Value) {
+  watcher(TypeChecked(description))
+  value.accepts(description, get_watched_type(_, lookup, watcher))
+}
+
+fn record_write(cell, watcher, value) {
+  watcher(write_event(value, cell))
+  cell
+}
+
+fn serialize_watched_value(description, lookup, value: Value, watcher) {
+  value.encode(description, get_watched_type(_, lookup, watcher))
+  |> result.map(record_write(_, watcher, value))
+}
+
+fn get_value_format(pair: #(Value, Cell)) {
+  cell_format(pair.1, { pair.0 }.format)
+}
+
+fn get_numbered_parameter(pair: #(Value, TypeDescription), index) {
+  #(index + 1, pair.0, pair.1)
 }

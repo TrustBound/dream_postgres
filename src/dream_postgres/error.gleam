@@ -973,6 +973,562 @@ pub fn postgres_error_to_dream_error(
     Some(name) -> name <> ": "
     None -> ""
   }
+  create_dream_error(reason, prefix, error)
+}
+
+fn format_listener_start_message(failure: ListenerStartFailure) -> String {
+  case failure {
+    ListenerStartTimedOut -> "the listener process did not start in time"
+    ListenerInitFailed(message:) ->
+      "the listener process refused to start: " <> message
+    ListenerProcessExited(reason:) ->
+      "the listener process exited during its start: " <> reason
+  }
+}
+
+fn copy_stream_fault_message(fault: CopyStreamFault) -> String {
+  case fault {
+    InvalidCopySignature ->
+      "the COPY data does not start with the binary COPY signature"
+    UnsupportedCopyFlags(flags:) ->
+      "the COPY header sets the flags "
+      <> to_string(flags)
+      <> ", which the client cannot read"
+    InvalidCopyFieldCount(count:) ->
+      "a COPY tuple has the field count " <> to_string(count)
+    InvalidCopyFieldLength(length:) ->
+      "a COPY field has the length " <> to_string(length)
+    CopyStreamCutShort -> "the COPY data ended before its trailer"
+    BytesAfterCopyTrailer -> "the COPY data has bytes after its trailer"
+  }
+}
+
+fn format_config_fault_message(fault: ConfigFault) -> String {
+  case fault {
+    InvalidHost(host:) -> "the host \"" <> host <> "\" is not a valid host"
+    InvalidPort(port:) ->
+      "the port " <> to_string(port) <> " is not in 1 to 65535"
+    InvalidPoolSize(size:) ->
+      "the pool size " <> to_string(size) <> " is below 1"
+    InvalidHealthCheckInterval(milliseconds:) ->
+      "the health check interval of "
+      <> to_string(milliseconds)
+      <> " milliseconds is below 1"
+    InvalidCheckoutTimeout(milliseconds:) ->
+      "the checkout timeout of "
+      <> to_string(milliseconds)
+      <> " milliseconds is below 1"
+    InvalidConnectTimeout(milliseconds:) ->
+      "the connect timeout of "
+      <> to_string(milliseconds)
+      <> " milliseconds is below 1"
+    InvalidSetupTimeout(milliseconds:) ->
+      "the setup timeout of "
+      <> to_string(milliseconds)
+      <> " milliseconds is below 1"
+    InvalidCancelTimeout(milliseconds:) ->
+      "the cancel timeout of "
+      <> to_string(milliseconds)
+      <> " milliseconds is below 1"
+    InvalidReturnRollbackTimeout(milliseconds:) ->
+      "the return rollback timeout of "
+      <> to_string(milliseconds)
+      <> " milliseconds is below 1"
+    InvalidQueryTimeout(milliseconds:) ->
+      "the query timeout of "
+      <> to_string(milliseconds)
+      <> " milliseconds is below 1"
+    InvalidReconnectDelays(first:, longest:) ->
+      "the reconnect delays are not valid: first "
+      <> to_string(first)
+      <> " milliseconds, longest "
+      <> to_string(longest)
+      <> " milliseconds"
+    InvalidStatementCacheLimit(limit:) ->
+      "the statement cache limit " <> to_string(limit) <> " is below 1"
+    EmptyUser -> "the user is empty"
+    ZeroByteInPassword -> "the password holds a zero byte"
+    ZeroByteInParameter(name:) ->
+      "the startup parameter " <> name <> " holds a zero byte"
+    EmptyParameterName -> "a startup parameter has an empty name"
+    DuplicateParameter(name:) ->
+      "the startup parameter " <> name <> " is given more than one time"
+    UnsupportedClientEncoding(value:) ->
+      "the client encoding "
+      <> value
+      <> " is not UTF-8, and dream_postgres reads and writes only UTF-8"
+    StartupMessageTooLong(length:) ->
+      "the startup message has "
+      <> to_string(length)
+      <> " bytes, which is too long for its length field"
+    InvalidDatabaseUrl(fault:) ->
+      "the database URL is not valid: " <> format_url_fault_message(fault)
+  }
+}
+
+fn format_url_fault_message(fault: UrlFault) -> String {
+  case fault {
+    MissingScheme -> "it does not start with postgres:// or postgresql://"
+    UnsupportedScheme(scheme:) ->
+      "the scheme " <> scheme <> " is not postgres or postgresql"
+    MultipleHosts ->
+      "it names more than one host, and dream_postgres connects to one host"
+    MalformedBracketedHost ->
+      "the host in square brackets has no closing bracket, or text after it that is not a port"
+    UnixSocketNotSupported ->
+      "it has no host, which libpq takes as the default Unix socket, and dream_postgres connects only over TCP"
+    UnixSocketHost(path:) ->
+      "the host "
+      <> path
+      <> " is a Unix socket directory, and dream_postgres connects only over TCP"
+    InvalidUrlPort(port:) ->
+      "the port \"" <> port <> "\" is not a number in 1 to 65535"
+    InvalidPercentEncoding(part:) ->
+      "the "
+      <> format_url_part_name(part)
+      <> " has a % that is not followed by two hex digits, or is not UTF-8"
+    ParameterWithoutValue(name:) ->
+      "the parameter \"" <> name <> "\" has no value"
+    UnsupportedParameter(name:) ->
+      "the parameter " <> name <> " is not supported by dream_postgres"
+    ParameterGivenTwice(name:) ->
+      "the parameter " <> name <> " is given more than one time"
+    UnknownSslMode(mode:) ->
+      "the sslmode "
+      <> mode
+      <> " is not disable, prefer, require, verify-ca or verify-full"
+    UnsupportedSslMode(mode:) ->
+      "the sslmode " <> mode <> " is not supported: use prefer or require"
+    UnknownSslNegotiation(negotiation:) ->
+      "the sslnegotiation " <> negotiation <> " is not postgres or direct"
+    DirectNegotiationNeedsRequiredTls(mode:) ->
+      "sslnegotiation=direct needs the sslmode require, verify-ca or verify-full, not "
+      <> mode
+    RootCertificateNeedsCertificateCheck(mode:) ->
+      "an sslrootcert file needs the sslmode require, verify-ca or verify-full, not "
+      <> mode
+    SystemRootCertificateNeedsVerifyFull(mode:) ->
+      "sslrootcert=system needs the sslmode verify-full, not " <> mode
+  }
+}
+
+fn format_url_part_name(part: UrlPart) -> String {
+  case part {
+    UrlUser -> "user"
+    UrlPassword -> "password"
+    UrlHost -> "host"
+    UrlDatabase -> "database"
+    UrlParameters -> "query"
+  }
+}
+
+fn format_pool_start_message(failure: PoolStartFailure) -> String {
+  case failure {
+    PoolStartTimedOut -> "the pool process did not start in time"
+    PoolInitFailed(message:) -> "the pool process refused to start: " <> message
+    PoolProcessExited(reason:) ->
+      "the pool process exited during its start: " <> reason
+  }
+}
+
+fn format_certificate_fault_message(fault: CertificateFault) -> String {
+  case fault {
+    InvalidCertificate -> "the certificate is not a DER X.509 certificate"
+    UnsupportedSignatureAlgorithm(object_identifier:) ->
+      "the signature algorithm "
+      <> join(list.map(object_identifier, to_string), ".")
+      <> " names no hash that channel binding can use"
+  }
+}
+
+fn format_scram_fault_message(fault: ScramFault) -> String {
+  case fault {
+    InvalidServerFirstMessage(message: _) ->
+      "the server-first-message does not have the form of RFC 5802"
+    MandatoryExtension(attribute:) ->
+      "the server-first-message has the mandatory extension " <> attribute
+    ServerNonceMismatch(server_nonce: _) ->
+      "the nonce of the server does not extend the nonce of the client"
+    ServerNonceTooLong(length:) ->
+      "the nonce of the server has "
+      <> to_string(length)
+      <> " bytes, which is too long for the SCRAM exchange"
+    InvalidSalt(salt: _) -> "the salt is not base64"
+    InvalidIterationCount(iteration_count:) ->
+      "the iteration count " <> iteration_count <> " is not 1 or more"
+    InvalidServerFinalMessage(message: _) ->
+      "the server-final-message does not have the form of RFC 5802"
+    ServerReportedError(error: scram_error) ->
+      "the server ended the exchange with the error " <> scram_error
+    ServerSignatureMismatch ->
+      "the signature of the server is wrong, so the server does not know the password"
+  }
+}
+
+fn format_request_fault_message(fault: RequestFault) -> String {
+  case fault {
+    ZeroByteInString(field:) -> "the " <> field <> " holds a zero byte"
+    TooManyItems(field:, count:) ->
+      "the "
+      <> field
+      <> " has "
+      <> to_string(count)
+      <> " items, and at most 65535 can be sent"
+    NumberOutOfRange(field:, value:) ->
+      "the value "
+      <> to_string(value)
+      <> " of the "
+      <> field
+      <> " is out of range"
+    SecretKeyLengthOutOfRange(length:) ->
+      "the cancel key has "
+      <> to_string(length)
+      <> " bytes, and it must have 4 to 256"
+    MessageTooLong(length:) ->
+      "a message of "
+      <> to_string(length)
+      <> " bytes is too long for its length field"
+  }
+}
+
+fn format_catalog_fault_message(fault: CatalogFault) -> String {
+  case fault {
+    UnreadableRow(row:) ->
+      "a row of "
+      <> to_string(list.length(row))
+      <> " values does not have the shape of a catalog row"
+    UnknownTypeKind(type_id:, kind:) ->
+      "type " <> to_string(type_id) <> " has the unknown kind " <> kind
+    MissingPart(type_id:, part_type_id:) ->
+      "type "
+      <> to_string(type_id)
+      <> " has the part "
+      <> to_string(part_type_id)
+      <> ", which the catalog does not have"
+    CircularDomain(type_id:) ->
+      "the base types of domain "
+      <> to_string(type_id)
+      <> " come back to a domain of the chain"
+    UnexpectedCatalogAnswer ->
+      "the server answered the catalog query with a COPY or with an error after a result"
+  }
+}
+
+fn format_message_fault_message(fault: MessageFault) -> String {
+  case fault {
+    UnknownMessageType(type_byte:) ->
+      "unknown message type " <> to_string(type_byte)
+    InvalidMessageLength(type_byte:, length:) ->
+      "message type "
+      <> to_string(type_byte)
+      <> " has the length "
+      <> to_string(length)
+      <> ", which is below 4"
+    InvalidMessageBody(type_byte:) ->
+      "the body of message type "
+      <> to_string(type_byte)
+      <> " does not have its layout"
+    InvalidUtf8(type_byte:) ->
+      "message type " <> to_string(type_byte) <> " holds text that is not UTF-8"
+    ClientEncodingChanged(value:) ->
+      "the client_encoding changed to "
+      <> value
+      <> ", so the texts of the connection can't be read"
+    UnknownAuthenticationRequest(code:) ->
+      "unknown authentication request " <> to_string(code)
+    UnknownTransactionStatus(status_byte:) ->
+      "unknown transaction status " <> to_string(status_byte)
+    UnknownFormatCode(type_byte:, code:) ->
+      "message type "
+      <> to_string(type_byte)
+      <> " has the unknown format code "
+      <> to_string(code)
+    InvalidSecretKeyLength(length:) ->
+      "the secret key has "
+      <> to_string(length)
+      <> " bytes, and it must have 4 to 256"
+    MissingReportField(type_byte:, field_code:) ->
+      "message type "
+      <> to_string(type_byte)
+      <> " has no field "
+      <> to_string(field_code)
+    InvalidReportNumber(type_byte:, field_code:, value:) ->
+      "field "
+      <> to_string(field_code)
+      <> " of message type "
+      <> to_string(type_byte)
+      <> " is not a number: "
+      <> value
+  }
+}
+
+fn format_server_message_name(message: ServerMessageKind) -> String {
+  case message {
+    AuthenticationOk -> "AuthenticationOk"
+    AuthenticationKerberosV5 -> "AuthenticationKerberosV5"
+    AuthenticationCleartextPassword -> "AuthenticationCleartextPassword"
+    AuthenticationMd5Password -> "AuthenticationMD5Password"
+    AuthenticationGss -> "AuthenticationGSS"
+    AuthenticationGssContinue -> "AuthenticationGSSContinue"
+    AuthenticationSspi -> "AuthenticationSSPI"
+    AuthenticationSasl -> "AuthenticationSASL"
+    AuthenticationSaslContinue -> "AuthenticationSASLContinue"
+    AuthenticationSaslFinal -> "AuthenticationSASLFinal"
+    BackendKeyData -> "BackendKeyData"
+    BindComplete -> "BindComplete"
+    CloseComplete -> "CloseComplete"
+    CommandComplete -> "CommandComplete"
+    CopyData -> "CopyData"
+    CopyDone -> "CopyDone"
+    CopyInResponse -> "CopyInResponse"
+    CopyOutResponse -> "CopyOutResponse"
+    CopyBothResponse -> "CopyBothResponse"
+    DataRow -> "DataRow"
+    EmptyQueryResponse -> "EmptyQueryResponse"
+    ErrorResponse -> "ErrorResponse"
+    FunctionCallResponse -> "FunctionCallResponse"
+    NegotiateProtocolVersion -> "NegotiateProtocolVersion"
+    NoData -> "NoData"
+    NoticeResponse -> "NoticeResponse"
+    NotificationResponse -> "NotificationResponse"
+    ParameterDescription -> "ParameterDescription"
+    ParameterStatus -> "ParameterStatus"
+    ParseComplete -> "ParseComplete"
+    PortalSuspended -> "PortalSuspended"
+    ReadyForQuery -> "ReadyForQuery"
+    RowDescription -> "RowDescription"
+  }
+}
+
+fn format_protocol_step_text(step: ProtocolStep) -> String {
+  case step {
+    AwaitingParseComplete -> "ParseComplete"
+    AwaitingParameterDescription -> "ParameterDescription"
+    AwaitingStatementColumns -> "the columns of the statement"
+    AwaitingBindComplete -> "BindComplete"
+    AwaitingPortalColumns -> "the columns of the portal"
+    ReadingExecuteRows -> "the rows of the run"
+    AwaitingStatementResult -> "the next result of the SQL"
+    ReadingSqlRows -> "the rows of a statement of the SQL"
+    ReadingCopyOut -> "the data of a refused COPY"
+    AwaitingCopyComplete -> "the end of a refused COPY"
+    AwaitingReadyForQuery -> "ReadyForQuery"
+    AwaitingReadyForQueryAfterError -> "ReadyForQuery after an error"
+    AwaitingCloseComplete -> "CloseComplete"
+    CopyingIn -> "the end of a COPY FROM STDIN"
+  }
+}
+
+/// The message of a reason, with no query name: for a codec that reads or
+/// writes the parts of a value with the row readers.
+@internal
+pub fn format_reason_message(reason: Reason) -> String {
+  PostgresError(query_name: None, sql: None, reason:)
+  |> postgres_error_to_dream_error
+  |> get_message
+}
+
+fn server_to_dream_error(
+  prefix: String,
+  server_error: ServerError,
+  error: PostgresError,
+) -> Error(PostgresError) {
+  let message = prefix <> format_server_message(server_error)
+  create_class_error(server_error, message, error)
+}
+
+// Class 23. A unique violation clashes with existing state. Every other
+// integrity violation (not NULL, foreign key, check, exclusion, restrict)
+// is input that broke a rule of the schema.
+fn integrity_error(
+  message: String,
+  code: SqlState,
+  error: PostgresError,
+) -> Error(PostgresError) {
+  case code == UniqueViolation {
+    True -> Conflict(message, error)
+    False -> Invalid(message, error)
+  }
+}
+
+// Class 40. A serialization failure or a deadlock rolled the transaction
+// back, and nothing happened: running it again can succeed.
+fn rollback_error(
+  message: String,
+  code: SqlState,
+  error: PostgresError,
+) -> Error(PostgresError) {
+  case is_retryable_rollback(code) {
+    True -> Retry(message, error, None)
+    False -> Failed(message, error)
+  }
+}
+
+// Class 57. A cancelled query passed its deadline. Every other code of the
+// class is a server that is shutting down or not accepting connections.
+fn intervention_error(
+  message: String,
+  code: SqlState,
+  error: PostgresError,
+) -> Error(PostgresError) {
+  case code == QueryCanceled {
+    True -> Timeout(message, error)
+    False -> Unavailable(message, error)
+  }
+}
+
+// Class 55. A lock that was not free before `lock_timeout` is a deadline.
+fn prerequisite_error(
+  message: String,
+  code: SqlState,
+  error: PostgresError,
+) -> Error(PostgresError) {
+  case code == LockNotAvailable {
+    True -> Timeout(message, error)
+    False -> Failed(message, error)
+  }
+}
+
+fn format_server_message(server_error: ServerError) -> String {
+  let code = sql_state_to_string(server_error.sql_state)
+  case server_error.constraint {
+    Some(constraint) ->
+      server_error.message
+      <> " ("
+      <> code
+      <> ", constraint "
+      <> constraint
+      <> ")"
+    None -> server_error.message <> " (" <> code <> ")"
+  }
+}
+
+fn format_connect_failure_message(failure: ConnectFailure) -> String {
+  case failure {
+    HostNotFound(host:) -> "the host " <> host <> " was not found"
+    ConnectionRefused(host:, port:) ->
+      host <> ":" <> to_string(port) <> " refused the connection"
+    ConnectTimedOut(host:, port:) ->
+      host <> ":" <> to_string(port) <> " did not answer in time"
+    TlsFailed(reason:) ->
+      "the TLS handshake failed: " <> format_tls_text(reason)
+    LoginRefused(server_error) ->
+      "the database refused the login: " <> format_server_message(server_error)
+    UnsupportedLoginMethod(name:) ->
+      "the server asks for the login method "
+      <> name
+      <> ", which is not supported"
+    OsRefused(error: posix_error) ->
+      "the operating system refused the connection ("
+      <> get_name(posix_error)
+      <> ")"
+    ConnectionBroke(reason:) ->
+      "the connection broke during the login: "
+      <> format_lost_reason_message(reason)
+    ConnectClosed(host:, port:) ->
+      host
+      <> ":"
+      <> to_string(port)
+      <> " closed the connection during the connect"
+    ConnectReset(host:, port:) ->
+      "the connection to "
+      <> host
+      <> ":"
+      <> to_string(port)
+      <> " was reset during the connect"
+    LoginSendFailed(reason:) ->
+      "a login message could not be sent: "
+      <> format_lost_reason_message(reason)
+    PasswordRequired(method:) ->
+      "the server asks for a password with the login method "
+      <> method
+      <> ", and the config has none"
+    UnexpectedLoginMessage(message:) ->
+      "the server sent "
+      <> format_server_message_name(message)
+      <> " at a step of the login that does not allow it"
+    UndecodableLoginMessage(fault:) ->
+      "the server broke the protocol during the login: "
+      <> format_message_fault_message(fault)
+    PasswordTooLong(length:) ->
+      "the password has "
+      <> to_string(length)
+      <> " bytes, which is too long to send as a cleartext password"
+    SetupTimedOut -> "the connect and the login did not finish in time"
+    SetupProcessExited -> "the connection process exited while it connected"
+    PasswordHasZeroByte ->
+      "the login settings are not valid: the password holds a zero byte"
+    ChannelBindingRequiresTls ->
+      "the login requires channel binding, and the connection has no TLS"
+    ChannelBindingNotOffered(method:) ->
+      "the login requires channel binding, and the server asks for " <> method
+    ChannelBindingOfferedWithoutTls ->
+      "the server offers channel binding on a connection with no TLS"
+    CertificateHashFailed(fault:) ->
+      "the certificate of the server gives no channel binding data: "
+      <> format_certificate_fault_message(fault)
+    ScramFailed(fault:) ->
+      "the SCRAM login failed: " <> format_scram_fault_message(fault)
+    UnsupportedProtocolVersion(major_version:, minor_version:) ->
+      "the server answers with the protocol version "
+      <> to_string(major_version)
+      <> "."
+      <> to_string(minor_version)
+      <> ", which the client does not speak"
+  }
+}
+
+fn format_tls_text(failure: TlsFailure) -> String {
+  case failure {
+    ServerHasNoTls -> "the server does not offer TLS"
+    UnknownAuthority -> "no trusted authority signed the certificate"
+    CertificateExpired -> "the certificate expired"
+    TlsAlert(name:) -> name
+    CertificateHostMismatch -> "the certificate does not name the host"
+    AuthorityFileUnreadable(path:, reason:) ->
+      "the authority file " <> path <> " could not be read (" <> reason <> ")"
+    AuthorityFileEmpty(path:) ->
+      "the authority file " <> path <> " holds no certificate"
+    TlsRequestAnsweredWithError ->
+      "the server answered the TLS request with an error"
+    UnexpectedTlsAnswer(answer_byte:) ->
+      "the server answered the TLS request with the byte "
+      <> to_string(answer_byte)
+    BytesBeforeTlsHandshake -> "the server sent bytes before the TLS handshake"
+  }
+}
+
+fn format_lost_reason_message(lost: LostReason) -> String {
+  case lost {
+    ClosedByServer -> "the database closed the connection"
+    ClosedAfterDeadline ->
+      "the connection was closed after a deadline passed, because the cancel of that query was not confirmed"
+    Reset -> "the connection was reset"
+    TlsAlertRaised(alert:) -> "the TLS layer raised the alert " <> alert
+    OsError(error: posix_error) ->
+      "the connection failed (" <> get_name(posix_error) <> ")"
+    SendTimedOut ->
+      "the database read nothing within the send timeout, so the connection was closed"
+  }
+}
+
+fn get_report_sql_state(report: ServerError) -> SqlState {
+  report.sql_state
+}
+
+fn get_report_constraint(report: ServerError) -> Option(String) {
+  report.constraint
+}
+
+fn get_report_table(report: ServerError) -> Option(String) {
+  report.table
+}
+
+fn get_report_column(report: ServerError) -> Option(String) {
+  report.column
+}
+
+fn create_dream_error(reason: Reason, prefix: String, error: PostgresError) {
   case reason {
     Server(server_error) -> server_to_dream_error(prefix, server_error, error)
     ConnectFailed(failure) ->
@@ -1358,364 +1914,11 @@ pub fn postgres_error_to_dream_error(
   }
 }
 
-fn format_listener_start_message(failure: ListenerStartFailure) -> String {
-  case failure {
-    ListenerStartTimedOut -> "the listener process did not start in time"
-    ListenerInitFailed(message:) ->
-      "the listener process refused to start: " <> message
-    ListenerProcessExited(reason:) ->
-      "the listener process exited during its start: " <> reason
-  }
-}
-
-fn copy_stream_fault_message(fault: CopyStreamFault) -> String {
-  case fault {
-    InvalidCopySignature ->
-      "the COPY data does not start with the binary COPY signature"
-    UnsupportedCopyFlags(flags:) ->
-      "the COPY header sets the flags "
-      <> to_string(flags)
-      <> ", which the client cannot read"
-    InvalidCopyFieldCount(count:) ->
-      "a COPY tuple has the field count " <> to_string(count)
-    InvalidCopyFieldLength(length:) ->
-      "a COPY field has the length " <> to_string(length)
-    CopyStreamCutShort -> "the COPY data ended before its trailer"
-    BytesAfterCopyTrailer -> "the COPY data has bytes after its trailer"
-  }
-}
-
-fn format_config_fault_message(fault: ConfigFault) -> String {
-  case fault {
-    InvalidHost(host:) -> "the host \"" <> host <> "\" is not a valid host"
-    InvalidPort(port:) ->
-      "the port " <> to_string(port) <> " is not in 1 to 65535"
-    InvalidPoolSize(size:) ->
-      "the pool size " <> to_string(size) <> " is below 1"
-    InvalidHealthCheckInterval(milliseconds:) ->
-      "the health check interval of "
-      <> to_string(milliseconds)
-      <> " milliseconds is below 1"
-    InvalidCheckoutTimeout(milliseconds:) ->
-      "the checkout timeout of "
-      <> to_string(milliseconds)
-      <> " milliseconds is below 1"
-    InvalidConnectTimeout(milliseconds:) ->
-      "the connect timeout of "
-      <> to_string(milliseconds)
-      <> " milliseconds is below 1"
-    InvalidSetupTimeout(milliseconds:) ->
-      "the setup timeout of "
-      <> to_string(milliseconds)
-      <> " milliseconds is below 1"
-    InvalidCancelTimeout(milliseconds:) ->
-      "the cancel timeout of "
-      <> to_string(milliseconds)
-      <> " milliseconds is below 1"
-    InvalidReturnRollbackTimeout(milliseconds:) ->
-      "the return rollback timeout of "
-      <> to_string(milliseconds)
-      <> " milliseconds is below 1"
-    InvalidQueryTimeout(milliseconds:) ->
-      "the query timeout of "
-      <> to_string(milliseconds)
-      <> " milliseconds is below 1"
-    InvalidReconnectDelays(first:, longest:) ->
-      "the reconnect delays are not valid: first "
-      <> to_string(first)
-      <> " milliseconds, longest "
-      <> to_string(longest)
-      <> " milliseconds"
-    InvalidStatementCacheLimit(limit:) ->
-      "the statement cache limit " <> to_string(limit) <> " is below 1"
-    EmptyUser -> "the user is empty"
-    ZeroByteInPassword -> "the password holds a zero byte"
-    ZeroByteInParameter(name:) ->
-      "the startup parameter " <> name <> " holds a zero byte"
-    EmptyParameterName -> "a startup parameter has an empty name"
-    DuplicateParameter(name:) ->
-      "the startup parameter " <> name <> " is given more than one time"
-    UnsupportedClientEncoding(value:) ->
-      "the client encoding "
-      <> value
-      <> " is not UTF-8, and dream_postgres reads and writes only UTF-8"
-    StartupMessageTooLong(length:) ->
-      "the startup message has "
-      <> to_string(length)
-      <> " bytes, which is too long for its length field"
-    InvalidDatabaseUrl(fault:) ->
-      "the database URL is not valid: " <> format_url_fault_message(fault)
-  }
-}
-
-fn format_url_fault_message(fault: UrlFault) -> String {
-  case fault {
-    MissingScheme -> "it does not start with postgres:// or postgresql://"
-    UnsupportedScheme(scheme:) ->
-      "the scheme " <> scheme <> " is not postgres or postgresql"
-    MultipleHosts ->
-      "it names more than one host, and dream_postgres connects to one host"
-    MalformedBracketedHost ->
-      "the host in square brackets has no closing bracket, or text after it that is not a port"
-    UnixSocketNotSupported ->
-      "it has no host, which libpq takes as the default Unix socket, and dream_postgres connects only over TCP"
-    UnixSocketHost(path:) ->
-      "the host "
-      <> path
-      <> " is a Unix socket directory, and dream_postgres connects only over TCP"
-    InvalidUrlPort(port:) ->
-      "the port \"" <> port <> "\" is not a number in 1 to 65535"
-    InvalidPercentEncoding(part:) ->
-      "the "
-      <> format_url_part_name(part)
-      <> " has a % that is not followed by two hex digits, or is not UTF-8"
-    ParameterWithoutValue(name:) ->
-      "the parameter \"" <> name <> "\" has no value"
-    UnsupportedParameter(name:) ->
-      "the parameter " <> name <> " is not supported by dream_postgres"
-    ParameterGivenTwice(name:) ->
-      "the parameter " <> name <> " is given more than one time"
-    UnknownSslMode(mode:) ->
-      "the sslmode "
-      <> mode
-      <> " is not disable, prefer, require, verify-ca or verify-full"
-    UnsupportedSslMode(mode:) ->
-      "the sslmode " <> mode <> " is not supported: use prefer or require"
-    UnknownSslNegotiation(negotiation:) ->
-      "the sslnegotiation " <> negotiation <> " is not postgres or direct"
-    DirectNegotiationNeedsRequiredTls(mode:) ->
-      "sslnegotiation=direct needs the sslmode require, verify-ca or verify-full, not "
-      <> mode
-    RootCertificateNeedsCertificateCheck(mode:) ->
-      "an sslrootcert file needs the sslmode require, verify-ca or verify-full, not "
-      <> mode
-    SystemRootCertificateNeedsVerifyFull(mode:) ->
-      "sslrootcert=system needs the sslmode verify-full, not " <> mode
-  }
-}
-
-fn format_url_part_name(part: UrlPart) -> String {
-  case part {
-    UrlUser -> "user"
-    UrlPassword -> "password"
-    UrlHost -> "host"
-    UrlDatabase -> "database"
-    UrlParameters -> "query"
-  }
-}
-
-fn format_pool_start_message(failure: PoolStartFailure) -> String {
-  case failure {
-    PoolStartTimedOut -> "the pool process did not start in time"
-    PoolInitFailed(message:) -> "the pool process refused to start: " <> message
-    PoolProcessExited(reason:) ->
-      "the pool process exited during its start: " <> reason
-  }
-}
-
-fn format_certificate_fault_message(fault: CertificateFault) -> String {
-  case fault {
-    InvalidCertificate -> "the certificate is not a DER X.509 certificate"
-    UnsupportedSignatureAlgorithm(object_identifier:) ->
-      "the signature algorithm "
-      <> join(list.map(object_identifier, to_string), ".")
-      <> " names no hash that channel binding can use"
-  }
-}
-
-fn format_scram_fault_message(fault: ScramFault) -> String {
-  case fault {
-    InvalidServerFirstMessage(message: _) ->
-      "the server-first-message does not have the form of RFC 5802"
-    MandatoryExtension(attribute:) ->
-      "the server-first-message has the mandatory extension " <> attribute
-    ServerNonceMismatch(server_nonce: _) ->
-      "the nonce of the server does not extend the nonce of the client"
-    ServerNonceTooLong(length:) ->
-      "the nonce of the server has "
-      <> to_string(length)
-      <> " bytes, which is too long for the SCRAM exchange"
-    InvalidSalt(salt: _) -> "the salt is not base64"
-    InvalidIterationCount(iteration_count:) ->
-      "the iteration count " <> iteration_count <> " is not 1 or more"
-    InvalidServerFinalMessage(message: _) ->
-      "the server-final-message does not have the form of RFC 5802"
-    ServerReportedError(error: scram_error) ->
-      "the server ended the exchange with the error " <> scram_error
-    ServerSignatureMismatch ->
-      "the signature of the server is wrong, so the server does not know the password"
-  }
-}
-
-fn format_request_fault_message(fault: RequestFault) -> String {
-  case fault {
-    ZeroByteInString(field:) -> "the " <> field <> " holds a zero byte"
-    TooManyItems(field:, count:) ->
-      "the "
-      <> field
-      <> " has "
-      <> to_string(count)
-      <> " items, and at most 65535 can be sent"
-    NumberOutOfRange(field:, value:) ->
-      "the value "
-      <> to_string(value)
-      <> " of the "
-      <> field
-      <> " is out of range"
-    SecretKeyLengthOutOfRange(length:) ->
-      "the cancel key has "
-      <> to_string(length)
-      <> " bytes, and it must have 4 to 256"
-    MessageTooLong(length:) ->
-      "a message of "
-      <> to_string(length)
-      <> " bytes is too long for its length field"
-  }
-}
-
-fn format_catalog_fault_message(fault: CatalogFault) -> String {
-  case fault {
-    UnreadableRow(row:) ->
-      "a row of "
-      <> to_string(list.length(row))
-      <> " values does not have the shape of a catalog row"
-    UnknownTypeKind(type_id:, kind:) ->
-      "type " <> to_string(type_id) <> " has the unknown kind " <> kind
-    MissingPart(type_id:, part_type_id:) ->
-      "type "
-      <> to_string(type_id)
-      <> " has the part "
-      <> to_string(part_type_id)
-      <> ", which the catalog does not have"
-    CircularDomain(type_id:) ->
-      "the base types of domain "
-      <> to_string(type_id)
-      <> " come back to a domain of the chain"
-    UnexpectedCatalogAnswer ->
-      "the server answered the catalog query with a COPY or with an error after a result"
-  }
-}
-
-fn format_message_fault_message(fault: MessageFault) -> String {
-  case fault {
-    UnknownMessageType(type_byte:) ->
-      "unknown message type " <> to_string(type_byte)
-    InvalidMessageLength(type_byte:, length:) ->
-      "message type "
-      <> to_string(type_byte)
-      <> " has the length "
-      <> to_string(length)
-      <> ", which is below 4"
-    InvalidMessageBody(type_byte:) ->
-      "the body of message type "
-      <> to_string(type_byte)
-      <> " does not have its layout"
-    InvalidUtf8(type_byte:) ->
-      "message type " <> to_string(type_byte) <> " holds text that is not UTF-8"
-    ClientEncodingChanged(value:) ->
-      "the client_encoding changed to "
-      <> value
-      <> ", so the texts of the connection can't be read"
-    UnknownAuthenticationRequest(code:) ->
-      "unknown authentication request " <> to_string(code)
-    UnknownTransactionStatus(status_byte:) ->
-      "unknown transaction status " <> to_string(status_byte)
-    UnknownFormatCode(type_byte:, code:) ->
-      "message type "
-      <> to_string(type_byte)
-      <> " has the unknown format code "
-      <> to_string(code)
-    InvalidSecretKeyLength(length:) ->
-      "the secret key has "
-      <> to_string(length)
-      <> " bytes, and it must have 4 to 256"
-    MissingReportField(type_byte:, field_code:) ->
-      "message type "
-      <> to_string(type_byte)
-      <> " has no field "
-      <> to_string(field_code)
-    InvalidReportNumber(type_byte:, field_code:, value:) ->
-      "field "
-      <> to_string(field_code)
-      <> " of message type "
-      <> to_string(type_byte)
-      <> " is not a number: "
-      <> value
-  }
-}
-
-fn format_server_message_name(message: ServerMessageKind) -> String {
-  case message {
-    AuthenticationOk -> "AuthenticationOk"
-    AuthenticationKerberosV5 -> "AuthenticationKerberosV5"
-    AuthenticationCleartextPassword -> "AuthenticationCleartextPassword"
-    AuthenticationMd5Password -> "AuthenticationMD5Password"
-    AuthenticationGss -> "AuthenticationGSS"
-    AuthenticationGssContinue -> "AuthenticationGSSContinue"
-    AuthenticationSspi -> "AuthenticationSSPI"
-    AuthenticationSasl -> "AuthenticationSASL"
-    AuthenticationSaslContinue -> "AuthenticationSASLContinue"
-    AuthenticationSaslFinal -> "AuthenticationSASLFinal"
-    BackendKeyData -> "BackendKeyData"
-    BindComplete -> "BindComplete"
-    CloseComplete -> "CloseComplete"
-    CommandComplete -> "CommandComplete"
-    CopyData -> "CopyData"
-    CopyDone -> "CopyDone"
-    CopyInResponse -> "CopyInResponse"
-    CopyOutResponse -> "CopyOutResponse"
-    CopyBothResponse -> "CopyBothResponse"
-    DataRow -> "DataRow"
-    EmptyQueryResponse -> "EmptyQueryResponse"
-    ErrorResponse -> "ErrorResponse"
-    FunctionCallResponse -> "FunctionCallResponse"
-    NegotiateProtocolVersion -> "NegotiateProtocolVersion"
-    NoData -> "NoData"
-    NoticeResponse -> "NoticeResponse"
-    NotificationResponse -> "NotificationResponse"
-    ParameterDescription -> "ParameterDescription"
-    ParameterStatus -> "ParameterStatus"
-    ParseComplete -> "ParseComplete"
-    PortalSuspended -> "PortalSuspended"
-    ReadyForQuery -> "ReadyForQuery"
-    RowDescription -> "RowDescription"
-  }
-}
-
-fn format_protocol_step_text(step: ProtocolStep) -> String {
-  case step {
-    AwaitingParseComplete -> "ParseComplete"
-    AwaitingParameterDescription -> "ParameterDescription"
-    AwaitingStatementColumns -> "the columns of the statement"
-    AwaitingBindComplete -> "BindComplete"
-    AwaitingPortalColumns -> "the columns of the portal"
-    ReadingExecuteRows -> "the rows of the run"
-    AwaitingStatementResult -> "the next result of the SQL"
-    ReadingSqlRows -> "the rows of a statement of the SQL"
-    ReadingCopyOut -> "the data of a refused COPY"
-    AwaitingCopyComplete -> "the end of a refused COPY"
-    AwaitingReadyForQuery -> "ReadyForQuery"
-    AwaitingReadyForQueryAfterError -> "ReadyForQuery after an error"
-    AwaitingCloseComplete -> "CloseComplete"
-    CopyingIn -> "the end of a COPY FROM STDIN"
-  }
-}
-
-/// The message of a reason, with no query name: for a codec that reads or
-/// writes the parts of a value with the row readers.
-@internal
-pub fn format_reason_message(reason: Reason) -> String {
-  PostgresError(query_name: None, sql: None, reason:)
-  |> postgres_error_to_dream_error
-  |> get_message
-}
-
-fn server_to_dream_error(
-  prefix: String,
+fn create_class_error(
   server_error: ServerError,
+  message: String,
   error: PostgresError,
-) -> Error(PostgresError) {
-  let message = prefix <> format_server_message(server_error)
+) {
   case get_sql_state_class(server_error.sql_state) {
     IntegrityConstraintViolationClass ->
       integrity_error(message, server_error.sql_state, error)
@@ -1769,193 +1972,6 @@ fn server_to_dream_error(
   }
 }
 
-// Class 23. A unique violation clashes with existing state. Every other
-// integrity violation (not NULL, foreign key, check, exclusion, restrict)
-// is input that broke a rule of the schema.
-fn integrity_error(
-  message: String,
-  code: SqlState,
-  error: PostgresError,
-) -> Error(PostgresError) {
-  case code == UniqueViolation {
-    True -> Conflict(message, error)
-    False -> Invalid(message, error)
-  }
-}
-
-// Class 40. A serialization failure or a deadlock rolled the transaction
-// back, and nothing happened: running it again can succeed.
-fn rollback_error(
-  message: String,
-  code: SqlState,
-  error: PostgresError,
-) -> Error(PostgresError) {
-  case code == SerializationFailure || code == DeadlockDetected {
-    True -> Retry(message, error, None)
-    False -> Failed(message, error)
-  }
-}
-
-// Class 57. A cancelled query passed its deadline. Every other code of the
-// class is a server that is shutting down or not accepting connections.
-fn intervention_error(
-  message: String,
-  code: SqlState,
-  error: PostgresError,
-) -> Error(PostgresError) {
-  case code == QueryCanceled {
-    True -> Timeout(message, error)
-    False -> Unavailable(message, error)
-  }
-}
-
-// Class 55. A lock that was not free before `lock_timeout` is a deadline.
-fn prerequisite_error(
-  message: String,
-  code: SqlState,
-  error: PostgresError,
-) -> Error(PostgresError) {
-  case code == LockNotAvailable {
-    True -> Timeout(message, error)
-    False -> Failed(message, error)
-  }
-}
-
-fn format_server_message(server_error: ServerError) -> String {
-  let code = sql_state_to_string(server_error.sql_state)
-  case server_error.constraint {
-    Some(constraint) ->
-      server_error.message
-      <> " ("
-      <> code
-      <> ", constraint "
-      <> constraint
-      <> ")"
-    None -> server_error.message <> " (" <> code <> ")"
-  }
-}
-
-fn format_connect_failure_message(failure: ConnectFailure) -> String {
-  case failure {
-    HostNotFound(host:) -> "the host " <> host <> " was not found"
-    ConnectionRefused(host:, port:) ->
-      host <> ":" <> to_string(port) <> " refused the connection"
-    ConnectTimedOut(host:, port:) ->
-      host <> ":" <> to_string(port) <> " did not answer in time"
-    TlsFailed(reason:) ->
-      "the TLS handshake failed: " <> format_tls_text(reason)
-    LoginRefused(server_error) ->
-      "the database refused the login: " <> format_server_message(server_error)
-    UnsupportedLoginMethod(name:) ->
-      "the server asks for the login method "
-      <> name
-      <> ", which is not supported"
-    OsRefused(error: posix_error) ->
-      "the operating system refused the connection ("
-      <> get_name(posix_error)
-      <> ")"
-    ConnectionBroke(reason:) ->
-      "the connection broke during the login: "
-      <> format_lost_reason_message(reason)
-    ConnectClosed(host:, port:) ->
-      host
-      <> ":"
-      <> to_string(port)
-      <> " closed the connection during the connect"
-    ConnectReset(host:, port:) ->
-      "the connection to "
-      <> host
-      <> ":"
-      <> to_string(port)
-      <> " was reset during the connect"
-    LoginSendFailed(reason:) ->
-      "a login message could not be sent: "
-      <> format_lost_reason_message(reason)
-    PasswordRequired(method:) ->
-      "the server asks for a password with the login method "
-      <> method
-      <> ", and the config has none"
-    UnexpectedLoginMessage(message:) ->
-      "the server sent "
-      <> format_server_message_name(message)
-      <> " at a step of the login that does not allow it"
-    UndecodableLoginMessage(fault:) ->
-      "the server broke the protocol during the login: "
-      <> format_message_fault_message(fault)
-    PasswordTooLong(length:) ->
-      "the password has "
-      <> to_string(length)
-      <> " bytes, which is too long to send as a cleartext password"
-    SetupTimedOut -> "the connect and the login did not finish in time"
-    SetupProcessExited -> "the connection process exited while it connected"
-    PasswordHasZeroByte ->
-      "the login settings are not valid: the password holds a zero byte"
-    ChannelBindingRequiresTls ->
-      "the login requires channel binding, and the connection has no TLS"
-    ChannelBindingNotOffered(method:) ->
-      "the login requires channel binding, and the server asks for " <> method
-    ChannelBindingOfferedWithoutTls ->
-      "the server offers channel binding on a connection with no TLS"
-    CertificateHashFailed(fault:) ->
-      "the certificate of the server gives no channel binding data: "
-      <> format_certificate_fault_message(fault)
-    ScramFailed(fault:) ->
-      "the SCRAM login failed: " <> format_scram_fault_message(fault)
-    UnsupportedProtocolVersion(major_version:, minor_version:) ->
-      "the server answers with the protocol version "
-      <> to_string(major_version)
-      <> "."
-      <> to_string(minor_version)
-      <> ", which the client does not speak"
-  }
-}
-
-fn format_tls_text(failure: TlsFailure) -> String {
-  case failure {
-    ServerHasNoTls -> "the server does not offer TLS"
-    UnknownAuthority -> "no trusted authority signed the certificate"
-    CertificateExpired -> "the certificate expired"
-    TlsAlert(name:) -> name
-    CertificateHostMismatch -> "the certificate does not name the host"
-    AuthorityFileUnreadable(path:, reason:) ->
-      "the authority file " <> path <> " could not be read (" <> reason <> ")"
-    AuthorityFileEmpty(path:) ->
-      "the authority file " <> path <> " holds no certificate"
-    TlsRequestAnsweredWithError ->
-      "the server answered the TLS request with an error"
-    UnexpectedTlsAnswer(answer_byte:) ->
-      "the server answered the TLS request with the byte "
-      <> to_string(answer_byte)
-    BytesBeforeTlsHandshake -> "the server sent bytes before the TLS handshake"
-  }
-}
-
-fn format_lost_reason_message(lost: LostReason) -> String {
-  case lost {
-    ClosedByServer -> "the database closed the connection"
-    ClosedAfterDeadline ->
-      "the connection was closed after a deadline passed, because the cancel of that query was not confirmed"
-    Reset -> "the connection was reset"
-    TlsAlertRaised(alert:) -> "the TLS layer raised the alert " <> alert
-    OsError(error: posix_error) ->
-      "the connection failed (" <> get_name(posix_error) <> ")"
-    SendTimedOut ->
-      "the database read nothing within the send timeout, so the connection was closed"
-  }
-}
-
-fn get_report_sql_state(report: ServerError) -> SqlState {
-  report.sql_state
-}
-
-fn get_report_constraint(report: ServerError) -> Option(String) {
-  report.constraint
-}
-
-fn get_report_table(report: ServerError) -> Option(String) {
-  report.table
-}
-
-fn get_report_column(report: ServerError) -> Option(String) {
-  report.column
+fn is_retryable_rollback(code: SqlState) -> Bool {
+  code == SerializationFailure || code == DeadlockDetected
 }

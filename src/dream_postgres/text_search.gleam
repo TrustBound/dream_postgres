@@ -163,7 +163,9 @@ fn format_operator_text(
     format_query_text(left, priority, False)
     <> operator
     <> format_query_text(right, priority, priority == phrase_priority)
-  case priority < parent_priority || phrase_right_of_phrase {
+  case
+    has_operator_parentheses(priority, parent_priority, phrase_right_of_phrase)
+  {
     True -> "( " <> text <> " )"
     False -> text
   }
@@ -195,4 +197,12 @@ fn get_prefix_mark(prefix: Bool) -> String {
     True -> "*"
     False -> ""
   }
+}
+
+fn has_operator_parentheses(
+  priority: Int,
+  parent_priority: Int,
+  phrase_right_of_phrase: Bool,
+) -> Bool {
+  priority < parent_priority || phrase_right_of_phrase
 }

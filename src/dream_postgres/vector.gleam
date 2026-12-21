@@ -137,7 +137,7 @@ pub fn dict_to_sparse_vector(
   dimensions: Int,
   elements: Dict(Int, Float),
 ) -> Result(SparseVector, SparseVectorError) {
-  case dimensions < 1 || dimensions > max_sparse_dimensions {
+  case has_invalid_dimensions(dimensions) {
     True -> Error(DimensionsOutOfRange(dimensions, max_sparse_dimensions))
     False -> serialize_sparse(dimensions, elements)
   }
@@ -256,18 +256,7 @@ fn serialize_sparse(
     to_list(elements)
     |> sort(fn(left, right) { compare(left.0, right.0) })
     |> try_fold(#(0, <<>>, <<>>), fn(packed, element) {
-      let #(count, indices, floats) = packed
-      let #(index, value) = element
-      case index < 0 || index >= dimensions, get_float_bits(value, FourBytes) {
-        True, _ -> Error(IndexOutOfRange(index, dimensions))
-        False, Error(Nil) -> Error(ElementTooLarge(index, value, max_float4))
-        // 0.0 and -0.0
-        False, Ok(<<_:1, 0:31>>) -> Ok(packed)
-        False, Ok(bits) ->
-          Ok(
-            #(count + 1, <<indices:bits, index:32>>, <<floats:bits, bits:bits>>),
-          )
-      }
+      append_sparse_element(packed, element, dimensions)
     }),
   )
   case count > max_sparse_elements {
@@ -304,16 +293,7 @@ fn serialize_floats(
   maximum: Float,
 ) -> Result(BitArray, VectorError) {
   let dimensions = length(floats)
-  case dimensions {
-    0 -> Error(NoDimensions)
-    _ if dimensions > max_vector_dimensions ->
-      Error(TooManyDimensions(dimensions, max_vector_dimensions))
-    _ ->
-      index_fold(floats, Ok(<<>>), fn(packed, value, position) {
-        use packed <- try(packed)
-        get_append_float(packed, value, position, size, maximum)
-      })
-  }
+  serialize_vector_values(dimensions, floats, size, maximum)
 }
 
 fn get_append_float(
@@ -333,7 +313,7 @@ fn get_append_float(
 // larger than the largest finite float of `size` is an error, as pgvector
 // refuses it. A Gleam float on the BEAM is never NaN or infinity.
 fn get_float_bits(value: Float, size: FloatSize) -> Result(BitArray, Nil) {
-  case size, value >. max_float2 || value <. 0.0 -. max_float2 {
+  case size, is_float2_overflow(value) {
     TwoBytes, True -> Error(Nil)
     TwoBytes, False -> Ok(<<value:float-size(16)>>)
     FourBytes, _ -> get_four_byte_float_bits(value)
@@ -341,7 +321,7 @@ fn get_float_bits(value: Float, size: FloatSize) -> Result(BitArray, Nil) {
 }
 
 fn get_four_byte_float_bits(value: Float) -> Result(BitArray, Nil) {
-  case value >. max_float4 || value <. 0.0 -. max_float4 {
+  case is_float4_overflow(value) {
     True -> Error(Nil)
     False -> Ok(<<value:float-size(32)>>)
   }
@@ -373,5 +353,72 @@ fn deserialize_indices(bits: BitArray, indices: List(Int)) -> List(Int) {
   case bits {
     <<index:32, rest:bits>> -> deserialize_indices(rest, [index, ..indices])
     _ -> reverse(indices)
+  }
+}
+
+fn append_sparse_element(
+  packed: #(Int, BitArray, BitArray),
+  element: #(Int, Float),
+  dimensions,
+) {
+  let #(count, indices, floats) = packed
+  let #(index, value) = element
+  append_indexed_value(index, dimensions, value, packed, count, indices, floats)
+}
+
+fn append_float(packed, value, position, size, maximum) {
+  use packed <- try(packed)
+  get_append_float(packed, value, position, size, maximum)
+}
+
+fn has_invalid_dimensions(dimensions: Int) -> Bool {
+  dimensions < 1 || dimensions > max_sparse_dimensions
+}
+
+fn serialize_vector_values(
+  dimensions: Int,
+  floats: List(Float),
+  size: FloatSize,
+  maximum: Float,
+) {
+  case dimensions {
+    0 -> Error(NoDimensions)
+    _ if dimensions > max_vector_dimensions ->
+      Error(TooManyDimensions(dimensions, max_vector_dimensions))
+    _ ->
+      index_fold(floats, Ok(<<>>), fn(packed, value, position) {
+        append_float(packed, value, position, size, maximum)
+      })
+  }
+}
+
+fn is_float2_overflow(value: Float) -> Bool {
+  value >. max_float2 || value <. 0.0 -. max_float2
+}
+
+fn is_float4_overflow(value: Float) -> Bool {
+  value >. max_float4 || value <. 0.0 -. max_float4
+}
+
+fn has_invalid_index(index: Int, dimensions: Int) -> Bool {
+  index < 0 || index >= dimensions
+}
+
+fn append_indexed_value(
+  index: Int,
+  dimensions: Int,
+  value: Float,
+  packed: #(Int, BitArray, BitArray),
+  count: Int,
+  indices: BitArray,
+  floats: BitArray,
+) {
+  case has_invalid_index(index, dimensions), get_float_bits(value, FourBytes) {
+    True, _ -> Error(IndexOutOfRange(index, dimensions))
+    False, Error(Nil) -> Error(ElementTooLarge(index, value, max_float4))
+    // 0.0 and -0.0
+    False, Ok(<<_:1, 0:31>>) -> Ok(packed)
+    False, Ok(bits) ->
+      Ok(#(count + 1, <<indices:bits, index:32>>, <<floats:bits, bits:bits>>))
   }
 }

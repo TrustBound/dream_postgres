@@ -139,7 +139,7 @@ fn parse_bracketed_host(
   case split_once(bracketed, "]") {
     Ok(#(address, "")) -> Ok(#(Some(address), None))
     Ok(#(address, ":" <> port_text)) ->
-      parse_port(port_text) |> map(fn(port) { #(Some(address), port) })
+      parse_port(port_text) |> map(create_host_port(_, address))
     Ok(#(_address, _text_after_bracket)) | Error(Nil) ->
       Error(MalformedBracketedHost)
   }
@@ -263,4 +263,8 @@ fn read_root_certificate(path: Result(String, Nil)) -> RootCertificate {
     Ok("system") -> SystemRootCertificate
     Ok(file) -> RootCertificateFile(path: file)
   }
+}
+
+fn create_host_port(port, address) {
+  #(Some(address), port)
 }

@@ -94,7 +94,7 @@ fn validate_bidirectional(
     result.map(first(code_points), is_right_to_left) == Ok(True)
   let ends_right_to_left =
     result.map(last(code_points), is_right_to_left) == Ok(True)
-  let valid = !mixed && starts_right_to_left && ends_right_to_left
+  let valid = has_valid_start(mixed, starts_right_to_left) && ends_right_to_left
   use <- guard(!valid, Error(InvalidBidirectionalText))
   Ok(Nil)
 }
@@ -114,4 +114,8 @@ fn is_in_ranges(code_point: Int, ranges: List(#(Int, Int))) -> Bool {
       { code_point >= first && code_point <= final }
       || is_in_ranges(code_point, rest)
   }
+}
+
+fn has_valid_start(mixed: Bool, starts_right_to_left: Bool) -> Bool {
+  !mixed && starts_right_to_left
 }

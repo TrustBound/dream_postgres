@@ -93,7 +93,7 @@ pub fn written_request(request: Request, events: List(WriteSeen)) -> Request {
             |> index_map(fn(values, row_number) {
               get_written_values(values, events, row_number)
             })
-            |> request.feed(fn(values) { values }),
+            |> request.feed(identity),
           ),
         ),
       )
@@ -117,7 +117,7 @@ pub fn get_every_type(
   events
   |> filter_map(fn(seen) { get_event_type(seen.event) })
   |> append(answer_types)
-  |> list.map(fn(type_description) { #(type_description.id, type_description) })
+  |> list.map(get_type_entry)
   |> from_list
   |> dict.values
   |> sort(fn(left, right) { compare(left.id, right.id) })
@@ -232,21 +232,7 @@ pub fn recorded_outcome(recorded: RecordedRequest) -> Outcome {
       |> result.map_error(get_failure_reason)
     RecordedCopyTo(types:, outcome:, ..) ->
       outcome
-      |> result.map(fn(stream) {
-        CopyToAnswer(
-          description: stream.description,
-          types:,
-          rows: hidden_to_copy_rows(
-            copy_rows(
-              RecordedRows(
-                rows: stream.rows,
-                ending: result.map_error(stream.ending, get_failure_reason),
-              ),
-              [],
-            ),
-          ),
-        )
-      })
+      |> result.map(create_recorded_answer(_, types, get_failure_reason))
       |> result.map_error(get_failure_reason)
   }
 }
@@ -269,17 +255,7 @@ fn get_written_values(
   row_number: Int,
 ) -> List(Value) {
   index_map(values, fn(value, position) {
-    let seen_here =
-      events
-      |> filter(fn(seen) {
-        seen.row_number == row_number && seen.position == position
-      })
-      |> list.map(fn(seen) { seen.event })
-    get_written_value(
-      value,
-      filter_map(seen_here, get_checked_type) |> first,
-      filter_map(seen_here, serialize_of) |> first,
-    )
+    get_value_events(value, position, events, row_number)
   })
 }
 
@@ -355,13 +331,7 @@ fn get_secret_free_recording(
   ending: Result(Nil, Reason),
 ) -> Result(Outcome, Reason) {
   secrets.apply_column_replacements(secrets, description, types, recorded)
-  |> result.map(fn(replaced) {
-    Ok(CopyToAnswer(
-      description:,
-      types:,
-      rows: hidden_to_copy_rows(get_recorded_copy_rows(replaced, ending, rows)),
-    ))
-  })
+  |> result.map(create_replaced_answer(_, ending, rows, description, types))
 }
 
 fn get_recorded_copy_rows(
@@ -460,19 +430,8 @@ fn create_recorded_ending(
 // parameter is kept as its codec, with no cell.
 fn get_written_parameters(values: List(Value)) -> Option(WrittenParameters) {
   values
-  |> try_map(fn(value) {
-    case definition.written(value) {
-      Some(definition.WrittenCell(type_description:, cell:)) ->
-        Ok(#(type_description, recording.WrittenCell(cell:)))
-      Some(WrittenSecret(type_description:)) ->
-        Ok(#(type_description, SecretCell(codec: format_codec_name(value))))
-      None -> Error(Nil)
-    }
-  })
-  |> result.map(fn(written: List(#(TypeDescription, WrittenParameter))) {
-    let #(types, parameters) = unzip(written)
-    WrittenParameters(types:, parameters:)
-  })
+  |> try_map(get_written_parameter)
+  |> result.map(create_written_parameters)
   |> from_result
 }
 
@@ -480,23 +439,106 @@ fn get_written_parameters(values: List(Value)) -> Option(WrittenParameters) {
 // of a `copy_from` row is never secret: `codec.field` makes it.
 fn get_written_rows(rows: RowFeed) -> Option(WrittenRows) {
   run_row_feed(rows, [])
-  |> try_map(fn(values) {
-    try_map(values, fn(value) {
-      case definition.written(value) {
-        Some(definition.WrittenCell(type_description:, cell:)) ->
-          Ok(#(type_description, cell))
-        Some(WrittenSecret(..)) | None -> Error(Nil)
-      }
-    })
-  })
-  |> result.map(fn(written) {
-    WrittenRows(
-      types: written
-        |> first
-        |> result.map(fn(row) { list.map(row, fn(field) { field.0 }) })
-        |> result.unwrap([]),
-      rows: list.map(written, list.map(_, fn(field) { field.1 })),
-    )
-  })
+  |> try_map(fn(values) { try_map(values, get_written_field) })
+  |> result.map(create_written_rows)
   |> from_result
+}
+
+fn identity(values) {
+  values
+}
+
+fn get_type_entry(type_description: TypeDescription) {
+  #(type_description.id, type_description)
+}
+
+fn create_recorded_answer(
+  stream: recording.RecordedStream,
+  types,
+  get_failure_reason,
+) {
+  CopyToAnswer(
+    description: stream.description,
+    types:,
+    rows: hidden_to_copy_rows(
+      copy_rows(
+        RecordedRows(
+          rows: stream.rows,
+          ending: result.map_error(stream.ending, get_failure_reason),
+        ),
+        [],
+      ),
+    ),
+  )
+}
+
+fn is_current_value(seen: WriteSeen, row_number, position) -> Bool {
+  seen.row_number == row_number && seen.position == position
+}
+
+fn get_event(seen: WriteSeen) {
+  seen.event
+}
+
+fn get_value_events(value, position, events, row_number) {
+  let seen_here =
+    events
+    |> filter(is_current_value(_, row_number, position))
+    |> list.map(get_event)
+  get_written_value(
+    value,
+    filter_map(seen_here, get_checked_type) |> first,
+    filter_map(seen_here, serialize_of) |> first,
+  )
+}
+
+fn create_replaced_answer(replaced, ending, rows, description, types) {
+  Ok(CopyToAnswer(
+    description:,
+    types:,
+    rows: hidden_to_copy_rows(get_recorded_copy_rows(replaced, ending, rows)),
+  ))
+}
+
+fn get_written_parameter(value) {
+  case definition.written(value) {
+    Some(definition.WrittenCell(type_description:, cell:)) ->
+      Ok(#(type_description, recording.WrittenCell(cell:)))
+    Some(WrittenSecret(type_description:)) ->
+      Ok(#(type_description, SecretCell(codec: format_codec_name(value))))
+    None -> Error(Nil)
+  }
+}
+
+fn create_written_parameters(
+  written: List(#(TypeDescription, WrittenParameter)),
+) {
+  let #(types, parameters) = unzip(written)
+  WrittenParameters(types:, parameters:)
+}
+
+fn get_written_field(value) {
+  case definition.written(value) {
+    Some(definition.WrittenCell(type_description:, cell:)) ->
+      Ok(#(type_description, cell))
+    Some(WrittenSecret(..)) | None -> Error(Nil)
+  }
+}
+
+fn get_field_type(field: #(TypeDescription, Cell)) {
+  field.0
+}
+
+fn get_written_cell(field: #(TypeDescription, Cell)) {
+  field.1
+}
+
+fn create_written_rows(written) {
+  WrittenRows(
+    types: written
+      |> first
+      |> result.map(fn(row) { list.map(row, get_field_type) })
+      |> result.unwrap([]),
+    rows: list.map(written, list.map(_, get_written_cell)),
+  )
 }

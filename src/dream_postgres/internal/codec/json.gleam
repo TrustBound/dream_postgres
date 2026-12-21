@@ -10,7 +10,8 @@ import dream_postgres/internal/codec/value_reading.{
 import dream_postgres/json.{type Json, json_to_string}
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
 import gleam/bit_array.{from_string}
-import gleam/result.{replace_error, try}
+import gleam/result.{map_error, try}
+import gleam/string.{inspect}
 
 pub fn is_json_accepted(
   description: TypeDescription,
@@ -69,5 +70,9 @@ pub fn deserialize_jsonb(
 
 fn parse_json(text: String) -> Result(Json, DecodeIssue) {
   json.parse_json(text)
-  |> replace_error(Malformed("the server sent text that is not JSON"))
+  |> map_error(create_json_failure)
+}
+
+fn create_json_failure(reason) {
+  Malformed("the server sent text that is not JSON (" <> inspect(reason) <> ")")
 }

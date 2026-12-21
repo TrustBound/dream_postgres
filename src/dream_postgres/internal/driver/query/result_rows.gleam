@@ -97,19 +97,19 @@ fn get_row_cells(
   cell_formats: CellFormats,
 ) -> Result(List(Cell), Nil) {
   case cell_formats {
-    BoundFormats([]) -> Ok(map(values, to_cell(_, TextFormat)))
-    BoundFormats([format]) -> Ok(map(values, to_cell(_, format)))
+    BoundFormats([]) -> Ok(map(values, create_cell(_, TextFormat)))
+    BoundFormats([format]) -> Ok(map(values, create_cell(_, format)))
     BoundFormats(formats) | ColumnFormats(formats) ->
       strict_zip(values, formats)
-      |> result.map(map(_, paired_cell))
+      |> result.map(map(_, create_paired_cell))
   }
 }
 
-fn paired_cell(value_and_format: #(Option(BitArray), Format)) -> Cell {
-  to_cell(value_and_format.0, value_and_format.1)
+fn create_paired_cell(value_and_format: #(Option(BitArray), Format)) -> Cell {
+  create_cell(value_and_format.0, value_and_format.1)
 }
 
-fn to_cell(value: Option(BitArray), format: Format) -> Cell {
+fn create_cell(value: Option(BitArray), format: Format) -> Cell {
   case value, format {
     None, _ -> Null
     Some(bytes), BinaryFormat -> Binary(bytes)

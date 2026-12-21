@@ -97,13 +97,18 @@ pub fn create_statement_answer(
   message: BackendMessage(text),
 ) -> Result(Transition(text), UnexpectedMessage(text)) {
   case message {
-    RowDescription(columns:) -> {
-      let described = get_with_columns(machine, columns)
-      Ok(get_wait_with(Machine(..described, phase: ReadingSimpleQueryRows)))
-    }
+    RowDescription(columns:) -> handle_statement_description(machine, columns)
     CommandComplete(tag:) -> handle_statement_completion(machine, tag)
     EmptyQueryResponse -> Ok(get_wait_with(machine))
     ReadyForQuery(status:) -> Ok(Ready(status:, machine:))
     _ -> copy_answer(machine, message)
   }
+}
+
+fn handle_statement_description(
+  machine: Machine(text),
+  columns: List(message.ResultColumn(text)),
+) {
+  let described = get_with_columns(machine, columns)
+  Ok(get_wait_with(Machine(..described, phase: ReadingSimpleQueryRows)))
 }

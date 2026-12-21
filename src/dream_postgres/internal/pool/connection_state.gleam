@@ -18,6 +18,7 @@ import dream_postgres/internal/copy/executor.{
 }
 import dream_postgres/internal/driver/catalog.{type Catalog}
 import dream_postgres/internal/driver/connection/call as connection_call
+import dream_postgres/internal/driver/connection/outcome
 import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
 import dream_postgres/internal/driver/connection/status.{get_abort_reason}
 import dream_postgres/internal/driver/deadline.{type RequestDeadline}
@@ -131,11 +132,9 @@ pub fn secret_free_error(
 ) -> Error(PostgresError) {
   let secret_free_sql = case get_connection_secrets(connection) {
     Ok(known) -> option.map(_, secrets.apply_text_replacements(known, _))
-    Error(PoolNotRunning) -> fn(_sql) { None }
+    Error(PoolNotRunning) -> remove_sql
   }
-  map_cause(failed, fn(cause) {
-    error.PostgresError(..cause, sql: secret_free_sql(cause.sql))
-  })
+  map_cause(failed, remove_cause_sql(_, secret_free_sql))
 }
 
 // The interceptors of a held connection, then its lowest interceptors.
@@ -161,31 +160,33 @@ pub fn lowest_layer(held: HeldConnection) -> LowestLayer {
   }
 }
 
-pub fn copy_from_end(held: HeldConnection) -> fn(Request) -> Outcome {
+pub fn copy_from_end(request: Request, held: HeldConnection) -> Outcome {
   case held.session {
     DatabaseSession(connection:, catalog:, settings:) ->
       copy_from_database(
+        request,
         catalog,
         get_endpoint_of(settings),
         settings.secrets,
         settings.query_deadline,
         connection,
       )
-    ReplaySession(replay:, ..) -> replay.answer
+    ReplaySession(replay:, ..) -> replay.answer(request)
   }
 }
 
-pub fn copy_to_end(held: HeldConnection) -> fn(Request) -> Outcome {
+pub fn copy_to_end(request: Request, held: HeldConnection) -> Outcome {
   case held.session {
     DatabaseSession(connection:, catalog:, settings:) ->
       copy_to_database(
+        request,
         catalog,
         get_endpoint_of(settings),
         settings.secrets,
         settings.query_deadline,
         connection,
       )
-    ReplaySession(replay:, ..) -> replay.answer
+    ReplaySession(replay:, ..) -> replay.answer(request)
   }
 }
 
@@ -337,14 +338,7 @@ pub fn get_failed_statement(
 /// one does nothing.
 pub fn stop(connection: Connection) -> Nil {
   case connection {
-    Pooled(pool:, added_interceptors: _) -> {
-      let pool_recorder =
-        attachment(pool)
-        |> from_result
-        |> then(fn(settings) { settings.recorder })
-      driver_pool.stop(pool, 5000)
-      stop_recorder(pool_recorder)
-    }
+    Pooled(pool:, added_interceptors: _) -> stop_recording_pool(pool)
     OneConnection(..) -> Nil
     Replayed(recorder: test_recorder, ..) -> recorder.stop(test_recorder)
   }
@@ -401,7 +395,7 @@ fn get_connection_secrets(
   case connection {
     Pooled(pool:, ..) ->
       attachment(pool)
-      |> result.map(fn(settings) { settings.secrets })
+      |> result.map(get_secrets)
     OneConnection(held:, ..) -> Ok(session_secrets(held.session))
     Replayed(secrets: replay_secrets, ..) -> Ok(replay_secrets)
   }
@@ -475,9 +469,7 @@ fn sql_answer_from_session(session: Session, request: Request) -> Outcome {
         settings.query_deadline,
         connection,
       )
-      |> result.map(fn(outcomes) {
-        SqlAnswer(results: list.map(outcomes, fn(outcome) { outcome.result }))
-      })
+      |> result.map(create_session_answer)
       |> map_error(create_simple_query_error_reason(
         _,
         get_endpoint_of(settings),
@@ -501,4 +493,37 @@ fn stop_recorder(pool_recorder: Option(Recorder)) -> Nil {
     Some(test_recorder) -> recorder.stop(test_recorder)
     None -> Nil
   }
+}
+
+fn remove_sql(_sql) {
+  None
+}
+
+fn remove_cause_sql(cause: PostgresError, secret_free_sql) {
+  error.PostgresError(..cause, sql: secret_free_sql(cause.sql))
+}
+
+fn get_active_recorder(settings: Settings) {
+  settings.recorder
+}
+
+fn get_secrets(settings: Settings) {
+  settings.secrets
+}
+
+fn get_command_result(outcome: outcome.Outcome(String)) {
+  outcome.result
+}
+
+fn create_session_answer(outcomes) {
+  SqlAnswer(results: list.map(outcomes, get_command_result))
+}
+
+fn stop_recording_pool(pool: Pool(Settings)) {
+  let pool_recorder =
+    attachment(pool)
+    |> from_result
+    |> then(get_active_recorder)
+  driver_pool.stop(pool, 5000)
+  stop_recorder(pool_recorder)
 }

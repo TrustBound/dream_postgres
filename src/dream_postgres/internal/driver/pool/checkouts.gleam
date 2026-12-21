@@ -136,11 +136,7 @@ fn has_waiter_id(waiter: Waiter, id: Int) -> Bool {
 fn handle_waiter_refusal(
   error: HoldError,
 ) -> fn(State(attachment), Waiter) -> State(attachment) {
-  fn(state: State(attachment), waiter: Waiter) {
-    cancel_timer(waiter.timer)
-    send(waiter.reply, Error(error))
-    tell(state, HoldRefused(error))
-  }
+  fn(state, waiter) { handle_refused_waiter(state, waiter, error) }
 }
 
 fn serve(state: State(attachment)) -> State(attachment) {
@@ -204,4 +200,10 @@ fn create_unreachable_error(
     0 -> state.last_connect_error
     _connected -> None
   }
+}
+
+fn handle_refused_waiter(state: State(attachment), waiter: Waiter, error) {
+  cancel_timer(waiter.timer)
+  send(waiter.reply, Error(error))
+  tell(state, HoldRefused(error))
 }

@@ -53,6 +53,7 @@ import dream_postgres/internal/pool/connection_state.{
 import dream_postgres/pool.{
   type Connection, connection_to_hidden, hidden_to_connection,
 }
+import dream_postgres/raw.{type CommandResult}
 import gleam/int.{to_string}
 import gleam/list
 import gleam/option.{type Option, None, Some, values}
@@ -169,11 +170,7 @@ pub fn step(
     rollback_also_failed:,
     isolation:,
     read_only:,
-    body: fn(transaction_connection) {
-      use _before <- try(body(transaction_connection))
-      database_step(transaction_connection)
-      |> map_error(map_cause(_, database))
-    },
+    body: run_step(_, body, database_step, database),
   )
 }
 
@@ -196,11 +193,7 @@ pub fn add_dependent_step(
     rollback_also_failed:,
     isolation:,
     read_only:,
-    body: fn(transaction_connection) {
-      use before <- try(body(transaction_connection))
-      database_step(before, transaction_connection)
-      |> map_error(map_cause(_, database))
-    },
+    body: run_dependent_step(_, body, database_step, database),
   )
 }
 
@@ -224,7 +217,7 @@ pub fn check(
     rollback_also_failed:,
     isolation:,
     read_only:,
-    body: fn(transaction_connection) { try(body(transaction_connection), rule) },
+    body: validate_step(_, body, rule),
   )
 }
 
@@ -279,7 +272,7 @@ fn execute(
         plan,
         body,
       ))
-      |> map_error(fn(reason) { plan_error(plan, failure(None, None, reason)) })
+      |> map_error(create_plan_failure(_, plan))
       |> flatten
     HeldOutsideTransaction(held:) -> run_outermost(held, plan, body)
     HeldInsideTransaction(held:, savepoints:) ->
@@ -323,10 +316,7 @@ fn create_begin_sql(plan: Transaction(planned, cause, steps)) -> String {
       },
     ]
     |> values
-  case modes {
-    [] -> "BEGIN"
-    _ -> "BEGIN " <> join(modes, ", ")
-  }
+  format_begin(modes)
 }
 
 // Sends COMMIT. The report of a failed statement clears when the
@@ -335,7 +325,7 @@ fn run_commit(held: HeldConnection) -> Result(Nil, Error(PostgresError)) {
   use get_abort_reason <- try(get_abort_reason(held, "COMMIT"))
   use results <- try(run_held_sql(held, "COMMIT"))
   results
-  |> list.map(fn(command_result) { command_result.tag })
+  |> list.map(get_command_tag)
   |> handle_commit_answer(get_abort_reason)
 }
 
@@ -406,16 +396,7 @@ fn run_nested(
     run_held_sql(held, "SAVEPOINT " <> name)
     |> map_error(plan_error(plan, _)),
   )
-  case
-    body(
-      hidden_to_connection(create_transaction_connection(held, savepoints + 1)),
-    )
-  {
-    Ok(value) ->
-      run_release_savepoint(held, plan, name)
-      |> replace(value)
-    Error(step_error) -> undo(held, plan, rollback_to_sql(name), step_error)
-  }
+  run_savepoint_body(body, held, savepoints, plan, name)
 }
 
 // The name of the savepoint at a depth. It never comes from the app.
@@ -451,5 +432,55 @@ fn run_release_savepoint(
         rollback_to_sql(name),
         plan_error(plan, rolled_back(get_abort_reason, release_sql)),
       )
+  }
+}
+
+fn run_step(transaction_connection, body, database_step, database) {
+  use _before <- try(body(transaction_connection))
+  database_step(transaction_connection)
+  |> map_error(map_cause(_, database))
+}
+
+fn run_dependent_step(transaction_connection, body, database_step, database) {
+  use before <- try(body(transaction_connection))
+  database_step(before, transaction_connection)
+  |> map_error(map_cause(_, database))
+}
+
+fn validate_step(transaction_connection, body, rule) {
+  try(body(transaction_connection), rule)
+}
+
+fn create_plan_failure(reason, plan) {
+  plan_error(plan, failure(None, None, reason))
+}
+
+fn get_command_tag(command_result: CommandResult) {
+  command_result.tag
+}
+
+fn format_begin(modes: List(String)) {
+  case modes {
+    [] -> "BEGIN"
+    _ -> "BEGIN " <> join(modes, ", ")
+  }
+}
+
+fn run_savepoint_body(
+  body: fn(Connection) -> Result(value, Error(cause)),
+  held: HeldConnection,
+  savepoints: Int,
+  plan: Transaction(planned, cause, steps),
+  name: String,
+) {
+  case
+    body(
+      hidden_to_connection(create_transaction_connection(held, savepoints + 1)),
+    )
+  {
+    Ok(value) ->
+      run_release_savepoint(held, plan, name)
+      |> replace(value)
+    Error(step_error) -> undo(held, plan, rollback_to_sql(name), step_error)
   }
 }

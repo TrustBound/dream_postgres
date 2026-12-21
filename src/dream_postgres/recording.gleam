@@ -300,7 +300,7 @@ pub fn format_recording(recording: Recording) -> String {
     entries ->
       "[\n    "
       <> entries
-      |> list.map(fn(entry) { to_string(entry_json(entry)) })
+      |> list.map(format_entry)
       |> join(",\n    ")
       <> "\n  ]"
   }
@@ -360,12 +360,7 @@ fn get_request_member(request: RecordedRequest) -> #(String, Json) {
       "sql",
       sorted_object([
         #("sql", json.string(sql)),
-        #(
-          "outcome",
-          outcome_json(outcome, fn(results) {
-            sorted_object([#("results", array(results, result_json))])
-          }),
-        ),
+        #("outcome", outcome_json(outcome, serialize_results)),
       ]),
     )
     RecordedCopyFrom(sql:, rows:, types:, outcome:) -> #(
@@ -374,12 +369,7 @@ fn get_request_member(request: RecordedRequest) -> #(String, Json) {
         #("sql", json.string(sql)),
         #("rows", nullable(rows, written_rows_json)),
         #("types", array(types, type_json)),
-        #(
-          "outcome",
-          outcome_json(outcome, fn(count) {
-            sorted_object([#("count", json.int(count))])
-          }),
-        ),
+        #("outcome", outcome_json(outcome, serialize_count)),
       ]),
     )
     RecordedCopyTo(sql:, types:, outcome:) -> #(
@@ -484,15 +474,7 @@ fn server_error_json(server_error: ServerError) -> Json {
     #("line", number(server_error.line)),
     #("routine", text(server_error.routine)),
     #("localized_severity", json.string(server_error.localized_severity)),
-    #(
-      "other_fields",
-      array(server_error.other_fields, fn(field) {
-        sorted_object([
-          #("code", json.int(field.0)),
-          #("value", json.string(field.1)),
-        ])
-      }),
-    ),
+    #("other_fields", array(server_error.other_fields, serialize_field)),
   ])
 }
 
@@ -567,40 +549,8 @@ fn type_json(type_description: TypeDescription) -> Json {
 }
 
 fn kind_json(kind: TypeKind) -> Json {
-  let id_of = fn(name, type_id) { sorted_object([#(name, json.int(type_id))]) }
-  case kind {
-    Base -> sorted_object([#("base", sorted_object([]))])
-    Pseudo -> sorted_object([#("pseudo", sorted_object([]))])
-    Enum(labels:) ->
-      sorted_object([
-        #("enum", sorted_object([#("labels", array(labels, json.string))])),
-      ])
-    Composite(fields:) ->
-      sorted_object([
-        #(
-          "composite",
-          sorted_object([
-            #(
-              "fields",
-              array(fields, fn(field) {
-                sorted_object([
-                  #("name", json.string(field.0)),
-                  #("type_id", json.int(field.1)),
-                ])
-              }),
-            ),
-          ]),
-        ),
-      ])
-    Domain(base_type_id:) ->
-      sorted_object([#("domain", id_of("base_type_id", base_type_id))])
-    Range(element_type_id:) ->
-      sorted_object([#("range", id_of("element_type_id", element_type_id))])
-    Multirange(range_type_id:) ->
-      sorted_object([#("multirange", id_of("range_type_id", range_type_id))])
-    Array(element_type_id:) ->
-      sorted_object([#("array", id_of("element_type_id", element_type_id))])
-  }
+  let id_of = serialize_type_id
+  serialize_kind(kind, id_of)
 }
 
 fn recording_decoder() -> Decoder(Recording) {
@@ -870,11 +820,7 @@ fn type_decoder() -> Decoder(TypeDescription) {
 }
 
 fn kind_decoder() -> Decoder(TypeKind) {
-  let type_id_kind = fn(name, field, make: fn(Int) -> TypeKind) {
-    decode.field(name, decode.field(field, decode.int, success), fn(type_id) {
-      success(make(type_id))
-    })
-  }
+  let type_id_kind = create_kind_decoder
   one_of(decode.field("base", success(Base), success), [
     decode.field("pseudo", success(Pseudo), success),
     decode.field(
@@ -908,4 +854,73 @@ fn kind_decoder() -> Decoder(TypeKind) {
       Array(element_type_id: type_id)
     }),
   ])
+}
+
+fn format_entry(entry) {
+  to_string(entry_json(entry))
+}
+
+fn serialize_results(results) {
+  sorted_object([#("results", array(results, result_json))])
+}
+
+fn serialize_count(count) {
+  sorted_object([#("count", json.int(count))])
+}
+
+fn serialize_field(field: #(Int, String)) {
+  sorted_object([
+    #("code", json.int(field.0)),
+    #("value", json.string(field.1)),
+  ])
+}
+
+fn serialize_type_id(name, type_id) {
+  sorted_object([#(name, json.int(type_id))])
+}
+
+fn serialize_named_field(field: #(String, Int)) {
+  sorted_object([
+    #("name", json.string(field.0)),
+    #("type_id", json.int(field.1)),
+  ])
+}
+
+fn decode_kind(type_id, make) {
+  success(make(type_id))
+}
+
+fn create_kind_decoder(name, field, make: fn(Int) -> TypeKind) {
+  decode.field(name, decode.field(field, decode.int, success), decode_kind(
+    _,
+    make,
+  ))
+}
+
+fn serialize_kind(kind: TypeKind, id_of: fn(String, Int) -> Json) {
+  case kind {
+    Base -> sorted_object([#("base", sorted_object([]))])
+    Pseudo -> sorted_object([#("pseudo", sorted_object([]))])
+    Enum(labels:) ->
+      sorted_object([
+        #("enum", sorted_object([#("labels", array(labels, json.string))])),
+      ])
+    Composite(fields:) ->
+      sorted_object([
+        #(
+          "composite",
+          sorted_object([
+            #("fields", array(fields, serialize_named_field)),
+          ]),
+        ),
+      ])
+    Domain(base_type_id:) ->
+      sorted_object([#("domain", id_of("base_type_id", base_type_id))])
+    Range(element_type_id:) ->
+      sorted_object([#("range", id_of("element_type_id", element_type_id))])
+    Multirange(range_type_id:) ->
+      sorted_object([#("multirange", id_of("range_type_id", range_type_id))])
+    Array(element_type_id:) ->
+      sorted_object([#("array", id_of("element_type_id", element_type_id))])
+  }
 }

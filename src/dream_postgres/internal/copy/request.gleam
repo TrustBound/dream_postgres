@@ -108,12 +108,7 @@ pub fn get_table_sql(table: Table) -> String {
 
 /// The feed of the rows, each written with `write`.
 pub fn feed(rows: List(a), write: fn(a) -> List(Value)) -> RowFeed {
-  RowFeed(next: fn() {
-    case rows {
-      [] -> None
-      [row, ..rest] -> Some(#(write(row), feed(rest, write)))
-    }
-  })
+  RowFeed(next: fn() { get_next_feed_entry(rows, write) })
 }
 
 /// The fields of the next row and the feed of the rows after it, or
@@ -186,15 +181,7 @@ fn get_map_rows_from(
   row_number: Int,
   change: fn(Int, List(Value)) -> List(Value),
 ) -> RowFeed {
-  RowFeed(next: fn() {
-    feed.next()
-    |> map(fn(next) {
-      #(
-        change(row_number, next.0),
-        get_map_rows_from(next.1, row_number + 1, change),
-      )
-    })
-  })
+  RowFeed(next: fn() { get_changed_feed_entry(feed, change, row_number) })
 }
 
 fn get_changed_recording(
@@ -204,4 +191,23 @@ fn get_changed_recording(
   ending: Result(Nil, Reason),
 ) -> CopyRows {
   CopyRows(..rows, source: RecordedRows(rows: change(recorded), ending:))
+}
+
+fn get_next_feed_entry(rows, write) {
+  case rows {
+    [] -> None
+    [row, ..rest] -> Some(#(write(row), feed(rest, write)))
+  }
+}
+
+fn apply_row_change(next: #(List(Value), RowFeed), change, row_number) {
+  #(
+    change(row_number, next.0),
+    get_map_rows_from(next.1, row_number + 1, change),
+  )
+}
+
+fn get_changed_feed_entry(feed: RowFeed, change, row_number) {
+  feed.next()
+  |> map(apply_row_change(_, change, row_number))
 }

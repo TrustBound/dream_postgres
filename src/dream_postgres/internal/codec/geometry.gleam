@@ -83,7 +83,7 @@ pub fn serialize_line(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Cell, String) {
-  case value.a == 0.0 && value.b == 0.0 {
+  case is_degenerate_line(value) {
     True -> Error("a line with a and b both 0 is not a line")
     False ->
       Ok(
@@ -131,17 +131,7 @@ pub fn serialize_path(
     True -> 0
     False -> 1
   }
-  case value.points {
-    [] -> Error("a path needs at least one point")
-    _ ->
-      Ok(
-        Binary(<<
-          closed,
-          { length(value.points) }:size(32),
-          serialize_points_bytes(value.points):bits,
-        >>),
-      )
-  }
+  serialize_path_points(value, closed)
 }
 
 pub fn serialize_polygon(
@@ -270,9 +260,7 @@ fn serialize_point_bytes(value: Point) -> BitArray {
 }
 
 fn serialize_points_bytes(points: List(Point)) -> BitArray {
-  fold(points, <<>>, fn(bytes, value) {
-    <<bytes:bits, serialize_point_bytes(value):bits>>
-  })
+  fold(points, <<>>, append_point)
 }
 
 // --- decode --------------------------------------------------------------------
@@ -301,5 +289,27 @@ fn finish(value: a, rest: BitArray) -> Result(a, DecodeIssue) {
   case rest {
     <<>> -> Ok(value)
     _ -> Error(Malformed("the value has bytes after its end"))
+  }
+}
+
+fn append_point(bytes, value) {
+  <<bytes:bits, serialize_point_bytes(value):bits>>
+}
+
+fn is_degenerate_line(value: Line) -> Bool {
+  value.a == 0.0 && value.b == 0.0
+}
+
+fn serialize_path_points(value: Path, closed: Int) {
+  case value.points {
+    [] -> Error("a path needs at least one point")
+    _ ->
+      Ok(
+        Binary(<<
+          closed,
+          { length(value.points) }:size(32),
+          serialize_points_bytes(value.points):bits,
+        >>),
+      )
   }
 }

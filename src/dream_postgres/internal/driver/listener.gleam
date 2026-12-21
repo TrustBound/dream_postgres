@@ -97,9 +97,10 @@ import dream_postgres/internal/driver/listener/session.{start as start_session}
 import dream_postgres/internal/driver/sink.{type Sink}
 import gleam/bit_array.{byte_size}
 import gleam/erlang/process.{
-  type Down, type ExitReason, type Monitor, type Name, type Pid, type Subject,
-  demonitor_process, named, named_subject, new_selector, new_subject, select_map,
-  select_specific_monitor, selector_receive_forever, subject_owner,
+  type Down, type ExitReason, type Monitor, type Name, type Pid, type Selector,
+  type Subject, demonitor_process, named, named_subject, new_selector,
+  new_subject, select_map, select_specific_monitor, selector_receive_forever,
+  subject_owner,
 }
 import gleam/otp/actor.{type Started, InitExited, InitFailed, Started}
 import gleam/otp/static_supervisor.{
@@ -337,17 +338,7 @@ fn run_until_open(
     new_selector()
     |> select_map(opened, Opened)
     |> select_specific_monitor(monitor, handle_listener_down)
-  case selector_receive_forever(opening) {
-    Opened(Ok(Nil)) -> {
-      demonitor_process(monitor)
-      Ok(Listener(started.data))
-    }
-    Opened(Error(error)) -> {
-      selector_receive_forever(opening)
-      Error(ConnectFailed(error))
-    }
-    ListenerDown(reason) -> Error(ListenerNotStarted(InitExited(reason)))
-  }
+  handle_open_result(opening, monitor, started)
 }
 
 fn handle_listener_down(down: Down) -> Opening {
@@ -418,4 +409,32 @@ fn run_process_request(
   reply_to: ReplyTo(reply),
 ) -> Nil {
   send_to_registry(registry, make(reply_to))
+}
+
+fn handle_opened_listener(
+  monitor: Monitor,
+  started: Started(Subject(ListenerProcessMessage)),
+) {
+  demonitor_process(monitor)
+  Ok(Listener(started.data))
+}
+
+fn handle_listener_failure(
+  opening: Selector(Opening),
+  error: ConnectError(String),
+) {
+  selector_receive_forever(opening)
+  Error(ConnectFailed(error))
+}
+
+fn handle_open_result(
+  opening: Selector(Opening),
+  monitor: Monitor,
+  started: Started(Subject(ListenerProcessMessage)),
+) {
+  case selector_receive_forever(opening) {
+    Opened(Ok(Nil)) -> handle_opened_listener(monitor, started)
+    Opened(Error(error)) -> handle_listener_failure(opening, error)
+    ListenerDown(reason) -> Error(ListenerNotStarted(InitExited(reason)))
+  }
 }

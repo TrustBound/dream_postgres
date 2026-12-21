@@ -9,7 +9,8 @@ import dream_errors.{Invalid, NotFound, Unavailable, map_cause}
 import dream_postgres/codec.{int, text}
 import dream_postgres/config
 import dream_postgres/error.{
-  InterceptorFailed, NoRows, PostgresError, report_to_server_error,
+  InterceptorFailed, NoRows, PostgresError, get_server_error,
+  report_to_server_error,
 }
 import dream_postgres/pool.{
   add_connection_interceptor, run_with_connection, start_pool, stop_pool,
@@ -18,6 +19,7 @@ import dream_postgres/query.{
   affected, all, load_optional_row, named, one, parameter, query, run_sql,
 }
 import dream_postgres/row.{column, get_column_at, get_column_named, row, single}
+import dream_postgres/sql_state.{DivisionByZero}
 import dream_postgres/transaction.{
   ReadCommitted, RepeatableRead, Serializable, add_dependent_step, check, commit,
   create_rollback_failure, handle_commit_answer, isolation, run_transaction,
@@ -42,7 +44,7 @@ import gleam/bool.{lazy_guard}
 import gleam/function.{identity}
 import gleam/list.{repeat}
 import gleam/option.{None, Some}
-import gleam/result.{flatten, is_error, lazy_or, map_error, replace, try}
+import gleam/result.{flatten, lazy_or, map_error, replace, try}
 import matchers/be_database_failed.{be_database_failed}
 import matchers/have_kind_name.{have_kind_name}
 import matchers/leave_rows.{leave_rows}
@@ -271,7 +273,8 @@ pub fn tests() -> TestSuite {
                     "CREATE TEMPORARY TABLE run_sql_rolled_back (id int4); SELECT 1 / 0",
                     held,
                   )
-                    |> is_error,
+                    |> map_error(get_server_error)
+                    |> map_error(option.map(_, fn(report) { report.sql_state })),
                   query(
                     "SELECT to_regclass('pg_temp.run_sql_rolled_back') IS NULL",
                   )
@@ -283,7 +286,7 @@ pub fn tests() -> TestSuite {
           // Assert
           actual_value
           |> be_ok()
-          |> be_equal(#(True, Ok(True)))
+          |> be_equal(#(Error(Some(DivisionByZero)), Ok(True)))
           |> or_fail_with("Expected the failed call to leave no table behind")
         }),
         it("every call on a stopped pool is Unavailable", fn(pools) {

@@ -19,15 +19,16 @@ import dream_postgres/interceptor.{
 import dream_postgres/internal/codec/value_reading.{type TypeLookup}
 import dream_postgres/internal/driver/message.{type Format, TextFormat}
 import dream_postgres/internal/query/definition.{
-  type Query, name, serialize_values, sql, validate_values,
+  type Query, type WrittenParameters, name, serialize_values, sql,
+  validate_values,
 }
 import dream_postgres/internal/row/reader.{
   type CheckedRow, type Row, DescribedColumn,
 }
 import dream_postgres/raw.{
   type Cell, type ColumnDescription, type CommandResult,
-  type StatementDescription, type TypeDescription, Array, Base, Composite,
-  Domain, Enum, Multirange, Pseudo, Range,
+  type ParameterDescription, type StatementDescription, type TypeDescription,
+  Array, Base, Composite, Domain, Enum, Multirange, Pseudo, Range,
 }
 import gleam/dict.{type Dict, from_list, get, insert, new}
 import gleam/list.{fold_right, length, map, reverse, try_fold, try_map, zip}
@@ -144,11 +145,7 @@ pub fn load_optional_row(
   interceptors: List(Interceptor),
 ) -> Result(Option(a), Error(PostgresError)) {
   use values <- result.try(all(query, reader, lowest, interceptors))
-  case values {
-    [] -> Ok(None)
-    [value] -> Ok(Some(value))
-    _ -> Error(failure(query, TooManyRows(count: length(values))))
-  }
+  get_optional_value(values, query)
 }
 
 /// Runs a command through the interceptors and gives the row count of its
@@ -160,7 +157,7 @@ pub fn affected(
   interceptors: List(Interceptor),
 ) -> Result(Int, Error(PostgresError)) {
   run_command(query, lowest, interceptors, validate_no_reader)
-  |> result.map(fn(ran) { ran.result.count })
+  |> result.map(get_count)
   |> result.map_error(failure(query, _))
 }
 
@@ -195,10 +192,7 @@ pub fn intercept(
   request: Request,
   last: fn(Request) -> Outcome,
 ) -> Outcome {
-  let chain =
-    fold_right(interceptors, last, fn(next, outer_interceptor) {
-      fn(request) { outer_interceptor(request, next) }
-    })
+  let chain = fold_right(interceptors, last, add_interceptor)
   chain(request)
 }
 
@@ -240,7 +234,7 @@ pub fn get_answer_types(
     TypeCache(
       describe_type: get_unknown_type,
       types: types
-        |> map(fn(description) { #(description.id, description) })
+        |> map(get_type_entry)
         |> from_list,
     )
   use #(descriptions, cache) <- result.try(get_describe_all(type_ids, cache))
@@ -277,7 +271,7 @@ fn run_command(
     TypeCache(
       describe_type: get_unknown_type,
       types: types
-        |> map(fn(description) { #(description.id, description) })
+        |> map(get_type_entry)
         |> from_list,
     )
   let lookup = lookup_of(cache)
@@ -328,14 +322,14 @@ fn validate_statement(
       name(query),
     ))
     use #(parameter_types, cache) <- result.try(get_describe_all(
-      map(description.parameters, fn(parameter) { parameter.type_id }),
+      map(description.parameters, get_parameter_type_id),
       TypeCache(describe_type: executor.describe_type, types: new()),
     ))
     // The lookup must hold the types of the columns too, as in a run: the
     // check of an array, a range or a composite type reads the types of its
     // parts from it.
     use #(_column_types, cache) <- result.try(get_describe_all(
-      map(description.columns, fn(column) { column.type_id }),
+      map(description.columns, get_column_type_id),
       cache,
     ))
     let lookup = lookup_of(cache)
@@ -385,11 +379,11 @@ fn answer_described(
   is_second_run: Bool,
 ) -> Outcome {
   use #(parameter_types, cache) <- result.try(get_describe_all(
-    map(description.parameters, fn(parameter) { parameter.type_id }),
+    map(description.parameters, get_parameter_type_id),
     TypeCache(describe_type: executor.describe_type, types: new()),
   ))
   use #(_column_types, cache) <- result.try(get_describe_all(
-    map(description.columns, fn(column) { column.type_id }),
+    map(description.columns, get_column_type_id),
     cache,
   ))
   let lookup = lookup_of(cache)
@@ -403,17 +397,16 @@ fn answer_described(
     cache,
     lookup,
   ))
-  case
-    executor.run(request.sql, request.name, written.values, formats),
-    is_second_run
-  {
-    Ok(result), _ ->
-      Ok(StatementAnswer(description:, types: dict.values(cache.types), result:))
-    Error(StatementChanged(description:)), False ->
-      answer_described(request, executor, check_columns, description, True)
-    Error(StatementChanged(..)), True -> Error(StatementChangedDuringRun)
-    Error(RunFailed(reason:)), _ -> Error(reason)
-  }
+  handle_execution(
+    description,
+    executor,
+    request,
+    written,
+    formats,
+    is_second_run,
+    cache,
+    check_columns,
+  )
 }
 
 fn validate_reader(
@@ -423,7 +416,7 @@ fn validate_reader(
   lookup: TypeLookup,
 ) -> Result(#(CheckedRow(a), List(Format)), Reason) {
   use #(column_types, _cache) <- result.try(get_describe_all(
-    map(columns, fn(column) { column.type_id }),
+    map(columns, get_column_type_id),
     cache,
   ))
   let described =
@@ -440,19 +433,15 @@ fn validate_no_reader(
   _cache: TypeCache,
   _lookup: TypeLookup,
 ) -> Result(#(Nil, List(Format)), Reason) {
-  Ok(#(Nil, map(columns, fn(_column) { TextFormat })))
+  Ok(#(Nil, map(columns, get_text_format)))
 }
 
 fn get_describe_all(
   type_ids: List(Int),
   cache: TypeCache,
 ) -> Result(#(List(TypeDescription), TypeCache), Reason) {
-  try_fold(type_ids, #([], cache), fn(described, type_id) {
-    let #(descriptions, cache) = described
-    use #(description, cache) <- result.try(describe(type_id, cache))
-    Ok(#([description, ..descriptions], cache))
-  })
-  |> result.map(fn(described) { #(reverse(described.0), described.1) })
+  try_fold(type_ids, #([], cache), add_description)
+  |> result.map(reverse_descriptions)
 }
 
 fn describe(
@@ -480,7 +469,7 @@ fn get_part_type_ids(type_description: TypeDescription) -> List(Int) {
     Domain(base_type_id:) -> [base_type_id]
     Range(element_type_id:) -> [element_type_id]
     Multirange(range_type_id:) -> [range_type_id]
-    Composite(fields:) -> map(fields, fn(field) { field.1 })
+    Composite(fields:) -> map(fields, get_part_type)
     Base | Enum(..) | Pseudo -> []
   }
 }
@@ -488,4 +477,73 @@ fn get_part_type_ids(type_description: TypeDescription) -> List(Int) {
 fn failure(query: Query, reason: Reason) -> Error(PostgresError) {
   PostgresError(query_name: name(query), sql: Some(sql(query)), reason:)
   |> postgres_error_to_dream_error
+}
+
+fn get_count(ran: Ran(Nil)) {
+  ran.result.count
+}
+
+fn add_interceptor(next, outer_interceptor) {
+  fn(request) { outer_interceptor(request, next) }
+}
+
+fn get_type_entry(description: TypeDescription) {
+  #(description.id, description)
+}
+
+fn get_parameter_type_id(parameter: ParameterDescription) {
+  parameter.type_id
+}
+
+fn get_column_type_id(column: ColumnDescription(String)) {
+  column.type_id
+}
+
+fn get_text_format(_column) {
+  TextFormat
+}
+
+fn add_description(described: #(List(TypeDescription), TypeCache), type_id) {
+  let #(descriptions, cache) = described
+  use #(description, cache) <- result.try(describe(type_id, cache))
+  Ok(#([description, ..descriptions], cache))
+}
+
+fn reverse_descriptions(described: #(List(TypeDescription), TypeCache)) {
+  #(reverse(described.0), described.1)
+}
+
+fn get_part_type(field: #(String, Int)) {
+  field.1
+}
+
+fn get_optional_value(values: List(a), query: Query) {
+  case values {
+    [] -> Ok(None)
+    [value] -> Ok(Some(value))
+    _ -> Error(failure(query, TooManyRows(count: length(values))))
+  }
+}
+
+fn handle_execution(
+  description,
+  executor: Executor,
+  request: Request,
+  written: WrittenParameters,
+  formats: List(Format),
+  is_second_run: Bool,
+  cache: TypeCache,
+  check_columns,
+) {
+  case
+    executor.run(request.sql, request.name, written.values, formats),
+    is_second_run
+  {
+    Ok(result), _ ->
+      Ok(StatementAnswer(description:, types: dict.values(cache.types), result:))
+    Error(StatementChanged(description:)), False ->
+      answer_described(request, executor, check_columns, description, True)
+    Error(StatementChanged(..)), True -> Error(StatementChangedDuringRun)
+    Error(RunFailed(reason:)), _ -> Error(reason)
+  }
 }
