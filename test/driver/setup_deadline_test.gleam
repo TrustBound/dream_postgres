@@ -328,8 +328,11 @@ fn reconnect_tests(name: String, second: SecondConnection) {
     unit_context.it(
       "ends the reconnect with SetupTimedOut at the deadline",
       fn(outcome: BadReconnect) {
+        // Act
+        let actual_value = outcome.events
+
         // Assert
-        outcome.events
+        actual_value
         |> should
         |> be_equal([
           Disconnected(ConnectionLost(SocketFailed(SocketClosed))),
@@ -341,8 +344,11 @@ fn reconnect_tests(name: String, second: SecondConnection) {
     unit_context.it(
       "answers the request that waited behind the reconnect",
       fn(outcome: BadReconnect) {
+        // Act
+        let actual_value = outcome.waiting_answer
+
         // Assert
-        outcome.waiting_answer
+        actual_value
         |> should
         |> be_error
         |> be_equal(

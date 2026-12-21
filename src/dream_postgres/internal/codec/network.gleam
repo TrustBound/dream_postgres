@@ -61,38 +61,6 @@ pub fn encode_ip_network(
   )
 }
 
-fn address_bytes(address: IpAddress) -> #(Int, BitArray) {
-  case address {
-    Ipv4(a, b, c, d) -> #(2, <<a, b, c, d>>)
-    Ipv6(a, b, c, d, e, f, g, h) -> #(3, <<
-      a:size(16),
-      b:size(16),
-      c:size(16),
-      d:size(16),
-      e:size(16),
-      f:size(16),
-      g:size(16),
-      h:size(16),
-    >>)
-  }
-}
-
-fn has_host_bits(value: IpNetwork) -> Bool {
-  let #(total_bits, number) = case value.address {
-    Ipv4(a, b, c, d) -> #(32, fold([a, b, c, d], 0, shift_in(8)))
-    Ipv6(a, b, c, d, e, f, g, h) -> #(
-      128,
-      fold([a, b, c, d, e, f, g, h], 0, shift_in(16)),
-    )
-  }
-  let host_bits = total_bits - value.prefix_length
-  bitwise_and(number, bitwise_shift_left(1, host_bits) - 1) != 0
-}
-
-fn shift_in(width: Int) -> fn(Int, Int) -> Int {
-  fn(number, part) { bitwise_shift_left(number, width) + part }
-}
-
 pub fn decode_ip_network(
   value: Cell,
   description: TypeDescription,
@@ -152,4 +120,36 @@ pub fn decode_mac_address(
   use bytes <- try(binary_bytes(value))
   bit_array_to_mac_address(bytes)
   |> replace_error(wrong_size(description, bytes))
+}
+
+fn address_bytes(address: IpAddress) -> #(Int, BitArray) {
+  case address {
+    Ipv4(a, b, c, d) -> #(2, <<a, b, c, d>>)
+    Ipv6(a, b, c, d, e, f, g, h) -> #(3, <<
+      a:size(16),
+      b:size(16),
+      c:size(16),
+      d:size(16),
+      e:size(16),
+      f:size(16),
+      g:size(16),
+      h:size(16),
+    >>)
+  }
+}
+
+fn has_host_bits(value: IpNetwork) -> Bool {
+  let #(total_bits, number) = case value.address {
+    Ipv4(a, b, c, d) -> #(32, fold([a, b, c, d], 0, shift_in(8)))
+    Ipv6(a, b, c, d, e, f, g, h) -> #(
+      128,
+      fold([a, b, c, d, e, f, g, h], 0, shift_in(16)),
+    )
+  }
+  let host_bits = total_bits - value.prefix_length
+  bitwise_and(number, bitwise_shift_left(1, host_bits) - 1) != 0
+}
+
+fn shift_in(width: Int) -> fn(Int, Int) -> Int {
+  fn(number, part) { bitwise_shift_left(number, width) + part }
 }

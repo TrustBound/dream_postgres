@@ -154,213 +154,6 @@ pub type ReadIssue {
   NamedPart(name: String)
 }
 
-/// The origin of the values that the codec writes.
-pub fn origin(codec: Codec(a)) -> Origin {
-  case codec.reading {
-    ReadByType -> TypedOrigin(gleam_type: codec.gleam_type)
-    ReadByParts(origin:, ..) -> origin
-  }
-}
-
-/// Reads a field's value, of the given origin, as the codec's type.
-pub fn read(
-  codec: Codec(a),
-  content: Dynamic,
-  origin: Origin,
-) -> Result(a, ReadIssue) {
-  case codec.reading, origin {
-    ReadByType, TypedOrigin(gleam_type:) if gleam_type == codec.gleam_type ->
-      Ok(coerce(content))
-    ReadByType, _ -> Error(NotSameType)
-    ReadByParts(read: read_parts, ..), _ -> read_parts(content, origin)
-  }
-}
-
-/// The reading of a codec, such as `nullable` or `array`, whose values hold
-/// values of the element codec. It reads by type when the element codec
-/// does. Otherwise it reads through `read_parts`, with the origin that
-/// `wrap` makes of the element codec's origin.
-pub fn wrapped_reading(
-  element: Codec(e),
-  wrap: fn(Origin) -> Origin,
-  read_parts: fn(Dynamic, Origin) -> Result(a, ReadIssue),
-) -> Reading(a) {
-  case element.reading {
-    ReadByType -> ReadByType
-    ReadByParts(origin: element_origin, ..) ->
-      ReadByParts(origin: wrap(element_origin), read: read_parts)
-  }
-}
-
-/// The reading of a codec, such as `custom` or `enum`, that reads and
-/// writes its values as text. A field of such a codec is read through its
-/// text form: the field's codec writes the text, and `parse` reads it.
-pub fn text_reading(
-  to_text: fn(a) -> Result(String, String),
-  parse: fn(String) -> Result(a, String),
-) -> Reading(a) {
-  ReadByParts(
-    origin: TextOrigin(to_text: write_dynamic_text(to_text, _)),
-    read: fn(content, origin) { read_through_text(content, origin, parse) },
-  )
-}
-
-fn write_dynamic_text(
-  to_text: fn(a) -> Result(String, String),
-  content: Dynamic,
-) -> Result(String, String) {
-  to_text(coerce(content))
-}
-
-fn read_through_text(
-  content: Dynamic,
-  origin: Origin,
-  parse: fn(String) -> Result(a, String),
-) -> Result(a, ReadIssue) {
-  case origin {
-    TextOrigin(to_text:) ->
-      to_text(content)
-      |> try(parse)
-      |> map_error(UnreadableText)
-    TypedOrigin(..)
-    | OptionOrigin(..)
-    | ListOrigin(..)
-    | RangeOrigin(..)
-    | FieldsOrigin(..) -> Error(NotSameType)
-  }
-}
-
-/// A value as `Dynamic`, or `Dynamic` as the type that its origin proves.
-/// Erlang values carry no static type, so this is the identity.
-@external(erlang, "gleam_stdlib", "identity")
-pub fn coerce(value: a) -> b
-
-/// A codec from its parts. The built-in constants and the functions that
-/// make a codec, such as `nullable` and `array`, use it.
-pub fn new(
-  name name: String,
-  gleam_type gleam_type: String,
-  format format: Format,
-  accepts accepts: fn(TypeDescription, TypeLookup) -> Bool,
-  encode encode: fn(a, TypeDescription, TypeLookup) -> Result(Cell, String),
-  decode decode: fn(Cell, TypeDescription, TypeLookup) -> Result(a, DecodeIssue),
-  placeholder placeholder: a,
-  reading reading: Reading(a),
-) -> Codec(a) {
-  Codec(
-    name:,
-    gleam_type:,
-    format:,
-    accepts:,
-    encode:,
-    decode:,
-    placeholder:,
-    reading:,
-  )
-}
-
-/// The function of the codec that checks a type, with no domain resolved.
-pub fn accepts_function(
-  codec: Codec(a),
-) -> fn(TypeDescription, TypeLookup) -> Bool {
-  codec.accepts
-}
-
-/// The function of the codec that writes a value, with no domain resolved.
-pub fn encode_function(
-  codec: Codec(a),
-) -> fn(a, TypeDescription, TypeLookup) -> Result(Cell, String) {
-  codec.encode
-}
-
-/// The function of the codec that reads a cell, with no domain resolved.
-pub fn decode_function(
-  codec: Codec(a),
-) -> fn(Cell, TypeDescription, TypeLookup) -> Result(a, DecodeIssue) {
-  codec.decode
-}
-
-// --- Internal access for the rest of the package ----------------------------
-
-/// The codec's name in error messages.
-pub fn name(codec: Codec(a)) -> String {
-  codec.name
-}
-
-/// The Gleam type of the codec, as code.
-pub fn gleam_type(codec: Codec(a)) -> String {
-  codec.gleam_type
-}
-
-/// The format, binary or text, of the codec.
-pub fn format(codec: Codec(a)) -> Format {
-  codec.format
-}
-
-/// The placeholder value of the codec.
-pub fn placeholder(codec: Codec(a)) -> a {
-  codec.placeholder
-}
-
-/// Whether the codec takes a type, after its domains are resolved.
-pub fn accepts(
-  codec: Codec(a),
-  description: TypeDescription,
-  lookup: TypeLookup,
-) -> Bool {
-  codec.accepts(resolve_domain(description, lookup), lookup)
-}
-
-/// Writes a value for a parameter of a type.
-pub fn encode(
-  codec: Codec(a),
-  value: a,
-  description: TypeDescription,
-  lookup: TypeLookup,
-) -> Result(Cell, String) {
-  codec.encode(value, resolve_domain(description, lookup), lookup)
-}
-
-/// Reads a cell of a column of a type.
-pub fn decode(
-  codec: Codec(a),
-  value: Cell,
-  description: TypeDescription,
-  lookup: TypeLookup,
-) -> Result(a, DecodeIssue) {
-  codec.decode(value, resolve_domain(description, lookup), lookup)
-}
-
-fn resolve_domain_base(
-  description: TypeDescription,
-  base_type_id: Int,
-  lookup: TypeLookup,
-) -> TypeDescription {
-  case lookup(base_type_id) {
-    Ok(base) -> resolve_domain(base, lookup)
-    Error(Nil) -> description
-  }
-}
-
-// A domain reads and writes as its base type. A domain whose base cannot
-// be found stays a domain, which no codec takes.
-fn resolve_domain(
-  description: TypeDescription,
-  lookup: TypeLookup,
-) -> TypeDescription {
-  case description.kind {
-    Domain(base_type_id:) ->
-      resolve_domain_base(description, base_type_id, lookup)
-    Base
-    | Enum(..)
-    | Composite(..)
-    | Range(..)
-    | Multirange(..)
-    | Array(..)
-    | Pseudo -> description
-  }
-}
-
 // --- The built-in codecs ----------------------------------------------------
 
 pub const bit_string =
@@ -879,3 +672,210 @@ pub const label_path_text_query =
     placeholder: "",
     reading: ReadByType,
   )
+
+/// The origin of the values that the codec writes.
+pub fn origin(codec: Codec(a)) -> Origin {
+  case codec.reading {
+    ReadByType -> TypedOrigin(gleam_type: codec.gleam_type)
+    ReadByParts(origin:, ..) -> origin
+  }
+}
+
+/// Reads a field's value, of the given origin, as the codec's type.
+pub fn read(
+  codec: Codec(a),
+  content: Dynamic,
+  origin: Origin,
+) -> Result(a, ReadIssue) {
+  case codec.reading, origin {
+    ReadByType, TypedOrigin(gleam_type:) if gleam_type == codec.gleam_type ->
+      Ok(coerce(content))
+    ReadByType, _ -> Error(NotSameType)
+    ReadByParts(read: read_parts, ..), _ -> read_parts(content, origin)
+  }
+}
+
+/// The reading of a codec, such as `nullable` or `array`, whose values hold
+/// values of the element codec. It reads by type when the element codec
+/// does. Otherwise it reads through `read_parts`, with the origin that
+/// `wrap` makes of the element codec's origin.
+pub fn wrapped_reading(
+  element: Codec(e),
+  wrap: fn(Origin) -> Origin,
+  read_parts: fn(Dynamic, Origin) -> Result(a, ReadIssue),
+) -> Reading(a) {
+  case element.reading {
+    ReadByType -> ReadByType
+    ReadByParts(origin: element_origin, ..) ->
+      ReadByParts(origin: wrap(element_origin), read: read_parts)
+  }
+}
+
+/// The reading of a codec, such as `custom` or `enum`, that reads and
+/// writes its values as text. A field of such a codec is read through its
+/// text form: the field's codec writes the text, and `parse` reads it.
+pub fn text_reading(
+  to_text: fn(a) -> Result(String, String),
+  parse: fn(String) -> Result(a, String),
+) -> Reading(a) {
+  ReadByParts(
+    origin: TextOrigin(to_text: write_dynamic_text(to_text, _)),
+    read: fn(content, origin) { read_through_text(content, origin, parse) },
+  )
+}
+
+/// A value as `Dynamic`, or `Dynamic` as the type that its origin proves.
+/// Erlang values carry no static type, so this is the identity.
+@external(erlang, "gleam_stdlib", "identity")
+pub fn coerce(value: a) -> b
+
+/// A codec from its parts. The built-in constants and the functions that
+/// make a codec, such as `nullable` and `array`, use it.
+pub fn new(
+  name name: String,
+  gleam_type gleam_type: String,
+  format format: Format,
+  accepts accepts: fn(TypeDescription, TypeLookup) -> Bool,
+  encode encode: fn(a, TypeDescription, TypeLookup) -> Result(Cell, String),
+  decode decode: fn(Cell, TypeDescription, TypeLookup) -> Result(a, DecodeIssue),
+  placeholder placeholder: a,
+  reading reading: Reading(a),
+) -> Codec(a) {
+  Codec(
+    name:,
+    gleam_type:,
+    format:,
+    accepts:,
+    encode:,
+    decode:,
+    placeholder:,
+    reading:,
+  )
+}
+
+/// The function of the codec that checks a type, with no domain resolved.
+pub fn accepts_function(
+  codec: Codec(a),
+) -> fn(TypeDescription, TypeLookup) -> Bool {
+  codec.accepts
+}
+
+/// The function of the codec that writes a value, with no domain resolved.
+pub fn encode_function(
+  codec: Codec(a),
+) -> fn(a, TypeDescription, TypeLookup) -> Result(Cell, String) {
+  codec.encode
+}
+
+/// The function of the codec that reads a cell, with no domain resolved.
+pub fn decode_function(
+  codec: Codec(a),
+) -> fn(Cell, TypeDescription, TypeLookup) -> Result(a, DecodeIssue) {
+  codec.decode
+}
+
+// --- Internal access for the rest of the package ----------------------------
+
+/// The codec's name in error messages.
+pub fn name(codec: Codec(a)) -> String {
+  codec.name
+}
+
+/// The Gleam type of the codec, as code.
+pub fn gleam_type(codec: Codec(a)) -> String {
+  codec.gleam_type
+}
+
+/// The format, binary or text, of the codec.
+pub fn format(codec: Codec(a)) -> Format {
+  codec.format
+}
+
+/// The placeholder value of the codec.
+pub fn placeholder(codec: Codec(a)) -> a {
+  codec.placeholder
+}
+
+/// Whether the codec takes a type, after its domains are resolved.
+pub fn accepts(
+  codec: Codec(a),
+  description: TypeDescription,
+  lookup: TypeLookup,
+) -> Bool {
+  codec.accepts(resolve_domain(description, lookup), lookup)
+}
+
+/// Writes a value for a parameter of a type.
+pub fn encode(
+  codec: Codec(a),
+  value: a,
+  description: TypeDescription,
+  lookup: TypeLookup,
+) -> Result(Cell, String) {
+  codec.encode(value, resolve_domain(description, lookup), lookup)
+}
+
+/// Reads a cell of a column of a type.
+pub fn decode(
+  codec: Codec(a),
+  value: Cell,
+  description: TypeDescription,
+  lookup: TypeLookup,
+) -> Result(a, DecodeIssue) {
+  codec.decode(value, resolve_domain(description, lookup), lookup)
+}
+
+fn write_dynamic_text(
+  to_text: fn(a) -> Result(String, String),
+  content: Dynamic,
+) -> Result(String, String) {
+  to_text(coerce(content))
+}
+
+fn read_through_text(
+  content: Dynamic,
+  origin: Origin,
+  parse: fn(String) -> Result(a, String),
+) -> Result(a, ReadIssue) {
+  case origin {
+    TextOrigin(to_text:) ->
+      to_text(content)
+      |> try(parse)
+      |> map_error(UnreadableText)
+    TypedOrigin(..)
+    | OptionOrigin(..)
+    | ListOrigin(..)
+    | RangeOrigin(..)
+    | FieldsOrigin(..) -> Error(NotSameType)
+  }
+}
+
+fn resolve_domain_base(
+  description: TypeDescription,
+  base_type_id: Int,
+  lookup: TypeLookup,
+) -> TypeDescription {
+  case lookup(base_type_id) {
+    Ok(base) -> resolve_domain(base, lookup)
+    Error(Nil) -> description
+  }
+}
+
+// A domain reads and writes as its base type. A domain whose base cannot
+// be found stays a domain, which no codec takes.
+fn resolve_domain(
+  description: TypeDescription,
+  lookup: TypeLookup,
+) -> TypeDescription {
+  case description.kind {
+    Domain(base_type_id:) ->
+      resolve_domain_base(description, base_type_id, lookup)
+    Base
+    | Enum(..)
+    | Composite(..)
+    | Range(..)
+    | Multirange(..)
+    | Array(..)
+    | Pseudo -> description
+  }
+}

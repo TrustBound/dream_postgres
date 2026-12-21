@@ -147,6 +147,185 @@ import matchers/extract_unexpected_server_message.{
   extract_unexpected_server_message,
 }
 
+/// The notice test and the notification test run at the same time on the
+/// same server, so each one listens on a channel of its own.
+const notice_simple_query =
+  "LISTEN notice_jobs; DO $$ BEGIN RAISE NOTICE 'hello'; END $$; NOTIFY notice_jobs, 'done'"
+
+const notice_and_notify_simple_query =
+  "LISTEN jobs; DO $$ BEGIN RAISE NOTICE 'hello'; END $$; NOTIFY jobs, 'done'"
+
+const copy_simple_query = "SELECT 1; COPY (SELECT 1) TO STDOUT"
+
+// Starting --------------------------------------------------------------------
+
+/// An AuthenticationCleartextPassword request.
+const cleartext_password_request = <<"R", 8:32, 3:32>>
+
+/// The configs that the start tests start with, built once. The teardown
+/// stops the proxy; a start that fails leaves no process, and each start
+/// that works ends with the process that made it.
+type StartInputs {
+  StartInputs(
+    wrong_password: ConnectionConfig(String),
+    no_listener: ConnectionConfig(String),
+    silent_server: ConnectionConfig(String),
+    undecodable_login: ConnectionConfig(String),
+    first_server: ConnectionConfig(String),
+    through_proxy: ConnectionConfig(String),
+    required_binding: ConnectionConfig(String),
+    proxy: Proxy,
+  )
+}
+
+// Losing the connection: one act for three tests --------------------------------
+
+type LossAndReconnect {
+  LossAndReconnect(
+    lost: Result(ConnectionEvent(String), Nil),
+    back: Result(ConnectionEvent(String), Nil),
+    outcomes: Result(List(Outcome(String)), SimpleQueryError(String)),
+  )
+}
+
+// A refused reconnect: one act for three tests ----------------------------------
+
+/// The password of dream_reconnect changes while it is logged in, so the
+/// reconnect fails with 28P01. The password goes back, and the next attempt
+/// works. The act runs once, so no other test changes the password at the
+/// same time.
+type RefusedReconnect {
+  RefusedReconnect(
+    connection: Connection(String),
+    control: Connection(String),
+    lost: Result(ConnectionEvent(String), Nil),
+    refused: Result(ConnectionEvent(String), Nil),
+    back: Result(ConnectionEvent(String), Nil),
+  )
+}
+
+const change_password = "ALTER ROLE dream_reconnect PASSWORD 'other'"
+
+const restore_password = "ALTER ROLE dream_reconnect PASSWORD 'dream'"
+
+// A loss with a running and a waiting request: one act for two tests ------------
+
+type RequestsAtLoss {
+  RequestsAtLoss(
+    running: Result(
+      Result(List(Outcome(String)), SimpleQueryError(String)),
+      String,
+    ),
+    waiting: Result(
+      Result(List(Outcome(String)), SimpleQueryError(String)),
+      String,
+    ),
+  )
+}
+
+// Two requests: one act for two tests -------------------------------------------
+
+type TwoRequests {
+  TwoRequests(
+    first: Result(
+      Result(List(Outcome(String)), SimpleQueryError(String)),
+      String,
+    ),
+    second: Result(
+      Result(List(Outcome(String)), SimpleQueryError(String)),
+      String,
+    ),
+  )
+}
+
+/// Request A passes its deadline, and the gate holds its cancel. A's
+/// statement ends by itself, so A gets DeadlinePassed(False). Request B
+/// then waits: it must not reach the server before A's cancel did, or that
+/// cancel could stop B.
+type GatedDeadline {
+  GatedDeadline(
+    connection: Connection(String),
+    gate: CancelGate,
+    first: Result(Outcome(String), RunError(String)),
+    second: Result(
+      Result(List(Outcome(String)), SimpleQueryError(String)),
+      String,
+    ),
+    events: List(GateEvent),
+  )
+}
+
+/// A statement passes its deadline of 300 milliseconds, and the connection
+/// cancels it. A control connection reads the state of the backend, and
+/// the connection runs a statement again.
+type CancelAtDeadline {
+  CancelAtDeadline(
+    connection: Connection(String),
+    control: Connection(String),
+    late: Result(Outcome(String), RunError(String)),
+    state: Result(List(Outcome(String)), SimpleQueryError(String)),
+    next: Result(Outcome(String), RunError(String)),
+  )
+}
+
+// A lost cancel: one act for two tests ------------------------------------------
+
+/// A statement passes its deadline through a proxy, and its cancel goes to
+/// the proxy too, which serves one session at a time, so it never reaches
+/// the server. After the cancel timeout, the connection is closed with the
+/// loss ClosedAfterDeadline and the caller gets DeadlinePassed. `breaking`
+/// runs on the proxy before the statement. The connection sends its events
+/// to a subject of the act, with a first reconnect delay of 60 seconds and a
+/// cancel timeout of 200 milliseconds.
+type LostCancel {
+  LostCancel(
+    connection: Connection(String),
+    proxy: Proxy,
+    answer: Result(Outcome(String), RunError(String)),
+    event: Result(ConnectionEvent(String), Nil),
+  )
+}
+
+// A waiting request at its deadline: one act for two tests --------------------
+
+type WaitingAtDeadline {
+  WaitingAtDeadline(
+    waiting: Result(List(Outcome(String)), SimpleQueryError(String)),
+    first: Result(
+      Result(List(Outcome(String)), SimpleQueryError(String)),
+      String,
+    ),
+  )
+}
+
+// The transaction status while a request waits: one act for two tests --------
+
+type WaitingStatus {
+  WaitingStatus(
+    quick: Result(TransactionStatus, ConnectionStateError),
+    settled: Result(TransactionStatus, SettleError(String)),
+  )
+}
+
+/// The run-time parameters, for the startup parameter `options`, that print
+/// the rewritten query tree in a notice.
+const tree_options = "-c debug_print_rewritten=on -c client_min_messages=log"
+
+const pg_class_query = "SELECT relname FROM pg_class WHERE relname = 'pg_class'"
+
+const noisy_function =
+  "CREATE FUNCTION pg_temp.noisy(n int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RAISE NOTICE 'row %', n; RETURN n; END $$"
+
+const noisy_query = "SELECT pg_temp.noisy(g) FROM generate_series(1, 3) AS g"
+
+// The statement cache ---------------------------------------------------------
+
+/// The prepared statements of the session, from pg_prepared_statements, as
+/// "name executions" in name order. A simple query runs with the simple protocol,
+/// so it adds no statement of its own.
+const prepared_statements =
+  "SELECT name || ' ' || (generic_plans + custom_plans)::text FROM pg_prepared_statements ORDER BY name"
+
 /// The tests of the connection process. The describes run one after the
 /// other; the tests of one describe run at the same time.
 pub fn tests() -> TestSuite {
@@ -418,14 +597,6 @@ fn server_tests(server: Server) -> ContextNode(Connection(String)) {
     }),
   ])
 }
-
-/// The notice test and the notification test run at the same time on the
-/// same server, so each one listens on a channel of its own.
-const notice_simple_query =
-  "LISTEN notice_jobs; DO $$ BEGIN RAISE NOTICE 'hello'; END $$; NOTIFY notice_jobs, 'done'"
-
-const notice_and_notify_simple_query =
-  "LISTEN jobs; DO $$ BEGIN RAISE NOTICE 'hello'; END $$; NOTIFY jobs, 'done'"
 
 fn failed_transaction_tests() -> ContextNode(Connection(String)) {
   group("a statement that fails inside a transaction", [
@@ -826,29 +997,6 @@ fn first_server_tests() -> List(ContextNode(Connection(String))) {
       ]),
     ]),
   ]
-}
-
-const copy_simple_query = "SELECT 1; COPY (SELECT 1) TO STDOUT"
-
-// Starting --------------------------------------------------------------------
-
-/// An AuthenticationCleartextPassword request.
-const cleartext_password_request = <<"R", 8:32, 3:32>>
-
-/// The configs that the start tests start with, built once. The teardown
-/// stops the proxy; a start that fails leaves no process, and each start
-/// that works ends with the process that made it.
-type StartInputs {
-  StartInputs(
-    wrong_password: ConnectionConfig(String),
-    no_listener: ConnectionConfig(String),
-    silent_server: ConnectionConfig(String),
-    undecodable_login: ConnectionConfig(String),
-    first_server: ConnectionConfig(String),
-    through_proxy: ConnectionConfig(String),
-    required_binding: ConnectionConfig(String),
-    proxy: Proxy,
-  )
 }
 
 fn build_start_inputs() -> Result(StartInputs, String) {
@@ -1571,16 +1719,6 @@ fn lock_tests() -> ContextNode(ProxiedConnection) {
   ])
 }
 
-// Losing the connection: one act for three tests --------------------------------
-
-type LossAndReconnect {
-  LossAndReconnect(
-    lost: Result(ConnectionEvent(String), Nil),
-    back: Result(ConnectionEvent(String), Nil),
-    outcomes: Result(List(Outcome(String)), SimpleQueryError(String)),
-  )
-}
-
 /// The server ends the idle session; the process tells of the loss,
 /// reconnects after 10 milliseconds, and runs a statement again.
 fn lose_and_reconnect(
@@ -1603,7 +1741,11 @@ fn loss_tests() -> TestSuite {
       it(
         "notices at once when the server ends an idle session",
         fn(shared: ProxiedOutcome(LossAndReconnect)) {
-          shared.outcome.lost
+          // Act
+          let actual_value = shared.outcome.lost
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_disconnect_error
@@ -1616,7 +1758,11 @@ fn loss_tests() -> TestSuite {
       it(
         "reconnects after the server ended an idle session",
         fn(shared: ProxiedOutcome(LossAndReconnect)) {
-          shared.outcome.back
+          // Act
+          let actual_value = shared.outcome.back
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(Reconnected)
@@ -1626,7 +1772,11 @@ fn loss_tests() -> TestSuite {
       it(
         "runs a statement again after it reconnected",
         fn(shared: ProxiedOutcome(LossAndReconnect)) {
-          shared.outcome.outcomes
+          // Act
+          let actual_value = shared.outcome.outcomes
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_outcome_tags
@@ -1635,22 +1785,6 @@ fn loss_tests() -> TestSuite {
         },
       ),
     ],
-  )
-}
-
-// A refused reconnect: one act for three tests ----------------------------------
-
-/// The password of dream_reconnect changes while it is logged in, so the
-/// reconnect fails with 28P01. The password goes back, and the next attempt
-/// works. The act runs once, so no other test changes the password at the
-/// same time.
-type RefusedReconnect {
-  RefusedReconnect(
-    connection: Connection(String),
-    control: Connection(String),
-    lost: Result(ConnectionEvent(String), Nil),
-    refused: Result(ConnectionEvent(String), Nil),
-    back: Result(ConnectionEvent(String), Nil),
   )
 }
 
@@ -1688,10 +1822,6 @@ fn stop_refused_reconnect(scenario: RefusedReconnect) -> Result(Nil, String) {
   stop_connection(scenario.control)
 }
 
-const change_password = "ALTER ROLE dream_reconnect PASSWORD 'other'"
-
-const restore_password = "ALTER ROLE dream_reconnect PASSWORD 'dream'"
-
 fn refused_reconnect_tests() -> TestSuite {
   describe(
     "a refused reconnect",
@@ -1700,7 +1830,11 @@ fn refused_reconnect_tests() -> TestSuite {
       it(
         "tells of the loss before a refused reconnect",
         fn(scenario: RefusedReconnect) {
-          scenario.lost
+          // Act
+          let actual_value = scenario.lost
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_disconnect_error
@@ -1713,7 +1847,11 @@ fn refused_reconnect_tests() -> TestSuite {
       it(
         "tells of a failed reconnect, and tries again",
         fn(scenario: RefusedReconnect) {
-          scenario.refused
+          // Act
+          let actual_value = scenario.refused
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_reconnect_error
@@ -1725,7 +1863,11 @@ fn refused_reconnect_tests() -> TestSuite {
       it(
         "reconnects once the password works again",
         fn(scenario: RefusedReconnect) {
-          scenario.back
+          // Act
+          let actual_value = scenario.back
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(Reconnected)
@@ -1733,21 +1875,6 @@ fn refused_reconnect_tests() -> TestSuite {
         },
       ),
     ],
-  )
-}
-
-// A loss with a running and a waiting request: one act for two tests ------------
-
-type RequestsAtLoss {
-  RequestsAtLoss(
-    running: Result(
-      Result(List(Outcome(String)), SimpleQueryError(String)),
-      String,
-    ),
-    waiting: Result(
-      Result(List(Outcome(String)), SimpleQueryError(String)),
-      String,
-    ),
   )
 }
 
@@ -1779,7 +1906,11 @@ fn requests_at_loss_tests() -> TestSuite {
       it(
         "fails a running request with the loss",
         fn(shared: ProxiedOutcome(RequestsAtLoss)) {
-          shared.outcome.running
+          // Act
+          let actual_value = shared.outcome.running
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_error
@@ -1794,7 +1925,11 @@ fn requests_at_loss_tests() -> TestSuite {
       it(
         "fails a running request with the loss and the waiting ones too",
         fn(shared: ProxiedOutcome(RequestsAtLoss)) {
-          shared.outcome.waiting
+          // Act
+          let actual_value = shared.outcome.waiting
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_error
@@ -1807,21 +1942,6 @@ fn requests_at_loss_tests() -> TestSuite {
         },
       ),
     ],
-  )
-}
-
-// Two requests: one act for two tests -------------------------------------------
-
-type TwoRequests {
-  TwoRequests(
-    first: Result(
-      Result(List(Outcome(String)), SimpleQueryError(String)),
-      String,
-    ),
-    second: Result(
-      Result(List(Outcome(String)), SimpleQueryError(String)),
-      String,
-    ),
   )
 }
 
@@ -1847,7 +1967,11 @@ fn two_requests_tests() -> TestSuite {
       it(
         "runs the first of two requests",
         fn(shared: ProxiedOutcome(TwoRequests)) {
-          shared.outcome.first
+          // Act
+          let actual_value = shared.outcome.first
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_ok
@@ -1859,7 +1983,11 @@ fn two_requests_tests() -> TestSuite {
       it(
         "runs a request that waited behind another",
         fn(shared: ProxiedOutcome(TwoRequests)) {
-          shared.outcome.second
+          // Act
+          let actual_value = shared.outcome.second
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_ok
@@ -1879,23 +2007,6 @@ fn deadline_tests(server: Server) -> TestSuite {
     gated_deadline_tests(server),
     cancel_at_deadline_tests(server),
   ])
-}
-
-/// Request A passes its deadline, and the gate holds its cancel. A's
-/// statement ends by itself, so A gets DeadlinePassed(False). Request B
-/// then waits: it must not reach the server before A's cancel did, or that
-/// cancel could stop B.
-type GatedDeadline {
-  GatedDeadline(
-    connection: Connection(String),
-    gate: CancelGate,
-    first: Result(Outcome(String), RunError(String)),
-    second: Result(
-      Result(List(Outcome(String)), SimpleQueryError(String)),
-      String,
-    ),
-    events: List(GateEvent),
-  )
 }
 
 /// The connection goes through the gate, with a first reconnect delay of
@@ -1955,7 +2066,11 @@ fn gated_deadline_tests(server: Server) -> TestSuite {
       it(
         "holds the next request until the cancel of the last one is done",
         fn(shared: GatedDeadline) {
-          shared.events
+          // Act
+          let actual_value = shared.events
+
+          // Assert
+          actual_value
           |> should
           |> be_equal([CancelPassed, MainBytes])
           |> or_fail_with("Expected the next request to wait for the cancel")
@@ -1964,7 +2079,11 @@ fn gated_deadline_tests(server: Server) -> TestSuite {
       it(
         "gives DeadlinePassed to a request whose cancel the gate holds",
         fn(shared: GatedDeadline) {
-          shared.first
+          // Act
+          let actual_value = shared.first
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> be_equal(RunFailed(DeadlinePassed(cancelled: False)))
@@ -1974,7 +2093,11 @@ fn gated_deadline_tests(server: Server) -> TestSuite {
       it(
         "runs the request that waited for the cancel",
         fn(shared: GatedDeadline) {
-          shared.second
+          // Act
+          let actual_value = shared.second
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_ok
@@ -1984,19 +2107,6 @@ fn gated_deadline_tests(server: Server) -> TestSuite {
         },
       ),
     ],
-  )
-}
-
-/// A statement passes its deadline of 300 milliseconds, and the connection
-/// cancels it. A control connection reads the state of the backend, and
-/// the connection runs a statement again.
-type CancelAtDeadline {
-  CancelAtDeadline(
-    connection: Connection(String),
-    control: Connection(String),
-    late: Result(Outcome(String), RunError(String)),
-    state: Result(List(Outcome(String)), SimpleQueryError(String)),
-    next: Result(Outcome(String), RunError(String)),
   )
 }
 
@@ -2054,7 +2164,11 @@ fn cancel_at_deadline_tests(server: Server) -> TestSuite {
       it(
         "cancels a statement at its deadline and stays usable",
         fn(shared: CancelAtDeadline) {
-          shared.next
+          // Act
+          let actual_value = shared.next
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_command_result
@@ -2066,7 +2180,11 @@ fn cancel_at_deadline_tests(server: Server) -> TestSuite {
       it(
         "gives a cancelled DeadlinePassed at the deadline",
         fn(shared: CancelAtDeadline) {
-          shared.late
+          // Act
+          let actual_value = shared.late
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> be_equal(RunFailed(DeadlinePassed(cancelled: True)))
@@ -2076,7 +2194,11 @@ fn cancel_at_deadline_tests(server: Server) -> TestSuite {
       it(
         "leaves the backend idle after the cancel",
         fn(shared: CancelAtDeadline) {
-          shared.state
+          // Act
+          let actual_value = shared.state
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_first
@@ -2087,24 +2209,6 @@ fn cancel_at_deadline_tests(server: Server) -> TestSuite {
         },
       ),
     ],
-  )
-}
-
-// A lost cancel: one act for two tests ------------------------------------------
-
-/// A statement passes its deadline through a proxy, and its cancel goes to
-/// the proxy too, which serves one session at a time, so it never reaches
-/// the server. After the cancel timeout, the connection is closed with the
-/// loss ClosedAfterDeadline and the caller gets DeadlinePassed. `breaking`
-/// runs on the proxy before the statement. The connection sends its events
-/// to a subject of the act, with a first reconnect delay of 60 seconds and a
-/// cancel timeout of 200 milliseconds.
-type LostCancel {
-  LostCancel(
-    connection: Connection(String),
-    proxy: Proxy,
-    answer: Result(Outcome(String), RunError(String)),
-    event: Result(ConnectionEvent(String), Nil),
   )
 }
 
@@ -2150,7 +2254,11 @@ fn lost_cancel_tests(
       it(
         "closes the connection when the cancel " <> cause,
         fn(shared: LostCancel) {
-          shared.event
+          // Act
+          let actual_value = shared.event
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_disconnect_error
@@ -2161,7 +2269,11 @@ fn lost_cancel_tests(
       it(
         "gives DeadlinePassed when the cancel " <> cause,
         fn(shared: LostCancel) {
-          shared.answer
+          // Act
+          let actual_value = shared.answer
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> be_equal(RunFailed(DeadlinePassed(cancelled: False)))
@@ -2294,18 +2406,6 @@ fn keyless_session_tests() -> TestSuite {
   )
 }
 
-// A waiting request at its deadline: one act for two tests --------------------
-
-type WaitingAtDeadline {
-  WaitingAtDeadline(
-    waiting: Result(List(Outcome(String)), SimpleQueryError(String)),
-    first: Result(
-      Result(List(Outcome(String)), SimpleQueryError(String)),
-      String,
-    ),
-  )
-}
-
 /// The first request waits on the lock, a second one waits behind it past
 /// its deadline of 100 milliseconds, and the lock goes back.
 fn end_waiting_request(
@@ -2328,7 +2428,11 @@ fn waiting_at_deadline_tests() -> TestSuite {
       it(
         "ends a waiting request at its deadline",
         fn(shared: ProxiedOutcome(WaitingAtDeadline)) {
-          shared.outcome.waiting
+          // Act
+          let actual_value = shared.outcome.waiting
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> be_equal(
@@ -2340,7 +2444,11 @@ fn waiting_at_deadline_tests() -> TestSuite {
       it(
         "runs the first request after a waiting one ended",
         fn(shared: ProxiedOutcome(WaitingAtDeadline)) {
-          shared.outcome.first
+          // Act
+          let actual_value = shared.outcome.first
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_ok
@@ -2350,15 +2458,6 @@ fn waiting_at_deadline_tests() -> TestSuite {
         },
       ),
     ],
-  )
-}
-
-// The transaction status while a request waits: one act for two tests --------
-
-type WaitingStatus {
-  WaitingStatus(
-    quick: Result(TransactionStatus, ConnectionStateError),
-    settled: Result(TransactionStatus, SettleError(String)),
   )
 }
 
@@ -2397,7 +2496,11 @@ fn waiting_status_tests() -> TestSuite {
       it(
         "gives the settled transaction status after a request that waited",
         fn(shared: ProxiedOutcome(WaitingStatus)) {
-          shared.outcome.settled
+          // Act
+          let actual_value = shared.outcome.settled
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(InTransaction)
@@ -2407,7 +2510,11 @@ fn waiting_status_tests() -> TestSuite {
       it(
         "gives the transaction status at once while a request waits",
         fn(shared: ProxiedOutcome(WaitingStatus)) {
-          shared.outcome.quick
+          // Act
+          let actual_value = shared.outcome.quick
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(Idle)
@@ -2534,25 +2641,6 @@ fn model_tests(server: Server) -> ContextNode(Connection(String)) {
     ]),
   ])
 }
-
-/// The run-time parameters, for the startup parameter `options`, that print
-/// the rewritten query tree in a notice.
-const tree_options = "-c debug_print_rewritten=on -c client_min_messages=log"
-
-const pg_class_query = "SELECT relname FROM pg_class WHERE relname = 'pg_class'"
-
-const noisy_function =
-  "CREATE FUNCTION pg_temp.noisy(n int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RAISE NOTICE 'row %', n; RETURN n; END $$"
-
-const noisy_query = "SELECT pg_temp.noisy(g) FROM generate_series(1, 3) AS g"
-
-// The statement cache ---------------------------------------------------------
-
-/// The prepared statements of the session, from pg_prepared_statements, as
-/// "name executions" in name order. A simple query runs with the simple protocol,
-/// so it adds no statement of its own.
-const prepared_statements =
-  "SELECT name || ' ' || (generic_plans + custom_plans)::text FROM pg_prepared_statements ORDER BY name"
 
 fn cache_tests(server: Server) -> ContextNode(Connection(String)) {
   group("PostgreSQL " <> to_string(server.version), [

@@ -50,6 +50,26 @@ const max_float4 = 3.4028234663852886e38
 
 const max_float2 = 65_504.0
 
+// --- Helpers -----------------------------------------------------------------
+
+type FloatSize {
+  TwoBytes
+  FourBytes
+}
+
+/// The vector `[0]`, the codec's placeholder.
+@internal
+pub const placeholder_vector = Vector(<<0:size(32)>>)
+
+/// The half vector `[0]`, the codec's placeholder.
+@internal
+pub const placeholder_half_vector = HalfVector(<<0:size(16)>>)
+
+/// The sparse vector of 1 dimension and no elements, the codec's
+/// placeholder.
+@internal
+pub const placeholder_sparse_vector = SparseVector(1, <<>>, <<>>)
+
 /// A vector of the floats, each rounded to the nearest float of 4 bytes.
 pub fn list_to_vector(floats: List(Float)) -> Result(Vector, VectorError) {
   pack_floats(floats, FourBytes, max_float4)
@@ -123,34 +143,6 @@ pub fn dict_to_sparse_vector(
   }
 }
 
-fn pack_sparse(
-  dimensions: Int,
-  elements: Dict(Int, Float),
-) -> Result(SparseVector, SparseVectorError) {
-  use #(count, indices, floats) <- try(
-    to_list(elements)
-    |> sort(fn(left, right) { compare(left.0, right.0) })
-    |> try_fold(#(0, <<>>, <<>>), fn(packed, element) {
-      let #(count, indices, floats) = packed
-      let #(index, value) = element
-      case index < 0 || index >= dimensions, float_bits(value, FourBytes) {
-        True, _ -> Error(IndexOutOfRange(index, dimensions))
-        False, Error(Nil) -> Error(ElementTooLarge(index, value, max_float4))
-        // 0.0 and -0.0
-        False, Ok(<<_:1, 0:31>>) -> Ok(packed)
-        False, Ok(bits) ->
-          Ok(
-            #(count + 1, <<indices:bits, index:32>>, <<floats:bits, bits:bits>>),
-          )
-      }
-    }),
-  )
-  case count > max_sparse_elements {
-    True -> Error(TooManyElements(count, max_sparse_elements))
-    False -> Ok(SparseVector(dimensions, indices, floats))
-  }
-}
-
 /// The elements of a sparse vector that are not zero, by 0-based index.
 pub fn sparse_vector_to_dict(vector: SparseVector) -> Dict(Int, Float) {
   zip(
@@ -206,15 +198,6 @@ pub fn sparse_vector_to_string(vector: SparseVector) -> String {
   "{" <> elements <> "}/" <> to_string(vector.dimensions)
 }
 
-fn floats_text(floats: List(Float)) -> String {
-  "[" <> join(list.map(floats, float4_text), ",") <> "]"
-}
-
-fn sparse_element_text(element: #(Int, Float)) -> String {
-  let #(index, value) = element
-  to_string(index + 1) <> ":" <> float4_text(value)
-}
-
 // --- The binary forms, for the codecs ---------------------------------------
 
 /// The floats of a vector, 4 bytes each.
@@ -261,6 +244,43 @@ pub fn sparse_vector_of_parts(
   |> replace(SparseVector(dimensions, indices, floats))
 }
 
+fn pack_sparse(
+  dimensions: Int,
+  elements: Dict(Int, Float),
+) -> Result(SparseVector, SparseVectorError) {
+  use #(count, indices, floats) <- try(
+    to_list(elements)
+    |> sort(fn(left, right) { compare(left.0, right.0) })
+    |> try_fold(#(0, <<>>, <<>>), fn(packed, element) {
+      let #(count, indices, floats) = packed
+      let #(index, value) = element
+      case index < 0 || index >= dimensions, float_bits(value, FourBytes) {
+        True, _ -> Error(IndexOutOfRange(index, dimensions))
+        False, Error(Nil) -> Error(ElementTooLarge(index, value, max_float4))
+        // 0.0 and -0.0
+        False, Ok(<<_:1, 0:31>>) -> Ok(packed)
+        False, Ok(bits) ->
+          Ok(
+            #(count + 1, <<indices:bits, index:32>>, <<floats:bits, bits:bits>>),
+          )
+      }
+    }),
+  )
+  case count > max_sparse_elements {
+    True -> Error(TooManyElements(count, max_sparse_elements))
+    False -> Ok(SparseVector(dimensions, indices, floats))
+  }
+}
+
+fn floats_text(floats: List(Float)) -> String {
+  "[" <> join(list.map(floats, float4_text), ",") <> "]"
+}
+
+fn sparse_element_text(element: #(Int, Float)) -> String {
+  let #(index, value) = element
+  to_string(index + 1) <> ":" <> float4_text(value)
+}
+
 fn check_indices(
   bits: BitArray,
   previous: Int,
@@ -272,13 +292,6 @@ fn check_indices(
       check_indices(rest, index, dimensions)
     _ -> Error(Nil)
   }
-}
-
-// --- Helpers -----------------------------------------------------------------
-
-type FloatSize {
-  TwoBytes
-  FourBytes
 }
 
 fn pack_floats(
@@ -358,16 +371,3 @@ fn unpack_indices(bits: BitArray, indices: List(Int)) -> List(Int) {
     _ -> reverse(indices)
   }
 }
-
-/// The vector `[0]`, the codec's placeholder.
-@internal
-pub const placeholder_vector = Vector(<<0:size(32)>>)
-
-/// The half vector `[0]`, the codec's placeholder.
-@internal
-pub const placeholder_half_vector = HalfVector(<<0:size(16)>>)
-
-/// The sparse vector of 1 dimension and no elements, the codec's
-/// placeholder.
-@internal
-pub const placeholder_sparse_vector = SparseVector(1, <<>>, <<>>)

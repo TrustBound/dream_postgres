@@ -54,6 +54,51 @@ pub fn encode_text_search_vector(
   Ok(Binary(<<{ length(value) }:size(32), body:bits>>))
 }
 
+pub fn decode_text_search_vector(
+  value: Cell,
+  description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Result(TsVector, DecodeIssue) {
+  use bytes <- try(binary_bytes(value))
+  case bytes {
+    <<count:size(32), rest:bits>> -> decode_lexemes(rest, count, [])
+    _ -> Error(wrong_size(description, bytes))
+  }
+}
+
+// --- tsquery --------------------------------------------------------------------
+
+pub fn accepts_text_search_query(
+  description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Bool {
+  is_base(description, ["tsquery"])
+}
+
+pub fn encode_text_search_query(
+  value: TsQuery,
+  _description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Result(Cell, String) {
+  case value {
+    EmptyQuery -> Ok(Binary(<<0:size(32)>>))
+    _ -> encode_query_items(value)
+  }
+}
+
+pub fn decode_text_search_query(
+  value: Cell,
+  description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Result(TsQuery, DecodeIssue) {
+  use bytes <- try(binary_bytes(value))
+  case bytes {
+    <<0:size(32)>> -> Ok(EmptyQuery)
+    <<_count:size(32), items:bits>> -> decode_whole_query(items)
+    _ -> Error(wrong_size(description, bytes))
+  }
+}
+
 fn encode_lexeme(
   encoded: #(BitArray, Set(String)),
   lexeme: Lexeme,
@@ -128,18 +173,6 @@ fn position_weight(weight: Weight) -> Int {
   }
 }
 
-pub fn decode_text_search_vector(
-  value: Cell,
-  description: TypeDescription,
-  _lookup: TypeLookup,
-) -> Result(TsVector, DecodeIssue) {
-  use bytes <- try(binary_bytes(value))
-  case bytes {
-    <<count:size(32), rest:bits>> -> decode_lexemes(rest, count, [])
-    _ -> Error(wrong_size(description, bytes))
-  }
-}
-
 fn read_positions(
   word: String,
   bytes: BitArray,
@@ -188,26 +221,6 @@ fn weight_of_position(bits: Int) -> Weight {
     2 -> WeightB
     1 -> WeightC
     _ -> WeightD
-  }
-}
-
-// --- tsquery --------------------------------------------------------------------
-
-pub fn accepts_text_search_query(
-  description: TypeDescription,
-  _lookup: TypeLookup,
-) -> Bool {
-  is_base(description, ["tsquery"])
-}
-
-pub fn encode_text_search_query(
-  value: TsQuery,
-  _description: TypeDescription,
-  _lookup: TypeLookup,
-) -> Result(Cell, String) {
-  case value {
-    EmptyQuery -> Ok(Binary(<<0:size(32)>>))
-    _ -> encode_query_items(value)
   }
 }
 
@@ -294,19 +307,6 @@ fn decode_whole_query(items: BitArray) -> Result(TsQuery, DecodeIssue) {
   case rest {
     <<>> -> Ok(query)
     _ -> Error(Malformed("the query has bytes after its last item"))
-  }
-}
-
-pub fn decode_text_search_query(
-  value: Cell,
-  description: TypeDescription,
-  _lookup: TypeLookup,
-) -> Result(TsQuery, DecodeIssue) {
-  use bytes <- try(binary_bytes(value))
-  case bytes {
-    <<0:size(32)>> -> Ok(EmptyQuery)
-    <<_count:size(32), items:bits>> -> decode_whole_query(items)
-    _ -> Error(wrong_size(description, bytes))
   }
 }
 

@@ -60,8 +60,11 @@ import matchers/run_with_table.{run_with_table}
 pub fn unit_tests() -> TestSuite {
   unit.describe("interceptors with no server", [
     unit.it("rows refuses a field that its column type does not take", fn() {
-      // Act and assert
-      rows([column("id", "text")], [[field(int, 1)]])
+      // Act
+      let actual_value = rows([column("id", "text")], [[field(int, 1)]])
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> be_equal(ParameterTypeMismatch(
@@ -74,8 +77,12 @@ pub fn unit_tests() -> TestSuite {
     unit.it(
       "copy_to_rows refuses a field that its column type does not take",
       fn() {
-        // Act and assert
-        copy_to_rows([column("id", "text")], [[field(int, 1)]])
+        // Act
+        let actual_value =
+          copy_to_rows([column("id", "text")], [[field(int, 1)]])
+
+        // Assert
+        actual_value
         |> should
         |> be_error()
         |> be_equal(ParameterTypeMismatch(
@@ -141,23 +148,35 @@ pub fn unit_tests() -> TestSuite {
       |> or_fail_with("Expected no row to read")
     }),
     unit.it("command gives the row count of its tag to affected", fn() {
-      // Act and assert
-      runner.affected(posts.query(), DatabaseLayer(returning(statement(), [])), [
-        answer_with(command("UPDATE 3")),
-      ])
+      // Act
+      let actual_value =
+        runner.affected(
+          posts.query(),
+          DatabaseLayer(returning(statement(), [])),
+          [
+            answer_with(command("UPDATE 3")),
+          ],
+        )
+
+      // Assert
+      actual_value
       |> should
       |> be_ok()
       |> be_equal(3)
       |> or_fail_with("Expected the row count 3 of the tag UPDATE 3")
     }),
     unit.it("a simulated timeout is a timeout", fn() {
-      // Act and assert
-      runner.all(
-        posts.query(),
-        row_to_hidden(reader()),
-        DatabaseLayer(returning(statement(), [])),
-        [answer_with(Error(timeout()))],
-      )
+      // Act
+      let actual_value =
+        runner.all(
+          posts.query(),
+          row_to_hidden(reader()),
+          DatabaseLayer(returning(statement(), [])),
+          [answer_with(Error(timeout()))],
+        )
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_kind_name()
@@ -165,13 +184,17 @@ pub fn unit_tests() -> TestSuite {
       |> or_fail_with("Expected the simulated timeout to be timeout")
     }),
     unit.it("a simulated lost connection is unavailable", fn() {
-      // Act and assert
-      runner.all(
-        posts.query(),
-        row_to_hidden(reader()),
-        DatabaseLayer(returning(statement(), [])),
-        [answer_with(Error(connection_lost()))],
-      )
+      // Act
+      let actual_value =
+        runner.all(
+          posts.query(),
+          row_to_hidden(reader()),
+          DatabaseLayer(returning(statement(), [])),
+          [answer_with(Error(connection_lost()))],
+        )
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_kind_name()
@@ -181,13 +204,17 @@ pub fn unit_tests() -> TestSuite {
       )
     }),
     unit.it("string.inspect of a request marks a secret parameter", fn() {
-      // Act and assert
-      query("SELECT $1")
-      |> secret_parameter(text, "hunter2")
-      |> one(
-        single(text),
-        with_interceptor(no_database.connection(), refuse_with_request_text()),
-      )
+      // Act
+      let actual_value =
+        query("SELECT $1")
+        |> secret_parameter(text, "hunter2")
+        |> one(
+          single(text),
+          with_interceptor(no_database.connection(), refuse_with_request_text()),
+        )
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_message()
@@ -195,13 +222,17 @@ pub fn unit_tests() -> TestSuite {
       |> or_fail_with("Expected the secret mark in the request text")
     }),
     unit.it("string.inspect of a request holds no secret value", fn() {
-      // Act and assert
-      query("SELECT $1")
-      |> secret_parameter(text, "hunter2")
-      |> one(
-        single(text),
-        with_interceptor(no_database.connection(), refuse_with_request_text()),
-      )
+      // Act
+      let actual_value =
+        query("SELECT $1")
+        |> secret_parameter(text, "hunter2")
+        |> one(
+          single(text),
+          with_interceptor(no_database.connection(), refuse_with_request_text()),
+        )
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_message()
@@ -209,13 +240,17 @@ pub fn unit_tests() -> TestSuite {
       |> or_fail_with("Expected no secret value in the request text")
     }),
     unit.it("the answer of a `run_sql` call to a statement is refused", fn() {
-      // Act and assert
-      runner.all(
-        posts.query(),
-        row_to_hidden(reader()),
-        DatabaseLayer(returning(statement(), [])),
-        [answer_with(Ok(SqlAnswer(results: [])))],
-      )
+      // Act
+      let actual_value =
+        runner.all(
+          posts.query(),
+          row_to_hidden(reader()),
+          DatabaseLayer(returning(statement(), [])),
+          [answer_with(Ok(SqlAnswer(results: [])))],
+        )
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()
@@ -228,23 +263,27 @@ pub fn unit_tests() -> TestSuite {
       )
     }),
     unit.it("an answer with no type for its column gives UnknownType", fn() {
-      // Act and assert
-      runner.all(
-        posts.query(),
-        row_to_hidden(single(int)),
-        DatabaseLayer(returning(statement(), [])),
-        [
-          answer_with(
-            Ok(StatementAnswer(
-              description: StatementDescription(parameters: [], columns: [
-                new("id", 99),
-              ]),
-              types: [],
-              result: CommandResult(rows: [], tag: "SELECT 0", count: 0),
-            )),
-          ),
-        ],
-      )
+      // Act
+      let actual_value =
+        runner.all(
+          posts.query(),
+          row_to_hidden(single(int)),
+          DatabaseLayer(returning(statement(), [])),
+          [
+            answer_with(
+              Ok(StatementAnswer(
+                description: StatementDescription(parameters: [], columns: [
+                  new("id", 99),
+                ]),
+                types: [],
+                result: CommandResult(rows: [], tag: "SELECT 0", count: 0),
+              )),
+            ),
+          ],
+        )
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()
@@ -253,34 +292,38 @@ pub fn unit_tests() -> TestSuite {
       |> or_fail_with("Expected UnknownType for the column type 99")
     }),
     unit.it("an answer reads with the types it gives", fn() {
-      // Act and assert
-      runner.one(
-        posts.query(),
-        row_to_hidden(single(int)),
-        DatabaseLayer(returning(statement(), [])),
-        [
-          answer_with(
-            Ok(StatementAnswer(
-              description: StatementDescription(parameters: [], columns: [
-                new("id", 99),
-              ]),
-              types: [
-                TypeDescription(
-                  id: 99,
-                  schema: "pg_catalog",
-                  name: "int4",
-                  kind: Base,
+      // Act
+      let actual_value =
+        runner.one(
+          posts.query(),
+          row_to_hidden(single(int)),
+          DatabaseLayer(returning(statement(), [])),
+          [
+            answer_with(
+              Ok(StatementAnswer(
+                description: StatementDescription(parameters: [], columns: [
+                  new("id", 99),
+                ]),
+                types: [
+                  TypeDescription(
+                    id: 99,
+                    schema: "pg_catalog",
+                    name: "int4",
+                    kind: Base,
+                  ),
+                ],
+                result: CommandResult(
+                  rows: [[Binary(<<5:size(32)>>)]],
+                  tag: "SELECT 1",
+                  count: 1,
                 ),
-              ],
-              result: CommandResult(
-                rows: [[Binary(<<5:size(32)>>)]],
-                tag: "SELECT 1",
-                count: 1,
-              ),
-            )),
-          ),
-        ],
-      )
+              )),
+            ),
+          ],
+        )
+
+      // Assert
+      actual_value
       |> should
       |> be_ok()
       |> be_equal(5)
@@ -300,37 +343,45 @@ pub fn tests() -> TestSuite {
         it(
           "interceptors change the SQL in the order they were added",
           fn(pools) {
-            // Act and assert
-            pools
-            |> should
-            |> run_on_pool(fn(connection) {
-              query("SELECT 'x'::text")
-              |> one(
-                single(text),
-                connection
-                  |> with_interceptor(append_to_sql(" || 'a'"))
-                  |> with_interceptor(append_to_sql(" || 'b'")),
-              )
-            })
+            // Act
+            let actual_value =
+              pools
+              |> should
+              |> run_on_pool(fn(connection) {
+                query("SELECT 'x'::text")
+                |> one(
+                  single(text),
+                  connection
+                    |> with_interceptor(append_to_sql(" || 'a'"))
+                    |> with_interceptor(append_to_sql(" || 'b'")),
+                )
+              })
+
+            // Assert
+            actual_value
             |> be_ok()
             |> be_equal("xab")
             |> or_fail_with("Expected the first interceptor to change it first")
           },
         ),
         it("a changed SQL is still checked against the codecs", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            query("SELECT 1")
-            |> one(
-              single(int),
-              with_interceptor(
-                connection,
-                replace_sql("SELECT 'one'::text AS word"),
-              ),
-            )
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              query("SELECT 1")
+              |> one(
+                single(int),
+                with_interceptor(
+                  connection,
+                  replace_sql("SELECT 'one'::text AS word"),
+                ),
+              )
+            })
+
+          // Assert
+          actual_value
           |> be_error()
           |> have_cause()
           |> have_reason()
@@ -343,15 +394,19 @@ pub fn tests() -> TestSuite {
           |> or_fail_with("Expected the changed SQL to fail the int reader")
         }),
         it("an interceptor of the config changes the SQL", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_configured_pool(
-            intercept(_, append_to_sql(" || 'a'")),
-            fn(connection) {
-              query("SELECT 'x'::text") |> one(single(text), connection)
-            },
-          )
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_configured_pool(
+              intercept(_, append_to_sql(" || 'a'")),
+              fn(connection) {
+                query("SELECT 'x'::text") |> one(single(text), connection)
+              },
+            )
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal("xa")
           |> or_fail_with("Expected the interceptor of the config to run")
@@ -360,13 +415,17 @@ pub fn tests() -> TestSuite {
           // Arrange
           let seen = new_subject()
 
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            query("SELECT generate_series(1, 2)")
-            |> affected(with_interceptor(connection, send_tags_to(seen)))
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              query("SELECT generate_series(1, 2)")
+              |> affected(with_interceptor(connection, send_tags_to(seen)))
+            })
+
+          // Assert
+          actual_value
           |> receive_message(seen, within: 1000)
           |> be_equal(Ok("SELECT 2"))
           |> or_fail_with("Expected the watcher to see the tag SELECT 2")
@@ -375,63 +434,75 @@ pub fn tests() -> TestSuite {
           // Arrange
           let seen = new_subject()
 
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            run_sql(
-              "SELECT 1; SELECT 2",
-              with_interceptor(connection, send_tags_to(seen)),
-            )
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              run_sql(
+                "SELECT 1; SELECT 2",
+                with_interceptor(connection, send_tags_to(seen)),
+              )
+            })
+
+          // Assert
+          actual_value
           |> receive_message(seen, within: 1000)
           |> be_equal(Ok("SELECT 1, SELECT 1"))
           |> or_fail_with("Expected the watcher to see both tags")
         }),
         it("an interceptor answers without the database", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            query("SELECT id, title FROM no_such_table")
-            |> named("post.list")
-            |> all(
-              reader(),
-              with_interceptor(
-                connection,
-                answer_with(
-                  rows([column("id", "int4"), column("title", "text")], [
-                    [
-                      field(int, 1),
-                      field(text, "First"),
-                    ],
-                    [
-                      field(int, 2),
-                      field(text, "Second"),
-                    ],
-                  ]),
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              query("SELECT id, title FROM no_such_table")
+              |> named("post.list")
+              |> all(
+                reader(),
+                with_interceptor(
+                  connection,
+                  answer_with(
+                    rows([column("id", "int4"), column("title", "text")], [
+                      [
+                        field(int, 1),
+                        field(text, "First"),
+                      ],
+                      [
+                        field(int, 2),
+                        field(text, "Second"),
+                      ],
+                    ]),
+                  ),
                 ),
-              ),
-            )
-          })
+              )
+            })
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal([#(1, "First"), #(2, "Second")])
           |> or_fail_with("Expected the two rows of the interceptor")
         }),
         it("an interceptor refuses a query", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            insert(
-              with_interceptor(
-                connection,
-                answer_with(Error(refuse("read only"))),
-              ),
-              "no_such_table",
-              1,
-            )
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              insert(
+                with_interceptor(
+                  connection,
+                  answer_with(Error(refuse("read only"))),
+                ),
+                "no_such_table",
+                1,
+              )
+            })
+
+          // Assert
+          actual_value
           |> be_error()
           |> have_cause()
           |> have_reason()
@@ -439,15 +510,19 @@ pub fn tests() -> TestSuite {
           |> or_fail_with("Expected the refusal of the interceptor")
         }),
         it("the statement answer to a `run_sql` call is refused", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            run_sql(
-              "SELECT 1",
-              with_interceptor(connection, answer_with(command("SELECT 1"))),
-            )
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              run_sql(
+                "SELECT 1",
+                with_interceptor(connection, answer_with(command("SELECT 1"))),
+              )
+            })
+
+          // Assert
+          actual_value
           |> be_error()
           |> have_cause()
           |> have_reason()
@@ -459,52 +534,60 @@ pub fn tests() -> TestSuite {
           )
         }),
         it("a simulated deadlock is retry", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            query("SELECT 1")
-            |> named("post.create")
-            |> one(
-              single(int),
-              with_interceptor(
-                connection,
-                fail_named(
-                  "post.create",
-                  server_error(DeadlockDetected, "deadlock detected"),
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              query("SELECT 1")
+              |> named("post.create")
+              |> one(
+                single(int),
+                with_interceptor(
+                  connection,
+                  fail_named(
+                    "post.create",
+                    server_error(DeadlockDetected, "deadlock detected"),
+                  ),
                 ),
-              ),
-            )
-          })
+              )
+            })
+
+          // Assert
+          actual_value
           |> be_error()
           |> have_kind_name()
           |> be_equal("retry")
           |> or_fail_with("Expected the simulated deadlock to be retry")
         }),
         it("a simulated error in a transaction rolls it back", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_table("intercepted_rows", fn(held) {
-            transaction(
-              with_interceptor(
-                held,
-                fail_named(
-                  "post.create",
-                  server_error(DeadlockDetected, "deadlock detected"),
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_table("intercepted_rows", fn(held) {
+              transaction(
+                with_interceptor(
+                  held,
+                  fail_named(
+                    "post.create",
+                    server_error(DeadlockDetected, "deadlock detected"),
+                  ),
                 ),
-              ),
-              database: identity,
-              rollback_also_failed: keep_both_errors,
-            )
-            |> step(insert(_, "intercepted_rows", 1))
-            |> step(fn(transaction_connection) {
-              query("INSERT INTO intercepted_rows (id) VALUES (2)")
-              |> named("post.create")
-              |> affected(transaction_connection)
+                database: identity,
+                rollback_also_failed: keep_both_errors,
+              )
+              |> step(insert(_, "intercepted_rows", 1))
+              |> step(fn(transaction_connection) {
+                query("INSERT INTO intercepted_rows (id) VALUES (2)")
+                |> named("post.create")
+                |> affected(transaction_connection)
+              })
+              |> commit
             })
-            |> commit
-          })
+
+          // Assert
+          actual_value
           |> leave_rows([])
           |> be_error()
           |> have_kind_name()

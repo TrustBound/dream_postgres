@@ -11,33 +11,49 @@ import gleam/option.{None, Some}
 pub fn tests() -> TestSuite {
   describe("what a table gives back", [
     it("a table gives back its name", fn() {
-      // Act and assert
-      table("users")
-      |> get_table_name
+      // Act
+      let actual_value =
+        table("users")
+        |> get_table_name
+
+      // Assert
+      actual_value
       |> should
       |> be_equal("users")
       |> or_fail_with("Expected the name users")
     }),
     it("a table in a schema gives back its name without the schema", fn() {
-      // Act and assert
-      table_in_schema("billing", "invoices")
-      |> get_table_name
+      // Act
+      let actual_value =
+        table_in_schema("billing", "invoices")
+        |> get_table_name
+
+      // Assert
+      actual_value
       |> should
       |> be_equal("invoices")
       |> or_fail_with("Expected the name invoices")
     }),
     it("a table in a schema gives back its schema", fn() {
-      // Act and assert
-      table_in_schema("billing", "invoices")
-      |> get_table_schema
+      // Act
+      let actual_value =
+        table_in_schema("billing", "invoices")
+        |> get_table_schema
+
+      // Assert
+      actual_value
       |> should
       |> be_equal(Some("billing"))
       |> or_fail_with("Expected the schema billing")
     }),
     it("a table found through the search path has no schema", fn() {
-      // Act and assert
-      table("users")
-      |> get_table_schema
+      // Act
+      let actual_value =
+        table("users")
+        |> get_table_schema
+
+      // Assert
+      actual_value
       |> should
       |> be_equal(None)
       |> or_fail_with("Expected no schema")

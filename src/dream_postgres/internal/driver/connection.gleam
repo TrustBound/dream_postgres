@@ -88,45 +88,6 @@ pub fn start(
   start_process(config) |> map(started_connection)
 }
 
-fn started_connection(started: Started(Connection(text))) -> Connection(text) {
-  started.data
-}
-
-/// Starts the process, then asks it to connect and log in. The start of
-/// the process does no I/O, and the process answers the open by the end of
-/// its own setup deadline, with the session or `SetupTimedOut`. So the
-/// starter waits for that answer with a monitor and no timer of its own:
-/// no second timer can end a start that the process completed.
-fn start_process(
-  config: ConnectionConfig(text),
-) -> Result(Started(Connection(text)), ConnectError(text)) {
-  use started <- try(
-    new_with_initialiser(config.setup_timeout_milliseconds, initialise(
-      _,
-      config,
-    ))
-    |> on_message(handle_message)
-    |> actor.start
-    |> map_error(start_failure),
-  )
-  open_process(started.data) |> replace(started)
-}
-
-fn open_process(
-  connection: Connection(text),
-) -> Result(Nil, ConnectError(text)) {
-  case
-    call_process_until_answer(connection.pid, send_request(
-      connection,
-      OpenRequest,
-      _,
-    ))
-  {
-    Ok(opened) -> opened
-    Error(_process_down) -> Error(SetupExited)
-  }
-}
-
 /// The error of a process that did not start, before it did any I/O.
 ///
 /// ## Parameters
@@ -175,6 +136,59 @@ pub fn supervised(
   worker(fn() { start_child(config) })
 }
 
+/// Stops the process: it sends Terminate to the server and closes the
+/// socket.
+///
+/// ## Parameters
+///
+/// - `connection`: the connection to stop
+///
+/// ## Returns
+///
+/// `Nil`, also when the process is gone already.
+pub fn stop(connection: Connection(text)) -> Nil {
+  call(connection, StopRequest, Within(5000)) |> unwrap(Nil)
+}
+
+fn started_connection(started: Started(Connection(text))) -> Connection(text) {
+  started.data
+}
+
+/// Starts the process, then asks it to connect and log in. The start of
+/// the process does no I/O, and the process answers the open by the end of
+/// its own setup deadline, with the session or `SetupTimedOut`. So the
+/// starter waits for that answer with a monitor and no timer of its own:
+/// no second timer can end a start that the process completed.
+fn start_process(
+  config: ConnectionConfig(text),
+) -> Result(Started(Connection(text)), ConnectError(text)) {
+  use started <- try(
+    new_with_initialiser(config.setup_timeout_milliseconds, initialise(
+      _,
+      config,
+    ))
+    |> on_message(handle_message)
+    |> actor.start
+    |> map_error(start_failure),
+  )
+  open_process(started.data) |> replace(started)
+}
+
+fn open_process(
+  connection: Connection(text),
+) -> Result(Nil, ConnectError(text)) {
+  case
+    call_process_until_answer(connection.pid, send_request(
+      connection,
+      OpenRequest,
+      _,
+    ))
+  {
+    Ok(opened) -> opened
+    Error(_process_down) -> Error(SetupExited)
+  }
+}
+
 fn start_child(
   config: ConnectionConfig(text),
 ) -> Result(Started(Connection(text)), StartError) {
@@ -210,18 +224,4 @@ fn initialise(
     session_text: session_text(config.login),
   ))
   |> Ok
-}
-
-/// Stops the process: it sends Terminate to the server and closes the
-/// socket.
-///
-/// ## Parameters
-///
-/// - `connection`: the connection to stop
-///
-/// ## Returns
-///
-/// `Nil`, also when the process is gone already.
-pub fn stop(connection: Connection(text)) -> Nil {
-  call(connection, StopRequest, Within(5000)) |> unwrap(Nil)
 }

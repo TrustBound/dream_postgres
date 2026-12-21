@@ -45,6 +45,9 @@ pub type Delivery {
   MapFailed
 }
 
+/// A flag that every copy of a sink shares, set once its map crashed.
+type DropFlag
+
 // Making a sink ---------------------------------------------------------------
 
 /// Makes a sink that converts each event with `map`, then sends the
@@ -74,27 +77,6 @@ pub fn to(subject: Subject(message), map: fn(event) -> message) -> Sink(event) {
     owner: fn() { subject_owner(subject) },
   )
 }
-
-/// A flag that every copy of a sink shares, set once its map crashed.
-type DropFlag
-
-@external(erlang, "dream_postgres_sink_ffi", "new_drop_flag")
-fn new_drop_flag() -> DropFlag
-
-fn send_to(subject: Subject(message), message: message) -> Nil {
-  process.send(subject, message)
-}
-
-/// Calls `map` on the event, catches a crash of it, and sends the result
-/// with `send` outside the catch. A crash sets the drop flag, and a sink
-/// whose flag is set calls nothing and gives `MapFailed`.
-@external(erlang, "dream_postgres_sink_ffi", "deliver")
-fn deliver_mapped(
-  dropped: DropFlag,
-  map: fn(event) -> message,
-  send: fn(message) -> Nil,
-  event: event,
-) -> Delivery
 
 // Delivering ------------------------------------------------------------------
 
@@ -130,3 +112,21 @@ pub fn deliver(sink: Sink(event), event: event) -> Delivery {
 pub fn owner(sink: Sink(event)) -> Result(Pid, Nil) {
   sink.owner()
 }
+
+@external(erlang, "dream_postgres_sink_ffi", "new_drop_flag")
+fn new_drop_flag() -> DropFlag
+
+fn send_to(subject: Subject(message), message: message) -> Nil {
+  process.send(subject, message)
+}
+
+/// Calls `map` on the event, catches a crash of it, and sends the result
+/// with `send` outside the catch. A crash sets the drop flag, and a sink
+/// whose flag is set calls nothing and gives `MapFailed`.
+@external(erlang, "dream_postgres_sink_ffi", "deliver")
+fn deliver_mapped(
+  dropped: DropFlag,
+  map: fn(event) -> message,
+  send: fn(message) -> Nil,
+  event: event,
+) -> Delivery

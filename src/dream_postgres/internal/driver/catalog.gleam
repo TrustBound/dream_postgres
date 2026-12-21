@@ -160,6 +160,20 @@ type State {
 /// The first OID that PostgreSQL gives to an object made after `initdb`.
 const first_user_type_id = 16_384
 
+/// How long the catalog's start may take. Its start does no input or
+/// output.
+const start_timeout_milliseconds = 5000
+
+/// What a caller looks up, and where.
+type TypeLookup {
+  TypeLookup(
+    connection: Connection(String),
+    type_id: Int,
+    deadline: RequestDeadline,
+    resolution: Resolution,
+  )
+}
+
 // Starting and stopping -------------------------------------------------------
 
 /// Starts an empty catalog process, linked to the caller.
@@ -193,57 +207,6 @@ pub fn supervised(
   events: Option(Subject(CatalogEvent)),
 ) -> ChildSpecification(Catalog) {
   worker(fn() { start_process(events) })
-}
-
-fn start_process(
-  events: Option(Subject(CatalogEvent)),
-) -> Result(Started(Catalog), StartError) {
-  new_with_initialiser(start_timeout_milliseconds, initialise(_, events))
-  |> on_message(handle_message)
-  |> actor.start
-  |> result.map(with_catalog)
-}
-
-/// How long the catalog's start may take. Its start does no input or
-/// output.
-const start_timeout_milliseconds = 5000
-
-fn initialise(
-  subject: Subject(Message),
-  events: Option(Subject(CatalogEvent)),
-) -> Result(Initialised(State, Message, Subject(Message)), String) {
-  let state =
-    State(
-      built_in: empty(),
-      installed_load: 0,
-      started_load: 0,
-      user_types: new(),
-      watches: new(),
-      events:,
-    )
-  let selector =
-    new_selector()
-    |> select(subject)
-    |> select_monitors(connection_down)
-  initialised(state)
-  |> selecting(selector)
-  |> returning(subject)
-  |> Ok
-}
-
-fn connection_down(down: Down) -> Message {
-  ConnectionDown(down.monitor)
-}
-
-fn with_catalog(started: Started(Subject(Message))) -> Started(Catalog) {
-  Started(
-    pid: started.pid,
-    data: Catalog(subject: started.data, pid: started.pid),
-  )
-}
-
-fn started_catalog(started: Started(Catalog)) -> Catalog {
-  started.data
 }
 
 /// Stops the catalog process.
@@ -312,6 +275,53 @@ pub fn describe_underlying(
   describe_with(catalog, connection, type_id, deadline, ThroughDomains)
 }
 
+fn start_process(
+  events: Option(Subject(CatalogEvent)),
+) -> Result(Started(Catalog), StartError) {
+  new_with_initialiser(start_timeout_milliseconds, initialise(_, events))
+  |> on_message(handle_message)
+  |> actor.start
+  |> result.map(with_catalog)
+}
+
+fn initialise(
+  subject: Subject(Message),
+  events: Option(Subject(CatalogEvent)),
+) -> Result(Initialised(State, Message, Subject(Message)), String) {
+  let state =
+    State(
+      built_in: empty(),
+      installed_load: 0,
+      started_load: 0,
+      user_types: new(),
+      watches: new(),
+      events:,
+    )
+  let selector =
+    new_selector()
+    |> select(subject)
+    |> select_monitors(connection_down)
+  initialised(state)
+  |> selecting(selector)
+  |> returning(subject)
+  |> Ok
+}
+
+fn connection_down(down: Down) -> Message {
+  ConnectionDown(down.monitor)
+}
+
+fn with_catalog(started: Started(Subject(Message))) -> Started(Catalog) {
+  Started(
+    pid: started.pid,
+    data: Catalog(subject: started.data, pid: started.pid),
+  )
+}
+
+fn started_catalog(started: Started(Catalog)) -> Catalog {
+  started.data
+}
+
 fn describe_with(
   catalog: Catalog,
   connection: Connection(String),
@@ -330,16 +340,6 @@ fn describe_with(
     LoadNeeded(load: UserType, load_number: _) ->
       look_up_and_find(catalog, lookup)
   }
-}
-
-/// What a caller looks up, and where.
-type TypeLookup {
-  TypeLookup(
-    connection: Connection(String),
-    type_id: Int,
-    deadline: RequestDeadline,
-    resolution: Resolution,
-  )
 }
 
 /// Runs the load of the built-in types, gives the table to the catalog, and

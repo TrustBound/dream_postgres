@@ -68,10 +68,14 @@ pub fn unit_tests() -> TestSuite {
     statement_cache_mapping_tests(),
     group("notices", [
       it("a notice report keeps its message", fn() {
-        // Act and assert
-        unique_violation("NOTICE")
-        |> should
-        |> map_server_notice()
+        // Act
+        let actual_value =
+          unique_violation("NOTICE")
+          |> should
+          |> map_server_notice()
+
+        // Assert
+        actual_value
         |> extract_notice_message()
         |> be_equal("duplicate key value violates unique constraint")
         |> or_fail_with("Expected the message of the report")
@@ -96,62 +100,90 @@ pub fn tests() -> TestSuite {
 fn time_setting_tests() {
   group("the time settings", [
     it("the defaults reach the driver", fn() {
-      // Act and assert
-      default_config()
-      |> should
-      |> extract_driver_times()
+      // Act
+      let actual_value =
+        default_config()
+        |> should
+        |> extract_driver_times()
+
+      // Assert
+      actual_value
       |> be_equal(#(5000, 10_000, 2000, 30_000, 5000))
       |> or_fail_with("Expected 5000, 10_000, 2000, 30_000 and 5000")
     }),
     it("connect_timeout reaches the transport of the driver", fn() {
-      // Act and assert
-      default_config()
-      |> connect_timeout(3000)
-      |> should
-      |> extract_driver_times()
+      // Act
+      let actual_value =
+        default_config()
+        |> connect_timeout(3000)
+        |> should
+        |> extract_driver_times()
+
+      // Assert
+      actual_value
       |> be_equal(#(3000, 10_000, 2000, 30_000, 5000))
       |> or_fail_with("Expected the connect timeout 3000")
     }),
     it("setup_timeout reaches the connection of the driver", fn() {
-      // Act and assert
-      default_config()
-      |> setup_timeout(15_000)
-      |> should
-      |> extract_driver_times()
+      // Act
+      let actual_value =
+        default_config()
+        |> setup_timeout(15_000)
+        |> should
+        |> extract_driver_times()
+
+      // Assert
+      actual_value
       |> be_equal(#(5000, 15_000, 2000, 30_000, 5000))
       |> or_fail_with("Expected the setup timeout 15_000")
     }),
     it("cancel_timeout reaches the connection of the driver", fn() {
-      // Act and assert
-      default_config()
-      |> cancel_timeout(1000)
-      |> should
-      |> extract_driver_times()
+      // Act
+      let actual_value =
+        default_config()
+        |> cancel_timeout(1000)
+        |> should
+        |> extract_driver_times()
+
+      // Assert
+      actual_value
       |> be_equal(#(5000, 10_000, 1000, 30_000, 5000))
       |> or_fail_with("Expected the cancel timeout 1000")
     }),
     it("health_check_interval reaches the driver pool", fn() {
-      // Act and assert
-      default_config()
-      |> health_check_interval(60_000)
-      |> should
-      |> extract_driver_times()
+      // Act
+      let actual_value =
+        default_config()
+        |> health_check_interval(60_000)
+        |> should
+        |> extract_driver_times()
+
+      // Assert
+      actual_value
       |> be_equal(#(5000, 10_000, 2000, 60_000, 5000))
       |> or_fail_with("Expected the health check interval 60_000")
     }),
     it("return_rollback_timeout reaches the driver pool", fn() {
-      // Act and assert
-      default_config()
-      |> return_rollback_timeout(7000)
-      |> should
-      |> extract_driver_times()
+      // Act
+      let actual_value =
+        default_config()
+        |> return_rollback_timeout(7000)
+        |> should
+        |> extract_driver_times()
+
+      // Assert
+      actual_value
       |> be_equal(#(5000, 10_000, 2000, 30_000, 7000))
       |> or_fail_with("Expected the return rollback timeout 7000")
     }),
     it("a checkout timeout below 1 stops the pool from starting", fn() {
-      // Act and assert
-      checkout_timeout(default_config(), 0)
-      |> start_pool
+      // Act
+      let actual_value =
+        checkout_timeout(default_config(), 0)
+        |> start_pool
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()
@@ -162,9 +194,13 @@ fn time_setting_tests() {
     it(
       "a negative checkout timeout stops the supervised pool from starting",
       fn() {
-        // Act and assert
-        checkout_timeout(default_config(), -5)
-        |> supervised_pool(name: create_pool_name("refused_time_setting"))
+        // Act
+        let actual_value =
+          checkout_timeout(default_config(), -5)
+          |> supervised_pool(name: create_pool_name("refused_time_setting"))
+
+        // Assert
+        actual_value
         |> should
         |> be_error()
         |> have_cause()
@@ -174,13 +210,17 @@ fn time_setting_tests() {
       },
     ),
     it("a first reconnect delay of 0 stops the pool from starting", fn() {
-      // Act and assert
-      reconnect_delays(
-        default_config(),
-        first_delay_milliseconds: 0,
-        longest_delay_milliseconds: 10_000,
-      )
-      |> start_pool
+      // Act
+      let actual_value =
+        reconnect_delays(
+          default_config(),
+          first_delay_milliseconds: 0,
+          longest_delay_milliseconds: 10_000,
+        )
+        |> start_pool
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()
@@ -191,13 +231,17 @@ fn time_setting_tests() {
     it(
       "a negative first reconnect delay stops the supervised pool from starting",
       fn() {
-        // Act and assert
-        reconnect_delays(
-          default_config(),
-          first_delay_milliseconds: -5,
-          longest_delay_milliseconds: 10_000,
-        )
-        |> supervised_pool(name: create_pool_name("refused_time_setting"))
+        // Act
+        let actual_value =
+          reconnect_delays(
+            default_config(),
+            first_delay_milliseconds: -5,
+            longest_delay_milliseconds: 10_000,
+          )
+          |> supervised_pool(name: create_pool_name("refused_time_setting"))
+
+        // Assert
+        actual_value
         |> should
         |> be_error()
         |> have_cause()
@@ -209,13 +253,17 @@ fn time_setting_tests() {
     it(
       "a longest reconnect delay below the first stops the pool from starting",
       fn() {
-        // Act and assert
-        reconnect_delays(
-          default_config(),
-          first_delay_milliseconds: 500,
-          longest_delay_milliseconds: 100,
-        )
-        |> start_pool
+        // Act
+        let actual_value =
+          reconnect_delays(
+            default_config(),
+            first_delay_milliseconds: 500,
+            longest_delay_milliseconds: 100,
+          )
+          |> start_pool
+
+        // Assert
+        actual_value
         |> should
         |> be_error()
         |> have_cause()
@@ -225,9 +273,13 @@ fn time_setting_tests() {
       },
     ),
     it("a statement cache limit of 0 stops the pool from starting", fn() {
-      // Act and assert
-      statement_cache(default_config(), CacheStatements(0))
-      |> start_pool
+      // Act
+      let actual_value =
+        statement_cache(default_config(), CacheStatements(0))
+        |> start_pool
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()
@@ -238,9 +290,13 @@ fn time_setting_tests() {
     it(
       "a negative statement cache limit stops the supervised pool from starting",
       fn() {
-        // Act and assert
-        statement_cache(default_config(), CacheStatements(-3))
-        |> supervised_pool(name: create_pool_name("refused_time_setting"))
+        // Act
+        let actual_value =
+          statement_cache(default_config(), CacheStatements(-3))
+          |> supervised_pool(name: create_pool_name("refused_time_setting"))
+
+        // Assert
+        actual_value
         |> should
         |> be_error()
         |> have_cause()
@@ -250,9 +306,13 @@ fn time_setting_tests() {
       },
     ),
     it("a connect timeout below 1 stops the pool from starting", fn() {
-      // Act and assert
-      connect_timeout(default_config(), 0)
-      |> start_pool
+      // Act
+      let actual_value =
+        connect_timeout(default_config(), 0)
+        |> start_pool
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()
@@ -263,9 +323,13 @@ fn time_setting_tests() {
     it(
       "a connect timeout below 1 stops the supervised pool from starting",
       fn() {
-        // Act and assert
-        connect_timeout(default_config(), 0)
-        |> supervised_pool(name: create_pool_name("refused_time_setting"))
+        // Act
+        let actual_value =
+          connect_timeout(default_config(), 0)
+          |> supervised_pool(name: create_pool_name("refused_time_setting"))
+
+        // Assert
+        actual_value
         |> should
         |> be_error()
         |> have_cause()
@@ -275,9 +339,13 @@ fn time_setting_tests() {
       },
     ),
     it("a setup timeout below 1 stops the pool from starting", fn() {
-      // Act and assert
-      setup_timeout(default_config(), 0)
-      |> start_pool
+      // Act
+      let actual_value =
+        setup_timeout(default_config(), 0)
+        |> start_pool
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()
@@ -286,9 +354,13 @@ fn time_setting_tests() {
       |> or_fail_with("Expected the config to be refused at start")
     }),
     it("a setup timeout below 1 stops the supervised pool from starting", fn() {
-      // Act and assert
-      setup_timeout(default_config(), 0)
-      |> supervised_pool(name: create_pool_name("refused_time_setting"))
+      // Act
+      let actual_value =
+        setup_timeout(default_config(), 0)
+        |> supervised_pool(name: create_pool_name("refused_time_setting"))
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()
@@ -297,9 +369,13 @@ fn time_setting_tests() {
       |> or_fail_with("Expected the config to be refused when supervised")
     }),
     it("a cancel timeout below 1 stops the pool from starting", fn() {
-      // Act and assert
-      cancel_timeout(default_config(), -5)
-      |> start_pool
+      // Act
+      let actual_value =
+        cancel_timeout(default_config(), -5)
+        |> start_pool
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()
@@ -308,9 +384,13 @@ fn time_setting_tests() {
       |> or_fail_with("Expected the config to be refused at start")
     }),
     it("a cancel timeout below 1 stops the supervised pool from starting", fn() {
-      // Act and assert
-      cancel_timeout(default_config(), -5)
-      |> supervised_pool(name: create_pool_name("refused_time_setting"))
+      // Act
+      let actual_value =
+        cancel_timeout(default_config(), -5)
+        |> supervised_pool(name: create_pool_name("refused_time_setting"))
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()
@@ -319,9 +399,13 @@ fn time_setting_tests() {
       |> or_fail_with("Expected the config to be refused when supervised")
     }),
     it("a health check interval below 1 stops the pool from starting", fn() {
-      // Act and assert
-      health_check_interval(default_config(), 0)
-      |> start_pool
+      // Act
+      let actual_value =
+        health_check_interval(default_config(), 0)
+        |> start_pool
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()
@@ -332,9 +416,13 @@ fn time_setting_tests() {
     it(
       "a health check interval below 1 stops the supervised pool from starting",
       fn() {
-        // Act and assert
-        health_check_interval(default_config(), 0)
-        |> supervised_pool(name: create_pool_name("refused_time_setting"))
+        // Act
+        let actual_value =
+          health_check_interval(default_config(), 0)
+          |> supervised_pool(name: create_pool_name("refused_time_setting"))
+
+        // Assert
+        actual_value
         |> should
         |> be_error()
         |> have_cause()
@@ -344,9 +432,13 @@ fn time_setting_tests() {
       },
     ),
     it("a return rollback timeout below 1 stops the pool from starting", fn() {
-      // Act and assert
-      return_rollback_timeout(default_config(), 0)
-      |> start_pool
+      // Act
+      let actual_value =
+        return_rollback_timeout(default_config(), 0)
+        |> start_pool
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()
@@ -357,9 +449,13 @@ fn time_setting_tests() {
     it(
       "a return rollback timeout below 1 stops the supervised pool from starting",
       fn() {
-        // Act and assert
-        return_rollback_timeout(default_config(), 0)
-        |> supervised_pool(name: create_pool_name("refused_time_setting"))
+        // Act
+        let actual_value =
+          return_rollback_timeout(default_config(), 0)
+          |> supervised_pool(name: create_pool_name("refused_time_setting"))
+
+        // Assert
+        actual_value
         |> should
         |> be_error()
         |> have_cause()
@@ -374,34 +470,50 @@ fn time_setting_tests() {
 fn tls_mapping_tests() {
   group("TLS", [
     it("TlsOff is no TLS", fn() {
-      // Act and assert
-      TlsOff
-      |> should
-      |> map_tls()
+      // Act
+      let actual_value =
+        TlsOff
+        |> should
+        |> map_tls()
+
+      // Assert
+      actual_value
       |> be_equal(NoTls)
       |> or_fail_with("Expected NoTls")
     }),
     it("TlsPreferred prefers TLS", fn() {
-      // Act and assert
-      TlsPreferred
-      |> should
-      |> map_tls()
+      // Act
+      let actual_value =
+        TlsPreferred
+        |> should
+        |> map_tls()
+
+      // Assert
+      actual_value
       |> be_equal(PreferTls)
       |> or_fail_with("Expected PreferTls")
     }),
     it("a direct TLS with no check negotiates directly", fn() {
-      // Act and assert
-      TlsRequired(check: NoCertificateCheck, direct: True)
-      |> should
-      |> map_tls()
+      // Act
+      let actual_value =
+        TlsRequired(check: NoCertificateCheck, direct: True)
+        |> should
+        |> map_tls()
+
+      // Assert
+      actual_value
       |> be_equal(RequireTls(transport.NoCertificateCheck, DirectNegotiation))
       |> or_fail_with("Expected RequireTls with no check, negotiated directly")
     }),
     it("a check of the system authorities asks the server first", fn() {
-      // Act and assert
-      TlsRequired(check: CheckAuthority(SystemAuthorities), direct: False)
-      |> should
-      |> map_tls()
+      // Act
+      let actual_value =
+        TlsRequired(check: CheckAuthority(SystemAuthorities), direct: False)
+        |> should
+        |> map_tls()
+
+      // Assert
+      actual_value
       |> be_equal(RequireTls(
         transport.CheckAuthority(transport.SystemAuthorities),
         PostgresNegotiation,
@@ -409,13 +521,17 @@ fn tls_mapping_tests() {
       |> or_fail_with("Expected RequireTls with the system authorities")
     }),
     it("a check of the authority file and the host keeps the path", fn() {
-      // Act and assert
-      TlsRequired(
-        check: CheckAuthorityAndHost(AuthorityFile("ca.crt")),
-        direct: False,
-      )
-      |> should
-      |> map_tls()
+      // Act
+      let actual_value =
+        TlsRequired(
+          check: CheckAuthorityAndHost(AuthorityFile("ca.crt")),
+          direct: False,
+        )
+        |> should
+        |> map_tls()
+
+      // Assert
+      actual_value
       |> be_equal(RequireTls(
         transport.CheckAuthorityAndHost(transport.AuthorityFile("ca.crt")),
         PostgresNegotiation,
@@ -423,13 +539,17 @@ fn tls_mapping_tests() {
       |> or_fail_with("Expected RequireTls with the authority file")
     }),
     it("a check of authority certificates keeps the certificates", fn() {
-      // Act and assert
-      TlsRequired(
-        check: CheckAuthority(AuthorityCertificates([<<1, 2, 3>>])),
-        direct: False,
-      )
-      |> should
-      |> map_tls()
+      // Act
+      let actual_value =
+        TlsRequired(
+          check: CheckAuthority(AuthorityCertificates([<<1, 2, 3>>])),
+          direct: False,
+        )
+        |> should
+        |> map_tls()
+
+      // Assert
+      actual_value
       |> be_equal(RequireTls(
         transport.CheckAuthority(transport.AuthorityCertificates([<<1, 2, 3>>])),
         PostgresNegotiation,
@@ -442,18 +562,26 @@ fn tls_mapping_tests() {
 fn statement_cache_mapping_tests() {
   group("the statement cache", [
     it("CacheStatements keeps its limit", fn() {
-      // Act and assert
-      CacheStatements(limit: 64)
-      |> should
-      |> map_statement_cache()
+      // Act
+      let actual_value =
+        CacheStatements(limit: 64)
+        |> should
+        |> map_statement_cache()
+
+      // Assert
+      actual_value
       |> be_equal(connection_settings.CacheStatements(limit: 64))
       |> or_fail_with("Expected CacheStatements(64)")
     }),
     it("NoStatementCache prepares unnamed statements", fn() {
-      // Act and assert
-      NoStatementCache
-      |> should
-      |> map_statement_cache()
+      // Act
+      let actual_value =
+        NoStatementCache
+        |> should
+        |> map_statement_cache()
+
+      // Assert
+      actual_value
       |> be_equal(UnnamedStatements)
       |> or_fail_with("Expected UnnamedStatements")
     }),
@@ -463,23 +591,31 @@ fn statement_cache_mapping_tests() {
 fn pool_event_mapping_tests() {
   group("pool events", [
     it("a member that connected is Connected", fn() {
-      // Act and assert
-      MemberConnected(slot: 1)
-      |> should
-      |> map_pool_event("db", 5432)
+      // Act
+      let actual_value =
+        MemberConnected(slot: 1)
+        |> should
+        |> map_pool_event("db", 5432)
+
+      // Assert
+      actual_value
       |> be_equal(Connected(slot: 1))
       |> or_fail_with("Expected Connected(1)")
     }),
     it("a member that lost its session is Disconnected with the reason", fn() {
-      // Act and assert
-      MemberDisconnected(
-        slot: 2,
-        error: connection_event.ConnectionLost(
-          connection_event.ClosedAfterDeadline,
-        ),
-      )
-      |> should
-      |> map_pool_event("db", 5432)
+      // Act
+      let actual_value =
+        MemberDisconnected(
+          slot: 2,
+          error: connection_event.ConnectionLost(
+            connection_event.ClosedAfterDeadline,
+          ),
+        )
+        |> should
+        |> map_pool_event("db", 5432)
+
+      // Assert
+      actual_value
       |> be_equal(Disconnected(
         slot: 2,
         reason: without_query(error.ConnectionLost(error.ClosedAfterDeadline)),
@@ -487,18 +623,26 @@ fn pool_event_mapping_tests() {
       |> or_fail_with("Expected Disconnected(2) with ClosedAfterDeadline")
     }),
     it("a member that connected again is Reconnected", fn() {
-      // Act and assert
-      MemberReconnected(slot: 3)
-      |> should
-      |> map_pool_event("db", 5432)
+      // Act
+      let actual_value =
+        MemberReconnected(slot: 3)
+        |> should
+        |> map_pool_event("db", 5432)
+
+      // Assert
+      actual_value
       |> be_equal(Reconnected(slot: 3))
       |> or_fail_with("Expected Reconnected(3)")
     }),
     it("a failed connect is ConnectFailed with the reason", fn() {
-      // Act and assert
-      MemberConnectFailed(slot: 0, error: connection_event.SetupTimedOut)
-      |> should
-      |> map_pool_event("db", 5432)
+      // Act
+      let actual_value =
+        MemberConnectFailed(slot: 0, error: connection_event.SetupTimedOut)
+        |> should
+        |> map_pool_event("db", 5432)
+
+      // Assert
+      actual_value
       |> be_equal(ConnectFailed(
         slot: 0,
         error: without_query(error.ConnectFailed(error.SetupTimedOut)),
@@ -506,58 +650,86 @@ fn pool_event_mapping_tests() {
       |> or_fail_with("Expected ConnectFailed(0) with SetupTimedOut")
     }),
     it("a member that is replaced is Replacing", fn() {
-      // Act and assert
-      MemberReplacing(slot: 1)
-      |> should
-      |> map_pool_event("db", 5432)
+      // Act
+      let actual_value =
+        MemberReplacing(slot: 1)
+        |> should
+        |> map_pool_event("db", 5432)
+
+      // Assert
+      actual_value
       |> be_equal(Replacing(slot: 1))
       |> or_fail_with("Expected Replacing(1)")
     }),
     it("a free member is Free", fn() {
-      // Act and assert
-      MemberFree(slot: 1)
-      |> should
-      |> map_pool_event("db", 5432)
+      // Act
+      let actual_value =
+        MemberFree(slot: 1)
+        |> should
+        |> map_pool_event("db", 5432)
+
+      // Assert
+      actual_value
       |> be_equal(Free(slot: 1))
       |> or_fail_with("Expected Free(1)")
     }),
     it("a hold that waits is Waiting with the count", fn() {
-      // Act and assert
-      HoldWaiting(waiting: 4)
-      |> should
-      |> map_pool_event("db", 5432)
+      // Act
+      let actual_value =
+        HoldWaiting(waiting: 4)
+        |> should
+        |> map_pool_event("db", 5432)
+
+      // Assert
+      actual_value
       |> be_equal(Waiting(count: 4))
       |> or_fail_with("Expected Waiting(4)")
     }),
     it("a held member is Held", fn() {
-      // Act and assert
-      MemberHeld(slot: 2)
-      |> should
-      |> map_pool_event("db", 5432)
+      // Act
+      let actual_value =
+        MemberHeld(slot: 2)
+        |> should
+        |> map_pool_event("db", 5432)
+
+      // Assert
+      actual_value
       |> be_equal(Held(slot: 2))
       |> or_fail_with("Expected Held(2)")
     }),
     it("a returned member is Returned", fn() {
-      // Act and assert
-      MemberReturned(slot: 2)
-      |> should
-      |> map_pool_event("db", 5432)
+      // Act
+      let actual_value =
+        MemberReturned(slot: 2)
+        |> should
+        |> map_pool_event("db", 5432)
+
+      // Assert
+      actual_value
       |> be_equal(Returned(slot: 2))
       |> or_fail_with("Expected Returned(2)")
     }),
     it("a refused hold is Refused with the reason", fn() {
-      // Act and assert
-      HoldRefused(error: HoldDeadlinePassed)
-      |> should
-      |> map_pool_event("db", 5432)
+      // Act
+      let actual_value =
+        HoldRefused(error: HoldDeadlinePassed)
+        |> should
+        |> map_pool_event("db", 5432)
+
+      // Assert
+      actual_value
       |> be_equal(Refused(error: without_query(NoConnection)))
       |> or_fail_with("Expected Refused with NoConnection")
     }),
     it("a pool that stops is Stopping", fn() {
-      // Act and assert
-      PoolStopping
-      |> should
-      |> map_pool_event("db", 5432)
+      // Act
+      let actual_value =
+        PoolStopping
+        |> should
+        |> map_pool_event("db", 5432)
+
+      // Assert
+      actual_value
       |> be_equal(Stopping)
       |> or_fail_with("Expected Stopping")
     }),
@@ -574,40 +746,52 @@ fn tls_tests() {
           direct: False,
         )
 
-      // Act and assert
-      server_pools.config(first_driver_server.port)
-      |> tls(required)
-      |> should
-      |> run_on_started_pool(fn(connection) {
-        query("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()")
-        |> one(single(bool), connection)
-      })
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> tls(required)
+        |> should
+        |> run_on_started_pool(fn(connection) {
+          query("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()")
+          |> one(single(bool), connection)
+        })
+
+      // Assert
+      actual_value
       |> be_ok()
       |> be_equal(True)
       |> or_fail_with("Expected a connection over TLS")
     }),
     it("TlsOff connects with no TLS", fn() {
-      // Act and assert
-      server_pools.config(first_driver_server.port)
-      |> tls(TlsOff)
-      |> should
-      |> run_on_started_pool(fn(connection) {
-        query("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()")
-        |> one(single(bool), connection)
-      })
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> tls(TlsOff)
+        |> should
+        |> run_on_started_pool(fn(connection) {
+          query("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()")
+          |> one(single(bool), connection)
+        })
+
+      // Assert
+      actual_value
       |> be_ok()
       |> be_equal(False)
       |> or_fail_with("Expected a connection with no TLS")
     }),
     it("the default refuses a server with no TLS", fn() {
-      // Act and assert
-      config.default_config()
-      |> port(server_without_tls)
-      |> pool_size(1)
-      |> should
-      |> run_on_started_pool(fn(connection) {
-        query("SELECT 1") |> all(single(int), connection)
-      })
+      // Act
+      let actual_value =
+        config.default_config()
+        |> port(server_without_tls)
+        |> pool_size(1)
+        |> should
+        |> run_on_started_pool(fn(connection) {
+          query("SELECT 1") |> all(single(int), connection)
+        })
+
+      // Assert
+      actual_value
       |> be_error()
       |> have_cause()
       |> have_reason()
@@ -620,17 +804,21 @@ fn tls_tests() {
 fn statement_cache_tests() {
   group("the statement cache", [
     it("NoStatementCache runs queries with no named statement", fn() {
-      // Act and assert
-      server_pools.config(first_driver_server.port)
-      |> config.statement_cache(NoStatementCache)
-      |> should
-      |> run_on_started_pool(fn(connection) {
-        with_connection(connection, fn(held) {
-          use _rows <- try(query("SELECT 1") |> all(single(int), held))
-          query("SELECT count(*)::int FROM pg_prepared_statements")
-          |> one(single(int), held)
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> config.statement_cache(NoStatementCache)
+        |> should
+        |> run_on_started_pool(fn(connection) {
+          with_connection(connection, fn(held) {
+            use _rows <- try(query("SELECT 1") |> all(single(int), held))
+            query("SELECT count(*)::int FROM pg_prepared_statements")
+            |> one(single(int), held)
+          })
         })
-      })
+
+      // Assert
+      actual_value
       |> be_ok()
       |> be_ok()
       |> be_equal(0)
@@ -645,13 +833,17 @@ fn notice_tests() {
       // Arrange
       let notices = new_subject()
 
-      // Act and assert
-      server_pools.config(first_driver_server.port)
-      |> config.notices(notices)
-      |> should
-      |> run_on_started_pool(fn(connection) {
-        run_sql("DROP TABLE IF EXISTS missing_table_x", connection)
-      })
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> config.notices(notices)
+        |> should
+        |> run_on_started_pool(fn(connection) {
+          run_sql("DROP TABLE IF EXISTS missing_table_x", connection)
+        })
+
+      // Assert
+      actual_value
       |> receive_message(notices, within: 5000)
       |> extract_notice_message()
       |> be_equal("table \"missing_table_x\" does not exist, skipping")
@@ -663,17 +855,21 @@ fn notice_tests() {
         // Arrange
         let notices = new_subject()
 
-        // Act and assert
-        server_pools.config(first_driver_server.port)
-        |> pool_size(1)
-        |> config.notices(notices)
-        |> should
-        |> run_on_started_pool(fn(connection) {
-          with_connection(connection, fn(held) {
-            use _ <- try(run_sql(print_query_trees, held))
-            run_sql(query_with_a_cut_tree, held)
+        // Act
+        let actual_value =
+          server_pools.config(first_driver_server.port)
+          |> pool_size(1)
+          |> config.notices(notices)
+          |> should
+          |> run_on_started_pool(fn(connection) {
+            with_connection(connection, fn(held) {
+              use _ <- try(run_sql(print_query_trees, held))
+              run_sql(query_with_a_cut_tree, held)
+            })
           })
-        })
+
+        // Assert
+        actual_value
         |> receive_all_messages(notices, within: 500)
         |> extract_tree_notice_detail()
         |> contain_string("\u{FFFD}")
@@ -686,13 +882,17 @@ fn notice_tests() {
 fn client_encoding_tests() {
   group("client_encoding", [
     it("a change of client_encoding closes the connection", fn() {
-      // Act and assert
-      server_pools.config(first_driver_server.port)
-      |> pool_size(1)
-      |> should
-      |> run_on_started_pool(fn(connection) {
-        run_sql("SET client_encoding = 'LATIN1'", connection)
-      })
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> pool_size(1)
+        |> should
+        |> run_on_started_pool(fn(connection) {
+          run_sql("SET client_encoding = 'LATIN1'", connection)
+        })
+
+      // Assert
+      actual_value
       |> be_error()
       |> have_cause()
       |> have_reason()
@@ -718,14 +918,18 @@ fn pool_event_tests() {
       // Arrange
       let events = new_subject()
 
-      // Act and assert
-      server_pools.config(first_driver_server.port)
-      |> pool_size(1)
-      |> pool_events(events)
-      |> should
-      |> run_on_started_pool(fn(connection) {
-        query("SELECT 1") |> all(single(int), connection)
-      })
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> pool_size(1)
+        |> pool_events(events)
+        |> should
+        |> run_on_started_pool(fn(connection) {
+          query("SELECT 1") |> all(single(int), connection)
+        })
+
+      // Assert
+      actual_value
       |> receive_all_messages(events, within: 100)
       |> contain(Connected(slot: 0))
       |> or_fail_with("Expected Connected(0)")
@@ -734,14 +938,18 @@ fn pool_event_tests() {
       // Arrange
       let events = new_subject()
 
-      // Act and assert
-      server_pools.config(first_driver_server.port)
-      |> pool_size(1)
-      |> pool_events(events)
-      |> should
-      |> run_on_started_pool(fn(connection) {
-        query("SELECT 1") |> all(single(int), connection)
-      })
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> pool_size(1)
+        |> pool_events(events)
+        |> should
+        |> run_on_started_pool(fn(connection) {
+          query("SELECT 1") |> all(single(int), connection)
+        })
+
+      // Assert
+      actual_value
       |> receive_all_messages(events, within: 100)
       |> contain(Held(slot: 0))
       |> or_fail_with("Expected Held(0)")
@@ -750,14 +958,18 @@ fn pool_event_tests() {
       // Arrange
       let events = new_subject()
 
-      // Act and assert
-      server_pools.config(first_driver_server.port)
-      |> pool_size(1)
-      |> pool_events(events)
-      |> should
-      |> run_on_started_pool(fn(connection) {
-        query("SELECT 1") |> all(single(int), connection)
-      })
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> pool_size(1)
+        |> pool_events(events)
+        |> should
+        |> run_on_started_pool(fn(connection) {
+          query("SELECT 1") |> all(single(int), connection)
+        })
+
+      // Assert
+      actual_value
       |> receive_all_messages(events, within: 100)
       |> contain(Returned(slot: 0))
       |> or_fail_with("Expected Returned(0)")
@@ -766,24 +978,32 @@ fn pool_event_tests() {
       // Arrange
       let events = new_subject()
 
-      // Act and assert
-      server_pools.config(first_driver_server.port)
-      |> pool_size(1)
-      |> pool_events(events)
-      |> should
-      |> run_on_started_pool(fn(connection) {
-        query("SELECT 1") |> all(single(int), connection)
-      })
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> pool_size(1)
+        |> pool_events(events)
+        |> should
+        |> run_on_started_pool(fn(connection) {
+          query("SELECT 1") |> all(single(int), connection)
+        })
+
+      // Assert
+      actual_value
       |> receive_all_messages(events, within: 0)
       |> contain(Stopping)
       |> or_fail_with("Expected Stopping")
     }),
     it("a stop of a pool that stopped already does nothing", fn() {
-      // Act and assert
-      server_pools.config(first_driver_server.port)
-      |> pool_size(1)
-      |> should
-      |> run_on_started_pool(stop_pool)
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> pool_size(1)
+        |> should
+        |> run_on_started_pool(stop_pool)
+
+      // Assert
+      actual_value
       |> be_equal(Nil)
       |> or_fail_with("Expected the second stop to do nothing")
     }),
@@ -792,14 +1012,18 @@ fn pool_event_tests() {
       let events = new_subject()
       let name = create_pool_name("supervised_pool_events")
 
-      // Act and assert
-      server_pools.config(first_driver_server.port)
-      |> pool_size(1)
-      |> pool_events(events)
-      |> should
-      |> run_on_supervised_pool(name, fn(_supervisor) {
-        all(query("SELECT 1"), single(int), named_connection(name))
-      })
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> pool_size(1)
+        |> pool_events(events)
+        |> should
+        |> run_on_supervised_pool(name, fn(_supervisor) {
+          all(query("SELECT 1"), single(int), named_connection(name))
+        })
+
+      // Assert
+      actual_value
       |> receive_all_messages(events, within: 200)
       |> contain(Held(slot: 0))
       |> or_fail_with("Expected Held(0) from the supervised pool")

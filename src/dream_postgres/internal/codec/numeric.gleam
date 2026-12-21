@@ -100,6 +100,21 @@ pub fn decode_numeric(
   }
 }
 
+// --- Writing --------------------------------------------------------------------
+
+pub fn encode_numeric(
+  value: String,
+  _description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Result(Cell, String) {
+  case parse_numeric_text(from_string(value)) {
+    Ok(bytes) -> Ok(Binary(bytes))
+    Error(NotNumericText) -> Error(inspect(value) <> " is not a numeric value")
+    Error(OutsideNumericRange) ->
+      Error(inspect(value) <> " is out of range for numeric")
+  }
+}
+
 fn decode_parts(
   digit_count: Int,
   weight: Int,
@@ -219,21 +234,6 @@ fn fraction_text(fraction: String) -> String {
   case fraction {
     "" -> ""
     _ -> "." <> fraction
-  }
-}
-
-// --- Writing --------------------------------------------------------------------
-
-pub fn encode_numeric(
-  value: String,
-  _description: TypeDescription,
-  _lookup: TypeLookup,
-) -> Result(Cell, String) {
-  case parse_numeric_text(from_string(value)) {
-    Ok(bytes) -> Ok(Binary(bytes))
-    Error(NotNumericText) -> Error(inspect(value) <> " is not a numeric value")
-    Error(OutsideNumericRange) ->
-      Error(inspect(value) <> " is out of range for numeric")
   }
 }
 

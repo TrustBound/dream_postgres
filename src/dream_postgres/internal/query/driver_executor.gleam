@@ -115,6 +115,12 @@ import gleam/otp/actor.{InitExited, InitFailed, InitTimeout}
 import gleam/result.{map, map_error, try, unwrap}
 import gleam/string.{inspect, join}
 
+/// The server a connection talks to, for the connect failures of a
+/// connection that has not logged in yet.
+pub type Endpoint {
+  Endpoint(host: String, port: Int)
+}
+
 /// The executor that runs each call on the connection, and describes each
 /// type with the catalog. All the calls of the executor share one
 /// deadline, which starts here: each call gets the time that is left, and
@@ -197,12 +203,6 @@ pub fn run_failure(
   }
 }
 
-/// The server a connection talks to, for the connect failures of a
-/// connection that has not logged in yet.
-pub type Endpoint {
-  Endpoint(host: String, port: Int)
-}
-
 /// The client reason of a request that failed on its connection.
 @internal
 pub fn request_failure_reason(
@@ -247,16 +247,6 @@ pub fn prepare_error_reason(
     PrepareRefused(report:, transaction_status: _) ->
       Server(server_error(report, read_text))
   }
-}
-
-/// The server error of a report, with each text of the session made a
-/// `String` by `read_text`.
-fn server_error(
-  report: ServerReport(text),
-  read_text: fn(text) -> String,
-) -> ServerError {
-  report_with_string_texts(report, read_text)
-  |> report_to_server_error
 }
 
 /// The client reason of a failed `run`.
@@ -349,19 +339,6 @@ pub fn connection_state_error_reason(
   }
 }
 
-fn not_connected_reason(
-  connect_error: ConnectError(text),
-  endpoint: Endpoint,
-  read_text: fn(text) -> String,
-) -> Reason {
-  error.ConnectFailed(connect_failure_of(
-    connect_error,
-    endpoint.host,
-    endpoint.port,
-    read_text,
-  ))
-}
-
 /// The client reason of a failed catalog query.
 @internal
 pub fn fixed_statement_error_reason(
@@ -393,6 +370,174 @@ pub fn catalog_error_reason(
       UnreadableCatalog(catalog_fault(row_error))
     catalog.CatalogProcessDown -> CatalogProcessDown
   }
+}
+
+// --- Pools and connects ----------------------------------------------------------
+
+/// The client reason of a checkout that gave no connection. `host` and
+/// `port` are the server of the pool, for a connect error.
+@internal
+pub fn checkout_error_reason(
+  checkout_error: HoldError,
+  host: String,
+  port: Int,
+) -> Reason {
+  case checkout_error {
+    HoldDeadlinePassed -> NoConnection
+    pool_failure.ConnectFailed(error: connect_error) ->
+      error.ConnectFailed(connect_failure(connect_error, host, port))
+    pool_failure.PoolStopped -> error.PoolStopped
+    NoDatabase -> PoolHasNoDatabase
+  }
+}
+
+/// The client reason of a pool that did not start.
+@internal
+pub fn start_error_reason(start_error: StartError) -> Reason {
+  case start_error {
+    InvalidSize(size:) -> InvalidConfig(InvalidPoolSize(size:))
+    pool_failure.InvalidHealthCheckInterval(milliseconds:) ->
+      InvalidConfig(error.InvalidHealthCheckInterval(milliseconds:))
+    PoolProcessStartFailed(error: actor_error) ->
+      PoolStartFailed(pool_start_failure(actor_error))
+  }
+}
+
+// --- Listeners --------------------------------------------------------------------
+
+/// The client reason of a `LISTEN` that failed on a session that is up.
+@internal
+pub fn listen_failure_reason(failure: ListenFailure) -> Reason {
+  case failure {
+    ListenRefused(report:, transaction_status: _) ->
+      Server(report_to_server_error(report))
+    ListenAnswerUnexpected -> UnexpectedListenAnswer
+    ListenDeadlinePassed(cancelled:) ->
+      QueryTimeout(stopped_on_server: cancelled)
+    ChannelHasZeroByte ->
+      RequestNotWritable(ZeroByteInString(field: "channel name"))
+    ListenerConnectionDown -> error.ConnectionProcessDown
+  }
+}
+
+/// The client reason of a subscribe that the listener refused.
+@internal
+pub fn listener_error_reason(listener_error: ListenerError) -> Reason {
+  case listener_error {
+    process_message.ChannelTooLong(channel:) -> error.ChannelTooLong(channel:)
+    process_message.SubscriberHasNoProcess -> error.SubscriberHasNoProcess
+    SubscribeFailed(error: failure) -> listen_failure_reason(failure)
+    ListenerProcessDown -> ListenerStopped
+  }
+}
+
+/// The client reason of an unsubscribe that failed.
+@internal
+pub fn unsubscribe_error_reason(unsubscribe_error: UnsubscribeError) -> Reason {
+  case unsubscribe_error {
+    ListenerGone -> ListenerStopped
+  }
+}
+
+/// The client reason of a listener that did not start. `host` and `port`
+/// are the server of the listener, for a connect error.
+@internal
+pub fn listener_start_error_reason(
+  start_error: listener.StartError,
+  host: String,
+  port: Int,
+) -> Reason {
+  case start_error {
+    listener.ConnectFailed(error: connect_error) ->
+      error.ConnectFailed(connect_failure(connect_error, host, port))
+    ListenerNotStarted(error: actor_error) ->
+      ListenerStartFailed(listener_start_failure(actor_error))
+  }
+}
+
+/// The config fault of an address that the transport refused.
+@internal
+pub fn address_fault(address_error: AddressError) -> ConfigFault {
+  case address_error {
+    transport.InvalidHost(host:) -> error.InvalidHost(host:)
+    transport.InvalidPort(port:) -> error.InvalidPort(port:)
+  }
+}
+
+/// The config fault of login settings that the driver refused.
+@internal
+pub fn login_config_fault(config_error: ConfigError) -> ConfigFault {
+  case config_error {
+    login_config.EmptyUser -> error.EmptyUser
+    login_config.ZeroByteInPassword -> error.ZeroByteInPassword
+    login_config.ZeroByteInParameter(name:) -> error.ZeroByteInParameter(name:)
+    login_config.EmptyParameterName -> error.EmptyParameterName
+    login_config.DuplicateParameter(name:) -> error.DuplicateParameter(name:)
+    login_config.UnsupportedClientEncoding(value:) ->
+      error.UnsupportedClientEncoding(value:)
+    login_config.StartupMessageTooLong(length:) ->
+      error.StartupMessageTooLong(length:)
+  }
+}
+
+/// The client connect failure of a connect error of the driver. `host`
+/// and `port` are the server that the connection asked for.
+@internal
+pub fn connect_failure(
+  connect_error: ConnectError(String),
+  host: String,
+  port: Int,
+) -> ConnectFailure {
+  connect_failure_of(connect_error, host, port, identity)
+}
+
+/// The client connect failure of a connect error of the driver, with each
+/// text of the session made a `String` by `read_text`.
+@internal
+pub fn connect_failure_of(
+  connect_error: ConnectError(text),
+  host: String,
+  port: Int,
+  read_text: fn(text) -> String,
+) -> ConnectFailure {
+  case connect_error {
+    TransportRefused(error: transport_error) ->
+      transport_connect_failure(transport_error, host, port)
+    LoginSocketFailed(error: socket_error) ->
+      ConnectionBroke(socket_lost_reason(socket_error))
+    connection_event.LoginSendFailed(error: send_error) ->
+      error.LoginSendFailed(send_lost_reason(send_error))
+    LoginRequiresTls -> ChannelBindingRequiresTls
+    connection_event.LoginRefused(error: login_error) ->
+      login_failure(login_error, read_text)
+    LoginUndecodable(error: protocol_error) ->
+      UndecodableLoginMessage(message_fault(protocol_error))
+    connection_event.SetupTimedOut -> error.SetupTimedOut
+    SetupExited -> SetupProcessExited
+  }
+}
+
+/// The server error of a report, with each text of the session made a
+/// `String` by `read_text`.
+fn server_error(
+  report: ServerReport(text),
+  read_text: fn(text) -> String,
+) -> ServerError {
+  report_with_string_texts(report, read_text)
+  |> report_to_server_error
+}
+
+fn not_connected_reason(
+  connect_error: ConnectError(text),
+  endpoint: Endpoint,
+  read_text: fn(text) -> String,
+) -> Reason {
+  error.ConnectFailed(connect_failure_of(
+    connect_error,
+    endpoint.host,
+    endpoint.port,
+    read_text,
+  ))
 }
 
 fn loss_reason(loss: LossReason) -> LostReason {
@@ -560,37 +705,6 @@ fn protocol_step(phase: Phase) -> ProtocolStep {
   }
 }
 
-// --- Pools and connects ----------------------------------------------------------
-
-/// The client reason of a checkout that gave no connection. `host` and
-/// `port` are the server of the pool, for a connect error.
-@internal
-pub fn checkout_error_reason(
-  checkout_error: HoldError,
-  host: String,
-  port: Int,
-) -> Reason {
-  case checkout_error {
-    HoldDeadlinePassed -> NoConnection
-    pool_failure.ConnectFailed(error: connect_error) ->
-      error.ConnectFailed(connect_failure(connect_error, host, port))
-    pool_failure.PoolStopped -> error.PoolStopped
-    NoDatabase -> PoolHasNoDatabase
-  }
-}
-
-/// The client reason of a pool that did not start.
-@internal
-pub fn start_error_reason(start_error: StartError) -> Reason {
-  case start_error {
-    InvalidSize(size:) -> InvalidConfig(InvalidPoolSize(size:))
-    pool_failure.InvalidHealthCheckInterval(milliseconds:) ->
-      InvalidConfig(error.InvalidHealthCheckInterval(milliseconds:))
-    PoolProcessStartFailed(error: actor_error) ->
-      PoolStartFailed(pool_start_failure(actor_error))
-  }
-}
-
 fn pool_start_failure(start_error: actor.StartError) -> PoolStartFailure {
   case start_error {
     InitTimeout -> PoolStartTimedOut
@@ -608,58 +722,6 @@ fn exit_reason_text(exit_reason: ExitReason) -> String {
   }
 }
 
-// --- Listeners --------------------------------------------------------------------
-
-/// The client reason of a `LISTEN` that failed on a session that is up.
-@internal
-pub fn listen_failure_reason(failure: ListenFailure) -> Reason {
-  case failure {
-    ListenRefused(report:, transaction_status: _) ->
-      Server(report_to_server_error(report))
-    ListenAnswerUnexpected -> UnexpectedListenAnswer
-    ListenDeadlinePassed(cancelled:) ->
-      QueryTimeout(stopped_on_server: cancelled)
-    ChannelHasZeroByte ->
-      RequestNotWritable(ZeroByteInString(field: "channel name"))
-    ListenerConnectionDown -> error.ConnectionProcessDown
-  }
-}
-
-/// The client reason of a subscribe that the listener refused.
-@internal
-pub fn listener_error_reason(listener_error: ListenerError) -> Reason {
-  case listener_error {
-    process_message.ChannelTooLong(channel:) -> error.ChannelTooLong(channel:)
-    process_message.SubscriberHasNoProcess -> error.SubscriberHasNoProcess
-    SubscribeFailed(error: failure) -> listen_failure_reason(failure)
-    ListenerProcessDown -> ListenerStopped
-  }
-}
-
-/// The client reason of an unsubscribe that failed.
-@internal
-pub fn unsubscribe_error_reason(unsubscribe_error: UnsubscribeError) -> Reason {
-  case unsubscribe_error {
-    ListenerGone -> ListenerStopped
-  }
-}
-
-/// The client reason of a listener that did not start. `host` and `port`
-/// are the server of the listener, for a connect error.
-@internal
-pub fn listener_start_error_reason(
-  start_error: listener.StartError,
-  host: String,
-  port: Int,
-) -> Reason {
-  case start_error {
-    listener.ConnectFailed(error: connect_error) ->
-      error.ConnectFailed(connect_failure(connect_error, host, port))
-    ListenerNotStarted(error: actor_error) ->
-      ListenerStartFailed(listener_start_failure(actor_error))
-  }
-}
-
 fn listener_start_failure(
   start_error: actor.StartError,
 ) -> ListenerStartFailure {
@@ -668,68 +730,6 @@ fn listener_start_failure(
     InitFailed(message) -> ListenerInitFailed(message:)
     InitExited(exit_reason) ->
       ListenerProcessExited(reason: exit_reason_text(exit_reason))
-  }
-}
-
-/// The config fault of an address that the transport refused.
-@internal
-pub fn address_fault(address_error: AddressError) -> ConfigFault {
-  case address_error {
-    transport.InvalidHost(host:) -> error.InvalidHost(host:)
-    transport.InvalidPort(port:) -> error.InvalidPort(port:)
-  }
-}
-
-/// The config fault of login settings that the driver refused.
-@internal
-pub fn login_config_fault(config_error: ConfigError) -> ConfigFault {
-  case config_error {
-    login_config.EmptyUser -> error.EmptyUser
-    login_config.ZeroByteInPassword -> error.ZeroByteInPassword
-    login_config.ZeroByteInParameter(name:) -> error.ZeroByteInParameter(name:)
-    login_config.EmptyParameterName -> error.EmptyParameterName
-    login_config.DuplicateParameter(name:) -> error.DuplicateParameter(name:)
-    login_config.UnsupportedClientEncoding(value:) ->
-      error.UnsupportedClientEncoding(value:)
-    login_config.StartupMessageTooLong(length:) ->
-      error.StartupMessageTooLong(length:)
-  }
-}
-
-/// The client connect failure of a connect error of the driver. `host`
-/// and `port` are the server that the connection asked for.
-@internal
-pub fn connect_failure(
-  connect_error: ConnectError(String),
-  host: String,
-  port: Int,
-) -> ConnectFailure {
-  connect_failure_of(connect_error, host, port, identity)
-}
-
-/// The client connect failure of a connect error of the driver, with each
-/// text of the session made a `String` by `read_text`.
-@internal
-pub fn connect_failure_of(
-  connect_error: ConnectError(text),
-  host: String,
-  port: Int,
-  read_text: fn(text) -> String,
-) -> ConnectFailure {
-  case connect_error {
-    TransportRefused(error: transport_error) ->
-      transport_connect_failure(transport_error, host, port)
-    LoginSocketFailed(error: socket_error) ->
-      ConnectionBroke(socket_lost_reason(socket_error))
-    connection_event.LoginSendFailed(error: send_error) ->
-      error.LoginSendFailed(send_lost_reason(send_error))
-    LoginRequiresTls -> ChannelBindingRequiresTls
-    connection_event.LoginRefused(error: login_error) ->
-      login_failure(login_error, read_text)
-    LoginUndecodable(error: protocol_error) ->
-      UndecodableLoginMessage(message_fault(protocol_error))
-    connection_event.SetupTimedOut -> error.SetupTimedOut
-    SetupExited -> SetupProcessExited
   }
 }
 

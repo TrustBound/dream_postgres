@@ -27,6 +27,33 @@ const signature = <<"PGCOPY\n":utf8, 0xFF, "\r\n":utf8, 0>>
 /// 16 says that each tuple has an OID. Bits 17 to 31 can be ignored.
 const critical_flags = 0x1FFFF
 
+// --- Reading -----------------------------------------------------------------
+
+/// What the reader of a stream has read so far.
+pub opaque type StreamReader {
+  StreamReader(stage: Stage, buffer: BitArray)
+}
+
+type Stage {
+  AwaitingHeader
+  ReadingTuples
+  Ended
+}
+
+// One part of a stream.
+type Part {
+  HeaderPart
+  TuplePart(cells: List(Cell))
+  TrailerPart
+}
+
+// What one parse step found: a whole part with the bytes after it, or
+// too few bytes to tell yet.
+type Parsed {
+  Complete(part: Part, rest: BitArray)
+  Incomplete
+}
+
 // --- Identifiers -------------------------------------------------------------
 
 /// The name as a quoted PostgreSQL identifier: in double quotes, with each
@@ -58,44 +85,6 @@ pub fn encode_tuple(fields: List(Option(BitArray))) -> BitArray {
   fold(fields, <<{ list.length(fields) }:size(16)>>, encode_field)
 }
 
-fn encode_field(tuple: BitArray, field: Option(BitArray)) -> BitArray {
-  case field {
-    Some(bytes) -> <<
-      tuple:bits,
-      { byte_size(bytes) }:size(32),
-      bytes:bits,
-    >>
-    None -> <<tuple:bits, -1:size(32)>>
-  }
-}
-
-// --- Reading -----------------------------------------------------------------
-
-/// What the reader of a stream has read so far.
-pub opaque type StreamReader {
-  StreamReader(stage: Stage, buffer: BitArray)
-}
-
-type Stage {
-  AwaitingHeader
-  ReadingTuples
-  Ended
-}
-
-// One part of a stream.
-type Part {
-  HeaderPart
-  TuplePart(cells: List(Cell))
-  TrailerPart
-}
-
-// What one parse step found: a whole part with the bytes after it, or
-// too few bytes to tell yet.
-type Parsed {
-  Complete(part: Part, rest: BitArray)
-  Incomplete
-}
-
 /// A reader at the start of a stream.
 pub fn new_reader() -> StreamReader {
   StreamReader(stage: AwaitingHeader, buffer: <<>>)
@@ -117,6 +106,17 @@ pub fn finish(reader: StreamReader) -> Result(Nil, CopyStreamFault) {
   case reader.stage {
     Ended -> Ok(Nil)
     AwaitingHeader | ReadingTuples -> Error(CopyStreamCutShort)
+  }
+}
+
+fn encode_field(tuple: BitArray, field: Option(BitArray)) -> BitArray {
+  case field {
+    Some(bytes) -> <<
+      tuple:bits,
+      { byte_size(bytes) }:size(32),
+      bytes:bits,
+    >>
+    None -> <<tuple:bits, -1:size(32)>>
   }
 }
 

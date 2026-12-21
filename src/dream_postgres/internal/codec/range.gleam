@@ -44,6 +44,16 @@ const no_lower_flag = 8
 
 const no_upper_flag = 16
 
+// A range literal, read: each bound's text, or Error(Nil) for no bound.
+type ParsedRange {
+  ParsedRange(
+    lower_inclusive: Bool,
+    lower: Result(String, Nil),
+    upper: Result(String, Nil),
+    upper_inclusive: Bool,
+  )
+}
+
 /// A codec of a range of the element codec's type.
 pub fn range(element: Codec(a)) -> Codec(Range(a)) {
   new(
@@ -83,6 +93,49 @@ pub fn range(element: Codec(a)) -> Codec(Range(a)) {
     placeholder: EmptyRange,
     reading: wrapped_reading(element, RangeOrigin, fn(content, origin) {
       read_range(element, content, origin)
+    }),
+  )
+}
+
+/// A codec of a multirange of the element codec's type, as a list of
+/// ranges.
+pub fn multirange(element: Codec(a)) -> Codec(List(Range(a))) {
+  new(
+    name: "multirange of " <> name(element),
+    gleam_type: "List(Range(" <> gleam_type(element) <> "))",
+    format: format(element),
+    accepts: fn(description, lookup) {
+      multirange_element_type(description, lookup)
+      |> map(accepts(element, _, lookup))
+      |> unwrap(False)
+    },
+    encode: fn(values, description, lookup) {
+      use element_type <- try(multirange_element_type(description, lookup))
+      case format(element) {
+        BinaryFormat ->
+          encode_binary_multirange(element, values, element_type, lookup)
+        TextFormat ->
+          encode_text_multirange(element, values, element_type, lookup)
+      }
+    },
+    decode: fn(value, description, lookup) {
+      use element_type <- try(
+        multirange_element_type(description, lookup)
+        |> map_error(Malformed),
+      )
+      case value {
+        Null -> Error(NullValue)
+        Binary(bytes:) ->
+          decode_binary_multirange(element, bytes, element_type, lookup)
+        Text(bytes:) -> {
+          use text <- try(utf8_bytes(bytes))
+          decode_text_multirange(element, text, element_type, lookup)
+        }
+      }
+    },
+    placeholder: [],
+    reading: wrapped_reading(element, multirange_origin, fn(content, origin) {
+      read_multirange(element, content, origin)
     }),
   )
 }
@@ -131,49 +184,6 @@ fn encode_text_multirange(
       { concat(intersperse(ranges, <<",":utf8>>)) }:bits,
       "}":utf8,
     >>),
-  )
-}
-
-/// A codec of a multirange of the element codec's type, as a list of
-/// ranges.
-pub fn multirange(element: Codec(a)) -> Codec(List(Range(a))) {
-  new(
-    name: "multirange of " <> name(element),
-    gleam_type: "List(Range(" <> gleam_type(element) <> "))",
-    format: format(element),
-    accepts: fn(description, lookup) {
-      multirange_element_type(description, lookup)
-      |> map(accepts(element, _, lookup))
-      |> unwrap(False)
-    },
-    encode: fn(values, description, lookup) {
-      use element_type <- try(multirange_element_type(description, lookup))
-      case format(element) {
-        BinaryFormat ->
-          encode_binary_multirange(element, values, element_type, lookup)
-        TextFormat ->
-          encode_text_multirange(element, values, element_type, lookup)
-      }
-    },
-    decode: fn(value, description, lookup) {
-      use element_type <- try(
-        multirange_element_type(description, lookup)
-        |> map_error(Malformed),
-      )
-      case value {
-        Null -> Error(NullValue)
-        Binary(bytes:) ->
-          decode_binary_multirange(element, bytes, element_type, lookup)
-        Text(bytes:) -> {
-          use text <- try(utf8_bytes(bytes))
-          decode_text_multirange(element, text, element_type, lookup)
-        }
-      }
-    },
-    placeholder: [],
-    reading: wrapped_reading(element, multirange_origin, fn(content, origin) {
-      read_multirange(element, content, origin)
-    }),
   )
 }
 
@@ -616,16 +626,6 @@ fn text_bound_value(
       Ok(bound_of(value, inclusive))
     }
   }
-}
-
-// A range literal, read: each bound's text, or Error(Nil) for no bound.
-type ParsedRange {
-  ParsedRange(
-    lower_inclusive: Bool,
-    lower: Result(String, Nil),
-    upper: Result(String, Nil),
-    upper_inclusive: Bool,
-  )
 }
 
 fn parse_range(

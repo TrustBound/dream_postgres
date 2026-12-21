@@ -311,6 +311,25 @@ pub fn format_recording(recording: Recording) -> String {
   <> "\n}\n"
 }
 
+// --- Reading ------------------------------------------------------------------------
+
+/// The recording of the bytes of a recording file.
+///
+/// ### Read a recording file <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/read_recording.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/recording.{type Recording, parse_recording}
+/// import gleam/json
+///
+/// /// Reads the bytes of a recording file.
+/// pub fn read_recording(bytes: BitArray) -> Result(Recording, json.DecodeError) {
+///   parse_recording(bytes)
+/// }
+/// ```
+pub fn parse_recording(bytes: BitArray) -> Result(Recording, DecodeError) {
+  parse_bits(bytes, recording_decoder())
+}
+
 // An object with its keys in alphabetical order, so the same value always
 // gives the same text.
 fn sorted_object(entries: List(#(String, Json))) -> Json {
@@ -582,25 +601,6 @@ fn kind_json(kind: TypeKind) -> Json {
     Array(element_type_id:) ->
       sorted_object([#("array", id_of("element_type_id", element_type_id))])
   }
-}
-
-// --- Reading ------------------------------------------------------------------------
-
-/// The recording of the bytes of a recording file.
-///
-/// ### Read a recording file <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/read_recording.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_postgres/recording.{type Recording, parse_recording}
-/// import gleam/json
-///
-/// /// Reads the bytes of a recording file.
-/// pub fn read_recording(bytes: BitArray) -> Result(Recording, json.DecodeError) {
-///   parse_recording(bytes)
-/// }
-/// ```
-pub fn parse_recording(bytes: BitArray) -> Result(Recording, DecodeError) {
-  parse_bits(bytes, recording_decoder())
 }
 
 fn recording_decoder() -> Decoder(Recording) {

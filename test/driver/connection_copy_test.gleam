@@ -97,6 +97,74 @@ import matchers/within_memory.{within_memory}
 /// rows, in bytes: far less than the 16,000,000 bytes of its data.
 const memory_bound = 2_000_000
 
+// Deadlines: one act for two tests --------------------------------------------
+
+/// What a COPY gave, and what the next request on its connection gave.
+type CopyAndNext(value, error) {
+  CopyAndNext(
+    copied: Result(value, error),
+    next: Result(List(Outcome(String)), SimpleQueryError(String)),
+  )
+}
+
+type DirectCopy(value, error) =
+  ActOutcome(Connection(String), CopyAndNext(value, error))
+
+type ControlledCopy(value, error) =
+  ActOutcome(ControlledConnection, CopyAndNext(value, error))
+
+/// What a COPY whose fold failed gave, and then the transaction status and
+/// the answer of a SELECT.
+type AfterFailedFold {
+  AfterFailedFold(
+    copied: Result(Int, CopyError(String, String)),
+    status: Result(TransactionStatus, ConnectionStateError),
+    next: Result(List(Outcome(String)), SimpleQueryError(String)),
+  )
+}
+
+/// The answers of a simple query and of a COPY that the produce function of a
+/// COPY runs on the same connection.
+type InnerAnswers =
+  #(
+    Result(List(Outcome(String)), SimpleQueryError(String)),
+    Result(Int, CopyError(ChunkError(String), String)),
+  )
+
+type InsideCopy =
+  ActOutcome(Connection(String), Result(Int, CopyError(InnerAnswers, String)))
+
+/// The answer of a COPY whose produce function stopped its connection, and
+/// the answer of the chunk that the function sent after the stop.
+type StoppedAnswers =
+  #(
+    Result(Int, CopyError(ChunkError(String), String)),
+    Result(Result(Nil, ChunkError(String)), Nil),
+  )
+
+type StoppedInside =
+  ActOutcome(Connection(String), StoppedAnswers)
+
+// Callers that end in the middle of a COPY: one act for two tests -------------
+
+/// A connection, and a caller process that runs a COPY on it and never
+/// ends by itself.
+type HungCopy(told) {
+  HungCopy(connection: Connection(String), caller: CopyCaller(told))
+}
+
+/// What the function of the caller told before the caller was killed, and
+/// what the next request on the connection gave after it.
+type CallerEnd(told) {
+  CallerEnd(
+    told: Result(told, Nil),
+    next: Result(List(Outcome(String)), SimpleQueryError(String)),
+  )
+}
+
+type EndedCaller(told) =
+  ActOutcome(HungCopy(told), CallerEnd(told))
+
 /// The tests of COPY.
 pub fn tests() -> TestSuite {
   suite.group("dream_postgres/internal/driver/connection COPY", [
@@ -463,7 +531,11 @@ fn transaction_tests() -> List(ContextNode(Connection(String))) {
         it(
           "fails the transaction with a COPY that the app abandoned",
           fn(connection) {
-            transaction_status(connection)
+            // Act
+            let actual_value = transaction_status(connection)
+
+            // Assert
+            actual_value
             |> should
             |> be_ok
             |> be_equal(InFailedTransaction)
@@ -619,7 +691,11 @@ fn refusal_tests() -> List(ContextNode(Connection(String))) {
         it(
           "is idle after the server's error for the app's data",
           fn(connection) {
-            transaction_status(connection)
+            // Act
+            let actual_value = transaction_status(connection)
+
+            // Assert
+            actual_value
             |> should
             |> be_ok
             |> be_equal(Idle)
@@ -1194,12 +1270,17 @@ fn loss_tests() -> List(ContextNode(ProxiedConnection)) {
       it(
         "gives the loss of the connection in the middle of a COPY",
         fn(proxied: ProxiedConnection) {
-          copy_from(
-            proxied.connection,
-            statement("COPY lost FROM STDIN"),
-            Within(5000),
-            send_across_close(_, proxied.proxy),
-          )
+          // Act
+          let actual_value =
+            copy_from(
+              proxied.connection,
+              statement("COPY lost FROM STDIN"),
+              Within(5000),
+              send_across_close(_, proxied.proxy),
+            )
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> extract_copy_failure
@@ -1215,12 +1296,17 @@ fn loss_tests() -> List(ContextNode(ProxiedConnection)) {
       it(
         "gives a violation in the middle of a COPY",
         fn(proxied: ProxiedConnection) {
-          copy_from(
-            proxied.connection,
-            statement("COPY broken FROM STDIN"),
-            Within(5000),
-            send_across_violation(_, proxied.proxy),
-          )
+          // Act
+          let actual_value =
+            copy_from(
+              proxied.connection,
+              statement("COPY broken FROM STDIN"),
+              Within(5000),
+              send_across_violation(_, proxied.proxy),
+            )
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> extract_copy_failure
@@ -1285,15 +1371,20 @@ fn loss_tests() -> List(ContextNode(ProxiedConnection)) {
     it(
       "gives the loss of the connection to the next row of a COPY",
       fn(proxied: ProxiedConnection) {
-        copy_to(
-          proxied.connection,
-          statement(
-            "COPY (SELECT n FROM generate_series(1, 1000000) n) TO STDOUT",
-          ),
-          Within(5000),
-          False,
-          fn(closed, row) { close_at_first_row(closed, row, proxied.proxy) },
-        )
+        // Act
+        let actual_value =
+          copy_to(
+            proxied.connection,
+            statement(
+              "COPY (SELECT n FROM generate_series(1, 1000000) n) TO STDOUT",
+            ),
+            Within(5000),
+            False,
+            fn(closed, row) { close_at_first_row(closed, row, proxied.proxy) },
+          )
+
+        // Assert
+        actual_value
         |> should
         |> be_error
         |> extract_copy_failure
@@ -1397,22 +1488,6 @@ fn write_failure_tests() -> List(ContextNode(ProxiedConnection)) {
   ]
 }
 
-// Deadlines: one act for two tests --------------------------------------------
-
-/// What a COPY gave, and what the next request on its connection gave.
-type CopyAndNext(value, error) {
-  CopyAndNext(
-    copied: Result(value, error),
-    next: Result(List(Outcome(String)), SimpleQueryError(String)),
-  )
-}
-
-type DirectCopy(value, error) =
-  ActOutcome(Connection(String), CopyAndNext(value, error))
-
-type ControlledCopy(value, error) =
-  ActOutcome(ControlledConnection, CopyAndNext(value, error))
-
 /// A COPY FROM STDIN whose app sends until the deadline of 300
 /// milliseconds ends it, and the count of its table after it.
 fn copy_past_deadline(
@@ -1447,7 +1522,11 @@ fn late_copy_tests() -> TestSuite {
       it(
         "ends a COPY FROM STDIN at its deadline while the app sends",
         fn(shared: DirectCopy(Int, CopyError(ChunkError(String), String))) {
-          shared.outcome.copied
+          // Act
+          let actual_value = shared.outcome.copied
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> extract_copy_failure
@@ -1458,7 +1537,11 @@ fn late_copy_tests() -> TestSuite {
       it(
         "stores no row of a COPY FROM STDIN that passed its deadline",
         fn(shared: DirectCopy(Int, CopyError(ChunkError(String), String))) {
-          shared.outcome.next
+          // Act
+          let actual_value = shared.outcome.next
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_first
@@ -1506,7 +1589,11 @@ fn slow_produce_tests() -> TestSuite {
       it(
         "cuts off a slow produce function at its deadline",
         fn(shared: ControlledCopy(Int, CopyError(ChunkError(String), String))) {
-          shared.outcome.copied
+          // Act
+          let actual_value = shared.outcome.copied
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> extract_copy_failure
@@ -1517,7 +1604,11 @@ fn slow_produce_tests() -> TestSuite {
       it(
         "stores no row of a slow produce function",
         fn(shared: ControlledCopy(Int, CopyError(ChunkError(String), String))) {
-          shared.outcome.next
+          // Act
+          let actual_value = shared.outcome.next
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_first
@@ -1559,7 +1650,11 @@ fn slow_fold_tests() -> TestSuite {
       it(
         "cuts off a slow fold at its deadline",
         fn(shared: ControlledCopy(Bool, CopyError(ChunkError(String), String))) {
-          shared.outcome.copied
+          // Act
+          let actual_value = shared.outcome.copied
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> extract_copy_failure
@@ -1570,7 +1665,11 @@ fn slow_fold_tests() -> TestSuite {
       it(
         "stays usable after a slow fold passed its deadline",
         fn(shared: ControlledCopy(Bool, CopyError(ChunkError(String), String))) {
-          shared.outcome.next
+          // Act
+          let actual_value = shared.outcome.next
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_outcome_tags
@@ -1608,7 +1707,11 @@ fn cut_off_fold_tests() -> TestSuite {
       it(
         "cuts off the reading of the rest after a failed fold",
         fn(shared: DirectCopy(Int, CopyError(String, String))) {
-          shared.outcome.copied
+          // Act
+          let actual_value = shared.outcome.copied
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> extract_copy_failure
@@ -1621,7 +1724,11 @@ fn cut_off_fold_tests() -> TestSuite {
       it(
         "stays usable after the deadline cut off the rest of a COPY",
         fn(shared: DirectCopy(Int, CopyError(String, String))) {
-          shared.outcome.next
+          // Act
+          let actual_value = shared.outcome.next
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_outcome_tags
@@ -1666,7 +1773,11 @@ fn held_row_tests() -> TestSuite {
             Result(Bool, CopyError(ChunkError(String), String)),
           ),
         ) {
-          shared.outcome
+          // Act
+          let actual_value = shared.outcome
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> extract_copy_failure
@@ -1709,7 +1820,11 @@ fn suspended_row_tests() -> TestSuite {
             Result(Bool, CopyError(Nil, String)),
           ),
         ) {
-          shared.outcome
+          // Act
+          let actual_value = shared.outcome
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> be_equal(CopyFailed(DeadlinePassed(cancelled: False)))
@@ -1754,7 +1869,11 @@ fn suspended_end_tests() -> TestSuite {
             Result(Int, CopyError(ChunkError(String), String)),
           ),
         ) {
-          shared.outcome
+          // Act
+          let actual_value = shared.outcome
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> be_equal(CopyFailed(DeadlinePassed(cancelled: False)))
@@ -1762,16 +1881,6 @@ fn suspended_end_tests() -> TestSuite {
         },
       ),
     ],
-  )
-}
-
-/// What a COPY whose fold failed gave, and then the transaction status and
-/// the answer of a SELECT.
-type AfterFailedFold {
-  AfterFailedFold(
-    copied: Result(Int, CopyError(String, String)),
-    status: Result(TransactionStatus, ConnectionStateError),
-    next: Result(List(Outcome(String)), SimpleQueryError(String)),
   )
 }
 
@@ -1801,7 +1910,11 @@ fn fold_in_transaction_tests() -> TestSuite {
       it(
         "gives AppFailed for the fold that failed in a transaction",
         fn(shared: ActOutcome(Connection(String), AfterFailedFold)) {
-          shared.outcome.copied
+          // Act
+          let actual_value = shared.outcome.copied
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> be_equal(AppFailed("enough"))
@@ -1811,7 +1924,11 @@ fn fold_in_transaction_tests() -> TestSuite {
       it(
         "keeps the transaction open after a failed fold",
         fn(shared: ActOutcome(Connection(String), AfterFailedFold)) {
-          shared.outcome.status
+          // Act
+          let actual_value = shared.outcome.status
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(InTransaction)
@@ -1821,7 +1938,11 @@ fn fold_in_transaction_tests() -> TestSuite {
       it(
         "runs a SELECT in the transaction after a failed fold",
         fn(shared: ActOutcome(Connection(String), AfterFailedFold)) {
-          shared.outcome.next
+          // Act
+          let actual_value = shared.outcome.next
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_outcome_tags
@@ -1832,17 +1953,6 @@ fn fold_in_transaction_tests() -> TestSuite {
     ],
   )
 }
-
-/// The answers of a simple query and of a COPY that the produce function of a
-/// COPY runs on the same connection.
-type InnerAnswers =
-  #(
-    Result(List(Outcome(String)), SimpleQueryError(String)),
-    Result(Int, CopyError(ChunkError(String), String)),
-  )
-
-type InsideCopy =
-  ActOutcome(Connection(String), Result(Int, CopyError(InnerAnswers, String)))
 
 /// A COPY FROM STDIN whose produce function runs a simple query and a second
 /// COPY on the same connection, each with a deadline of 50 milliseconds.
@@ -1871,7 +1981,11 @@ fn copy_inside_tests() -> TestSuite {
       it(
         "serves no other request of the caller while its COPY runs",
         fn(shared: InsideCopy) {
-          shared.outcome
+          // Act
+          let actual_value = shared.outcome
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> extract_app_failure
@@ -1888,7 +2002,11 @@ fn copy_inside_tests() -> TestSuite {
       it(
         "serves no other COPY of the caller while its COPY runs",
         fn(shared: InsideCopy) {
-          shared.outcome
+          // Act
+          let actual_value = shared.outcome
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> extract_app_failure
@@ -1902,17 +2020,6 @@ fn copy_inside_tests() -> TestSuite {
     ],
   )
 }
-
-/// The answer of a COPY whose produce function stopped its connection, and
-/// the answer of the chunk that the function sent after the stop.
-type StoppedAnswers =
-  #(
-    Result(Int, CopyError(ChunkError(String), String)),
-    Result(Result(Nil, ChunkError(String)), Nil),
-  )
-
-type StoppedInside =
-  ActOutcome(Connection(String), StoppedAnswers)
 
 /// A COPY FROM STDIN whose produce function stops the connection, then
 /// sends a row.
@@ -1942,9 +2049,14 @@ fn copy_stopping_tests() -> TestSuite {
       it(
         "gives the chunk after the stop ChunkFailed(ConnectionProcessDown)",
         fn(shared: StoppedInside) {
-          shared.outcome
-          |> should
-          |> extract_second_of_pair
+          // Act
+          let actual_value =
+            shared.outcome
+            |> should
+            |> extract_second_of_pair
+
+          // Assert
+          actual_value
           |> be_ok
           |> be_error
           |> be_equal(ChunkFailed(ConnectionProcessDown))
@@ -1954,9 +2066,14 @@ fn copy_stopping_tests() -> TestSuite {
       it(
         "gives the COPY CopyFailed(ConnectionProcessDown) at its end",
         fn(shared: StoppedInside) {
-          shared.outcome
-          |> should
-          |> extract_first_of_pair
+          // Act
+          let actual_value =
+            shared.outcome
+            |> should
+            |> extract_first_of_pair
+
+          // Assert
+          actual_value
           |> be_error
           |> be_equal(CopyFailed(ConnectionProcessDown))
           |> or_fail_with("Expected the end to find the process gone")
@@ -1965,26 +2082,6 @@ fn copy_stopping_tests() -> TestSuite {
     ],
   )
 }
-
-// Callers that end in the middle of a COPY: one act for two tests -------------
-
-/// A connection, and a caller process that runs a COPY on it and never
-/// ends by itself.
-type HungCopy(told) {
-  HungCopy(connection: Connection(String), caller: CopyCaller(told))
-}
-
-/// What the function of the caller told before the caller was killed, and
-/// what the next request on the connection gave after it.
-type CallerEnd(told) {
-  CallerEnd(
-    told: Result(told, Nil),
-    next: Result(List(Outcome(String)), SimpleQueryError(String)),
-  )
-}
-
-type EndedCaller(told) =
-  ActOutcome(HungCopy(told), CallerEnd(told))
 
 /// The context of a describe whose tests check one caller that ends in the
 /// middle of a COPY: the setup runs `simple_queries` on a new connection, starts
@@ -2043,7 +2140,11 @@ fn rows_caller_tests() -> TestSuite {
       it(
         "tells that the caller sent its rows before it ends",
         fn(shared: EndedCaller(String)) {
-          shared.outcome.told
+          // Act
+          let actual_value = shared.outcome.told
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal("sent")
@@ -2053,7 +2154,11 @@ fn rows_caller_tests() -> TestSuite {
       it(
         "abandons a COPY FROM STDIN when its caller ends",
         fn(shared: EndedCaller(String)) {
-          shared.outcome.next
+          // Act
+          let actual_value = shared.outcome.next
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_first
@@ -2079,7 +2184,11 @@ fn refusal_caller_tests() -> TestSuite {
       it(
         "tells the caller the server's refusal of its row",
         fn(shared: EndedCaller(Result(Nil, ChunkError(String)))) {
-          shared.outcome.told
+          // Act
+          let actual_value = shared.outcome.told
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_error
@@ -2091,7 +2200,11 @@ fn refusal_caller_tests() -> TestSuite {
       it(
         "drops the end of a COPY when its caller ends before it took it",
         fn(shared: EndedCaller(Result(Nil, ChunkError(String)))) {
-          shared.outcome.next
+          // Act
+          let actual_value = shared.outcome.next
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_first
@@ -2113,7 +2226,11 @@ fn row_caller_tests() -> TestSuite {
       it(
         "tells that the caller holds the first row before it ends",
         fn(shared: EndedCaller(String)) {
-          shared.outcome.told
+          // Act
+          let actual_value = shared.outcome.told
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal("row")
@@ -2123,7 +2240,11 @@ fn row_caller_tests() -> TestSuite {
       it(
         "reads the rest of a COPY TO STDOUT when its caller ends",
         fn(shared: EndedCaller(String)) {
-          shared.outcome.next
+          // Act
+          let actual_value = shared.outcome.next
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_outcome_tags

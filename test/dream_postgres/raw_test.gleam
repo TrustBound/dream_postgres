@@ -155,28 +155,36 @@ pub fn tests() -> TestSuite {
     group("PostgreSQL 16", [
       before_all(choose_version(16)),
       it("an interceptor hides the first column of every row", fn(pools) {
-        // Act and assert
-        pools
-        |> should
-        |> run_on_pool(fn(connection) {
-          query("SELECT 'secret', 'kept'")
-          |> all(reader(), with_interceptor(connection, hide_first_column))
-        })
+        // Act
+        let actual_value =
+          pools
+          |> should
+          |> run_on_pool(fn(connection) {
+            query("SELECT 'secret', 'kept'")
+            |> all(reader(), with_interceptor(connection, hide_first_column))
+          })
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal([#(None, "kept")])
         |> or_fail_with("Expected NULL in place of the first column")
       }),
       it("an interceptor refuses an answer with a password column", fn(pools) {
-        // Act and assert
-        pools
-        |> should
-        |> run_on_pool(fn(connection) {
-          query("SELECT 'hash' AS password")
-          |> one(
-            single(text),
-            with_interceptor(connection, refuse_password_columns),
-          )
-        })
+        // Act
+        let actual_value =
+          pools
+          |> should
+          |> run_on_pool(fn(connection) {
+            query("SELECT 'hash' AS password")
+            |> one(
+              single(text),
+              with_interceptor(connection, refuse_password_columns),
+            )
+          })
+
+        // Assert
+        actual_value
         |> be_error()
         |> have_kind_name()
         |> be_equal("failed")
@@ -185,16 +193,20 @@ pub fn tests() -> TestSuite {
       it(
         "an interceptor lets through an answer with no password column",
         fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            query("SELECT 'Ana' AS name")
-            |> one(
-              single(text),
-              with_interceptor(connection, refuse_password_columns),
-            )
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              query("SELECT 'Ana' AS name")
+              |> one(
+                single(text),
+                with_interceptor(connection, refuse_password_columns),
+              )
+            })
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal("Ana")
           |> or_fail_with("Expected the name")
@@ -206,13 +218,17 @@ pub fn tests() -> TestSuite {
           // Arrange
           let seen = new_subject()
 
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            query("SELECT NULL::int4")
-            |> affected(watched(connection, sending_to: seen))
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              query("SELECT NULL::int4")
+              |> affected(watched(connection, sending_to: seen))
+            })
+
+          // Assert
+          actual_value
           |> receive_message(seen, within: 1000)
           |> be_ok()
           |> extract_answer_result()
@@ -226,13 +242,17 @@ pub fn tests() -> TestSuite {
           // Arrange
           let seen = new_subject()
 
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            query("SELECT relname FROM pg_class LIMIT 1")
-            |> affected(watched(connection, sending_to: seen))
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              query("SELECT relname FROM pg_class LIMIT 1")
+              |> affected(watched(connection, sending_to: seen))
+            })
+
+          // Assert
+          actual_value
           |> receive_message(seen, within: 1000)
           |> be_ok()
           |> extract_answer_description()
@@ -246,13 +266,17 @@ pub fn tests() -> TestSuite {
         // Arrange
         let seen = new_subject()
 
-        // Act and assert
-        pools
-        |> should
-        |> run_on_pool(fn(connection) {
-          query("SELECT 'a'::varchar(20)")
-          |> affected(watched(connection, sending_to: seen))
-        })
+        // Act
+        let actual_value =
+          pools
+          |> should
+          |> run_on_pool(fn(connection) {
+            query("SELECT 'a'::varchar(20)")
+            |> affected(watched(connection, sending_to: seen))
+          })
+
+        // Assert
+        actual_value
         |> receive_message(seen, within: 1000)
         |> be_ok()
         |> extract_answer_description()
@@ -265,14 +289,18 @@ pub fn tests() -> TestSuite {
         // Arrange
         let seen = new_subject()
 
-        // Act and assert
-        pools
-        |> should
-        |> run_on_pool(fn(connection) {
-          query("SELECT $1::int4")
-          |> parameter(int, 7)
-          |> affected(watched(connection, sending_to: seen))
-        })
+        // Act
+        let actual_value =
+          pools
+          |> should
+          |> run_on_pool(fn(connection) {
+            query("SELECT $1::int4")
+            |> parameter(int, 7)
+            |> affected(watched(connection, sending_to: seen))
+          })
+
+        // Assert
+        actual_value
         |> receive_message(seen, within: 1000)
         |> be_ok()
         |> extract_answer_description()
@@ -284,13 +312,17 @@ pub fn tests() -> TestSuite {
         // Arrange
         let seen = new_subject()
 
-        // Act and assert
-        pools
-        |> should
-        |> run_on_pool(fn(connection) {
-          query("SELECT 1::int4")
-          |> affected(watched(connection, sending_to: seen))
-        })
+        // Act
+        let actual_value =
+          pools
+          |> should
+          |> run_on_pool(fn(connection) {
+            query("SELECT 1::int4")
+            |> affected(watched(connection, sending_to: seen))
+          })
+
+        // Assert
+        actual_value
         |> receive_message(seen, within: 1000)
         |> be_ok()
         |> extract_answer_types()
@@ -306,13 +338,17 @@ pub fn tests() -> TestSuite {
         // Arrange
         let seen = new_subject()
 
-        // Act and assert
-        pools
-        |> should
-        |> run_on_pool(fn(connection) {
-          query("SELECT ARRAY[1]::int4[]")
-          |> affected(watched(connection, sending_to: seen))
-        })
+        // Act
+        let actual_value =
+          pools
+          |> should
+          |> run_on_pool(fn(connection) {
+            query("SELECT ARRAY[1]::int4[]")
+            |> affected(watched(connection, sending_to: seen))
+          })
+
+        // Assert
+        actual_value
         |> receive_message(seen, within: 1000)
         |> be_ok()
         |> extract_answer_types()
@@ -325,13 +361,17 @@ pub fn tests() -> TestSuite {
         // Arrange
         let seen = new_subject()
 
-        // Act and assert
-        pools
-        |> should
-        |> run_on_pool(fn(connection) {
-          query("SELECT int4range(1, 3)")
-          |> affected(watched(connection, sending_to: seen))
-        })
+        // Act
+        let actual_value =
+          pools
+          |> should
+          |> run_on_pool(fn(connection) {
+            query("SELECT int4range(1, 3)")
+            |> affected(watched(connection, sending_to: seen))
+          })
+
+        // Assert
+        actual_value
         |> receive_message(seen, within: 1000)
         |> be_ok()
         |> extract_answer_types()
@@ -344,13 +384,17 @@ pub fn tests() -> TestSuite {
         // Arrange
         let seen = new_subject()
 
-        // Act and assert
-        pools
-        |> should
-        |> run_on_pool(fn(connection) {
-          query("SELECT int4multirange(int4range(1, 3))")
-          |> affected(watched(connection, sending_to: seen))
-        })
+        // Act
+        let actual_value =
+          pools
+          |> should
+          |> run_on_pool(fn(connection) {
+            query("SELECT int4multirange(int4range(1, 3))")
+            |> affected(watched(connection, sending_to: seen))
+          })
+
+        // Assert
+        actual_value
         |> receive_message(seen, within: 1000)
         |> be_ok()
         |> extract_answer_types()
@@ -363,13 +407,17 @@ pub fn tests() -> TestSuite {
         // Arrange
         let seen = new_subject()
 
-        // Act and assert
-        pools
-        |> should
-        |> run_on_pool(fn(connection) {
-          query("SELECT ARRAY[1::information_schema.cardinal_number]")
-          |> affected(watched(connection, sending_to: seen))
-        })
+        // Act
+        let actual_value =
+          pools
+          |> should
+          |> run_on_pool(fn(connection) {
+            query("SELECT ARRAY[1::information_schema.cardinal_number]")
+            |> affected(watched(connection, sending_to: seen))
+          })
+
+        // Assert
+        actual_value
         |> receive_message(seen, within: 1000)
         |> be_ok()
         |> extract_answer_types()
@@ -382,19 +430,23 @@ pub fn tests() -> TestSuite {
         // Arrange
         let seen = new_subject()
 
-        // Act and assert
-        pools
-        |> should
-        |> run_on_pool(
-          with_connection(_, fn(held) {
-            use Nil <- try(run_sql(
-              "CREATE TYPE pg_temp.weather AS ENUM ('sunny', 'rainy')",
-              held,
-            ))
-            query("SELECT 'rainy'::pg_temp.weather")
-            |> affected(watched(held, sending_to: seen))
-          }),
-        )
+        // Act
+        let actual_value =
+          pools
+          |> should
+          |> run_on_pool(
+            with_connection(_, fn(held) {
+              use Nil <- try(run_sql(
+                "CREATE TYPE pg_temp.weather AS ENUM ('sunny', 'rainy')",
+                held,
+              ))
+              query("SELECT 'rainy'::pg_temp.weather")
+              |> affected(watched(held, sending_to: seen))
+            }),
+          )
+
+        // Assert
+        actual_value
         |> receive_message(seen, within: 1000)
         |> be_ok()
         |> extract_answer_types()
@@ -407,17 +459,21 @@ pub fn tests() -> TestSuite {
         // Arrange
         let seen = new_subject()
 
-        // Act and assert
-        pools
-        |> should
-        |> run_in_rolled_back_transaction(fn(held) {
-          use Nil <- try(run_sql(
-            "CREATE TYPE pg_temp.place AS (street text, number int4)",
-            held,
-          ))
-          query("SELECT ROW('Main St', 1)::pg_temp.place")
-          |> affected(watched(held, sending_to: seen))
-        })
+        // Act
+        let actual_value =
+          pools
+          |> should
+          |> run_in_rolled_back_transaction(fn(held) {
+            use Nil <- try(run_sql(
+              "CREATE TYPE pg_temp.place AS (street text, number int4)",
+              held,
+            ))
+            query("SELECT ROW('Main St', 1)::pg_temp.place")
+            |> affected(watched(held, sending_to: seen))
+          })
+
+        // Assert
+        actual_value
         |> receive_message(seen, within: 1000)
         |> be_ok()
         |> extract_answer_types()
@@ -430,13 +486,17 @@ pub fn tests() -> TestSuite {
         // Arrange
         let seen = new_subject()
 
-        // Act and assert
-        pools
-        |> should
-        |> run_on_pool(fn(connection) {
-          query("SELECT pg_sleep(0)")
-          |> affected(watched(connection, sending_to: seen))
-        })
+        // Act
+        let actual_value =
+          pools
+          |> should
+          |> run_on_pool(fn(connection) {
+            query("SELECT pg_sleep(0)")
+            |> affected(watched(connection, sending_to: seen))
+          })
+
+        // Assert
+        actual_value
         |> receive_message(seen, within: 1000)
         |> be_ok()
         |> extract_answer_types()

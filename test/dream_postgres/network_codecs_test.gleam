@@ -35,10 +35,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = ip_network
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base("inet"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base("inet"))
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected ip_network to take the type inet")
       }),
@@ -46,10 +50,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = ip_network
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base("cidr"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base("cidr"))
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected ip_network to take the type cidr")
       }),
@@ -57,10 +65,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = IpNetwork(Ipv4(192, 168, 0, 1), 24)
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(ip_network, base("inet"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(ip_network, base("inet"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<2, 24, 0, 4, 192, 168, 0, 1>>))
         |> or_fail_with("Expected 192.168.0.1/24 as an inet of family 2")
@@ -69,10 +81,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = IpNetwork(Ipv4(10, 0, 0, 0), 8)
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(ip_network, base("cidr"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(ip_network, base("cidr"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<2, 8, 1, 4, 10, 0, 0, 0>>))
         |> or_fail_with("Expected 10.0.0.0/8 with the cidr flag set")
@@ -81,10 +97,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = IpNetwork(Ipv6(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1), 128)
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(ip_network, base("inet"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(ip_network, base("inet"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<3, 128, 0, 16, ipv6_address():bits>>))
         |> or_fail_with("Expected 2001:db8::1/128 as an inet of family 3")
@@ -93,10 +113,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = IpNetwork(Ipv4(10, 0, 0, 1), 8)
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(ip_network, base("cidr"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(ip_network, base("cidr"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(
           "10.0.0.1/8 has bits set right of its prefix, which cidr does not take",
@@ -107,10 +131,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = IpNetwork(Ipv6(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1), 32)
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(ip_network, base("cidr"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(ip_network, base("cidr"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(
           "2001:db8::1/32 has bits set right of its prefix, which cidr does not take",
@@ -123,10 +151,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = IpNetwork(Ipv4(300, 0, 0, 1), 32)
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(ip_network, base("inet"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(ip_network, base("inet"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("300.0.0.1 is not a valid network")
         |> or_fail_with("Expected the part 300 to make the network not valid")
@@ -135,10 +167,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<2, 8, 1, 4, 10, 0, 0, 0>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(ip_network, base("cidr"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(ip_network, base("cidr"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(IpNetwork(Ipv4(10, 0, 0, 0), 8))
         |> or_fail_with("Expected the network 10.0.0.0/8")
@@ -147,10 +183,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<3, 64, 0, 16, ipv6_address():bits>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(ip_network, base("inet"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(ip_network, base("inet"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(IpNetwork(Ipv6(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1), 64))
         |> or_fail_with("Expected the network 2001:db8::1/64")
@@ -159,10 +199,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<2, 8, 0, 3, 1, 2, 3>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(ip_network, base("inet"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(ip_network, base("inet"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("7 bytes are not a inet value"))
         |> or_fail_with("Expected an IPv4 address of 3 bytes to be malformed")
@@ -425,10 +469,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = mac_address
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base("macaddr8"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base("macaddr8"))
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected mac_address to take the type macaddr8")
       }),
@@ -560,10 +608,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1, 2, 3, 4, 5, 6, 7, 8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(mac_address, base("macaddr8"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(mac_address, base("macaddr8"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> have_mac_address_text()
         |> be_equal("01:02:03:04:05:06:07:08")
@@ -575,10 +627,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1, 2, 3, 4, 5, 6, 7>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(mac_address, base("macaddr8"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(mac_address, base("macaddr8"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> or_fail_with("Expected 7 bytes to be refused as a MAC address")
       }),
@@ -602,10 +658,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = bit_string
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base("varbit"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base("varbit"))
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected bit_string to take the type varbit")
       }),
@@ -613,10 +673,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = <<5:size(3)>>
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(bit_string, base("varbit"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(bit_string, base("varbit"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<3:size(32), 0b10100000>>))
         |> or_fail_with(
@@ -627,10 +691,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = <<1, 2>>
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(bit_string, base("bit"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(bit_string, base("bit"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<16:size(32), 1, 2>>))
         |> or_fail_with("Expected the length 16 and the two bytes")
@@ -639,10 +707,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<3:size(32), 0b10100000>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(bit_string, base("varbit"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(bit_string, base("varbit"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(<<5:size(3)>>)
         |> or_fail_with("Expected the three bits 101")
@@ -651,10 +723,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<9:size(32), 1>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(bit_string, base("varbit"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(bit_string, base("varbit"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the bit string is shorter than its length"))
         |> or_fail_with("Expected 8 bits for a length of 9 to be malformed")
@@ -663,10 +739,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1, 2>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(bit_string, base("varbit"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(bit_string, base("varbit"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("2 bytes are not a varbit value"))
         |> or_fail_with("Expected a length of two bytes to be malformed")
@@ -677,10 +757,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = codec.tid
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base("tid"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base("tid"))
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected tid to take the type tid")
       }),
@@ -688,10 +772,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = Tid(7, 3)
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(codec.tid, base("tid"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(codec.tid, base("tid"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<7:size(32), 3:size(16)>>))
         |> or_fail_with(
@@ -702,10 +790,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = Tid(7, 65_536)
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(codec.tid, base("tid"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(codec.tid, base("tid"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("(7,65536) is out of range for tid")
         |> or_fail_with("Expected the offset 65536 to be out of range")
@@ -714,10 +806,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<7:size(32), 3:size(16)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.tid, base("tid"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.tid, base("tid"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Tid(7, 3))
         |> or_fail_with("Expected the tid (7,3)")
@@ -726,10 +822,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1, 2, 3, 4, 5>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.tid, base("tid"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.tid, base("tid"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("5 bytes are not a tid value"))
         |> or_fail_with("Expected five bytes to be a malformed tid")
@@ -740,10 +840,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = hstore()
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base("hstore"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base("hstore"))
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected hstore to take the type hstore")
       }),
@@ -751,10 +855,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = from_list([#("a", Some("b"))])
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(hstore(), base("hstore"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(hstore(), base("hstore"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(one_pair()))
         |> or_fail_with("Expected the bytes of the pair a, b")
@@ -763,10 +871,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = from_list([#("a", None)])
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(hstore(), base("hstore"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(hstore(), base("hstore"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(null_pair()))
         |> or_fail_with("Expected the bytes of the key a with the length -1")
@@ -775,10 +887,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(one_pair())
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(hstore(), base("hstore"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(hstore(), base("hstore"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(from_list([#("a", Some("b"))]))
         |> or_fail_with("Expected the pair a, b")
@@ -787,10 +903,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(null_pair())
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(hstore(), base("hstore"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(hstore(), base("hstore"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(from_list([#("a", None)]))
         |> or_fail_with("Expected the key a with no value")
@@ -799,10 +919,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<one_pair():bits, 0>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(hstore(), base("hstore"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(hstore(), base("hstore"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the hstore has bytes after its last pair"))
         |> or_fail_with("Expected a byte after the last pair to be malformed")
@@ -811,10 +935,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<2:size(32), 1:size(32)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(hstore(), base("hstore"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(hstore(), base("hstore"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the hstore's pairs are cut short"))
         |> or_fail_with("Expected two pairs with no bytes to be malformed")
@@ -823,10 +951,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1:size(32), 1:size(32), 255, -1:size(32)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(hstore(), base("hstore"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(hstore(), base("hstore"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the text is not UTF-8"))
         |> or_fail_with("Expected the key byte 255 to be refused as not UTF-8")
@@ -835,10 +967,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(hstore(), base("hstore"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(hstore(), base("hstore"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("1 bytes are not a hstore value"))
         |> or_fail_with("Expected a count of one byte to be malformed")
@@ -847,10 +983,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Null
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(hstore(), base("hstore"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(hstore(), base("hstore"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> or_fail_with("Expected NULL to be refused as an hstore")
       }),

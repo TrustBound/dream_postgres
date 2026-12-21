@@ -31,148 +31,6 @@ pub opaque type QueryCheck {
   QueryCheck(check: fn(Executor) -> Result(Nil, Error(PostgresError)))
 }
 
-/// The check of a query whose rows `reader` reads, as `all`, `one` and
-/// `maybe_one` read them.
-///
-/// The check uses the codecs of the parameters, not their values: a query
-/// that is built only for the check gives each parameter
-/// `codec.get_codec_placeholder` of its codec.
-///
-/// ### Make the checks of the queries of a module <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/user_checks.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_postgres/boot_check.{type QueryCheck, command_check, query_check}
-/// import dream_postgres/codec.{get_codec_placeholder, int, text}
-/// import dream_postgres/query.{named, parameter, query}
-/// import dream_postgres/row.{column, row}
-///
-/// /// The checks of the queries of the user module. A check uses the codec of
-/// /// each parameter, not its value, so each value is a placeholder.
-/// pub fn queries() -> List(QueryCheck) {
-///   [
-///     query("SELECT id, email FROM users WHERE id = $1")
-///       |> named("user.find")
-///       |> parameter(int, get_codec_placeholder(int))
-///       |> query_check({
-///         use id <- column(int)
-///         use email <- column(text)
-///         row(#(id, email))
-///       }),
-///     query("DELETE FROM users WHERE id = $1")
-///       |> named("user.delete")
-///       |> parameter(int, get_codec_placeholder(int))
-///       |> command_check,
-///   ]
-/// }
-/// ```
-pub fn query_check(query: Query, reader: Row(a)) -> QueryCheck {
-  QueryCheck(check: check_rows(query_to_hidden(query), row_to_hidden(reader), _))
-}
-
-/// The check of a command whose rows are not read, as `affected` runs it.
-///
-/// ### Make the checks of the queries of a module <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/user_checks.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_postgres/boot_check.{type QueryCheck, command_check, query_check}
-/// import dream_postgres/codec.{get_codec_placeholder, int, text}
-/// import dream_postgres/query.{named, parameter, query}
-/// import dream_postgres/row.{column, row}
-///
-/// /// The checks of the queries of the user module. A check uses the codec of
-/// /// each parameter, not its value, so each value is a placeholder.
-/// pub fn queries() -> List(QueryCheck) {
-///   [
-///     query("SELECT id, email FROM users WHERE id = $1")
-///       |> named("user.find")
-///       |> parameter(int, get_codec_placeholder(int))
-///       |> query_check({
-///         use id <- column(int)
-///         use email <- column(text)
-///         row(#(id, email))
-///       }),
-///     query("DELETE FROM users WHERE id = $1")
-///       |> named("user.delete")
-///       |> parameter(int, get_codec_placeholder(int))
-///       |> command_check,
-///   ]
-/// }
-/// ```
-pub fn command_check(query: Query) -> QueryCheck {
-  QueryCheck(check: check_command(query_to_hidden(query), _))
-}
-
-/// Checks each query against the live database, as a run of the query
-/// checks it, and runs none of them: the server prepares each query, then
-/// its parameters' codecs are checked against the parameter types, and
-/// its reader against the number and the types of the columns, enum
-/// labels too. Call it at boot, so a query that no longer fits the schema
-/// stops the app with a message that names the query and what changed.
-///
-/// The checks hold one connection for all queries, and go through no
-/// interceptor, because no query runs. Each check asks the server, also for
-/// a query that the statement cache of the connection holds, so a change
-/// of the schema after an earlier run shows too. The error lists one error for each
-/// query that fails, in order. When the pool gives no connection, the
-/// error lists that one error. A connection with no database, such as the
-/// connection of a recorder in playback mode, has no schema to check, so
-/// the error lists one `NoDatabaseToVerify` error.
-///
-/// ### Check the queries at boot <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/check_database.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_errors.{type Error}
-/// import dream_postgres/boot_check.{verify_queries}
-/// import dream_postgres/error.{type PostgresError}
-/// import dream_postgres/pool.{type Connection}
-/// import snippets/user_checks.{queries}
-///
-/// /// Checks each query of the app against the database, at boot.
-/// pub fn check_database(
-///   connection: Connection,
-/// ) -> Result(Nil, List(Error(PostgresError))) {
-///   verify_queries(connection, [queries()])
-/// }
-/// ```
-///
-/// A failure reads, for example, `user.find: column 2 (email) is int4, and
-/// the query reads it with the text codec`.
-pub fn verify_queries(
-  connection: Connection,
-  checks: List(List(QueryCheck)),
-) -> Result(Nil, List(Error(PostgresError))) {
-  case
-    hold(connection_to_hidden(connection), check_on_held(_, flatten(checks)))
-  {
-    Ok(outcome) -> outcome
-    Error(reason) -> Error([failure(None, None, reason)])
-  }
-}
-
-fn check_on_held(
-  held: HeldConnection,
-  checks: List(QueryCheck),
-) -> Result(Nil, List(Error(PostgresError))) {
-  case lowest_layer(held) {
-    DatabaseLayer(executor:) -> check_each(checks, executor)
-    AnsweringLayer(..) -> Error([failure(None, None, NoDatabaseToVerify)])
-  }
-}
-
-fn check_each(
-  checks: List(QueryCheck),
-  executor: Executor,
-) -> Result(Nil, List(Error(PostgresError))) {
-  let #(_passed, failures) =
-    checks
-    |> list.map(fn(query_check) { query_check.check(executor) })
-    |> partition
-  case failures {
-    [] -> Ok(Nil)
-    _ -> Error(reverse(failures))
-  }
-}
-
 // --- The schema hash --------------------------------------------------------
 
 /// The schema of a generated module when it was generated: the tables
@@ -191,96 +49,6 @@ pub type SchemaFingerprint {
     /// The hash, 64 lower case hex digits.
     hash: String,
   )
-}
-
-/// The SHA-256 hash, as 64 lower case hex digits, of the catalog facts of
-/// `tables` and `types`: their columns, types, NOT NULL, defaults,
-/// constraints and indexes, and the labels, fields and subtypes of the
-/// types. A code generator records it when it generates a module, and
-/// `check_schema` compares it at boot. It catches what `verify_queries`
-/// cannot, such as a column that lost NOT NULL.
-///
-/// PostgreSQL 17 and later keep the NOT NULL of a domain as a constraint,
-/// and PostgreSQL 18 and later keep the NOT NULL of a column as a
-/// constraint, so the hash differs between those versions. Generate the
-/// modules on the major version that the app uses.
-pub fn schema_fingerprint(
-  connection: Connection,
-  tables: List(String),
-  types: List(String),
-) -> Result(String, Error(PostgresError)) {
-  query(schema_fingerprint_sql)
-  |> named("dream_postgres.schema_fingerprint")
-  |> parameter(array(text), tables)
-  |> parameter(array(text), types)
-  |> one(single(text), connection)
-  |> result.map(sha256_hex)
-}
-
-/// Compares the hash of each module with the database, at boot. The error
-/// lists one `SchemaChanged` error for each module whose tables or types
-/// changed after it was generated, in order, or the error that stopped a
-/// hash.
-///
-/// ### Check the schema of the models at boot <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/check_models.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_errors.{type Error}
-/// import dream_postgres/boot_check.{SchemaFingerprint, check_schema}
-/// import dream_postgres/error.{type PostgresError}
-/// import dream_postgres/pool.{type Connection}
-///
-/// /// The schema of the user module when it was generated.
-/// pub const user_schema =
-///   SchemaFingerprint(
-///     module: "app/models/user",
-///     tables: ["public.users"],
-///     types: [],
-///     hash: "41437081a0c965016a4ec7e8d4f16e650be16bea5d22317d552c0e782c7e6988",
-///   )
-///
-/// /// Stops the app at boot when the schema of a model changed after the
-/// /// model was generated.
-/// pub fn check_models(
-///   connection: Connection,
-/// ) -> Result(Nil, List(Error(PostgresError))) {
-///   check_schema(connection, [user_schema])
-/// }
-/// ```
-pub fn check_schema(
-  connection: Connection,
-  fingerprints: List(SchemaFingerprint),
-) -> Result(Nil, List(Error(PostgresError))) {
-  case filter_map(fingerprints, schema_problem(connection, _)) {
-    [] -> Ok(Nil)
-    problems -> Error(problems)
-  }
-}
-
-fn schema_problem(
-  connection: Connection,
-  expected: SchemaFingerprint,
-) -> Result(Error(PostgresError), Nil) {
-  case schema_fingerprint(connection, expected.tables, expected.types) {
-    Ok(hash) if hash == expected.hash -> Error(Nil)
-    Ok(_) ->
-      Ok(failure(
-        None,
-        None,
-        SchemaChanged(
-          module: expected.module,
-          tables: expected.tables,
-          types: expected.types,
-        ),
-      ))
-    Error(failed) -> Ok(failed)
-  }
-}
-
-fn sha256_hex(canonical: String) -> String {
-  crypto.hash(Sha256, from_string(canonical))
-  |> base16_encode
-  |> lowercase
 }
 
 /// The canonical text of the catalog facts of the tables of `$1` and the
@@ -559,3 +327,235 @@ CROSS JOIN LATERAL (
   FROM lines
   WHERE pinned.settings IS NOT NULL
 ) AS fingerprint"
+
+/// The check of a query whose rows `reader` reads, as `all`, `one` and
+/// `maybe_one` read them.
+///
+/// The check uses the codecs of the parameters, not their values: a query
+/// that is built only for the check gives each parameter
+/// `codec.get_codec_placeholder` of its codec.
+///
+/// ### Make the checks of the queries of a module <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/user_checks.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/boot_check.{type QueryCheck, command_check, query_check}
+/// import dream_postgres/codec.{get_codec_placeholder, int, text}
+/// import dream_postgres/query.{named, parameter, query}
+/// import dream_postgres/row.{column, row}
+///
+/// /// The checks of the queries of the user module. A check uses the codec of
+/// /// each parameter, not its value, so each value is a placeholder.
+/// pub fn queries() -> List(QueryCheck) {
+///   [
+///     query("SELECT id, email FROM users WHERE id = $1")
+///       |> named("user.find")
+///       |> parameter(int, get_codec_placeholder(int))
+///       |> query_check({
+///         use id <- column(int)
+///         use email <- column(text)
+///         row(#(id, email))
+///       }),
+///     query("DELETE FROM users WHERE id = $1")
+///       |> named("user.delete")
+///       |> parameter(int, get_codec_placeholder(int))
+///       |> command_check,
+///   ]
+/// }
+/// ```
+pub fn query_check(query: Query, reader: Row(a)) -> QueryCheck {
+  QueryCheck(check: check_rows(query_to_hidden(query), row_to_hidden(reader), _))
+}
+
+/// The check of a command whose rows are not read, as `affected` runs it.
+///
+/// ### Make the checks of the queries of a module <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/user_checks.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/boot_check.{type QueryCheck, command_check, query_check}
+/// import dream_postgres/codec.{get_codec_placeholder, int, text}
+/// import dream_postgres/query.{named, parameter, query}
+/// import dream_postgres/row.{column, row}
+///
+/// /// The checks of the queries of the user module. A check uses the codec of
+/// /// each parameter, not its value, so each value is a placeholder.
+/// pub fn queries() -> List(QueryCheck) {
+///   [
+///     query("SELECT id, email FROM users WHERE id = $1")
+///       |> named("user.find")
+///       |> parameter(int, get_codec_placeholder(int))
+///       |> query_check({
+///         use id <- column(int)
+///         use email <- column(text)
+///         row(#(id, email))
+///       }),
+///     query("DELETE FROM users WHERE id = $1")
+///       |> named("user.delete")
+///       |> parameter(int, get_codec_placeholder(int))
+///       |> command_check,
+///   ]
+/// }
+/// ```
+pub fn command_check(query: Query) -> QueryCheck {
+  QueryCheck(check: check_command(query_to_hidden(query), _))
+}
+
+/// Checks each query against the live database, as a run of the query
+/// checks it, and runs none of them: the server prepares each query, then
+/// its parameters' codecs are checked against the parameter types, and
+/// its reader against the number and the types of the columns, enum
+/// labels too. Call it at boot, so a query that no longer fits the schema
+/// stops the app with a message that names the query and what changed.
+///
+/// The checks hold one connection for all queries, and go through no
+/// interceptor, because no query runs. Each check asks the server, also for
+/// a query that the statement cache of the connection holds, so a change
+/// of the schema after an earlier run shows too. The error lists one error for each
+/// query that fails, in order. When the pool gives no connection, the
+/// error lists that one error. A connection with no database, such as the
+/// connection of a recorder in playback mode, has no schema to check, so
+/// the error lists one `NoDatabaseToVerify` error.
+///
+/// ### Check the queries at boot <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/check_database.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/boot_check.{verify_queries}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection}
+/// import snippets/user_checks.{queries}
+///
+/// /// Checks each query of the app against the database, at boot.
+/// pub fn check_database(
+///   connection: Connection,
+/// ) -> Result(Nil, List(Error(PostgresError))) {
+///   verify_queries(connection, [queries()])
+/// }
+/// ```
+///
+/// A failure reads, for example, `user.find: column 2 (email) is int4, and
+/// the query reads it with the text codec`.
+pub fn verify_queries(
+  connection: Connection,
+  checks: List(List(QueryCheck)),
+) -> Result(Nil, List(Error(PostgresError))) {
+  case
+    hold(connection_to_hidden(connection), check_on_held(_, flatten(checks)))
+  {
+    Ok(outcome) -> outcome
+    Error(reason) -> Error([failure(None, None, reason)])
+  }
+}
+
+/// The SHA-256 hash, as 64 lower case hex digits, of the catalog facts of
+/// `tables` and `types`: their columns, types, NOT NULL, defaults,
+/// constraints and indexes, and the labels, fields and subtypes of the
+/// types. A code generator records it when it generates a module, and
+/// `check_schema` compares it at boot. It catches what `verify_queries`
+/// cannot, such as a column that lost NOT NULL.
+///
+/// PostgreSQL 17 and later keep the NOT NULL of a domain as a constraint,
+/// and PostgreSQL 18 and later keep the NOT NULL of a column as a
+/// constraint, so the hash differs between those versions. Generate the
+/// modules on the major version that the app uses.
+pub fn schema_fingerprint(
+  connection: Connection,
+  tables: List(String),
+  types: List(String),
+) -> Result(String, Error(PostgresError)) {
+  query(schema_fingerprint_sql)
+  |> named("dream_postgres.schema_fingerprint")
+  |> parameter(array(text), tables)
+  |> parameter(array(text), types)
+  |> one(single(text), connection)
+  |> result.map(sha256_hex)
+}
+
+/// Compares the hash of each module with the database, at boot. The error
+/// lists one `SchemaChanged` error for each module whose tables or types
+/// changed after it was generated, in order, or the error that stopped a
+/// hash.
+///
+/// ### Check the schema of the models at boot <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/check_models.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/boot_check.{SchemaFingerprint, check_schema}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection}
+///
+/// /// The schema of the user module when it was generated.
+/// pub const user_schema =
+///   SchemaFingerprint(
+///     module: "app/models/user",
+///     tables: ["public.users"],
+///     types: [],
+///     hash: "41437081a0c965016a4ec7e8d4f16e650be16bea5d22317d552c0e782c7e6988",
+///   )
+///
+/// /// Stops the app at boot when the schema of a model changed after the
+/// /// model was generated.
+/// pub fn check_models(
+///   connection: Connection,
+/// ) -> Result(Nil, List(Error(PostgresError))) {
+///   check_schema(connection, [user_schema])
+/// }
+/// ```
+pub fn check_schema(
+  connection: Connection,
+  fingerprints: List(SchemaFingerprint),
+) -> Result(Nil, List(Error(PostgresError))) {
+  case filter_map(fingerprints, schema_problem(connection, _)) {
+    [] -> Ok(Nil)
+    problems -> Error(problems)
+  }
+}
+
+fn check_on_held(
+  held: HeldConnection,
+  checks: List(QueryCheck),
+) -> Result(Nil, List(Error(PostgresError))) {
+  case lowest_layer(held) {
+    DatabaseLayer(executor:) -> check_each(checks, executor)
+    AnsweringLayer(..) -> Error([failure(None, None, NoDatabaseToVerify)])
+  }
+}
+
+fn check_each(
+  checks: List(QueryCheck),
+  executor: Executor,
+) -> Result(Nil, List(Error(PostgresError))) {
+  let #(_passed, failures) =
+    checks
+    |> list.map(fn(query_check) { query_check.check(executor) })
+    |> partition
+  case failures {
+    [] -> Ok(Nil)
+    _ -> Error(reverse(failures))
+  }
+}
+
+fn schema_problem(
+  connection: Connection,
+  expected: SchemaFingerprint,
+) -> Result(Error(PostgresError), Nil) {
+  case schema_fingerprint(connection, expected.tables, expected.types) {
+    Ok(hash) if hash == expected.hash -> Error(Nil)
+    Ok(_) ->
+      Ok(failure(
+        None,
+        None,
+        SchemaChanged(
+          module: expected.module,
+          tables: expected.tables,
+          types: expected.types,
+        ),
+      ))
+    Error(failed) -> Ok(failed)
+  }
+}
+
+fn sha256_hex(canonical: String) -> String {
+  crypto.hash(Sha256, from_string(canonical))
+  |> base16_encode
+  |> lowercase
+}

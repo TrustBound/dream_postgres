@@ -13,85 +13,125 @@ import matchers/read_with_replacements.{read_with_replacements}
 pub fn tests() -> TestSuite {
   describe("dream_postgres/internal/driver/replacement_text", [
     it("keeps text that is UTF-8", fn() {
-      // Act and assert
-      <<"café":utf8>>
-      |> should
-      |> read_with_replacements()
+      // Act
+      let actual_value =
+        <<"café":utf8>>
+        |> should
+        |> read_with_replacements()
+
+      // Assert
+      actual_value
       |> be_equal("café")
       |> or_fail_with("Expected café")
     }),
     it(
       "gives one U+FFFD for a character cut after two of its three bytes",
       fn() {
-        // Act and assert
-        <<"a":utf8, 0xE6, 0x9C>>
-        |> should
-        |> read_with_replacements()
+        // Act
+        let actual_value =
+          <<"a":utf8, 0xE6, 0x9C>>
+          |> should
+          |> read_with_replacements()
+
+        // Assert
+        actual_value
         |> be_equal("a\u{FFFD}")
         |> or_fail_with("Expected one replacement for the cut character")
       },
     ),
     it("gives a U+FFFD for a continuation byte with no lead", fn() {
-      // Act and assert
-      <<0xAC, "b":utf8>>
-      |> should
-      |> read_with_replacements()
+      // Act
+      let actual_value =
+        <<0xAC, "b":utf8>>
+        |> should
+        |> read_with_replacements()
+
+      // Assert
+      actual_value
       |> be_equal("\u{FFFD}b")
       |> or_fail_with("Expected a replacement for the lone byte")
     }),
     it("gives a U+FFFD for each byte when the lead starts no character", fn() {
-      // Act and assert
-      <<0xC0, 0x80>>
-      |> should
-      |> read_with_replacements()
+      // Act
+      let actual_value =
+        <<0xC0, 0x80>>
+        |> should
+        |> read_with_replacements()
+
+      // Assert
+      actual_value
       |> be_equal("\u{FFFD}\u{FFFD}")
       |> or_fail_with("Expected two replacements")
     }),
     it("gives a U+FFFD for a two-byte lead with no continuation", fn() {
-      // Act and assert
-      <<0xC3, "x":utf8>>
-      |> should
-      |> read_with_replacements()
+      // Act
+      let actual_value =
+        <<0xC3, "x":utf8>>
+        |> should
+        |> read_with_replacements()
+
+      // Assert
+      actual_value
       |> be_equal("\u{FFFD}x")
       |> or_fail_with("Expected a replacement before x")
     }),
     it("gives a U+FFFD for E0 before a byte below A0", fn() {
-      // Act and assert
-      <<0xE0, 0x80, "x":utf8>>
-      |> should
-      |> read_with_replacements()
+      // Act
+      let actual_value =
+        <<0xE0, 0x80, "x":utf8>>
+        |> should
+        |> read_with_replacements()
+
+      // Assert
+      actual_value
       |> be_equal("\u{FFFD}\u{FFFD}x")
       |> or_fail_with("Expected two replacements before x")
     }),
     it("gives a U+FFFD for each byte of an encoded surrogate", fn() {
-      // Act and assert
-      <<0xED, 0xA0, 0x80>>
-      |> should
-      |> read_with_replacements()
+      // Act
+      let actual_value =
+        <<0xED, 0xA0, 0x80>>
+        |> should
+        |> read_with_replacements()
+
+      // Assert
+      actual_value
       |> be_equal("\u{FFFD}\u{FFFD}\u{FFFD}")
       |> or_fail_with("Expected three replacements")
     }),
     it("gives one U+FFFD for a four-byte character cut after three bytes", fn() {
-      // Act and assert
-      <<0xF0, 0x90, 0x80, "x":utf8>>
-      |> should
-      |> read_with_replacements()
+      // Act
+      let actual_value =
+        <<0xF0, 0x90, 0x80, "x":utf8>>
+        |> should
+        |> read_with_replacements()
+
+      // Assert
+      actual_value
       |> be_equal("\u{FFFD}x")
       |> or_fail_with("Expected one replacement before x")
     }),
     it("gives a U+FFFD for each byte above U+10FFFF", fn() {
-      // Act and assert
-      <<0xF4, 0x90, 0x80, 0x80>>
-      |> should
-      |> read_with_replacements()
+      // Act
+      let actual_value =
+        <<0xF4, 0x90, 0x80, 0x80>>
+        |> should
+        |> read_with_replacements()
+
+      // Assert
+      actual_value
       |> be_equal("\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}")
       |> or_fail_with("Expected four replacements")
     }),
     it("gives one U+FFFD for an F1 lead cut after two bytes", fn() {
-      // Act and assert
-      <<0xF1, 0x80, "x":utf8>>
-      |> should
-      |> read_with_replacements()
+      // Act
+      let actual_value =
+        <<0xF1, 0x80, "x":utf8>>
+        |> should
+        |> read_with_replacements()
+
+      // Assert
+      actual_value
       |> be_equal("\u{FFFD}x")
       |> or_fail_with("Expected one replacement before x")
     }),

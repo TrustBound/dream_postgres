@@ -134,14 +134,18 @@ pub fn tests() -> TestSuite {
       group("PostgreSQL 16", [
         before_all(choose_version(16)),
         it("posts.gleam create stores a post", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_temporary_table(
-            "posts",
-            "(id serial, user_id int4, title text)",
-            create(_, 7, "Hello"),
-          )
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_temporary_table(
+              "posts",
+              "(id serial, user_id int4, title text)",
+              create(_, 7, "Hello"),
+            )
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal(Post(id: 1, user_id: 7, title: "Hello"))
           |> or_fail_with("Expected the new post")
@@ -149,35 +153,46 @@ pub fn tests() -> TestSuite {
         it(
           "existing_post_ids.gleam existing_post_ids reads an array parameter",
           fn(pools) {
-            // Act and assert
-            pools
-            |> should
-            |> run_with_temporary_table(
-              "posts",
-              "(id serial, user_id int4, title text)",
-              fn(held) {
-                use _first <- try(create(held, 7, "First"))
-                use _second <- try(create(held, 7, "Second"))
-                existing_post_ids(held, [1, 2, 5])
-              },
-            )
+            // Act
+            let actual_value =
+              pools
+              |> should
+              |> run_with_temporary_table(
+                "posts",
+                "(id serial, user_id int4, title text)",
+                fn(held) {
+                  use _first <- try(create(held, 7, "First"))
+                  use _second <- try(create(held, 7, "Second"))
+                  existing_post_ids(held, [1, 2, 5])
+                },
+              )
+
+            // Assert
+            actual_value
             |> be_ok()
             |> be_equal([1, 2])
             |> or_fail_with("Expected the ids 1 and 2")
           },
         ),
         it("tagged_query.gleam puts the tag in front of the SQL", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(current_sql)
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(current_sql)
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal("/* billing */ SELECT current_query()")
           |> or_fail_with("Expected the tagged SQL")
         }),
         it("start_tagged_pool.gleam tags each query", fn(_pools) {
-          // Act and assert
-          start_tagged_pool(server_pools.config(port_16))
+          // Act
+          let actual_value = start_tagged_pool(server_pools.config(port_16))
+
+          // Assert
+          actual_value
           |> should
           |> be_ok()
           |> run_and_stop_pool(fn(pool) {
@@ -188,8 +203,11 @@ pub fn tests() -> TestSuite {
           |> or_fail_with("Expected the tagged SQL")
         }),
         it("start_app_pool.gleam starts a pool", fn(_pools) {
-          // Act and assert
-          start_app_pool("secret")
+          // Act
+          let actual_value = start_app_pool("secret")
+
+          // Assert
+          actual_value
           |> should
           |> be_ok()
           |> stop_pool()
@@ -197,8 +215,11 @@ pub fn tests() -> TestSuite {
           |> or_fail_with("Expected the pool to start")
         }),
         it("start_pool_on.gleam starts a pool", fn(_pools) {
-          // Act and assert
-          start_pool_on("localhost")
+          // Act
+          let actual_value = start_pool_on("localhost")
+
+          // Assert
+          actual_value
           |> should
           |> be_ok()
           |> stop_pool()
@@ -206,8 +227,11 @@ pub fn tests() -> TestSuite {
           |> or_fail_with("Expected the pool to start")
         }),
         it("start_pool_with_private_authority.gleam starts a pool", fn(_pools) {
-          // Act and assert
-          start_pool_with_private_authority("localhost")
+          // Act
+          let actual_value = start_pool_with_private_authority("localhost")
+
+          // Assert
+          actual_value
           |> should
           |> be_ok()
           |> stop_pool()
@@ -215,8 +239,12 @@ pub fn tests() -> TestSuite {
           |> or_fail_with("Expected the pool to start")
         }),
         it("start_pool_without_statement_cache.gleam runs queries", fn(_pools) {
-          // Act and assert
-          start_pool_without_statement_cache(server_pools.config(port_16))
+          // Act
+          let actual_value =
+            start_pool_without_statement_cache(server_pools.config(port_16))
+
+          // Assert
+          actual_value
           |> should
           |> be_ok()
           |> run_and_stop_pool(fn(pool) {
@@ -230,8 +258,12 @@ pub fn tests() -> TestSuite {
           // Arrange
           let notices: Subject(ServerNotice(String)) = new_subject()
 
-          // Act and assert
-          start_pool_with_notices(server_pools.config(port_16), notices)
+          // Act
+          let actual_value =
+            start_pool_with_notices(server_pools.config(port_16), notices)
+
+          // Assert
+          actual_value
           |> should
           |> be_ok()
           |> run_and_stop_pool(run_sql(
@@ -247,11 +279,15 @@ pub fn tests() -> TestSuite {
           // Arrange
           let events: Subject(PoolEvent) = new_subject()
 
-          // Act and assert
-          start_pool_with_events(
-            server_pools.config(port_16) |> pool_size(1),
-            events,
-          )
+          // Act
+          let actual_value =
+            start_pool_with_events(
+              server_pools.config(port_16) |> pool_size(1),
+              events,
+            )
+
+          // Assert
+          actual_value
           |> should
           |> be_ok()
           |> run_and_stop_pool(fn(_pool) { receive(events, 5000) })
@@ -260,14 +296,18 @@ pub fn tests() -> TestSuite {
           |> or_fail_with("Expected the connect of slot 0 first")
         }),
         it("check_database.gleam passes on the schema", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_temporary_table(
-            "users",
-            "(id int4, email text)",
-            check_database,
-          )
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_temporary_table(
+              "users",
+              "(id int4, email text)",
+              check_database,
+            )
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal(Nil)
           |> or_fail_with("Expected every query to fit the table")
@@ -278,18 +318,22 @@ pub fn tests() -> TestSuite {
             // Arrange
             let users = [User(1, Some("ada@example.com")), User(2, None)]
 
-            // Act and assert
-            pools
-            |> should
-            |> run_with_temporary_table(
-              "users",
-              "(id int4, email text)",
-              fn(held) {
-                use stored <- try(load_users(held, users))
-                use exported <- try(export_users(held))
-                Ok(#(stored, exported))
-              },
-            )
+            // Act
+            let actual_value =
+              pools
+              |> should
+              |> run_with_temporary_table(
+                "users",
+                "(id int4, email text)",
+                fn(held) {
+                  use stored <- try(load_users(held, users))
+                  use exported <- try(export_users(held))
+                  Ok(#(stored, exported))
+                },
+              )
+
+            // Assert
+            actual_value
             |> be_ok()
             |> be_equal(#(2, users))
             |> or_fail_with("Expected the two users stored and read back")
@@ -298,53 +342,65 @@ pub fn tests() -> TestSuite {
         it(
           "load_invoice_totals, sum_of_totals and count_invoices load, sum and count invoices",
           fn(pools) {
-            // Act and assert
-            pools
-            |> should
-            |> run_in_rolled_back_transaction(fn(held) {
-              use Nil <- try(run_sql(
-                "CREATE SCHEMA billing; CREATE TABLE billing.invoices (total int4)",
-                held,
-              ))
-              use stored <- try(load_invoice_totals(held, [10, 20, 30]))
-              use sum <- try(sum_of_totals(held))
-              use Nil <- try(run_sql(
-                "INSERT INTO billing.invoices VALUES (NULL)",
-                held,
-              ))
-              use count <- try(count_invoices(held))
-              Ok(#(stored, sum, count))
-            })
+            // Act
+            let actual_value =
+              pools
+              |> should
+              |> run_in_rolled_back_transaction(fn(held) {
+                use Nil <- try(run_sql(
+                  "CREATE SCHEMA billing; CREATE TABLE billing.invoices (total int4)",
+                  held,
+                ))
+                use stored <- try(load_invoice_totals(held, [10, 20, 30]))
+                use sum <- try(sum_of_totals(held))
+                use Nil <- try(run_sql(
+                  "INSERT INTO billing.invoices VALUES (NULL)",
+                  held,
+                ))
+                use count <- try(count_invoices(held))
+                Ok(#(stored, sum, count))
+              })
+
+            // Assert
+            actual_value
             |> be_ok()
             |> be_equal(#(3, 60, 4))
             |> or_fail_with("Expected 3 stored, a sum of 60 and 4 invoices")
           },
         ),
         it("signup_errors.gleam names the column of a NOT NULL", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_temporary_table(
-            "signups",
-            "(email text NOT NULL)",
-            fn(held) {
-              query("INSERT INTO signups (email) VALUES (NULL)")
-              |> affected(held)
-              |> map_error(signup_error)
-            },
-          )
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_temporary_table(
+              "signups",
+              "(email text NOT NULL)",
+              fn(held) {
+                query("INSERT INTO signups (email) VALUES (NULL)")
+                |> affected(held)
+                |> map_error(signup_error)
+              },
+            )
+
+          // Assert
+          actual_value
           |> be_error()
           |> be_equal(MissingField("email"))
           |> or_fail_with("Expected the missing email")
         }),
         it("user_report.gleam counts the users", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_temporary_table("users", "(id int4)", fn(held) {
-            use Nil <- try(run_sql("INSERT INTO users VALUES (1), (2)", held))
-            user_report(held)
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_temporary_table("users", "(id int4)", fn(held) {
+              use Nil <- try(run_sql("INSERT INTO users VALUES (1), (2)", held))
+              user_report(held)
+            })
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal(2)
           |> or_fail_with("Expected 2 users")
@@ -357,42 +413,46 @@ pub fn tests() -> TestSuite {
               Exclusive(Date(2026, January, 9)),
             )
 
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(
-            with_connection(_, fn(held) {
-              use Nil <- try(run_sql(
-                "CREATE TYPE pg_temp.mood AS ENUM ('happy', 'sad');
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(
+              with_connection(_, fn(held) {
+                use Nil <- try(run_sql(
+                  "CREATE TYPE pg_temp.mood AS ENUM ('happy', 'sad');
 CREATE TYPE pg_temp.address AS (street text, city text)",
-                held,
-              ))
-              use scores <- try(
-                query("SELECT $1::int4[]")
-                |> parameter(scores_codec(), [Some(1), None])
-                |> one(single(scores_codec()), held),
-              )
-              use booking <- try(
-                query("SELECT $1::daterange")
-                |> parameter(booking_period_codec(), period)
-                |> one(single(booking_period_codec()), held),
-              )
-              use mood <- try(
-                query("SELECT 'sad'::mood")
-                |> one(single(mood_codec()), held),
-              )
-              use path <- try(
-                query("SELECT $1::ltree")
-                |> parameter(ltree_codec(), Path(["top", "science"]))
-                |> one(single(ltree_codec()), held),
-              )
-              use address <- try(
-                query("SELECT ROW('1 Main St', NULL)::address")
-                |> one(single(address_codec()), held),
-              )
-              Ok(#(scores, booking, mood, path, address))
-            }),
-          )
+                  held,
+                ))
+                use scores <- try(
+                  query("SELECT $1::int4[]")
+                  |> parameter(scores_codec(), [Some(1), None])
+                  |> one(single(scores_codec()), held),
+                )
+                use booking <- try(
+                  query("SELECT $1::daterange")
+                  |> parameter(booking_period_codec(), period)
+                  |> one(single(booking_period_codec()), held),
+                )
+                use mood <- try(
+                  query("SELECT 'sad'::mood")
+                  |> one(single(mood_codec()), held),
+                )
+                use path <- try(
+                  query("SELECT $1::ltree")
+                  |> parameter(ltree_codec(), Path(["top", "science"]))
+                  |> one(single(ltree_codec()), held),
+                )
+                use address <- try(
+                  query("SELECT ROW('1 Main St', NULL)::address")
+                  |> one(single(address_codec()), held),
+                )
+                Ok(#(scores, booking, mood, path, address))
+              }),
+            )
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_ok()
           |> be_equal(#(
@@ -408,55 +468,67 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
           // Arrange
           let jobs: Subject(ListenMessage) = new_subject()
 
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(pool) {
-            use #(listener, subscription) <- try(listen_for_jobs(
-              server_pools.config(port_16),
-              jobs,
-            ))
-            use Nil <- try(run_sql("NOTIFY jobs, 'build-42'", pool))
-            let job = next_job(jobs)
-            use Nil <- try(stop_listening(listener, subscription))
-            Ok(job)
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(pool) {
+              use #(listener, subscription) <- try(listen_for_jobs(
+                server_pools.config(port_16),
+                jobs,
+              ))
+              use Nil <- try(run_sql("NOTIFY jobs, 'build-42'", pool))
+              let job = next_job(jobs)
+              use Nil <- try(stop_listening(listener, subscription))
+              Ok(job)
+            })
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal(Ok("build-42"))
           |> or_fail_with("Expected the payload build-42")
         }),
         it("named_query.gleam names the span of a named query", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_temporary_table(
-            "users",
-            "(id int4, email text)",
-            fn(held) {
-              install_test_tracer()
-              record_spans_here()
-              let _found = find_user_id(held, "ada@example.com")
-              spans_now()
-            },
-          )
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_temporary_table(
+              "users",
+              "(id int4, email text)",
+              fn(held) {
+                install_test_tracer()
+                record_spans_here()
+                let _found = find_user_id(held, "ada@example.com")
+                spans_now()
+              },
+            )
+
+          // Assert
+          actual_value
           |> extract_span_names()
           |> be_equal(["user.find_by_email", "user.find_by_email"])
           |> or_fail_with("Expected the spans named after the query")
         }),
         it("named_query.gleam records no parameter value", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_temporary_table(
-            "users",
-            "(id int4, email text)",
-            fn(held) {
-              install_test_tracer()
-              record_spans_here()
-              let _found = find_user_id(held, "ada@example.com")
-              spans_now()
-            },
-          )
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_temporary_table(
+              "users",
+              "(id int4, email text)",
+              fn(held) {
+                install_test_tracer()
+                record_spans_here()
+                let _found = find_user_id(held, "ada@example.com")
+                spans_now()
+              },
+            )
+
+          // Assert
+          actual_value
           |> extract_span_attributes()
           |> be_equal([
             #("db.namespace", "dream_test"),
@@ -478,15 +550,19 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
         it(
           "unnamed_query.gleam names an unnamed span by its operation",
           fn(pools) {
-            // Act and assert
-            pools
-            |> should
-            |> run_with_temporary_table("users", "(id int4)", fn(held) {
-              install_test_tracer()
-              record_spans_here()
-              let _counted = count_users(held)
-              spans_now()
-            })
+            // Act
+            let actual_value =
+              pools
+              |> should
+              |> run_with_temporary_table("users", "(id int4)", fn(held) {
+                install_test_tracer()
+                record_spans_here()
+                let _counted = count_users(held)
+                spans_now()
+              })
+
+            // Assert
+            actual_value
             |> extract_span_names()
             |> be_equal(["dream_test", "SELECT dream_test"])
             |> or_fail_with("Expected the span named after the operation")
@@ -524,15 +600,19 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
               })
               |> map_error(inspect)
 
-            // Act and assert
-            copied
-            |> try(fn(_copied) {
-              recorder.recorder(file: path)
-              |> normalized
-              |> start_recorder
-              |> map_error(describe_error)
-            })
-            |> try(start_app_supervisor(server_pools.config(1), _, pool_name))
+            // Act
+            let actual_value =
+              copied
+              |> try(fn(_copied) {
+                recorder.recorder(file: path)
+                |> normalized
+                |> start_recorder
+                |> map_error(describe_error)
+              })
+              |> try(start_app_supervisor(server_pools.config(1), _, pool_name))
+
+            // Assert
+            actual_value
             |> should
             |> be_ok()
             |> run_and_stop_supervisor(fn() {
@@ -550,8 +630,11 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
         it(
           "start_sql_only_recorder.gleam starts a recorder that matches on the SQL only",
           fn(_pools) {
-            // Act and assert
-            start_sql_only_recorder(Passthrough)
+            // Act
+            let actual_value = start_sql_only_recorder(Passthrough)
+
+            // Assert
+            actual_value
             |> should
             |> be_ok()
             |> or_fail_with("Expected the recorder to start")
@@ -562,8 +645,15 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
           let notifications = create_listener_name("snippet_listener")
           let jobs: Subject(ListenMessage) = new_subject()
 
-          // Act and assert
-          start_listener_supervisor(server_pools.config(port_16), notifications)
+          // Act
+          let actual_value =
+            start_listener_supervisor(
+              server_pools.config(port_16),
+              notifications,
+            )
+
+          // Assert
+          actual_value
           |> should
           |> be_ok()
           |> run_and_stop_supervisor(fn() {
@@ -574,25 +664,29 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
           |> or_fail_with("Expected a subscription through the name")
         }),
         it("the upgrade snippets find and create users", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_temporary_table(
-            "users",
-            "(id serial, name text, email text UNIQUE)",
-            fn(held) {
-              let created = create_user(held, "Ada", "ada@example.com")
-              let duplicate = create_user(held, "Ann", "ada@example.com")
-              let found = find_user(held, 1)
-              let missing = find_user(held, 9)
-              #(
-                created_response(created),
-                created_response(duplicate),
-                show_user_response(found),
-                show_user_response(missing),
-              )
-            },
-          )
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_temporary_table(
+              "users",
+              "(id serial, name text, email text UNIQUE)",
+              fn(held) {
+                let created = create_user(held, "Ada", "ada@example.com")
+                let duplicate = create_user(held, "Ann", "ada@example.com")
+                let found = find_user(held, 1)
+                let missing = find_user(held, 9)
+                #(
+                  created_response(created),
+                  created_response(duplicate),
+                  show_user_response(found),
+                  show_user_response(missing),
+                )
+              },
+            )
+
+          // Assert
+          actual_value
           |> be_equal(#(
             Response(201, "Created user 1"),
             Response(409, "That email is already taken"),
@@ -602,8 +696,11 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
           |> or_fail_with("Expected the four responses")
         }),
         it("upgrade_connect_database.gleam starts a pool", fn(_pools) {
-          // Act and assert
-          connect_database()
+          // Act
+          let actual_value = connect_database()
+
+          // Assert
+          actual_value
           |> should
           |> be_ok()
           |> stop_pool()
@@ -617,35 +714,39 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
           group(group_name(version), [
             before_all(choose_version(version)),
             it("names a column whose type changed after a run", fn(pools) {
-              // Act and assert
-              pools
-              |> should
-              |> run_with_temporary_table(
-                "users",
-                "(id int4, email text)",
-                fn(held) {
-                  use _deleted <- try(
-                    query("DELETE FROM users WHERE id = $1")
-                    |> parameter(int, 1)
-                    |> affected(held)
-                    |> map_error(wrap),
-                  )
-                  use _found <- try(
-                    query("SELECT id, email FROM users WHERE id = $1")
-                    |> parameter(int, 1)
-                    |> affected(held)
-                    |> map_error(wrap),
-                  )
-                  use Nil <- try(
-                    run_sql(
-                      "ALTER TABLE users ALTER COLUMN email TYPE int4 USING NULL",
-                      held,
+              // Act
+              let actual_value =
+                pools
+                |> should
+                |> run_with_temporary_table(
+                  "users",
+                  "(id int4, email text)",
+                  fn(held) {
+                    use _deleted <- try(
+                      query("DELETE FROM users WHERE id = $1")
+                      |> parameter(int, 1)
+                      |> affected(held)
+                      |> map_error(wrap),
                     )
-                    |> map_error(wrap),
-                  )
-                  check_database(held)
-                },
-              )
+                    use _found <- try(
+                      query("SELECT id, email FROM users WHERE id = $1")
+                      |> parameter(int, 1)
+                      |> affected(held)
+                      |> map_error(wrap),
+                    )
+                    use Nil <- try(
+                      run_sql(
+                        "ALTER TABLE users ALTER COLUMN email TYPE int4 USING NULL",
+                        held,
+                      )
+                      |> map_error(wrap),
+                    )
+                    check_database(held)
+                  },
+                )
+
+              // Assert
+              actual_value
               |> be_error()
               |> describe_each_error()
               |> be_equal([
@@ -663,31 +764,36 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
           let notifications = create_listener_name("snippet_notifications")
           let jobs: Subject(ListenMessage) = new_subject()
 
-          // Act and assert
-          pools
-          |> should
-          |> run_with_supervised_listener(notifications, fn(gate, connection) {
-            use _subscription <- try(
-              listen_by_name(notifications, jobs)
-              |> map_error(describe_error),
-            )
-            use events <- try(
-              job_events(notifications, jobs)
-              |> map_error(describe_error),
-            )
-            open_gate(gate)
-            use _states <- try(receive_messages(jobs, count: 2, within: 5000))
-            use Nil <- try(
-              run_sql("NOTIFY jobs, 'build-43'", connection)
-              |> map_error(describe_error),
-            )
-            let job = next_job(jobs)
-            stop_listener(named_listener(notifications))
-            case selector_receive(events, 5000) {
-              Ok(ListenerEnded(..)) -> Ok(#(job, "the listener ended"))
-              Ok(JobMessage(..)) | Error(Nil) -> Error("no end of the listener")
-            }
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_supervised_listener(notifications, fn(gate, connection) {
+              use _subscription <- try(
+                listen_by_name(notifications, jobs)
+                |> map_error(describe_error),
+              )
+              use events <- try(
+                job_events(notifications, jobs)
+                |> map_error(describe_error),
+              )
+              open_gate(gate)
+              use _states <- try(receive_messages(jobs, count: 2, within: 5000))
+              use Nil <- try(
+                run_sql("NOTIFY jobs, 'build-43'", connection)
+                |> map_error(describe_error),
+              )
+              let job = next_job(jobs)
+              stop_listener(named_listener(notifications))
+              case selector_receive(events, 5000) {
+                Ok(ListenerEnded(..)) -> Ok(#(job, "the listener ended"))
+                Ok(JobMessage(..)) | Error(Nil) ->
+                  Error("no end of the listener")
+              }
+            })
+
+          // Assert
+          actual_value
           |> be_equal(#(Ok("build-43"), "the listener ended"))
           |> or_fail_with("Expected the job, then the end of the listener")
         }),
@@ -922,8 +1028,11 @@ pub fn unit_tests() -> TestSuite {
       // Arrange
       let unique_violation = with_sql_state(UniqueViolation, None)
 
-      // Act and assert
-      replay_server_error(unique_violation)
+      // Act
+      let actual_value = replay_server_error(unique_violation)
+
+      // Assert
+      actual_value
       |> should
       |> be_equal(Some(Server(unique_violation)))
       |> or_fail_with("Expected the same reason back")
@@ -931,8 +1040,11 @@ pub fn unit_tests() -> TestSuite {
     unit.it(
       "empty_recording_text.gleam writes the text of an empty recording",
       fn() {
-        // Act and assert
-        empty_recording_text()
+        // Act
+        let actual_value = empty_recording_text()
+
+        // Assert
+        actual_value
         |> should
         |> be_equal(
           "{\n  \"dream_postgres_recording\": 1,\n  \"entries\": []\n}\n",
@@ -959,8 +1071,11 @@ pub fn unit_tests() -> TestSuite {
       |> or_fail_with("Expected the same text back")
     }),
     unit.it("check_database.gleam needs a database", fn() {
-      // Act and assert
-      check_database(no_database.connection())
+      // Act
+      let actual_value = check_database(no_database.connection())
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> describe_each_error()

@@ -15,13 +15,17 @@ import matchers/run_on_started_pool.{run_on_started_pool}
 pub fn tests() -> TestSuite {
   describe("reconnect backoff", [
     it("full jitter waits no time when the capped delay is 0", fn() {
-      // Act and assert
-      ReconnectStep(
-        attempt: 1,
-        capped_delay_milliseconds: 0,
-        previous_wait_milliseconds: 0,
-      )
-      |> full_jitter
+      // Act
+      let actual_value =
+        ReconnectStep(
+          attempt: 1,
+          capped_delay_milliseconds: 0,
+          previous_wait_milliseconds: 0,
+        )
+        |> full_jitter
+
+      // Assert
+      actual_value
       |> should
       |> be_equal(0)
       |> or_fail_with("Expected a wait of 0 for a capped delay of 0")
@@ -30,19 +34,23 @@ pub fn tests() -> TestSuite {
       // Arrange
       let steps = new_subject()
 
-      // Act and assert
-      server_pools.config(free_port())
-      |> pool_size(1)
-      |> reconnect_delays(
-        first_delay_milliseconds: 5,
-        longest_delay_milliseconds: 40,
-      )
-      |> reconnect_strategy(fn(step) {
-        send(steps, step)
-        0
-      })
-      |> should
-      |> run_on_started_pool(fn(_connection) { Nil })
+      // Act
+      let actual_value =
+        server_pools.config(free_port())
+        |> pool_size(1)
+        |> reconnect_delays(
+          first_delay_milliseconds: 5,
+          longest_delay_milliseconds: 40,
+        )
+        |> reconnect_strategy(fn(step) {
+          send(steps, step)
+          0
+        })
+        |> should
+        |> run_on_started_pool(fn(_connection) { Nil })
+
+      // Assert
+      actual_value
       |> receive_message(steps, within: 2000)
       |> be_equal(ReconnectStep(
         attempt: 0,

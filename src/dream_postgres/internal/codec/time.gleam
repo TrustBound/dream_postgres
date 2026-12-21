@@ -75,24 +75,6 @@ pub fn encode_infinite_date(
   }
 }
 
-fn days_of_date(value: Date) -> Result(Int, String) {
-  case is_valid_date(value) {
-    False -> Error(date_text(value) <> " is not a valid date")
-    True -> days_in_range(value)
-  }
-}
-
-fn days_in_range(value: Date) -> Result(Int, String) {
-  let #(seconds, _) =
-    from_calendar(date: value, time: TimeOfDay(0, 0, 0, 0), offset: utc_offset)
-    |> to_unix_seconds_and_nanoseconds
-  let days = { seconds - postgres_epoch_unix_seconds } / seconds_per_day
-  case days > int32_smallest && days < int32_largest {
-    True -> Ok(days)
-    False -> Error(date_text(value) <> " is out of range for date")
-  }
-}
-
 pub fn decode_date(
   value: Cell,
   description: TypeDescription,
@@ -119,21 +101,6 @@ pub fn decode_infinite_date(
   }
 }
 
-fn date_of_days(days: Int) -> Date {
-  let #(found, _) =
-    from_unix_seconds(postgres_epoch_unix_seconds + days * seconds_per_day)
-    |> to_calendar(utc_offset)
-  found
-}
-
-fn date_text(value: Date) -> String {
-  to_string(value.year)
-  <> "-"
-  <> to_string(month_to_int(value.month))
-  <> "-"
-  <> to_string(value.day)
-}
-
 // --- time ---------------------------------------------------------------------
 
 pub fn accepts_time(description: TypeDescription, _lookup: TypeLookup) -> Bool {
@@ -149,26 +116,6 @@ pub fn encode_time(
   Ok(Binary(<<microseconds:size(64)>>))
 }
 
-// A time of day as microseconds since midnight, rounded to the nearest
-// microsecond. PostgreSQL takes 24:00:00, and nothing later.
-fn microseconds_of_time(value: TimeOfDay) -> Result(Int, String) {
-  let TimeOfDay(hours:, minutes:, seconds:, nanoseconds:) = value
-  let microseconds =
-    { hours * 3600 + minutes * 60 + seconds }
-    * microseconds_per_second
-    + round_to_microseconds(nanoseconds)
-  case
-    hours >= 0
-    && minutes >= 0
-    && seconds >= 0
-    && nanoseconds >= 0
-    && microseconds <= microseconds_per_day
-  {
-    True -> Ok(microseconds)
-    False -> Error("the time of day " <> time_text(value) <> " is out of range")
-  }
-}
-
 pub fn decode_time(
   value: Cell,
   description: TypeDescription,
@@ -176,26 +123,6 @@ pub fn decode_time(
 ) -> Result(TimeOfDay, DecodeIssue) {
   use microseconds <- try(int64_cell(value, description))
   Ok(time_of_microseconds(microseconds))
-}
-
-fn time_of_microseconds(microseconds: Int) -> TimeOfDay {
-  let seconds = microseconds / microseconds_per_second
-  TimeOfDay(
-    hours: seconds / 3600,
-    minutes: seconds % 3600 / 60,
-    seconds: seconds % 60,
-    nanoseconds: microseconds % microseconds_per_second * 1000,
-  )
-}
-
-fn time_text(value: TimeOfDay) -> String {
-  to_string(value.hours)
-  <> ":"
-  <> to_string(value.minutes)
-  <> ":"
-  <> to_string(value.seconds)
-  <> "."
-  <> to_string(value.nanoseconds)
 }
 
 // --- timetz -------------------------------------------------------------------
@@ -313,21 +240,6 @@ pub fn decode_infinite_timestamp(
   }
 }
 
-// Gleam's division rounds toward zero, so a time before the epoch moves
-// one second down to keep the nanoseconds positive.
-fn timestamp_of_microseconds(microseconds: Int) -> Timestamp {
-  let whole_seconds = microseconds / microseconds_per_second
-  let rest = microseconds % microseconds_per_second
-  let #(seconds, positive_rest) = case rest < 0 {
-    True -> #(whole_seconds - 1, rest + microseconds_per_second)
-    False -> #(whole_seconds, rest)
-  }
-  from_unix_seconds_and_nanoseconds(
-    postgres_epoch_unix_seconds + seconds,
-    positive_rest * 1000,
-  )
-}
-
 // --- interval -----------------------------------------------------------------
 
 pub fn accepts_interval(
@@ -353,36 +265,6 @@ pub fn encode_interval(
   }
 }
 
-fn is_infinite_interval(months: Int, days: Int, microseconds: Int) -> Bool {
-  {
-    months == int32_largest
-    && days == int32_largest
-    && microseconds == int64_largest
-  }
-  || {
-    months == int32_smallest
-    && days == int32_smallest
-    && microseconds == int64_smallest
-  }
-}
-
-fn encode_finite_interval(
-  months: Int,
-  days: Int,
-  microseconds: Int,
-) -> Result(Cell, String) {
-  case
-    in_int32(months)
-    && in_int32(days)
-    && microseconds >= int64_smallest
-    && microseconds <= int64_largest
-  {
-    True ->
-      Ok(Binary(<<microseconds:size(64), days:size(32), months:size(32)>>))
-    False -> Error("a part of the interval is out of range for PostgreSQL")
-  }
-}
-
 pub fn decode_interval(
   value: Cell,
   description: TypeDescription,
@@ -390,35 +272,6 @@ pub fn decode_interval(
 ) -> Result(Interval, DecodeIssue) {
   use #(months, days, microseconds) <- try(interval_parts(value, description))
   finite_interval(months, days, microseconds)
-}
-
-fn interval_parts(
-  value: Cell,
-  description: TypeDescription,
-) -> Result(#(Int, Int, Int), DecodeIssue) {
-  use bytes <- try(binary_bytes(value))
-  case bytes {
-    <<
-      microseconds:signed-size(64),
-      days:signed-size(32),
-      months:signed-size(32),
-    >> -> Ok(#(months, days, microseconds))
-    _ -> Error(wrong_size(description, bytes))
-  }
-}
-
-fn finite_interval(
-  months: Int,
-  days: Int,
-  microseconds: Int,
-) -> Result(Interval, DecodeIssue) {
-  case months, days, microseconds {
-    2_147_483_647, 2_147_483_647, 9_223_372_036_854_775_807 ->
-      Error(OutOfRange("infinity"))
-    -2_147_483_648, -2_147_483_648, -9_223_372_036_854_775_808 ->
-      Error(OutOfRange("-infinity"))
-    _, _, _ -> Ok(Interval(months:, days:, microseconds:))
-  }
 }
 
 // PostgreSQL 16 has no infinite interval: it reads these values as the
@@ -461,6 +314,153 @@ pub fn decode_infinite_interval(
     -2_147_483_648, -2_147_483_648, -9_223_372_036_854_775_808 ->
       Ok(NegativeInfinity)
     _, _, _ -> Ok(Finite(Interval(months:, days:, microseconds:)))
+  }
+}
+
+fn days_of_date(value: Date) -> Result(Int, String) {
+  case is_valid_date(value) {
+    False -> Error(date_text(value) <> " is not a valid date")
+    True -> days_in_range(value)
+  }
+}
+
+fn days_in_range(value: Date) -> Result(Int, String) {
+  let #(seconds, _) =
+    from_calendar(date: value, time: TimeOfDay(0, 0, 0, 0), offset: utc_offset)
+    |> to_unix_seconds_and_nanoseconds
+  let days = { seconds - postgres_epoch_unix_seconds } / seconds_per_day
+  case days > int32_smallest && days < int32_largest {
+    True -> Ok(days)
+    False -> Error(date_text(value) <> " is out of range for date")
+  }
+}
+
+fn date_of_days(days: Int) -> Date {
+  let #(found, _) =
+    from_unix_seconds(postgres_epoch_unix_seconds + days * seconds_per_day)
+    |> to_calendar(utc_offset)
+  found
+}
+
+fn date_text(value: Date) -> String {
+  to_string(value.year)
+  <> "-"
+  <> to_string(month_to_int(value.month))
+  <> "-"
+  <> to_string(value.day)
+}
+
+// A time of day as microseconds since midnight, rounded to the nearest
+// microsecond. PostgreSQL takes 24:00:00, and nothing later.
+fn microseconds_of_time(value: TimeOfDay) -> Result(Int, String) {
+  let TimeOfDay(hours:, minutes:, seconds:, nanoseconds:) = value
+  let microseconds =
+    { hours * 3600 + minutes * 60 + seconds }
+    * microseconds_per_second
+    + round_to_microseconds(nanoseconds)
+  case
+    hours >= 0
+    && minutes >= 0
+    && seconds >= 0
+    && nanoseconds >= 0
+    && microseconds <= microseconds_per_day
+  {
+    True -> Ok(microseconds)
+    False -> Error("the time of day " <> time_text(value) <> " is out of range")
+  }
+}
+
+fn time_of_microseconds(microseconds: Int) -> TimeOfDay {
+  let seconds = microseconds / microseconds_per_second
+  TimeOfDay(
+    hours: seconds / 3600,
+    minutes: seconds % 3600 / 60,
+    seconds: seconds % 60,
+    nanoseconds: microseconds % microseconds_per_second * 1000,
+  )
+}
+
+fn time_text(value: TimeOfDay) -> String {
+  to_string(value.hours)
+  <> ":"
+  <> to_string(value.minutes)
+  <> ":"
+  <> to_string(value.seconds)
+  <> "."
+  <> to_string(value.nanoseconds)
+}
+
+// Gleam's division rounds toward zero, so a time before the epoch moves
+// one second down to keep the nanoseconds positive.
+fn timestamp_of_microseconds(microseconds: Int) -> Timestamp {
+  let whole_seconds = microseconds / microseconds_per_second
+  let rest = microseconds % microseconds_per_second
+  let #(seconds, positive_rest) = case rest < 0 {
+    True -> #(whole_seconds - 1, rest + microseconds_per_second)
+    False -> #(whole_seconds, rest)
+  }
+  from_unix_seconds_and_nanoseconds(
+    postgres_epoch_unix_seconds + seconds,
+    positive_rest * 1000,
+  )
+}
+
+fn is_infinite_interval(months: Int, days: Int, microseconds: Int) -> Bool {
+  {
+    months == int32_largest
+    && days == int32_largest
+    && microseconds == int64_largest
+  }
+  || {
+    months == int32_smallest
+    && days == int32_smallest
+    && microseconds == int64_smallest
+  }
+}
+
+fn encode_finite_interval(
+  months: Int,
+  days: Int,
+  microseconds: Int,
+) -> Result(Cell, String) {
+  case
+    in_int32(months)
+    && in_int32(days)
+    && microseconds >= int64_smallest
+    && microseconds <= int64_largest
+  {
+    True ->
+      Ok(Binary(<<microseconds:size(64), days:size(32), months:size(32)>>))
+    False -> Error("a part of the interval is out of range for PostgreSQL")
+  }
+}
+
+fn interval_parts(
+  value: Cell,
+  description: TypeDescription,
+) -> Result(#(Int, Int, Int), DecodeIssue) {
+  use bytes <- try(binary_bytes(value))
+  case bytes {
+    <<
+      microseconds:signed-size(64),
+      days:signed-size(32),
+      months:signed-size(32),
+    >> -> Ok(#(months, days, microseconds))
+    _ -> Error(wrong_size(description, bytes))
+  }
+}
+
+fn finite_interval(
+  months: Int,
+  days: Int,
+  microseconds: Int,
+) -> Result(Interval, DecodeIssue) {
+  case months, days, microseconds {
+    2_147_483_647, 2_147_483_647, 9_223_372_036_854_775_807 ->
+      Error(OutOfRange("infinity"))
+    -2_147_483_648, -2_147_483_648, -9_223_372_036_854_775_808 ->
+      Error(OutOfRange("-infinity"))
+    _, _, _ -> Ok(Interval(months:, days:, microseconds:))
   }
 }
 

@@ -61,63 +61,6 @@ import matchers/extract_startup_message.{extract_startup_message}
 import matchers/extract_state_after.{extract_state_after}
 import matchers/not_contain_text.{not_contain_text}
 
-/// The tests of the login.
-pub fn tests() -> TestSuite {
-  describe("dream_postgres/internal/driver/login", [
-    group("the StartupMessage", map(startup_cases(), startup_test)),
-    group("settings that new refuses", map(config_error_cases(), config_test)),
-    group("client_nonce", [
-      client_nonce_test(),
-      it(
-        "sends a client nonce of 618 bytes, the longest, with SCRAM-SHA-256-PLUS",
-        fn() {
-          // Arrange
-          let config = build(pencil(RequireChannelBinding))
-
-          // Act and Assert
-          config
-          |> should
-          |> be_ok
-          |> extract_login_start(
-            nonce: <<0:size(4944)>>,
-            certificate_file: Some("rsa_sha512.der"),
-          )
-          |> extract_login_run([
-            AuthenticationSasl(["SCRAM-SHA-256", "SCRAM-SHA-256-PLUS"]),
-          ])
-          |> be_ok
-          |> be_equal(LoginRun(
-            [
-              sasl_initial_response_bytes("SCRAM-SHA-256-PLUS", <<
-                "p=tls-server-end-point,,n=,r=":utf8,
-                repeat("A", 824):utf8,
-              >>),
-            ],
-            None,
-          ))
-          |> or_fail_with("Expected the SASLInitialResponse of the nonce")
-        },
-      ),
-      client_nonce_too_long_test(),
-    ]),
-    group("start", map(start_error_cases(), start_error_test)),
-    group("logins that work", map(login_cases(), login_test)),
-    group("logins that fail", map(failure_cases(), login_test)),
-    group("channel binding", map(channel_binding_cases(), login_test)),
-    group("protocol version", map(protocol_cases(), login_test)),
-    group("messages that a step does not expect", {
-      map(unexpected_cases(), login_test)
-    }),
-    group("the password function", [
-      password_read_again_test(),
-    ]),
-    group("the password never prints", [
-      printed_config_test(),
-      ..map(state_cases(), state_test)
-    ]),
-  ])
-}
-
 // Values ----------------------------------------------------------------------
 
 /// The client nonce: the bytes 0 to 17, `AAECAwQFBgcICQoLDA0ODxAR` in base64.
@@ -215,6 +158,123 @@ type PasswordSetting {
   NoPasswordGiven
 }
 
+const proof_without_binding = "TiYDpRjdsbRebN57WRJ0zaT3zsO7iKC3PFBX+WsscT0="
+
+const signature_without_binding =
+  "v=AvBMH0OLqQw46G6e1bvWRKc3j4kiF9BIHq4zhXgikQU="
+
+const proof_with_flag_y = "msyn1LY0Oxyf+gll/EK7CSRK3qevfV2WO+EnTVvsmtY="
+
+const signature_with_flag_y = "v=XWerSOwJj3Jipqf9+ifSFHLsATHu/Paues7tk7jd0vc="
+
+const end_point_binding =
+  "cD10bHMtc2VydmVyLWVuZC1wb2ludCwsGWtpJLD+PZUvUNHkl3nPH9RfsMH6IB1iMsapkzkqGNU="
+
+const proof_with_end_point = "Fx0VuA3kaR3WQ4pqLtQ5uy0fXOuvt6uaMPY0dBUxApk="
+
+const signature_with_end_point = "v=5RkvOJ60zJ/bG+wNLVBrZJn0Ezt116/vOqCHGUeseBs="
+
+// The StartupMessage ----------------------------------------------------------
+
+type StartupCase {
+  StartupCase(name: String, settings: Settings, expected: BitArray)
+}
+
+// Settings that new refuses ---------------------------------------------------
+
+type ConfigCase {
+  ConfigCase(name: String, settings: Settings, error: ConfigError)
+}
+
+// start -----------------------------------------------------------------------
+
+type StartErrorCase {
+  StartErrorCase(
+    name: String,
+    channel_binding: ChannelBindingSetting,
+    client_nonce: BitArray,
+    error: LoginStartError,
+  )
+}
+
+// Logins ----------------------------------------------------------------------
+
+type LoginCase {
+  LoginCase(
+    name: String,
+    settings: Settings,
+    certificate_file: Option(String),
+    messages: List(BackendMessage(String)),
+    expected: Result(LoginRun, LoginError(String)),
+  )
+}
+
+// The password never prints ---------------------------------------------------
+
+type StateCase {
+  StateCase(name: String, messages: List(BackendMessage(String)))
+}
+
+/// The tests of the login.
+pub fn tests() -> TestSuite {
+  describe("dream_postgres/internal/driver/login", [
+    group("the StartupMessage", map(startup_cases(), startup_test)),
+    group("settings that new refuses", map(config_error_cases(), config_test)),
+    group("client_nonce", [
+      client_nonce_test(),
+      it(
+        "sends a client nonce of 618 bytes, the longest, with SCRAM-SHA-256-PLUS",
+        fn() {
+          // Arrange
+          let config = build(pencil(RequireChannelBinding))
+
+          // Act
+          let actual_value = config
+
+          // Assert
+          actual_value
+          |> should
+          |> be_ok
+          |> extract_login_start(
+            nonce: <<0:size(4944)>>,
+            certificate_file: Some("rsa_sha512.der"),
+          )
+          |> extract_login_run([
+            AuthenticationSasl(["SCRAM-SHA-256", "SCRAM-SHA-256-PLUS"]),
+          ])
+          |> be_ok
+          |> be_equal(LoginRun(
+            [
+              sasl_initial_response_bytes("SCRAM-SHA-256-PLUS", <<
+                "p=tls-server-end-point,,n=,r=":utf8,
+                repeat("A", 824):utf8,
+              >>),
+            ],
+            None,
+          ))
+          |> or_fail_with("Expected the SASLInitialResponse of the nonce")
+        },
+      ),
+      client_nonce_too_long_test(),
+    ]),
+    group("start", map(start_error_cases(), start_error_test)),
+    group("logins that work", map(login_cases(), login_test)),
+    group("logins that fail", map(failure_cases(), login_test)),
+    group("channel binding", map(channel_binding_cases(), login_test)),
+    group("protocol version", map(protocol_cases(), login_test)),
+    group("messages that a step does not expect", {
+      map(unexpected_cases(), login_test)
+    }),
+    group("the password function", [
+      password_read_again_test(),
+    ]),
+    group("the password never prints", [
+      printed_config_test(),
+      ..map(state_cases(), state_test)
+    ]),
+  ])
+}
+
 fn build(settings: Settings) -> Result(LoginConfig(String), ConfigError) {
   new(
     user: settings.user,
@@ -270,22 +330,6 @@ fn sasl_final(binding: String, proof: String) -> BitArray {
   >>)
 }
 
-const proof_without_binding = "TiYDpRjdsbRebN57WRJ0zaT3zsO7iKC3PFBX+WsscT0="
-
-const signature_without_binding =
-  "v=AvBMH0OLqQw46G6e1bvWRKc3j4kiF9BIHq4zhXgikQU="
-
-const proof_with_flag_y = "msyn1LY0Oxyf+gll/EK7CSRK3qevfV2WO+EnTVvsmtY="
-
-const signature_with_flag_y = "v=XWerSOwJj3Jipqf9+ifSFHLsATHu/Paues7tk7jd0vc="
-
-const end_point_binding =
-  "cD10bHMtc2VydmVyLWVuZC1wb2ludCwsGWtpJLD+PZUvUNHkl3nPH9RfsMH6IB1iMsapkzkqGNU="
-
-const proof_with_end_point = "Fx0VuA3kaR3WQ4pqLtQ5uy0fXOuvt6uaMPY0dBUxApk="
-
-const signature_with_end_point = "v=5RkvOJ60zJ/bG+wNLVBrZJn0Ezt116/vOqCHGUeseBs="
-
 fn ready_messages() -> List(BackendMessage(String)) {
   [
     AuthenticationOk,
@@ -318,19 +362,16 @@ fn scram_messages(signature: String) -> List(BackendMessage(String)) {
   ]
 }
 
-// The StartupMessage ----------------------------------------------------------
-
-type StartupCase {
-  StartupCase(name: String, settings: Settings, expected: BitArray)
-}
-
 fn startup_test(test_case: StartupCase) {
   it(test_case.name, fn() {
     // Arrange
     let config = build(test_case.settings)
 
-    // Act and Assert
-    config
+    // Act
+    let actual_value = config
+
+    // Assert
+    actual_value
     |> should
     |> be_ok
     |> extract_login_start(nonce:, certificate_file: None)
@@ -397,12 +438,6 @@ fn startup_cases() -> List(StartupCase) {
       ]),
     ),
   ]
-}
-
-// Settings that new refuses ---------------------------------------------------
-
-type ConfigCase {
-  ConfigCase(name: String, settings: Settings, error: ConfigError)
 }
 
 fn config_test(test_case: ConfigCase) {
@@ -543,24 +578,16 @@ fn client_nonce_too_long_test() {
   })
 }
 
-// start -----------------------------------------------------------------------
-
-type StartErrorCase {
-  StartErrorCase(
-    name: String,
-    channel_binding: ChannelBindingSetting,
-    client_nonce: BitArray,
-    error: LoginStartError,
-  )
-}
-
 fn start_error_test(test_case: StartErrorCase) {
   it(test_case.name, fn() {
     // Arrange
     let config = build(pencil(test_case.channel_binding))
 
-    // Act and Assert
-    config
+    // Act
+    let actual_value = config
+
+    // Assert
+    actual_value
     |> should
     |> be_ok
     |> extract_login_start(
@@ -584,18 +611,6 @@ fn start_error_cases() -> List(StartErrorCase) {
   ]
 }
 
-// Logins ----------------------------------------------------------------------
-
-type LoginCase {
-  LoginCase(
-    name: String,
-    settings: Settings,
-    certificate_file: Option(String),
-    messages: List(BackendMessage(String)),
-    expected: Result(LoginRun, LoginError(String)),
-  )
-}
-
 /// A login case that ends in a run gets a test of the run. A case that
 /// ends in an error gets a test of the error.
 fn login_test(test_case: LoginCase) {
@@ -610,8 +625,11 @@ fn login_run_test(test_case: LoginCase, expected: LoginRun) {
     // Arrange
     let config = build(test_case.settings)
 
-    // Act and Assert
-    config
+    // Act
+    let actual_value = config
+
+    // Assert
+    actual_value
     |> should
     |> be_ok
     |> extract_login_start(nonce:, certificate_file: test_case.certificate_file)
@@ -627,8 +645,11 @@ fn login_error_test(test_case: LoginCase, expected: LoginError(String)) {
     // Arrange
     let config = build(test_case.settings)
 
-    // Act and Assert
-    config
+    // Act
+    let actual_value = config
+
+    // Assert
+    actual_value
     |> should
     |> be_ok
     |> extract_login_start(nonce:, certificate_file: test_case.certificate_file)
@@ -1082,8 +1103,11 @@ fn password_read_again_test() {
       ))
     store_password("password", "pen\u{0000}cil")
 
-    // Act and Assert
-    config
+    // Act
+    let actual_value = config
+
+    // Assert
+    actual_value
     |> should
     |> be_ok
     |> extract_login_start(nonce:, certificate_file: None)
@@ -1092,12 +1116,6 @@ fn password_read_again_test() {
     |> be_equal(PasswordHasZeroByte)
     |> or_fail_with("Expected the zero byte of the second read to fail")
   })
-}
-
-// The password never prints ---------------------------------------------------
-
-type StateCase {
-  StateCase(name: String, messages: List(BackendMessage(String)))
 }
 
 fn printed_config_test() {
@@ -1120,8 +1138,11 @@ fn state_test(test_case: StateCase) {
     // Arrange
     let config = build(pencil(PreferChannelBinding))
 
-    // Act and Assert
-    config
+    // Act
+    let actual_value = config
+
+    // Assert
+    actual_value
     |> should
     |> be_ok
     |> extract_login_start(nonce:, certificate_file: None)

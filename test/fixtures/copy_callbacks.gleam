@@ -42,9 +42,12 @@ pub type MemoryPeak {
   MemoryPeak(connection: Int, queue: Int, caller: Int)
 }
 
-/// The error of a produce function or a fold whose wait got no answer.
-fn no_answer() -> ChunkError(String) {
-  ChunkFailed(ConnectionEnded(ConnectionLost(SocketFailed(SocketClosed))))
+// Callers that never end by themselves ----------------------------------------
+
+/// A caller process, not linked to the test, that runs `copy` and tells
+/// `started` what its function did.
+pub type CopyCaller(told) {
+  CopyCaller(pid: Pid, told: Subject(told))
 }
 
 // Data ------------------------------------------------------------------------
@@ -102,19 +105,6 @@ pub fn send_until_error(
   chunk: BitArray,
 ) -> Result(Nil, ChunkError(String)) {
   send_until_error_before(sender, chunk, now_milliseconds() + 30_000)
-}
-
-fn send_until_error_before(
-  sender: CopySender(String),
-  chunk: BitArray,
-  deadline: Int,
-) -> Result(Nil, ChunkError(String)) {
-  let expired = now_milliseconds() > deadline
-  case send_chunk(sender, chunk), expired {
-    Ok(Nil), True -> Ok(Nil)
-    Ok(Nil), False -> send_until_error_before(sender, chunk, deadline)
-    Error(error), _ -> Error(error)
-  }
 }
 
 /// Sends the binary COPY data of `binary_copy`.
@@ -189,19 +179,6 @@ pub fn send_twice_after_error(
   )
   send_until_error(sender, <<"2\ttwo\n":utf8>>)
   |> map_error(with_next_send(_, sender))
-}
-
-fn with_no_next(
-  error: ChunkError(String),
-) -> #(ChunkError(String), Result(Nil, ChunkError(String))) {
-  #(error, Ok(Nil))
-}
-
-fn with_next_send(
-  error: ChunkError(String),
-  sender: CopySender(String),
-) -> #(ChunkError(String), Result(Nil, ChunkError(String))) {
-  #(error, send_chunk(sender, <<"3\tthree\n":utf8>>))
 }
 
 /// Runs a `run_sql` call and a second COPY on the connection of the COPY, each
@@ -370,32 +347,6 @@ pub fn close_at_first_row(
   Ok(True)
 }
 
-fn watch_until_idle(
-  control: Connection(String),
-  pid: String,
-) -> Subject(Result(Nil, String)) {
-  let idle = new_subject()
-  spawn(fn() { tell_when_idle(control, pid, idle) })
-  idle
-}
-
-fn tell_when_idle(
-  control: Connection(String),
-  pid: String,
-  idle: Subject(Result(Nil, String)),
-) -> Nil {
-  send(idle, wait_for_idle_backend(control, pid))
-}
-
-fn await_idle(
-  idle: Subject(Result(Nil, String)),
-) -> Result(Nil, ChunkError(String)) {
-  receive(idle, 10_000)
-  |> replace_error("no answer")
-  |> flatten
-  |> replace_error(no_answer())
-}
-
 // Memory ----------------------------------------------------------------------
 
 /// Sends 1,000 chunks of 1,000 rows, about 16,000,000 bytes, samples the
@@ -413,19 +364,6 @@ pub fn load_chunks_sampling(
   Ok(Nil)
 }
 
-fn load_chunks(
-  sender: CopySender(String),
-  chunk: BitArray,
-  left: Int,
-  connection_pid: Pid,
-  peak: MemoryPeak,
-) -> Result(MemoryPeak, String) {
-  use <- guard(left == 0, Ok(peak))
-  use Nil <- try(send_chunk(sender, chunk) |> map_error(inspect))
-  use sampled <- try(sample_every(peak, left, 10, connection_pid))
-  load_chunks(sender, chunk, left - 1, connection_pid, sampled)
-}
-
 /// Counts the rows, and samples the memory after every 10,000 rows. A
 /// failed sample gives its reason as text.
 pub fn count_and_sample(
@@ -436,39 +374,6 @@ pub fn count_and_sample(
   let #(count, peak) = counted
   use sampled <- map(sample_every(peak, count, 10_000, connection_pid))
   #(count + 1, sampled)
-}
-
-fn sample_every(
-  peak: MemoryPeak,
-  number: Int,
-  interval: Int,
-  connection_pid: Pid,
-) -> Result(MemoryPeak, String) {
-  case number % interval {
-    0 -> sample_memory(peak, connection_pid)
-    _ -> Ok(peak)
-  }
-}
-
-fn sample_memory(
-  peak: MemoryPeak,
-  connection_pid: Pid,
-) -> Result(MemoryPeak, String) {
-  use #(connection_bytes, queue) <- try(memory_of(connection_pid))
-  use #(caller_bytes, _caller_queue) <- try(memory_of(self()))
-  Ok(MemoryPeak(
-    connection: max(peak.connection, connection_bytes),
-    queue: max(peak.queue, queue),
-    caller: max(peak.caller, caller_bytes),
-  ))
-}
-
-// Callers that never end by themselves ----------------------------------------
-
-/// A caller process, not linked to the test, that runs `copy` and tells
-/// `started` what its function did.
-pub type CopyCaller(told) {
-  CopyCaller(pid: Pid, told: Subject(told))
 }
 
 /// Starts a caller process that runs `copy`, with the subject where its
@@ -498,15 +403,6 @@ pub fn hang_after_rows(
   )
 }
 
-fn send_and_hang(
-  sender: CopySender(String),
-  started: Subject(String),
-) -> Result(Nil, ChunkError(String)) {
-  use Nil <- try(send_three_rows(sender))
-  send(started, "sent")
-  receive_forever(new_subject())
-}
-
 /// A COPY FROM STDIN into `hung` that sends rows until the server refuses
 /// one, tells the answer of that send, and waits forever.
 pub fn hang_after_refusal(
@@ -519,14 +415,6 @@ pub fn hang_after_refusal(
     Within(5000),
     refuse_and_hang(_, started),
   )
-}
-
-fn refuse_and_hang(
-  sender: CopySender(String),
-  started: Subject(Result(Nil, ChunkError(String))),
-) -> Result(Nil, ChunkError(String)) {
-  send(started, send_until_refused(sender))
-  receive_forever(new_subject())
 }
 
 /// A COPY TO STDOUT of 1,000,000 rows whose fold tells `row` at the first
@@ -542,15 +430,6 @@ pub fn hang_at_first_row(
     Nil,
     fn(value, row) { hang_at_row(value, row, started) },
   )
-}
-
-fn hang_at_row(
-  _value: Nil,
-  _row: BitArray,
-  started: Subject(String),
-) -> Result(Nil, Nil) {
-  send(started, "row")
-  receive_forever(new_subject())
 }
 
 // Setup hooks -----------------------------------------------------------------
@@ -598,4 +477,125 @@ pub fn failing_copy_out_setup(
     copy_to(connection, statement(sql), Within(5000), initial, fold)
     |> require_failure(connection, sql)
   }
+}
+
+/// The error of a produce function or a fold whose wait got no answer.
+fn no_answer() -> ChunkError(String) {
+  ChunkFailed(ConnectionEnded(ConnectionLost(SocketFailed(SocketClosed))))
+}
+
+fn send_until_error_before(
+  sender: CopySender(String),
+  chunk: BitArray,
+  deadline: Int,
+) -> Result(Nil, ChunkError(String)) {
+  let expired = now_milliseconds() > deadline
+  case send_chunk(sender, chunk), expired {
+    Ok(Nil), True -> Ok(Nil)
+    Ok(Nil), False -> send_until_error_before(sender, chunk, deadline)
+    Error(error), _ -> Error(error)
+  }
+}
+
+fn with_no_next(
+  error: ChunkError(String),
+) -> #(ChunkError(String), Result(Nil, ChunkError(String))) {
+  #(error, Ok(Nil))
+}
+
+fn with_next_send(
+  error: ChunkError(String),
+  sender: CopySender(String),
+) -> #(ChunkError(String), Result(Nil, ChunkError(String))) {
+  #(error, send_chunk(sender, <<"3\tthree\n":utf8>>))
+}
+
+fn watch_until_idle(
+  control: Connection(String),
+  pid: String,
+) -> Subject(Result(Nil, String)) {
+  let idle = new_subject()
+  spawn(fn() { tell_when_idle(control, pid, idle) })
+  idle
+}
+
+fn tell_when_idle(
+  control: Connection(String),
+  pid: String,
+  idle: Subject(Result(Nil, String)),
+) -> Nil {
+  send(idle, wait_for_idle_backend(control, pid))
+}
+
+fn await_idle(
+  idle: Subject(Result(Nil, String)),
+) -> Result(Nil, ChunkError(String)) {
+  receive(idle, 10_000)
+  |> replace_error("no answer")
+  |> flatten
+  |> replace_error(no_answer())
+}
+
+fn load_chunks(
+  sender: CopySender(String),
+  chunk: BitArray,
+  left: Int,
+  connection_pid: Pid,
+  peak: MemoryPeak,
+) -> Result(MemoryPeak, String) {
+  use <- guard(left == 0, Ok(peak))
+  use Nil <- try(send_chunk(sender, chunk) |> map_error(inspect))
+  use sampled <- try(sample_every(peak, left, 10, connection_pid))
+  load_chunks(sender, chunk, left - 1, connection_pid, sampled)
+}
+
+fn sample_every(
+  peak: MemoryPeak,
+  number: Int,
+  interval: Int,
+  connection_pid: Pid,
+) -> Result(MemoryPeak, String) {
+  case number % interval {
+    0 -> sample_memory(peak, connection_pid)
+    _ -> Ok(peak)
+  }
+}
+
+fn sample_memory(
+  peak: MemoryPeak,
+  connection_pid: Pid,
+) -> Result(MemoryPeak, String) {
+  use #(connection_bytes, queue) <- try(memory_of(connection_pid))
+  use #(caller_bytes, _caller_queue) <- try(memory_of(self()))
+  Ok(MemoryPeak(
+    connection: max(peak.connection, connection_bytes),
+    queue: max(peak.queue, queue),
+    caller: max(peak.caller, caller_bytes),
+  ))
+}
+
+fn send_and_hang(
+  sender: CopySender(String),
+  started: Subject(String),
+) -> Result(Nil, ChunkError(String)) {
+  use Nil <- try(send_three_rows(sender))
+  send(started, "sent")
+  receive_forever(new_subject())
+}
+
+fn refuse_and_hang(
+  sender: CopySender(String),
+  started: Subject(Result(Nil, ChunkError(String))),
+) -> Result(Nil, ChunkError(String)) {
+  send(started, send_until_refused(sender))
+  receive_forever(new_subject())
+}
+
+fn hang_at_row(
+  _value: Nil,
+  _row: BitArray,
+  started: Subject(String),
+) -> Result(Nil, Nil) {
+  send(started, "row")
+  receive_forever(new_subject())
 }

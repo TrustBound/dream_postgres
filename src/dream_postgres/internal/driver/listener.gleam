@@ -166,37 +166,6 @@ pub fn start(config: ListenerConfig) -> Result(Listener, StartError) {
   wait_until_opened(started, opened)
 }
 
-/// Waits for the end of the first attempt of the connection, or for the
-/// end of the registry, with no timer: the connection ends its attempt by
-/// its own setup deadline. After a failed attempt it also waits for the
-/// end of the registry, which stops at once after its session, so no
-/// process stays.
-fn wait_until_opened(
-  started: Started(Subject(ListenerProcessMessage)),
-  opened: Subject(Result(Nil, ConnectError(String))),
-) -> Result(Listener, StartError) {
-  let monitor = process.monitor(started.pid)
-  let opening =
-    new_selector()
-    |> select_map(opened, Opened)
-    |> select_specific_monitor(monitor, listener_down)
-  case selector_receive_forever(opening) {
-    Opened(Ok(Nil)) -> {
-      demonitor_process(monitor)
-      Ok(Listener(started.data))
-    }
-    Opened(Error(error)) -> {
-      selector_receive_forever(opening)
-      Error(ConnectFailed(error))
-    }
-    ListenerDown(reason) -> Error(ListenerNotStarted(InitExited(reason)))
-  }
-}
-
-fn listener_down(down: Down) -> Opening {
-  ListenerDown(down.reason)
-}
-
 /// The listener as a child of a gleam_otp supervisor: a supervisor of its
 /// own, with the strategy rest_for_one and two children. The first is the
 /// registry, registered under `name`. The second is the session. When the
@@ -234,35 +203,6 @@ pub fn supervised(
 ) -> ChildSpecification(Listener) {
   supervisor(fn() { start_supervisor(config, name) })
   |> restart(Transient)
-}
-
-/// The registry is significant: its normal end after `stop` shuts the
-/// supervisor down. Both children are transient: the session ends normally
-/// only when the registry closed it.
-fn start_supervisor(
-  config: ListenerConfig,
-  name: Name(ListenerProcessMessage),
-) -> Result(Started(Listener), actor.StartError) {
-  let registry =
-    worker(fn() { start_registry(config, Named(name)) })
-    |> restart(Transient)
-    |> significant(True)
-  let session =
-    worker(fn() { start_named_session(config, name) })
-    |> restart(Transient)
-  new(RestForOne)
-  |> auto_shutdown(AnySignificant)
-  |> add(registry)
-  |> add(session)
-  |> static_supervisor.start
-  |> map(started_listener(_, name))
-}
-
-fn started_listener(
-  started: Started(Supervisor),
-  name: Name(ListenerProcessMessage),
-) -> Started(Listener) {
-  Started(pid: started.pid, data: from_name(name))
 }
 
 /// The listener that runs, or will run, under a name. It makes the handle
@@ -307,18 +247,6 @@ pub fn monitor_registry(listener: Listener) -> Result(Monitor, ListenerError) {
   subject_owner(listener.subject)
   |> map(process.monitor)
   |> replace_error(ListenerProcessDown)
-}
-
-/// Finds the registry by its name once, so the session sends to its
-/// process ID. The supervisor starts the session after the registry, so
-/// the name has a process.
-fn start_named_session(
-  config: ListenerConfig,
-  name: Name(ListenerProcessMessage),
-) -> Result(Started(Subject(SessionMessage)), actor.StartError) {
-  named(name)
-  |> replace_error(InitFailed("the registry of the listener is gone"))
-  |> try(start_session(config, _))
 }
 
 /// Stops the listener and its connection.
@@ -373,13 +301,6 @@ pub fn subscribe(
   |> flatten
 }
 
-fn check_channel(channel: String) -> Result(Nil, ListenerError) {
-  case byte_size(<<channel:utf8>>) > longest_channel_bytes {
-    True -> Error(ChannelTooLong(channel))
-    False -> Ok(Nil)
-  }
-}
-
 /// Ends a subscription. When it was the last one of its channel, the
 /// session sends `UNLISTEN`.
 ///
@@ -398,6 +319,85 @@ pub fn unsubscribe(
 ) -> Result(Nil, UnsubscribeError) {
   call(listener, UnsubscribeRequest(subscription, _))
   |> replace_error(ListenerGone)
+}
+
+/// Waits for the end of the first attempt of the connection, or for the
+/// end of the registry, with no timer: the connection ends its attempt by
+/// its own setup deadline. After a failed attempt it also waits for the
+/// end of the registry, which stops at once after its session, so no
+/// process stays.
+fn wait_until_opened(
+  started: Started(Subject(ListenerProcessMessage)),
+  opened: Subject(Result(Nil, ConnectError(String))),
+) -> Result(Listener, StartError) {
+  let monitor = process.monitor(started.pid)
+  let opening =
+    new_selector()
+    |> select_map(opened, Opened)
+    |> select_specific_monitor(monitor, listener_down)
+  case selector_receive_forever(opening) {
+    Opened(Ok(Nil)) -> {
+      demonitor_process(monitor)
+      Ok(Listener(started.data))
+    }
+    Opened(Error(error)) -> {
+      selector_receive_forever(opening)
+      Error(ConnectFailed(error))
+    }
+    ListenerDown(reason) -> Error(ListenerNotStarted(InitExited(reason)))
+  }
+}
+
+fn listener_down(down: Down) -> Opening {
+  ListenerDown(down.reason)
+}
+
+/// The registry is significant: its normal end after `stop` shuts the
+/// supervisor down. Both children are transient: the session ends normally
+/// only when the registry closed it.
+fn start_supervisor(
+  config: ListenerConfig,
+  name: Name(ListenerProcessMessage),
+) -> Result(Started(Listener), actor.StartError) {
+  let registry =
+    worker(fn() { start_registry(config, Named(name)) })
+    |> restart(Transient)
+    |> significant(True)
+  let session =
+    worker(fn() { start_named_session(config, name) })
+    |> restart(Transient)
+  new(RestForOne)
+  |> auto_shutdown(AnySignificant)
+  |> add(registry)
+  |> add(session)
+  |> static_supervisor.start
+  |> map(started_listener(_, name))
+}
+
+fn started_listener(
+  started: Started(Supervisor),
+  name: Name(ListenerProcessMessage),
+) -> Started(Listener) {
+  Started(pid: started.pid, data: from_name(name))
+}
+
+/// Finds the registry by its name once, so the session sends to its
+/// process ID. The supervisor starts the session after the registry, so
+/// the name has a process.
+fn start_named_session(
+  config: ListenerConfig,
+  name: Name(ListenerProcessMessage),
+) -> Result(Started(Subject(SessionMessage)), actor.StartError) {
+  named(name)
+  |> replace_error(InitFailed("the registry of the listener is gone"))
+  |> try(start_session(config, _))
+}
+
+fn check_channel(channel: String) -> Result(Nil, ListenerError) {
+  case byte_size(<<channel:utf8>>) > longest_channel_bytes {
+    True -> Error(ChannelTooLong(channel))
+    False -> Ok(Nil)
+  }
 }
 
 /// Waits for the answer of the registry until it comes, or gives

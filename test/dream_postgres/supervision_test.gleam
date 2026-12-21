@@ -25,12 +25,16 @@ pub fn tests() -> TestSuite {
       // Arrange
       let name = create_pool_name("supervised_pool_answers")
 
-      // Act and assert
-      config(5441)
-      |> should
-      |> run_on_supervised_pool(name, fn(_supervisor) {
-        all(query("SELECT 1"), single(int), named_connection(name))
-      })
+      // Act
+      let actual_value =
+        config(5441)
+        |> should
+        |> run_on_supervised_pool(name, fn(_supervisor) {
+          all(query("SELECT 1"), single(int), named_connection(name))
+        })
+
+      // Assert
+      actual_value
       |> be_ok()
       |> be_equal([1])
       |> or_fail_with("Expected the named pool to answer SELECT 1")
@@ -39,19 +43,23 @@ pub fn tests() -> TestSuite {
       // Arrange
       let name = create_pool_name("supervised_pool_restarts")
 
-      // Act and assert
-      config(5441)
-      |> should
-      |> run_on_supervised_pool(name, fn(supervisor) {
-        let first_pool = named(pool_name_to_hidden(name))
-        map(first_pool, kill)
-        |> map(fn(_killed) { wait_for_restarts(supervisor) })
-        |> replace_error(PoolStopped)
-        |> try(fn(_restarted) {
-          all(query("SELECT 2"), single(int), named_connection(name))
-          |> map_error(fn(_failure) { PoolStopped })
+      // Act
+      let actual_value =
+        config(5441)
+        |> should
+        |> run_on_supervised_pool(name, fn(supervisor) {
+          let first_pool = named(pool_name_to_hidden(name))
+          map(first_pool, kill)
+          |> map(fn(_killed) { wait_for_restarts(supervisor) })
+          |> replace_error(PoolStopped)
+          |> try(fn(_restarted) {
+            all(query("SELECT 2"), single(int), named_connection(name))
+            |> map_error(fn(_failure) { PoolStopped })
+          })
         })
-      })
+
+      // Assert
+      actual_value
       |> be_ok()
       |> be_equal([2])
       |> or_fail_with(
@@ -59,9 +67,13 @@ pub fn tests() -> TestSuite {
       )
     }),
     it("refuses a config that cannot start, before any supervisor", fn() {
-      // Act and assert
-      config(70_000)
-      |> supervised_pool(name: create_pool_name("supervised_bad_port"))
+      // Act
+      let actual_value =
+        config(70_000)
+        |> supervised_pool(name: create_pool_name("supervised_bad_port"))
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()
@@ -70,12 +82,16 @@ pub fn tests() -> TestSuite {
       |> or_fail_with("Expected InvalidConfig(InvalidPort(70000))")
     }),
     it("gives PoolStopped while no pool runs under the name", fn() {
-      // Act and assert
-      all(
-        query("SELECT 1"),
-        single(int),
-        named_connection(create_pool_name("no_pool_runs_here")),
-      )
+      // Act
+      let actual_value =
+        all(
+          query("SELECT 1"),
+          single(int),
+          named_connection(create_pool_name("no_pool_runs_here")),
+        )
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()

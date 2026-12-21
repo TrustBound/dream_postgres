@@ -28,8 +28,11 @@ import snippets/codec_for_type.{codec_for_type}
 pub fn unit_tests() -> TestSuite {
   unit_describe("codec.standard_codecs", [
     unit_it("finds the int codec for int4", fn() {
-      // Act and assert
-      codec_for_type("int4")
+      // Act
+      let actual_value = codec_for_type("int4")
+
+      // Assert
+      actual_value
       |> should
       |> be_ok()
       |> be_equal(
@@ -43,8 +46,11 @@ pub fn unit_tests() -> TestSuite {
       |> or_fail_with("Expected the mapping of codec.int")
     }),
     unit_it("finds the finite date codec first for date", fn() {
-      // Act and assert
-      codec_for_type("date")
+      // Act
+      let actual_value = codec_for_type("date")
+
+      // Assert
+      actual_value
       |> should
       |> be_ok()
       |> be_equal(
@@ -61,16 +67,22 @@ pub fn unit_tests() -> TestSuite {
       |> or_fail_with("Expected the mapping of codec.date")
     }),
     unit_it("finds no codec for pg_snapshot", fn() {
-      // Act and assert
-      codec_for_type("pg_snapshot")
+      // Act
+      let actual_value = codec_for_type("pg_snapshot")
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> be_equal(Nil)
       |> or_fail_with("Expected no standard codec for pg_snapshot")
     }),
     unit_it("names imports that compile", fn() {
-      // Act and assert
-      standard_codecs()
+      // Act
+      let actual_value = standard_codecs()
+
+      // Assert
+      actual_value
       |> should
       |> match_imports_of_file("test/snippets/codec_mapping_imports.gleam")
       |> or_fail_with("Expected the imports of the imports snippet")
@@ -87,92 +99,136 @@ pub fn tests() -> TestSuite {
       group(group_name(version), [
         before_all(choose_version(version)),
         it("int reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          int
-          |> should
-          |> accept_mapped_types(sessions, "int")
+          // Act
+          let actual_value =
+            int
+            |> should
+            |> accept_mapped_types(sessions, "int")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected int to accept each type of its mapping")
         }),
         it("float reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          float
-          |> should
-          |> accept_mapped_types(sessions, "float")
+          // Act
+          let actual_value =
+            float
+            |> should
+            |> accept_mapped_types(sessions, "float")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected float to accept each type of its mapping")
         }),
         it("bool reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          bool
-          |> should
-          |> accept_mapped_types(sessions, "bool")
+          // Act
+          let actual_value =
+            bool
+            |> should
+            |> accept_mapped_types(sessions, "bool")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected bool to accept each type of its mapping")
         }),
         it("text reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          text
-          |> should
-          |> accept_mapped_types(sessions, "text")
+          // Act
+          let actual_value =
+            text
+            |> should
+            |> accept_mapped_types(sessions, "text")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected text to accept each type of its mapping")
         }),
         it("bytea reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          bytea
-          |> should
-          |> accept_mapped_types(sessions, "bytea")
+          // Act
+          let actual_value =
+            bytea
+            |> should
+            |> accept_mapped_types(sessions, "bytea")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected bytea to accept each type of its mapping")
         }),
         it("uuid reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          uuid
-          |> should
-          |> accept_mapped_types(sessions, "uuid")
+          // Act
+          let actual_value =
+            uuid
+            |> should
+            |> accept_mapped_types(sessions, "uuid")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected uuid to accept each type of its mapping")
         }),
         it("numeric reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          numeric
-          |> should
-          |> accept_mapped_types(sessions, "numeric")
+          // Act
+          let actual_value =
+            numeric
+            |> should
+            |> accept_mapped_types(sessions, "numeric")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected numeric to accept each type of its mapping")
         }),
         it("json reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          json
-          |> should
-          |> accept_mapped_types(sessions, "json")
+          // Act
+          let actual_value =
+            json
+            |> should
+            |> accept_mapped_types(sessions, "json")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected json to accept each type of its mapping")
         }),
         it("jsonb reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          jsonb
-          |> should
-          |> accept_mapped_types(sessions, "jsonb")
+          // Act
+          let actual_value =
+            jsonb
+            |> should
+            |> accept_mapped_types(sessions, "jsonb")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected jsonb to accept each type of its mapping")
         }),
         it("date reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          date
-          |> should
-          |> accept_mapped_types(sessions, "date")
+          // Act
+          let actual_value =
+            date
+            |> should
+            |> accept_mapped_types(sessions, "date")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected date to accept each type of its mapping")
         }),
         it(
           "date_or_infinite reads every PostgreSQL type of its mapping",
           fn(sessions) {
-            // Act and assert
-            date_or_infinite
-            |> should
-            |> accept_mapped_types(sessions, "date_or_infinite")
+            // Act
+            let actual_value =
+              date_or_infinite
+              |> should
+              |> accept_mapped_types(sessions, "date_or_infinite")
+
+            // Assert
+            actual_value
             |> be_equal([])
             |> or_fail_with(
               "Expected date_or_infinite to accept each type of its mapping",
@@ -180,20 +236,28 @@ pub fn tests() -> TestSuite {
           },
         ),
         it("time reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          time
-          |> should
-          |> accept_mapped_types(sessions, "time")
+          // Act
+          let actual_value =
+            time
+            |> should
+            |> accept_mapped_types(sessions, "time")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected time to accept each type of its mapping")
         }),
         it(
           "time_with_offset reads every PostgreSQL type of its mapping",
           fn(sessions) {
-            // Act and assert
-            time_with_offset
-            |> should
-            |> accept_mapped_types(sessions, "time_with_offset")
+            // Act
+            let actual_value =
+              time_with_offset
+              |> should
+              |> accept_mapped_types(sessions, "time_with_offset")
+
+            // Assert
+            actual_value
             |> be_equal([])
             |> or_fail_with(
               "Expected time_with_offset to accept each type of its mapping",
@@ -201,10 +265,14 @@ pub fn tests() -> TestSuite {
           },
         ),
         it("timestamp reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          timestamp
-          |> should
-          |> accept_mapped_types(sessions, "timestamp")
+          // Act
+          let actual_value =
+            timestamp
+            |> should
+            |> accept_mapped_types(sessions, "timestamp")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with(
             "Expected timestamp to accept each type of its mapping",
@@ -213,10 +281,14 @@ pub fn tests() -> TestSuite {
         it(
           "timestamp_or_infinite reads every PostgreSQL type of its mapping",
           fn(sessions) {
-            // Act and assert
-            timestamp_or_infinite
-            |> should
-            |> accept_mapped_types(sessions, "timestamp_or_infinite")
+            // Act
+            let actual_value =
+              timestamp_or_infinite
+              |> should
+              |> accept_mapped_types(sessions, "timestamp_or_infinite")
+
+            // Assert
+            actual_value
             |> be_equal([])
             |> or_fail_with(
               "Expected timestamp_or_infinite to accept each type of its mapping",
@@ -226,10 +298,14 @@ pub fn tests() -> TestSuite {
         it(
           "timestamp_with_time_zone reads every PostgreSQL type of its mapping",
           fn(sessions) {
-            // Act and assert
-            timestamp_with_time_zone
-            |> should
-            |> accept_mapped_types(sessions, "timestamp_with_time_zone")
+            // Act
+            let actual_value =
+              timestamp_with_time_zone
+              |> should
+              |> accept_mapped_types(sessions, "timestamp_with_time_zone")
+
+            // Assert
+            actual_value
             |> be_equal([])
             |> or_fail_with(
               "Expected timestamp_with_time_zone to accept each type of its mapping",
@@ -239,13 +315,17 @@ pub fn tests() -> TestSuite {
         it(
           "timestamp_with_time_zone_or_infinite reads every PostgreSQL type of its mapping",
           fn(sessions) {
-            // Act and assert
-            timestamp_with_time_zone_or_infinite
-            |> should
-            |> accept_mapped_types(
-              sessions,
-              "timestamp_with_time_zone_or_infinite",
-            )
+            // Act
+            let actual_value =
+              timestamp_with_time_zone_or_infinite
+              |> should
+              |> accept_mapped_types(
+                sessions,
+                "timestamp_with_time_zone_or_infinite",
+              )
+
+            // Assert
+            actual_value
             |> be_equal([])
             |> or_fail_with(
               "Expected timestamp_with_time_zone_or_infinite to accept each type of its mapping",
@@ -253,10 +333,14 @@ pub fn tests() -> TestSuite {
           },
         ),
         it("interval reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          interval
-          |> should
-          |> accept_mapped_types(sessions, "interval")
+          // Act
+          let actual_value =
+            interval
+            |> should
+            |> accept_mapped_types(sessions, "interval")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with(
             "Expected interval to accept each type of its mapping",
@@ -265,10 +349,14 @@ pub fn tests() -> TestSuite {
         it(
           "interval_or_infinite reads every PostgreSQL type of its mapping",
           fn(sessions) {
-            // Act and assert
-            interval_or_infinite
-            |> should
-            |> accept_mapped_types(sessions, "interval_or_infinite")
+            // Act
+            let actual_value =
+              interval_or_infinite
+              |> should
+              |> accept_mapped_types(sessions, "interval_or_infinite")
+
+            // Assert
+            actual_value
             |> be_equal([])
             |> or_fail_with(
               "Expected interval_or_infinite to accept each type of its mapping",
@@ -278,10 +366,14 @@ pub fn tests() -> TestSuite {
         it(
           "ip_network reads every PostgreSQL type of its mapping",
           fn(sessions) {
-            // Act and assert
-            ip_network
-            |> should
-            |> accept_mapped_types(sessions, "ip_network")
+            // Act
+            let actual_value =
+              ip_network
+              |> should
+              |> accept_mapped_types(sessions, "ip_network")
+
+            // Assert
+            actual_value
             |> be_equal([])
             |> or_fail_with(
               "Expected ip_network to accept each type of its mapping",
@@ -291,10 +383,14 @@ pub fn tests() -> TestSuite {
         it(
           "mac_address reads every PostgreSQL type of its mapping",
           fn(sessions) {
-            // Act and assert
-            mac_address
-            |> should
-            |> accept_mapped_types(sessions, "mac_address")
+            // Act
+            let actual_value =
+              mac_address
+              |> should
+              |> accept_mapped_types(sessions, "mac_address")
+
+            // Assert
+            actual_value
             |> be_equal([])
             |> or_fail_with(
               "Expected mac_address to accept each type of its mapping",
@@ -304,10 +400,14 @@ pub fn tests() -> TestSuite {
         it(
           "bit_string reads every PostgreSQL type of its mapping",
           fn(sessions) {
-            // Act and assert
-            bit_string
-            |> should
-            |> accept_mapped_types(sessions, "bit_string")
+            // Act
+            let actual_value =
+              bit_string
+              |> should
+              |> accept_mapped_types(sessions, "bit_string")
+
+            // Assert
+            actual_value
             |> be_equal([])
             |> or_fail_with(
               "Expected bit_string to accept each type of its mapping",
@@ -315,46 +415,66 @@ pub fn tests() -> TestSuite {
           },
         ),
         it("tid reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          tid
-          |> should
-          |> accept_mapped_types(sessions, "tid")
+          // Act
+          let actual_value =
+            tid
+            |> should
+            |> accept_mapped_types(sessions, "tid")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected tid to accept each type of its mapping")
         }),
         it("hstore() reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          hstore()
-          |> should
-          |> accept_mapped_types(sessions, "hstore()")
+          // Act
+          let actual_value =
+            hstore()
+            |> should
+            |> accept_mapped_types(sessions, "hstore()")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with(
             "Expected hstore() to accept each type of its mapping",
           )
         }),
         it("point reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          point
-          |> should
-          |> accept_mapped_types(sessions, "point")
+          // Act
+          let actual_value =
+            point
+            |> should
+            |> accept_mapped_types(sessions, "point")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected point to accept each type of its mapping")
         }),
         it("line reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          line
-          |> should
-          |> accept_mapped_types(sessions, "line")
+          // Act
+          let actual_value =
+            line
+            |> should
+            |> accept_mapped_types(sessions, "line")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected line to accept each type of its mapping")
         }),
         it(
           "line_segment reads every PostgreSQL type of its mapping",
           fn(sessions) {
-            // Act and assert
-            line_segment
-            |> should
-            |> accept_mapped_types(sessions, "line_segment")
+            // Act
+            let actual_value =
+              line_segment
+              |> should
+              |> accept_mapped_types(sessions, "line_segment")
+
+            // Assert
+            actual_value
             |> be_equal([])
             |> or_fail_with(
               "Expected line_segment to accept each type of its mapping",
@@ -362,44 +482,64 @@ pub fn tests() -> TestSuite {
           },
         ),
         it("box reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          box
-          |> should
-          |> accept_mapped_types(sessions, "box")
+          // Act
+          let actual_value =
+            box
+            |> should
+            |> accept_mapped_types(sessions, "box")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected box to accept each type of its mapping")
         }),
         it("path reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          path
-          |> should
-          |> accept_mapped_types(sessions, "path")
+          // Act
+          let actual_value =
+            path
+            |> should
+            |> accept_mapped_types(sessions, "path")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected path to accept each type of its mapping")
         }),
         it("polygon reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          polygon
-          |> should
-          |> accept_mapped_types(sessions, "polygon")
+          // Act
+          let actual_value =
+            polygon
+            |> should
+            |> accept_mapped_types(sessions, "polygon")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected polygon to accept each type of its mapping")
         }),
         it("circle reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          circle
-          |> should
-          |> accept_mapped_types(sessions, "circle")
+          // Act
+          let actual_value =
+            circle
+            |> should
+            |> accept_mapped_types(sessions, "circle")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected circle to accept each type of its mapping")
         }),
         it(
           "text_search_vector reads every PostgreSQL type of its mapping",
           fn(sessions) {
-            // Act and assert
-            text_search_vector
-            |> should
-            |> accept_mapped_types(sessions, "text_search_vector")
+            // Act
+            let actual_value =
+              text_search_vector
+              |> should
+              |> accept_mapped_types(sessions, "text_search_vector")
+
+            // Assert
+            actual_value
             |> be_equal([])
             |> or_fail_with(
               "Expected text_search_vector to accept each type of its mapping",
@@ -409,10 +549,14 @@ pub fn tests() -> TestSuite {
         it(
           "text_search_query reads every PostgreSQL type of its mapping",
           fn(sessions) {
-            // Act and assert
-            text_search_query
-            |> should
-            |> accept_mapped_types(sessions, "text_search_query")
+            // Act
+            let actual_value =
+              text_search_query
+              |> should
+              |> accept_mapped_types(sessions, "text_search_query")
+
+            // Assert
+            actual_value
             |> be_equal([])
             |> or_fail_with(
               "Expected text_search_query to accept each type of its mapping",
@@ -420,38 +564,54 @@ pub fn tests() -> TestSuite {
           },
         ),
         it("xml reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          xml
-          |> should
-          |> accept_mapped_types(sessions, "xml")
+          // Act
+          let actual_value =
+            xml
+            |> should
+            |> accept_mapped_types(sessions, "xml")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected xml to accept each type of its mapping")
         }),
         it("json_path reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          json_path
-          |> should
-          |> accept_mapped_types(sessions, "json_path")
+          // Act
+          let actual_value =
+            json_path
+            |> should
+            |> accept_mapped_types(sessions, "json_path")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with(
             "Expected json_path to accept each type of its mapping",
           )
         }),
         it("money reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          money
-          |> should
-          |> accept_mapped_types(sessions, "money")
+          // Act
+          let actual_value =
+            money
+            |> should
+            |> accept_mapped_types(sessions, "money")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected money to accept each type of its mapping")
         }),
         it(
           "log_sequence_number reads every PostgreSQL type of its mapping",
           fn(sessions) {
-            // Act and assert
-            log_sequence_number
-            |> should
-            |> accept_mapped_types(sessions, "log_sequence_number")
+            // Act
+            let actual_value =
+              log_sequence_number
+              |> should
+              |> accept_mapped_types(sessions, "log_sequence_number")
+
+            // Assert
+            actual_value
             |> be_equal([])
             |> or_fail_with(
               "Expected log_sequence_number to accept each type of its mapping",
@@ -461,10 +621,14 @@ pub fn tests() -> TestSuite {
         it(
           "transaction_id reads every PostgreSQL type of its mapping",
           fn(sessions) {
-            // Act and assert
-            transaction_id
-            |> should
-            |> accept_mapped_types(sessions, "transaction_id")
+            // Act
+            let actual_value =
+              transaction_id
+              |> should
+              |> accept_mapped_types(sessions, "transaction_id")
+
+            // Assert
+            actual_value
             |> be_equal([])
             |> or_fail_with(
               "Expected transaction_id to accept each type of its mapping",
@@ -474,10 +638,14 @@ pub fn tests() -> TestSuite {
         it(
           "label_path reads every PostgreSQL type of its mapping",
           fn(sessions) {
-            // Act and assert
-            label_path
-            |> should
-            |> accept_mapped_types(sessions, "label_path")
+            // Act
+            let actual_value =
+              label_path
+              |> should
+              |> accept_mapped_types(sessions, "label_path")
+
+            // Assert
+            actual_value
             |> be_equal([])
             |> or_fail_with(
               "Expected label_path to accept each type of its mapping",
@@ -487,10 +655,14 @@ pub fn tests() -> TestSuite {
         it(
           "label_path_query reads every PostgreSQL type of its mapping",
           fn(sessions) {
-            // Act and assert
-            label_path_query
-            |> should
-            |> accept_mapped_types(sessions, "label_path_query")
+            // Act
+            let actual_value =
+              label_path_query
+              |> should
+              |> accept_mapped_types(sessions, "label_path_query")
+
+            // Assert
+            actual_value
             |> be_equal([])
             |> or_fail_with(
               "Expected label_path_query to accept each type of its mapping",
@@ -500,10 +672,14 @@ pub fn tests() -> TestSuite {
         it(
           "label_path_text_query reads every PostgreSQL type of its mapping",
           fn(sessions) {
-            // Act and assert
-            label_path_text_query
-            |> should
-            |> accept_mapped_types(sessions, "label_path_text_query")
+            // Act
+            let actual_value =
+              label_path_text_query
+              |> should
+              |> accept_mapped_types(sessions, "label_path_text_query")
+
+            // Assert
+            actual_value
             |> be_equal([])
             |> or_fail_with(
               "Expected label_path_text_query to accept each type of its mapping",
@@ -511,20 +687,28 @@ pub fn tests() -> TestSuite {
           },
         ),
         it("vector reads every PostgreSQL type of its mapping", fn(sessions) {
-          // Act and assert
-          vector
-          |> should
-          |> accept_mapped_types(sessions, "vector")
+          // Act
+          let actual_value =
+            vector
+            |> should
+            |> accept_mapped_types(sessions, "vector")
+
+          // Assert
+          actual_value
           |> be_equal([])
           |> or_fail_with("Expected vector to accept each type of its mapping")
         }),
         it(
           "half_vector reads every PostgreSQL type of its mapping",
           fn(sessions) {
-            // Act and assert
-            half_vector
-            |> should
-            |> accept_mapped_types(sessions, "half_vector")
+            // Act
+            let actual_value =
+              half_vector
+              |> should
+              |> accept_mapped_types(sessions, "half_vector")
+
+            // Assert
+            actual_value
             |> be_equal([])
             |> or_fail_with(
               "Expected half_vector to accept each type of its mapping",
@@ -534,10 +718,14 @@ pub fn tests() -> TestSuite {
         it(
           "sparse_vector reads every PostgreSQL type of its mapping",
           fn(sessions) {
-            // Act and assert
-            sparse_vector
-            |> should
-            |> accept_mapped_types(sessions, "sparse_vector")
+            // Act
+            let actual_value =
+              sparse_vector
+              |> should
+              |> accept_mapped_types(sessions, "sparse_vector")
+
+            // Assert
+            actual_value
             |> be_equal([])
             |> or_fail_with(
               "Expected sparse_vector to accept each type of its mapping",

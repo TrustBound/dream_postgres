@@ -60,321 +60,6 @@ pub opaque type Codec(a) {
   Codec(hidden: codec_type.Codec(a))
 }
 
-/// Gets the name of a codec, such as `int` or `nullable text`.
-///
-/// Returns the name that errors such as `ParameterTypeMismatch` use for the
-/// codec.
-///
-/// ### Name an optional text codec <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/codec_name_label.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_postgres/codec.{get_codec_name, nullable, text}
-///
-/// /// The name of an optional text codec, as errors name it.
-/// pub fn get_optional_text_name() -> String {
-///   get_codec_name(nullable(text))
-/// }
-/// ```
-pub fn get_codec_name(codec: Codec(a)) -> String {
-  name(codec.hidden)
-}
-
-/// The hidden codec inside the codec, for the modules of this package.
-@internal
-pub fn codec_to_hidden(codec: Codec(a)) -> codec_type.Codec(a) {
-  codec.hidden
-}
-
-/// The codec of a hidden codec, for the modules of this package.
-@internal
-pub fn hidden_to_codec(hidden: codec_type.Codec(a)) -> Codec(a) {
-  Codec(hidden:)
-}
-
-/// A value of the codec's type, for a query that is built only to be
-/// checked, such as a query of `boot_check.query_check`. A check uses the
-/// codec of a parameter, never its value.
-///
-/// ### Make the checks of the queries of a module <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/user_checks.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_postgres/boot_check.{type QueryCheck, command_check, query_check}
-/// import dream_postgres/codec.{get_codec_placeholder, int, text}
-/// import dream_postgres/query.{named, parameter, query}
-/// import dream_postgres/row.{column, row}
-///
-/// /// The checks of the queries of the user module. A check uses the codec of
-/// /// each parameter, not its value, so each value is a placeholder.
-/// pub fn queries() -> List(QueryCheck) {
-///   [
-///     query("SELECT id, email FROM users WHERE id = $1")
-///       |> named("user.find")
-///       |> parameter(int, get_codec_placeholder(int))
-///       |> query_check({
-///         use id <- column(int)
-///         use email <- column(text)
-///         row(#(id, email))
-///       }),
-///     query("DELETE FROM users WHERE id = $1")
-///       |> named("user.delete")
-///       |> parameter(int, get_codec_placeholder(int))
-///       |> command_check,
-///   ]
-/// }
-/// ```
-pub fn get_codec_placeholder(codec: Codec(a)) -> a {
-  codec_type.placeholder(codec.hidden)
-}
-
-// --- Combinators -------------------------------------------------------------
-
-/// A codec that also takes NULL, as `None`.
-pub fn nullable(inner: Codec(a)) -> Codec(Option(a)) {
-  let hidden_inner = inner.hidden
-  let inner_encode = encode_function(hidden_inner)
-  let inner_decode = decode_function(hidden_inner)
-  new(
-    name: "nullable " <> name(hidden_inner),
-    gleam_type: "Option(" <> codec_type.gleam_type(hidden_inner) <> ")",
-    format: format(hidden_inner),
-    accepts: accepts_function(hidden_inner),
-    encode: fn(value, description, lookup) {
-      case value {
-        Some(present) -> inner_encode(present, description, lookup)
-        None -> Ok(Null)
-      }
-    },
-    decode: fn(value, description, lookup) {
-      case value {
-        Null -> Ok(None)
-        Binary(..) | Text(..) ->
-          inner_decode(value, description, lookup) |> result.map(Some)
-      }
-    },
-    placeholder: None,
-    reading: wrapped_reading(hidden_inner, OptionOrigin, fn(content, origin) {
-      read_option(hidden_inner, content, origin)
-    }),
-  )
-  |> Codec
-}
-
-fn read_option(
-  inner: codec_type.Codec(a),
-  content: Dynamic,
-  origin: Origin,
-) -> Result(Option(a), ReadIssue) {
-  case origin {
-    OptionOrigin(inner: inner_origin) ->
-      read_present(inner, coerce(content), inner_origin)
-    _ -> Error(NotSameType)
-  }
-}
-
-fn read_present(
-  inner: codec_type.Codec(a),
-  value: Option(Dynamic),
-  origin: Origin,
-) -> Result(Option(a), ReadIssue) {
-  case value {
-    Some(present) -> read(inner, present, origin) |> result.map(Some)
-    None -> Ok(None)
-  }
-}
-
-/// A codec of a one-dimensional array, as a `List`. An element that is NULL
-/// needs a nullable element codec:
-///
-/// ### An array whose elements can be NULL <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/scores_codec.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_postgres/codec.{type Codec, array, int, nullable}
-/// import gleam/option.{type Option}
-///
-/// /// A codec of `int4[]` whose elements can be NULL.
-/// pub fn scores_codec() -> Codec(List(Option(Int))) {
-///   array(nullable(int))
-/// }
-/// ```
-pub fn array(element: Codec(a)) -> Codec(List(a)) {
-  element.hidden
-  |> array.array
-  |> Codec
-}
-
-/// A codec of a PostgreSQL enum. The labels must be the labels of the
-/// enum type in the database, all of them, or the check before the run
-/// refuses the query.
-///
-/// ### A codec of an enum type <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/mood_codec.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_postgres/codec.{type Codec, enum}
-///
-/// /// The values of the PostgreSQL enum
-/// /// `CREATE TYPE mood AS ENUM ('happy', 'sad')`.
-/// pub type Mood {
-///   Happy
-///   Sad
-/// }
-///
-/// /// Every label of the enum, each with its value.
-/// pub fn mood_codec() -> Codec(Mood) {
-///   enum("mood", #(Happy, "happy"), [#(Sad, "sad")])
-/// }
-/// ```
-pub fn enum(
-  type_name: String,
-  first: #(a, String),
-  rest: List(#(a, String)),
-) -> Codec(a) {
-  let values = [first, ..rest]
-  let labels = list.map(values, fn(pair) { pair.1 })
-  new(
-    name: "enum " <> type_name,
-    gleam_type: type_name,
-    format: BinaryFormat,
-    accepts: fn(description, _lookup) {
-      accepts_enum(description, type_name, labels)
-    },
-    encode: fn(value, _description, _lookup) {
-      encode_enum_label(values, value, type_name)
-    },
-    decode: fn(value, _description, _lookup) {
-      use label <- try(utf8_text(value))
-      decode_enum_label(values, label)
-    },
-    placeholder: first.0,
-    reading: text_reading(enum_label(values, _, type_name), parse_enum_label(
-      values,
-      _,
-    )),
-  )
-  |> Codec
-}
-
-fn accepts_enum(
-  description: TypeDescription,
-  type_name: String,
-  labels: List(String),
-) -> Bool {
-  case description.kind {
-    Enum(labels: database_labels) ->
-      description.name == type_name
-      && sort(database_labels, compare) == sort(labels, compare)
-    Base
-    | Composite(..)
-    | Domain(..)
-    | Range(..)
-    | Multirange(..)
-    | Array(..)
-    | Pseudo -> False
-  }
-}
-
-fn encode_enum_label(
-  values: List(#(a, String)),
-  value: a,
-  type_name: String,
-) -> Result(Cell, String) {
-  enum_label(values, value, type_name)
-  |> result.map(fn(label) { Binary(from_string(label)) })
-}
-
-fn enum_label(
-  values: List(#(a, String)),
-  value: a,
-  type_name: String,
-) -> Result(String, String) {
-  case find(values, fn(pair) { pair.0 == value }) {
-    Ok(#(_, label)) -> Ok(label)
-    Error(Nil) -> Error("the value is not one of the labels of " <> type_name)
-  }
-}
-
-fn decode_enum_label(
-  values: List(#(a, String)),
-  label: String,
-) -> Result(a, DecodeIssue) {
-  parse_enum_label(values, label) |> map_error(Malformed)
-}
-
-fn parse_enum_label(
-  values: List(#(a, String)),
-  label: String,
-) -> Result(a, String) {
-  case find(values, fn(pair) { pair.1 == label }) {
-    Ok(#(found, _)) -> Ok(found)
-    Error(Nil) -> Error("the label " <> label <> " is not a label of the codec")
-  }
-}
-
-/// A codec of a type that Dream Postgres has no codec for, such as an
-/// extension's type. It also gives a type a Gleam type of your own. It
-/// reads and writes the type's text form. This example reads an `ltree`
-/// path as its labels, where `label_path` gives the text.
-///
-/// ### A codec of the ltree extension <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/ltree_codec.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_postgres/codec.{type Codec, custom}
-/// import gleam/list
-/// import gleam/string
-///
-/// /// A path of the ltree extension, such as `top.science.physics`.
-/// pub type Path {
-///   Path(labels: List(String))
-/// }
-///
-/// pub fn ltree_codec() -> Codec(Path) {
-///   custom(
-///     type_name: "ltree",
-///     to_text: path_to_string,
-///     from_text: path_from_string,
-///     placeholder: Path([]),
-///   )
-/// }
-///
-/// fn path_to_string(path: Path) -> String {
-///   string.join(path.labels, ".")
-/// }
-///
-/// fn path_from_string(text: String) -> Result(Path, String) {
-///   let labels = string.split(text, ".")
-///   case list.contains(labels, "") {
-///     True -> Error("an ltree path has an empty label: " <> text)
-///     False -> Ok(Path(labels))
-///   }
-/// }
-/// ```
-pub fn custom(
-  type_name type_name: String,
-  to_text to_text: fn(a) -> String,
-  from_text from_text: fn(String) -> Result(a, String),
-  placeholder placeholder: a,
-) -> Codec(a) {
-  new(
-    name: type_name,
-    gleam_type: type_name,
-    format: TextFormat,
-    accepts: fn(description, _lookup) { description.name == type_name },
-    encode: fn(value, _description, _lookup) {
-      Ok(Text(from_string(to_text(value))))
-    },
-    decode: fn(value, _description, _lookup) {
-      use text <- try(utf8_text(value))
-      from_text(text) |> map_error(Malformed)
-    },
-    placeholder:,
-    reading: text_reading(custom_text(to_text, _), from_text),
-  )
-  |> Codec
-}
-
-fn custom_text(to_text: fn(a) -> String, value: a) -> Result(String, String) {
-  Ok(to_text(value))
-}
-
 // --- Standard codecs ----------------------------------------------------------
 
 /// `int2`, `int4`, `int8` and `oid`, as `Int`. A value that does not fit
@@ -477,13 +162,6 @@ pub const bit_string = Codec(hidden: codec_type.bit_string)
 /// `tid`, as a `Tid`.
 pub const tid = Codec(hidden: tid_codec)
 
-/// The extension type `hstore`, as a `Dict` of keys to values that can be
-/// NULL. A function, because a constant cannot hold a `Dict`.
-pub fn hstore() -> Codec(Dict(String, Option(String))) {
-  hstore.hstore()
-  |> Codec
-}
-
 /// `point`, as a `Point`.
 pub const point = Codec(hidden: codec_type.point)
 
@@ -504,34 +182,6 @@ pub const polygon = Codec(hidden: codec_type.polygon)
 
 /// `circle`, as a `Circle`.
 pub const circle = Codec(hidden: codec_type.circle)
-
-/// A codec of a range of the element codec's type, for any range type
-/// whose element the element codec takes:
-///
-/// ### A codec of a date range <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/booking_period_codec.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_postgres/codec.{type Codec, date, range}
-/// import dream_postgres/range.{type Range}
-/// import gleam/time/calendar.{type Date}
-///
-/// /// A codec of `daterange`.
-/// pub fn booking_period_codec() -> Codec(Range(Date)) {
-///   range(date)
-/// }
-/// ```
-pub fn range(element: Codec(a)) -> Codec(Range(a)) {
-  element.hidden
-  |> range_codecs.range
-  |> Codec
-}
-
-/// A codec of a multirange, as a list of ranges.
-pub fn multirange(element: Codec(a)) -> Codec(List(Range(a))) {
-  element.hidden
-  |> range_codecs.multirange
-  |> Codec
-}
 
 /// `tsvector`, as a list of lexemes.
 pub const text_search_vector = Codec(hidden: codec_type.text_search_vector)
@@ -566,6 +216,285 @@ pub opaque type Field {
   Field(hidden: Value)
 }
 
+/// What a standard codec reads, for a code generator: the PostgreSQL types
+/// it accepts, the Gleam type it gives, the code that names it, and the
+/// import lines that the code and the type need.
+pub type CodecMapping {
+  CodecMapping(
+    postgres_types: List(String),
+    gleam_type: String,
+    code: String,
+    imports: List(String),
+  )
+}
+
+/// Gets the name of a codec, such as `int` or `nullable text`.
+///
+/// Returns the name that errors such as `ParameterTypeMismatch` use for the
+/// codec.
+///
+/// ### Name an optional text codec <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/codec_name_label.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/codec.{get_codec_name, nullable, text}
+///
+/// /// The name of an optional text codec, as errors name it.
+/// pub fn get_optional_text_name() -> String {
+///   get_codec_name(nullable(text))
+/// }
+/// ```
+pub fn get_codec_name(codec: Codec(a)) -> String {
+  name(codec.hidden)
+}
+
+/// The hidden codec inside the codec, for the modules of this package.
+@internal
+pub fn codec_to_hidden(codec: Codec(a)) -> codec_type.Codec(a) {
+  codec.hidden
+}
+
+/// The codec of a hidden codec, for the modules of this package.
+@internal
+pub fn hidden_to_codec(hidden: codec_type.Codec(a)) -> Codec(a) {
+  Codec(hidden:)
+}
+
+/// A value of the codec's type, for a query that is built only to be
+/// checked, such as a query of `boot_check.query_check`. A check uses the
+/// codec of a parameter, never its value.
+///
+/// ### Make the checks of the queries of a module <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/user_checks.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/boot_check.{type QueryCheck, command_check, query_check}
+/// import dream_postgres/codec.{get_codec_placeholder, int, text}
+/// import dream_postgres/query.{named, parameter, query}
+/// import dream_postgres/row.{column, row}
+///
+/// /// The checks of the queries of the user module. A check uses the codec of
+/// /// each parameter, not its value, so each value is a placeholder.
+/// pub fn queries() -> List(QueryCheck) {
+///   [
+///     query("SELECT id, email FROM users WHERE id = $1")
+///       |> named("user.find")
+///       |> parameter(int, get_codec_placeholder(int))
+///       |> query_check({
+///         use id <- column(int)
+///         use email <- column(text)
+///         row(#(id, email))
+///       }),
+///     query("DELETE FROM users WHERE id = $1")
+///       |> named("user.delete")
+///       |> parameter(int, get_codec_placeholder(int))
+///       |> command_check,
+///   ]
+/// }
+/// ```
+pub fn get_codec_placeholder(codec: Codec(a)) -> a {
+  codec_type.placeholder(codec.hidden)
+}
+
+// --- Combinators -------------------------------------------------------------
+
+/// A codec that also takes NULL, as `None`.
+pub fn nullable(inner: Codec(a)) -> Codec(Option(a)) {
+  let hidden_inner = inner.hidden
+  let inner_encode = encode_function(hidden_inner)
+  let inner_decode = decode_function(hidden_inner)
+  new(
+    name: "nullable " <> name(hidden_inner),
+    gleam_type: "Option(" <> codec_type.gleam_type(hidden_inner) <> ")",
+    format: format(hidden_inner),
+    accepts: accepts_function(hidden_inner),
+    encode: fn(value, description, lookup) {
+      case value {
+        Some(present) -> inner_encode(present, description, lookup)
+        None -> Ok(Null)
+      }
+    },
+    decode: fn(value, description, lookup) {
+      case value {
+        Null -> Ok(None)
+        Binary(..) | Text(..) ->
+          inner_decode(value, description, lookup) |> result.map(Some)
+      }
+    },
+    placeholder: None,
+    reading: wrapped_reading(hidden_inner, OptionOrigin, fn(content, origin) {
+      read_option(hidden_inner, content, origin)
+    }),
+  )
+  |> Codec
+}
+
+/// A codec of a one-dimensional array, as a `List`. An element that is NULL
+/// needs a nullable element codec:
+///
+/// ### An array whose elements can be NULL <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/scores_codec.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/codec.{type Codec, array, int, nullable}
+/// import gleam/option.{type Option}
+///
+/// /// A codec of `int4[]` whose elements can be NULL.
+/// pub fn scores_codec() -> Codec(List(Option(Int))) {
+///   array(nullable(int))
+/// }
+/// ```
+pub fn array(element: Codec(a)) -> Codec(List(a)) {
+  element.hidden
+  |> array.array
+  |> Codec
+}
+
+/// A codec of a PostgreSQL enum. The labels must be the labels of the
+/// enum type in the database, all of them, or the check before the run
+/// refuses the query.
+///
+/// ### A codec of an enum type <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/mood_codec.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/codec.{type Codec, enum}
+///
+/// /// The values of the PostgreSQL enum
+/// /// `CREATE TYPE mood AS ENUM ('happy', 'sad')`.
+/// pub type Mood {
+///   Happy
+///   Sad
+/// }
+///
+/// /// Every label of the enum, each with its value.
+/// pub fn mood_codec() -> Codec(Mood) {
+///   enum("mood", #(Happy, "happy"), [#(Sad, "sad")])
+/// }
+/// ```
+pub fn enum(
+  type_name: String,
+  first: #(a, String),
+  rest: List(#(a, String)),
+) -> Codec(a) {
+  let values = [first, ..rest]
+  let labels = list.map(values, fn(pair) { pair.1 })
+  new(
+    name: "enum " <> type_name,
+    gleam_type: type_name,
+    format: BinaryFormat,
+    accepts: fn(description, _lookup) {
+      accepts_enum(description, type_name, labels)
+    },
+    encode: fn(value, _description, _lookup) {
+      encode_enum_label(values, value, type_name)
+    },
+    decode: fn(value, _description, _lookup) {
+      use label <- try(utf8_text(value))
+      decode_enum_label(values, label)
+    },
+    placeholder: first.0,
+    reading: text_reading(enum_label(values, _, type_name), parse_enum_label(
+      values,
+      _,
+    )),
+  )
+  |> Codec
+}
+
+/// A codec of a type that Dream Postgres has no codec for, such as an
+/// extension's type. It also gives a type a Gleam type of your own. It
+/// reads and writes the type's text form. This example reads an `ltree`
+/// path as its labels, where `label_path` gives the text.
+///
+/// ### A codec of the ltree extension <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/ltree_codec.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/codec.{type Codec, custom}
+/// import gleam/list
+/// import gleam/string
+///
+/// /// A path of the ltree extension, such as `top.science.physics`.
+/// pub type Path {
+///   Path(labels: List(String))
+/// }
+///
+/// pub fn ltree_codec() -> Codec(Path) {
+///   custom(
+///     type_name: "ltree",
+///     to_text: path_to_string,
+///     from_text: path_from_string,
+///     placeholder: Path([]),
+///   )
+/// }
+///
+/// fn path_to_string(path: Path) -> String {
+///   string.join(path.labels, ".")
+/// }
+///
+/// fn path_from_string(text: String) -> Result(Path, String) {
+///   let labels = string.split(text, ".")
+///   case list.contains(labels, "") {
+///     True -> Error("an ltree path has an empty label: " <> text)
+///     False -> Ok(Path(labels))
+///   }
+/// }
+/// ```
+pub fn custom(
+  type_name type_name: String,
+  to_text to_text: fn(a) -> String,
+  from_text from_text: fn(String) -> Result(a, String),
+  placeholder placeholder: a,
+) -> Codec(a) {
+  new(
+    name: type_name,
+    gleam_type: type_name,
+    format: TextFormat,
+    accepts: fn(description, _lookup) { description.name == type_name },
+    encode: fn(value, _description, _lookup) {
+      Ok(Text(from_string(to_text(value))))
+    },
+    decode: fn(value, _description, _lookup) {
+      use text <- try(utf8_text(value))
+      from_text(text) |> map_error(Malformed)
+    },
+    placeholder:,
+    reading: text_reading(custom_text(to_text, _), from_text),
+  )
+  |> Codec
+}
+
+/// The extension type `hstore`, as a `Dict` of keys to values that can be
+/// NULL. A function, because a constant cannot hold a `Dict`.
+pub fn hstore() -> Codec(Dict(String, Option(String))) {
+  hstore.hstore()
+  |> Codec
+}
+
+/// A codec of a range of the element codec's type, for any range type
+/// whose element the element codec takes:
+///
+/// ### A codec of a date range <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/booking_period_codec.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/codec.{type Codec, date, range}
+/// import dream_postgres/range.{type Range}
+/// import gleam/time/calendar.{type Date}
+///
+/// /// A codec of `daterange`.
+/// pub fn booking_period_codec() -> Codec(Range(Date)) {
+///   range(date)
+/// }
+/// ```
+pub fn range(element: Codec(a)) -> Codec(Range(a)) {
+  element.hidden
+  |> range_codecs.range
+  |> Codec
+}
+
+/// A codec of a multirange, as a list of ranges.
+pub fn multirange(element: Codec(a)) -> Codec(List(Range(a))) {
+  element.hidden
+  |> range_codecs.multirange
+  |> Codec
+}
+
 /// The hidden value inside the field, for the modules of this package.
 @internal
 pub fn field_to_hidden(field: Field) -> Value {
@@ -596,18 +525,6 @@ pub fn write_hidden_fields(
   value
   |> to_fields
   |> list.map(field_to_hidden)
-}
-
-/// What a standard codec reads, for a code generator: the PostgreSQL types
-/// it accepts, the Gleam type it gives, the code that names it, and the
-/// import lines that the code and the type need.
-pub type CodecMapping {
-  CodecMapping(
-    postgres_types: List(String),
-    gleam_type: String,
-    code: String,
-    imports: List(String),
-  )
 }
 
 /// Each standard codec, as a code generator writes it. A type that two
@@ -803,6 +720,89 @@ pub fn standard_codecs() -> List(CodecMapping) {
       "dream_postgres/vector.{type SparseVector}",
     ]),
   ]
+}
+
+fn read_option(
+  inner: codec_type.Codec(a),
+  content: Dynamic,
+  origin: Origin,
+) -> Result(Option(a), ReadIssue) {
+  case origin {
+    OptionOrigin(inner: inner_origin) ->
+      read_present(inner, coerce(content), inner_origin)
+    _ -> Error(NotSameType)
+  }
+}
+
+fn read_present(
+  inner: codec_type.Codec(a),
+  value: Option(Dynamic),
+  origin: Origin,
+) -> Result(Option(a), ReadIssue) {
+  case value {
+    Some(present) -> read(inner, present, origin) |> result.map(Some)
+    None -> Ok(None)
+  }
+}
+
+fn accepts_enum(
+  description: TypeDescription,
+  type_name: String,
+  labels: List(String),
+) -> Bool {
+  case description.kind {
+    Enum(labels: database_labels) ->
+      description.name == type_name
+      && sort(database_labels, compare) == sort(labels, compare)
+    Base
+    | Composite(..)
+    | Domain(..)
+    | Range(..)
+    | Multirange(..)
+    | Array(..)
+    | Pseudo -> False
+  }
+}
+
+fn encode_enum_label(
+  values: List(#(a, String)),
+  value: a,
+  type_name: String,
+) -> Result(Cell, String) {
+  enum_label(values, value, type_name)
+  |> result.map(fn(label) { Binary(from_string(label)) })
+}
+
+fn enum_label(
+  values: List(#(a, String)),
+  value: a,
+  type_name: String,
+) -> Result(String, String) {
+  case find(values, fn(pair) { pair.0 == value }) {
+    Ok(#(_, label)) -> Ok(label)
+    Error(Nil) -> Error("the value is not one of the labels of " <> type_name)
+  }
+}
+
+fn decode_enum_label(
+  values: List(#(a, String)),
+  label: String,
+) -> Result(a, DecodeIssue) {
+  parse_enum_label(values, label) |> map_error(Malformed)
+}
+
+fn parse_enum_label(
+  values: List(#(a, String)),
+  label: String,
+) -> Result(a, String) {
+  case find(values, fn(pair) { pair.1 == label }) {
+    Ok(#(found, _)) -> Ok(found)
+    Error(Nil) -> Error("the label " <> label <> " is not a label of the codec")
+  }
+}
+
+fn custom_text(to_text: fn(a) -> String, value: a) -> Result(String, String) {
+  Ok(to_text(value))
 }
 
 fn mapping(

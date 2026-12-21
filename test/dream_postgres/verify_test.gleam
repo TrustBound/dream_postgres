@@ -36,20 +36,28 @@ pub fn tests() -> TestSuite {
         it(
           "a module whose table did not change passes the schema check",
           fn(pools) {
-            // Act and assert
-            pools
-            |> should
-            |> run_on_pool(check_unchanged(_, "schema_unchanged"))
+            // Act
+            let actual_value =
+              pools
+              |> should
+              |> run_on_pool(check_unchanged(_, "schema_unchanged"))
+
+            // Assert
+            actual_value
             |> be_ok()
             |> be_equal(Nil)
             |> or_fail_with("Expected the hash of the module to match")
           },
         ),
         it("a column that lost NOT NULL fails the schema check", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(check_after_dropping_not_null(_, "schema_not_null"))
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(check_after_dropping_not_null(_, "schema_not_null"))
+
+          // Assert
+          actual_value
           |> be_error()
           |> describe_each_error()
           |> be_equal([
@@ -58,10 +66,14 @@ pub fn tests() -> TestSuite {
           |> or_fail_with("Expected the module to be named as changed")
         }),
         it("check_models.gleam names a model whose schema changed", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(check_models)
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(check_models)
+
+          // Assert
+          actual_value
           |> be_error()
           |> describe_each_error()
           |> be_equal([
@@ -70,86 +82,114 @@ pub fn tests() -> TestSuite {
           |> or_fail_with("Expected the user model to be named as changed")
         }),
         it("every check passes on a table that fits the queries", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_temporary_table("checked_users", columns, fn(held) {
-            verify_queries(held, [queries()])
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_temporary_table("checked_users", columns, fn(held) {
+              verify_queries(held, [queries()])
+            })
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal(Nil)
           |> or_fail_with("Expected every query to fit the table")
         }),
         it("the checks pass on a pool", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(pool) { verify_queries(pool, [[add_one()], []]) })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(pool) { verify_queries(pool, [[add_one()], []]) })
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal(Nil)
           |> or_fail_with("Expected the query to fit the server")
         }),
         it("a query that reads an array column passes", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_temporary_table(
-            "checked_events",
-            container_columns,
-            fn(held) { verify_queries(held, [[read_array()]]) },
-          )
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_temporary_table(
+              "checked_events",
+              container_columns,
+              fn(held) { verify_queries(held, [[read_array()]]) },
+            )
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal(Nil)
           |> or_fail_with("Expected the array codec to fit the column")
         }),
         it("a query that reads a range column passes", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_temporary_table(
-            "checked_events",
-            container_columns,
-            fn(held) { verify_queries(held, [[read_range()]]) },
-          )
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_temporary_table(
+              "checked_events",
+              container_columns,
+              fn(held) { verify_queries(held, [[read_range()]]) },
+            )
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal(Nil)
           |> or_fail_with("Expected the range codec to fit the column")
         }),
         it("a query that reads a multirange column passes", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_temporary_table(
-            "checked_events",
-            container_columns,
-            fn(held) { verify_queries(held, [[read_multirange()]]) },
-          )
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_temporary_table(
+              "checked_events",
+              container_columns,
+              fn(held) { verify_queries(held, [[read_multirange()]]) },
+            )
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal(Nil)
           |> or_fail_with("Expected the multirange codec to fit the column")
         }),
         it("a query that reads a composite value passes", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_temporary_table(
-            "checked_events",
-            container_columns,
-            fn(held) { verify_queries(held, [[read_composite()]]) },
-          )
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_temporary_table(
+              "checked_events",
+              container_columns,
+              fn(held) { verify_queries(held, [[read_composite()]]) },
+            )
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal(Nil)
           |> or_fail_with("Expected the composite codec to fit the column")
         }),
         it("a changed column type gives the column error", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_temporary_table(
-            "checked_users",
-            changed_columns,
-            fn(held) { verify_queries(held, [[read()]]) },
-          )
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_temporary_table(
+              "checked_users",
+              changed_columns,
+              fn(held) { verify_queries(held, [[read()]]) },
+            )
+
+          // Assert
+          actual_value
           |> be_error()
           |> describe_each_error()
           |> be_equal([
@@ -158,14 +198,18 @@ pub fn tests() -> TestSuite {
           |> or_fail_with("Expected the changed type of nickname")
         }),
         it("a missing column gives the error of the server", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_temporary_table(
-            "checked_users",
-            missing_columns,
-            fn(held) { verify_queries(held, [[read()]]) },
-          )
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_temporary_table(
+              "checked_users",
+              missing_columns,
+              fn(held) { verify_queries(held, [[read()]]) },
+            )
+
+          // Assert
+          actual_value
           |> be_error()
           |> describe_each_error()
           |> be_equal([
@@ -174,12 +218,16 @@ pub fn tests() -> TestSuite {
           |> or_fail_with("Expected the missing column nickname")
         }),
         it("a wrong parameter codec gives the parameter error", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_temporary_table("checked_users", columns, fn(held) {
-            verify_queries(held, [[find_with_wrong_codec()]])
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_temporary_table("checked_users", columns, fn(held) {
+              verify_queries(held, [[find_with_wrong_codec()]])
+            })
+
+          // Assert
+          actual_value
           |> be_error()
           |> describe_each_error()
           |> be_equal([
@@ -188,19 +236,23 @@ pub fn tests() -> TestSuite {
           |> or_fail_with("Expected the int codec of the text parameter")
         }),
         it("every failing query is reported, in order", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_temporary_table(
-            "checked_users",
-            changed_columns,
-            fn(held) {
-              verify_queries(held, [
-                queries(),
-                [find_with_wrong_codec()],
-              ])
-            },
-          )
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_temporary_table(
+              "checked_users",
+              changed_columns,
+              fn(held) {
+                verify_queries(held, [
+                  queries(),
+                  [find_with_wrong_codec()],
+                ])
+              },
+            )
+
+          // Assert
+          actual_value
           |> be_error()
           |> describe_each_error()
           |> be_equal([
@@ -211,24 +263,32 @@ pub fn tests() -> TestSuite {
           |> or_fail_with("Expected the three failing queries")
         }),
         it("the check of an INSERT inserts no row", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_table("checked_rows", fn(held) {
-            verify_queries(held, [[insert_one()]])
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_table("checked_rows", fn(held) {
+              verify_queries(held, [[insert_one()]])
+            })
+
+          // Assert
+          actual_value
           |> leave_rows([])
           |> be_ok()
           |> be_equal(Nil)
           |> or_fail_with("Expected the check to pass and to insert no row")
         }),
         it("a stopped pool gives its one error", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_stopped_pool(fn(stopped) {
-            verify_queries(stopped, [[add_one()]])
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_stopped_pool(fn(stopped) {
+              verify_queries(stopped, [[add_one()]])
+            })
+
+          // Assert
+          actual_value
           |> be_error()
           |> describe_each_error()
           |> be_equal(["unavailable: the pool is stopped"])
@@ -237,10 +297,14 @@ pub fn tests() -> TestSuite {
         it(
           "a stopped pool gives the error that stopped the schema check",
           fn(pools) {
-            // Act and assert
-            pools
-            |> should
-            |> run_on_stopped_pool(check_models)
+            // Act
+            let actual_value =
+              pools
+              |> should
+              |> run_on_stopped_pool(check_models)
+
+            // Assert
+            actual_value
             |> be_error()
             |> describe_each_error()
             |> be_equal([
@@ -258,8 +322,11 @@ pub fn tests() -> TestSuite {
 pub fn unit_tests() -> TestSuite {
   unit.describe("verify with no database", [
     unit.it("a connection with no database gives NoDatabaseToVerify", fn() {
-      // Act and assert
-      verify_queries(connection(), [queries()])
+      // Act
+      let actual_value = verify_queries(connection(), [queries()])
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> describe_each_error()

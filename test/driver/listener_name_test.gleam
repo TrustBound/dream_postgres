@@ -158,7 +158,11 @@ fn session_crash_tests() -> TestSuite {
     session_crash_setup(first_driver_server),
     [
       it("says NotListening at the crash", fn(outcome: CrashOutcome) {
-        outcome.crash.lost
+        // Act
+        let actual_value = outcome.crash.lost
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> be_equal(NotListening)
@@ -167,7 +171,11 @@ fn session_crash_tests() -> TestSuite {
       it(
         "says Listening once the new session listens, with no new subscribe",
         fn(outcome: CrashOutcome) {
-          outcome.crash.again
+          // Act
+          let actual_value = outcome.crash.again
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(Listening(outcome.gated.channel))
@@ -177,7 +185,11 @@ fn session_crash_tests() -> TestSuite {
       it(
         "gives a notification sent after the new session listens",
         fn(outcome: CrashOutcome) {
-          outcome.crash.notified
+          // Act
+          let actual_value = outcome.crash.notified
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_arrived_notification
@@ -225,7 +237,11 @@ fn up_rule_tests() -> TestSuite {
     ),
     [
       it("gives NotListening, then Listening", fn(gated: GatedNamedListener) {
-        subscribe_before_up_report(gated)
+        // Act
+        let actual_value = subscribe_before_up_report(gated)
+
+        // Assert
+        actual_value
         |> should
         |> be_equal(Ok(#(NotListening, Listening(gated.channel))))
         |> or_fail_with("Expected NotListening, then Listening")
@@ -245,7 +261,11 @@ fn unreported_loss_tests() -> TestSuite {
     ),
     [
       it("gives NotListening, then Listening", fn(gated: GatedNamedListener) {
-        subscribe_during_unreported_loss(gated)
+        // Act
+        let actual_value = subscribe_during_unreported_loss(gated)
+
+        // Assert
+        actual_value
         |> should
         |> be_equal(Ok(#(NotListening, Listening(gated.channel <> "_second"))))
         |> or_fail_with("Expected NotListening, then Listening")

@@ -69,10 +69,14 @@ import simplifile.{
 pub fn tests() -> TestSuite {
   describe("recorder", setup(record_all, teardown: remove), [
     it("all replays its rows", fn(runs: RecordedRuns) {
-      // Act and assert
-      runs
-      |> should
-      |> play_back("all", select_series)
+      // Act
+      let actual_value =
+        runs
+        |> should
+        |> play_back("all", select_series)
+
+      // Assert
+      actual_value
       |> be_ok()
       |> be_equal("[1, 2, 3]")
       |> or_fail_with("Expected the three recorded rows")
@@ -80,10 +84,14 @@ pub fn tests() -> TestSuite {
     it(
       "the same SQL with other parameters replays its own answer",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("two_parameters", select_two_series)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("two_parameters", select_two_series)
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal("#([1, 2], [1, 2, 3])")
         |> or_fail_with("Expected two rows, then three rows")
@@ -92,38 +100,54 @@ pub fn tests() -> TestSuite {
     it(
       "one replays its row, read from an array parameter",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("one", count_array)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("one", count_array)
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal("3")
         |> or_fail_with("Expected the length 3")
       },
     ),
     it("maybe_one replays no row", fn(runs: RecordedRuns) {
-      // Act and assert
-      runs
-      |> should
-      |> play_back("maybe_one", select_nothing)
+      // Act
+      let actual_value =
+        runs
+        |> should
+        |> play_back("maybe_one", select_nothing)
+
+      // Assert
+      actual_value
       |> be_ok()
       |> be_equal("None")
       |> or_fail_with("Expected no row")
     }),
     it("affected replays its row count", fn(runs: RecordedRuns) {
-      // Act and assert
-      runs
-      |> should
-      |> play_back("affected", update_rows)
+      // Act
+      let actual_value =
+        runs
+        |> should
+        |> play_back("affected", update_rows)
+
+      // Assert
+      actual_value
       |> be_ok()
       |> be_equal("3")
       |> or_fail_with("Expected 3 rows updated")
     }),
     it("a `run_sql` call replays", fn(runs: RecordedRuns) {
-      // Act and assert
-      runs
-      |> should
-      |> play_back("run_sql", run_two_statements)
+      // Act
+      let actual_value =
+        runs
+        |> should
+        |> play_back("run_sql", run_two_statements)
+
+      // Assert
+      actual_value
       |> be_ok()
       |> be_equal("Nil")
       |> or_fail_with("Expected the `run_sql` call to succeed")
@@ -131,10 +155,14 @@ pub fn tests() -> TestSuite {
     it(
       "a failed statement of a `run_sql` call replays its server error",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("run_sql_failure", run_failing_sql)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("run_sql_failure", run_failing_sql)
+
+        // Assert
+        actual_value
         |> be_error()
         |> summarise_error()
         |> be_equal("invalid SqlStatementFailed 1 22012")
@@ -142,10 +170,14 @@ pub fn tests() -> TestSuite {
       },
     ),
     it("a transaction replays its steps and its commit", fn(runs: RecordedRuns) {
-      // Act and assert
-      runs
-      |> should
-      |> play_back("transaction", count_in_transaction)
+      // Act
+      let actual_value =
+        runs
+        |> should
+        |> play_back("transaction", count_in_transaction)
+
+      // Assert
+      actual_value
       |> be_ok()
       |> be_equal("1")
       |> or_fail_with("Expected one row in the transaction")
@@ -153,10 +185,14 @@ pub fn tests() -> TestSuite {
     it(
       "a commit after a failed statement replays its rollback",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("rolled_back", commit_after_conflict)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("rolled_back", commit_after_conflict)
+
+        // Assert
+        actual_value
         |> be_error()
         |> summarise_error()
         |> be_equal("failed CommitRolledBack 23505")
@@ -166,10 +202,14 @@ pub fn tests() -> TestSuite {
     it(
       "copy_from replays the count of the rows it sent",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("copy_from", store_users)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("copy_from", store_users)
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal("#(3, 3)")
         |> or_fail_with("Expected three rows stored and counted")
@@ -178,10 +218,14 @@ pub fn tests() -> TestSuite {
     it(
       "copy_from into a missing table replays its server error",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("copy_from_refused", store_into_missing_table)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("copy_from_refused", store_into_missing_table)
+
+        // Assert
+        actual_value
         |> be_error()
         |> summarise_error()
         |> be_equal("failed 42P01")
@@ -189,10 +233,14 @@ pub fn tests() -> TestSuite {
       },
     ),
     it("copy_to replays its rows through the reader", fn(runs: RecordedRuns) {
-      // Act and assert
-      runs
-      |> should
-      |> play_back("copy_to", read_series)
+      // Act
+      let actual_value =
+        runs
+        |> should
+        |> play_back("copy_to", read_series)
+
+      // Assert
+      actual_value
       |> be_ok()
       |> be_equal("[3, 2, 1]")
       |> or_fail_with("Expected the three rows folded")
@@ -200,10 +248,14 @@ pub fn tests() -> TestSuite {
     it(
       "copy_to replays the server error that ended its stream",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("copy_to_failure", read_series_divided_by_zero)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("copy_to_failure", read_series_divided_by_zero)
+
+        // Assert
+        actual_value
         |> be_error()
         |> summarise_error()
         |> be_equal("invalid 22012")
@@ -213,10 +265,14 @@ pub fn tests() -> TestSuite {
     it(
       "copy_to of a missing column replays its server error",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("copy_to_refused", read_missing_column)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("copy_to_refused", read_missing_column)
+
+        // Assert
+        actual_value
         |> be_error()
         |> summarise_error()
         |> be_equal("failed 42703")
@@ -226,10 +282,14 @@ pub fn tests() -> TestSuite {
     it(
       "a copy_to that the reader failed is not recorded",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("copy_to_unexpected_null", read_null)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("copy_to_unexpected_null", read_null)
+
+        // Assert
+        actual_value
         |> be_error()
         |> summarise_error()
         |> be_equal("failed RequestNotRecorded(\"SELECT NULL::int4\")")
@@ -237,10 +297,14 @@ pub fn tests() -> TestSuite {
       },
     ),
     it("a unique violation replays as Conflict", fn(runs: RecordedRuns) {
-      // Act and assert
-      runs
-      |> should
-      |> play_back("conflict", insert_twice)
+      // Act
+      let actual_value =
+        runs
+        |> should
+        |> play_back("conflict", insert_twice)
+
+      // Assert
+      actual_value
       |> be_error()
       |> summarise_error()
       |> be_equal("conflict 23505")
@@ -249,10 +313,14 @@ pub fn tests() -> TestSuite {
     it(
       "a statement refused before its parameters replays",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("statement_refused", select_missing_column)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("statement_refused", select_missing_column)
+
+        // Assert
+        actual_value
         |> be_error()
         |> summarise_error()
         |> be_equal("failed 42703")
@@ -262,10 +330,14 @@ pub fn tests() -> TestSuite {
     it(
       "a statement that failed in the client is not recorded",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("parameter_mismatch", count_with_text)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("parameter_mismatch", count_with_text)
+
+        // Assert
+        actual_value
         |> be_error()
         |> summarise_error()
         |> be_equal(
@@ -277,10 +349,14 @@ pub fn tests() -> TestSuite {
     it(
       "a request with other parameters than the next recorded one is not matched",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("all", select_four)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("all", select_four)
+
+        // Assert
+        actual_value
         |> be_error()
         |> summarise_error()
         |> be_equal(
@@ -292,10 +368,14 @@ pub fn tests() -> TestSuite {
     it(
       "a request of another kind than the next recorded one is not matched",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("run_sql", select_series)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("run_sql", select_series)
+
+        // Assert
+        actual_value
         |> be_error()
         |> summarise_error()
         |> be_equal(
@@ -309,10 +389,14 @@ pub fn tests() -> TestSuite {
     it(
       "values of other SQL that the recorded types cannot write are not matched",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("one", select_series)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("one", select_series)
+
+        // Assert
+        actual_value
         |> be_error()
         |> summarise_error()
         |> be_equal(
@@ -324,10 +408,14 @@ pub fn tests() -> TestSuite {
     it(
       "a codec that does not take the recorded type is refused",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("one", count_with_text)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("one", count_with_text)
+
+        // Assert
+        actual_value
         |> be_error()
         |> summarise_error()
         |> be_equal("failed ParameterTypeMismatch(1, \"_int4\", \"text\")")
@@ -335,10 +423,14 @@ pub fn tests() -> TestSuite {
       },
     ),
     it("playback follows the recorded order", fn(runs: RecordedRuns) {
-      // Act and assert
-      runs
-      |> should
-      |> play_back("two_parameters", select_three_then_two)
+      // Act
+      let actual_value =
+        runs
+        |> should
+        |> play_back("two_parameters", select_three_then_two)
+
+      // Assert
+      actual_value
       |> be_error()
       |> summarise_error()
       |> be_equal(
@@ -349,10 +441,14 @@ pub fn tests() -> TestSuite {
     it(
       "a request after the last recorded one is not recorded",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("all", select_series_twice)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("all", select_series_twice)
+
+        // Assert
+        actual_value
         |> be_error()
         |> summarise_error()
         |> be_equal(
@@ -364,10 +460,14 @@ pub fn tests() -> TestSuite {
     it(
       "match.sql_only plays back the recorded answer for other parameters",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("series_sql_only", select_four)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("series_sql_only", select_four)
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal("[1, 2, 3]")
         |> or_fail_with("Expected the rows recorded for 3")
@@ -376,10 +476,14 @@ pub fn tests() -> TestSuite {
     it(
       "a key of the app plays back the recorded answer of the same name",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("named_key", check_password_in_plain)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("named_key", check_password_in_plain)
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal("True")
         |> or_fail_with("Expected the answer recorded for the name")
@@ -388,10 +492,14 @@ pub fn tests() -> TestSuite {
     it(
       "a secret parameter plays back with another value",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("secret", check_other_password)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("secret", check_other_password)
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal("True")
         |> or_fail_with("Expected the recorded answer for another password")
@@ -400,10 +508,14 @@ pub fn tests() -> TestSuite {
     it(
       "a parameter next to a secret one still matches exactly",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("secret", check_password_against_other_hash)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("secret", check_password_against_other_hash)
+
+        // Assert
+        actual_value
         |> be_error()
         |> summarise_error()
         |> be_equal(
@@ -415,10 +527,14 @@ pub fn tests() -> TestSuite {
     it(
       "a parameter that is not secret does not match a recorded secret",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("secret", check_password_in_plain)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("secret", check_password_in_plain)
+
+        // Assert
+        actual_value
         |> be_error()
         |> summarise_error()
         |> be_equal(
@@ -430,10 +546,14 @@ pub fn tests() -> TestSuite {
     it(
       "the recording file holds no bytes of a secret parameter",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> read_recording_file("secret")
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> read_recording_file("secret")
+
+        // Assert
+        actual_value
         |> not_contain_text(
           base16_encode(<<password:utf8>>)
           |> lowercase,
@@ -444,10 +564,14 @@ pub fn tests() -> TestSuite {
     it(
       "the recording file holds no text of a secret parameter",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> read_recording_file("secret")
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> read_recording_file("secret")
+
+        // Assert
+        actual_value
         |> not_contain_text(password)
         |> or_fail_with("Expected no text of the password in the file")
       },
@@ -455,29 +579,41 @@ pub fn tests() -> TestSuite {
     it(
       "the recording file keeps the codec of a secret parameter",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> read_recording_file("secret")
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> read_recording_file("secret")
+
+        // Assert
+        actual_value
         |> contain_string("{\"secret\":{\"codec\":\"text\"}}")
         |> or_fail_with("Expected the secret mark with its codec")
       },
     ),
     it("two record runs write the same bytes", fn(runs: RecordedRuns) {
-      // Act and assert
-      runs
-      |> should
-      |> read_recording_pair("identical")
+      // Act
+      let actual_value =
+        runs
+        |> should
+        |> read_recording_pair("identical")
+
+      // Assert
+      actual_value
       |> be_equal_parts
       |> or_fail_with("Expected the same file from both runs")
     }),
     it(
       "two record runs with a generated UUID and now() write the same bytes",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> read_recording_pair("api_key")
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> read_recording_pair("api_key")
+
+        // Assert
+        actual_value
         |> be_equal_parts
         |> or_fail_with("Expected the same file from both runs")
       },
@@ -485,10 +621,14 @@ pub fn tests() -> TestSuite {
     it(
       "the UUID of an answer plays back as its placeholder in the next parameter",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("api_key", api_key().run)
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("api_key", api_key().run)
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(
           "deadbeef-dead-4eef-8ead-beef00000001 token-redacted 2024-01-01T00:00:00Z",
@@ -501,10 +641,14 @@ pub fn tests() -> TestSuite {
     it(
       "the recording file holds the bytes of the UUID placeholder",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> read_recording_file("api_key")
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> read_recording_file("api_key")
+
+        // Assert
+        actual_value
         |> contain_string("deadbeefdead4eef8eadbeef00000001")
         |> or_fail_with("Expected the placeholder in the uuid cells")
       },
@@ -512,10 +656,14 @@ pub fn tests() -> TestSuite {
     it(
       "the recording file holds the replaced text of the SQL",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> read_recording_file("api_key")
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> read_recording_file("api_key")
+
+        // Assert
+        actual_value
         |> contain_string("'sk_test_' || md5(random()::text)")
         |> or_fail_with("Expected sk_test_ in the SQL")
       },
@@ -523,10 +671,14 @@ pub fn tests() -> TestSuite {
     it(
       "the recording file holds no text of a secret in the SQL",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> read_recording_file("api_key")
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> read_recording_file("api_key")
+
+        // Assert
+        actual_value
         |> not_contain_text("sk_live_")
         |> or_fail_with("Expected no sk_live_ in the file")
       },
@@ -534,10 +686,14 @@ pub fn tests() -> TestSuite {
     it(
       "the recording file holds no bytes of a secret column",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> read_recording_file("api_key")
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> read_recording_file("api_key")
+
+        // Assert
+        actual_value
         |> not_contain_text(base16_encode(<<"sk_live_":utf8>>) |> lowercase)
         |> or_fail_with("Expected no hex of the live token in the file")
       },
@@ -545,10 +701,14 @@ pub fn tests() -> TestSuite {
     it(
       "an answer of another kind from a recorder interceptor is not saved",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> read_recording_file("other_kind")
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> read_recording_file("other_kind")
+
+        // Assert
+        actual_value
         |> contain_string("\"entries\": []")
         |> or_fail_with("Expected no entry")
       },
@@ -556,17 +716,21 @@ pub fn tests() -> TestSuite {
     it(
       "an interceptor added to a playback connection runs first",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("all", fn(connection) {
-          query("UPDATE nothing")
-          |> affected(with_interceptor(
-            connection,
-            answer_with(command("UPDATE 7")),
-          ))
-          |> map(to_string)
-        })
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("all", fn(connection) {
+            query("UPDATE nothing")
+            |> affected(with_interceptor(
+              connection,
+              answer_with(command("UPDATE 7")),
+            ))
+            |> map(to_string)
+          })
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal("7")
         |> or_fail_with("Expected the answer of the interceptor")
@@ -575,13 +739,17 @@ pub fn tests() -> TestSuite {
     it(
       "stop of a playback connection stops its recorder",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("all", fn(connection) {
-          stop_pool(connection)
-          select_series(connection)
-        })
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("all", fn(connection) {
+            stop_pool(connection)
+            select_series(connection)
+          })
+
+        // Assert
+        actual_value
         |> be_error()
         |> summarise_error()
         |> be_equal("unavailable RecorderStopped")
@@ -591,22 +759,26 @@ pub fn tests() -> TestSuite {
     it(
       "copy_from answered with a `run_sql` call answer fails",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("all", fn(connection) {
-          copy_from(
-            with_interceptor(
-              connection,
-              answer_with(Ok(SqlAnswer(results: []))),
-            ),
-            into: table("users"),
-            columns: ["id", "email"],
-            rows: users(),
-            write: user_fields,
-          )
-          |> map(to_string)
-        })
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("all", fn(connection) {
+            copy_from(
+              with_interceptor(
+                connection,
+                answer_with(Ok(SqlAnswer(results: []))),
+              ),
+              into: table("users"),
+              columns: ["id", "email"],
+              rows: users(),
+              write: user_fields,
+            )
+            |> map(to_string)
+          })
+
+        // Assert
+        actual_value
         |> be_error()
         |> summarise_error()
         |> be_equal(
@@ -618,22 +790,26 @@ pub fn tests() -> TestSuite {
     it(
       "copy_to answered with a `run_sql` call answer fails",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        runs
-        |> should
-        |> play_back("all", fn(connection) {
-          copy_to(
-            with_interceptor(
-              connection,
-              answer_with(Ok(SqlAnswer(results: []))),
-            ),
-            query("SELECT 1"),
-            read: single(codec.int),
-            from: [],
-            with: prepend,
-          )
-          |> map(inspect)
-        })
+        // Act
+        let actual_value =
+          runs
+          |> should
+          |> play_back("all", fn(connection) {
+            copy_to(
+              with_interceptor(
+                connection,
+                answer_with(Ok(SqlAnswer(results: []))),
+              ),
+              query("SELECT 1"),
+              read: single(codec.int),
+              from: [],
+              with: prepend,
+            )
+            |> map(inspect)
+          })
+
+        // Assert
+        actual_value
         |> be_error()
         |> summarise_error()
         |> be_equal(
@@ -645,13 +821,17 @@ pub fn tests() -> TestSuite {
     it(
       "RecordMissing plays back a recording that exists",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        copy_of(runs, "all")
-        |> map(fn(path) {
-          recorder.recorder(file: path)
-          |> mode(RecordMissing)
-          |> normalized
-        })
+        // Act
+        let actual_value =
+          copy_of(runs, "all")
+          |> map(fn(path) {
+            recorder.recorder(file: path)
+            |> mode(RecordMissing)
+            |> normalized
+          })
+
+        // Assert
+        actual_value
         |> should
         |> be_ok()
         |> run_with_recorder(server_pools.config(closed_port), select_series)
@@ -666,25 +846,33 @@ pub fn tests() -> TestSuite {
         // Arrange
         let path = new_path(runs, "record_missing")
 
-        // Act and assert
-        recorder.recorder(file: path)
-        |> mode(RecordMissing)
-        |> should
-        |> run_with_recorder(server_pools.config(server_port), fn(connection) {
-          let _rows = select_series(connection)
-          read(path)
-        })
+        // Act
+        let actual_value =
+          recorder.recorder(file: path)
+          |> mode(RecordMissing)
+          |> should
+          |> run_with_recorder(server_pools.config(server_port), fn(connection) {
+            let _rows = select_series(connection)
+            read(path)
+          })
+
+        // Assert
+        actual_value
         |> be_ok()
         |> contain_string("generate_series")
         |> or_fail_with("Expected the request saved")
       },
     ),
     it("Passthrough runs each request on the database", fn(runs: RecordedRuns) {
-      // Act and assert
-      recorder.recorder(file: new_path(runs, "passthrough"))
-      |> mode(Passthrough)
-      |> should
-      |> run_with_recorder(server_pools.config(server_port), select_four)
+      // Act
+      let actual_value =
+        recorder.recorder(file: new_path(runs, "passthrough"))
+        |> mode(Passthrough)
+        |> should
+        |> run_with_recorder(server_pools.config(server_port), select_four)
+
+      // Assert
+      actual_value
       |> be_ok()
       |> be_equal("[1, 2, 3, 4]")
       |> or_fail_with("Expected the rows of the database")
@@ -693,14 +881,18 @@ pub fn tests() -> TestSuite {
       // Arrange
       let path = new_path(runs, "passthrough")
 
-      // Act and assert
-      recorder.recorder(file: path)
-      |> mode(Passthrough)
-      |> should
-      |> run_with_recorder(server_pools.config(server_port), fn(connection) {
-        let _rows = select_series(connection)
-        is_file(path)
-      })
+      // Act
+      let actual_value =
+        recorder.recorder(file: path)
+        |> mode(Passthrough)
+        |> should
+        |> run_with_recorder(server_pools.config(server_port), fn(connection) {
+          let _rows = select_series(connection)
+          is_file(path)
+        })
+
+      // Assert
+      actual_value
       |> be_equal(Ok(False))
       |> or_fail_with("Expected no file")
     }),
@@ -708,15 +900,19 @@ pub fn tests() -> TestSuite {
       // Arrange
       let path = new_path(runs, "held")
 
-      // Act and assert
-      recorder.recorder(file: path)
-      |> mode(Passthrough)
-      |> should
-      |> run_with_recorder(server_pools.config(server_port), fn(_connection) {
+      // Act
+      let actual_value =
         recorder.recorder(file: path)
         |> mode(Passthrough)
-        |> start_recorder
-      })
+        |> should
+        |> run_with_recorder(server_pools.config(server_port), fn(_connection) {
+          recorder.recorder(file: path)
+          |> mode(Passthrough)
+          |> start_recorder
+        })
+
+      // Assert
+      actual_value
       |> be_error()
       |> have_cause()
       |> have_reason()
@@ -739,10 +935,14 @@ pub fn tests() -> TestSuite {
           })
           |> map(stop_pool)
 
-        // Act and assert
-        recorder.recorder(file: path)
-        |> mode(Passthrough)
-        |> start_recorder
+        // Act
+        let actual_value =
+          recorder.recorder(file: path)
+          |> mode(Passthrough)
+          |> start_recorder
+
+        // Assert
+        actual_value
         |> should
         |> be_ok()
         |> or_fail_with("Expected the path free after the first stop")
@@ -755,8 +955,11 @@ pub fn tests() -> TestSuite {
         let path = new_path(runs, "owner_ended")
         start_in_ended_process(path)
 
-        // Act and assert
-        start_when_free(path)
+        // Act
+        let actual_value = start_when_free(path)
+
+        // Assert
+        actual_value
         |> should
         |> be_ok()
         |> or_fail_with("Expected the path free after its owner ended")
@@ -766,9 +969,13 @@ pub fn tests() -> TestSuite {
       // Arrange
       let path = new_path(runs, "missing")
 
-      // Act and assert
-      recorder.recorder(file: path)
-      |> start_recorder
+      // Act
+      let actual_value =
+        recorder.recorder(file: path)
+        |> start_recorder
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()
@@ -783,9 +990,13 @@ pub fn tests() -> TestSuite {
         create_directory_all(runs.directory <> "/new")
         |> try(fn(_made) { write(path, "{}") })
 
-      // Act and assert
-      recorder.recorder(file: path)
-      |> start_recorder
+      // Act
+      let actual_value =
+        recorder.recorder(file: path)
+        |> start_recorder
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> summarise_error()
@@ -800,9 +1011,13 @@ pub fn tests() -> TestSuite {
         |> try(fn(_made) { write(path, "{}") })
         |> try(fn(_written) { set_permissions_octal(path, 0o000) })
 
-      // Act and assert
-      recorder.recorder(file: path)
-      |> start_recorder
+      // Act
+      let actual_value =
+        recorder.recorder(file: path)
+        |> start_recorder
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()
@@ -814,10 +1029,14 @@ pub fn tests() -> TestSuite {
       // Arrange
       let path = first_path(runs, "all") <> "/under/recording.json"
 
-      // Act and assert
-      recorder.recorder(file: path)
-      |> mode(Record)
-      |> start_recorder
+      // Act
+      let actual_value =
+        recorder.recorder(file: path)
+        |> mode(Record)
+        |> start_recorder
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()
@@ -831,16 +1050,20 @@ pub fn tests() -> TestSuite {
         // Arrange
         let path = new_path(runs, "blocked")
 
-        // Act and assert
-        recorder.recorder(file: path)
-        |> mode(Record)
-        |> should
-        |> run_with_recorder(server_pools.config(server_port), fn(connection) {
-          let _blocked =
-            delete(path)
-            |> try(fn(_deleted) { create_directory(path) })
-          select_series(connection)
-        })
+        // Act
+        let actual_value =
+          recorder.recorder(file: path)
+          |> mode(Record)
+          |> should
+          |> run_with_recorder(server_pools.config(server_port), fn(connection) {
+            let _blocked =
+              delete(path)
+              |> try(fn(_deleted) { create_directory(path) })
+            select_series(connection)
+          })
+
+        // Assert
+        actual_value
         |> be_error()
         |> have_cause()
         |> have_reason()
@@ -851,15 +1074,19 @@ pub fn tests() -> TestSuite {
     it(
       "a secret column that its codec cannot write fails the request",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        recorder.recorder(file: new_path(runs, "token"))
-        |> mode(Record)
-        |> should
-        |> run_with_recorder(
-          server_pools.config(server_port)
-            |> secret_column("token", codec.int, with: 1),
-          read_token,
-        )
+        // Act
+        let actual_value =
+          recorder.recorder(file: new_path(runs, "token"))
+          |> mode(Record)
+          |> should
+          |> run_with_recorder(
+            server_pools.config(server_port)
+              |> secret_column("token", codec.int, with: 1),
+            read_token,
+          )
+
+        // Assert
+        actual_value
         |> be_error()
         |> have_cause()
         |> have_reason()
@@ -877,8 +1104,8 @@ pub fn tests() -> TestSuite {
         let path = new_path(runs, "supervised")
         let pool_name = create_pool_name("recorded_pool")
 
-        // Act and assert
-        {
+        // Act
+        let actual_value = {
           use test_recorder <- try(
             recorder.recorder(file: path)
             |> mode(Record)
@@ -896,6 +1123,9 @@ pub fn tests() -> TestSuite {
           |> start
           |> replace_error("the supervisor did not start")
         }
+
+        // Assert
+        actual_value
         |> should
         |> be_ok()
         |> run_and_stop_supervisor(fn() {
@@ -913,8 +1143,11 @@ pub fn tests() -> TestSuite {
         // Arrange
         let pool_name = create_pool_name("played_pool")
 
-        // Act and assert
-        start_supervised_playback(runs, "all", pool_name)
+        // Act
+        let actual_value = start_supervised_playback(runs, "all", pool_name)
+
+        // Assert
+        actual_value
         |> should
         |> be_ok()
         |> run_and_stop_supervisor(fn() {
@@ -932,8 +1165,12 @@ pub fn tests() -> TestSuite {
         let pool_name = create_pool_name("restarted_pool")
         let connection = named_connection(pool_name)
 
-        // Act and assert
-        start_supervised_playback(runs, "identical", pool_name)
+        // Act
+        let actual_value =
+          start_supervised_playback(runs, "identical", pool_name)
+
+        // Assert
+        actual_value
         |> should
         |> be_ok()
         |> run_and_stop_supervisor(fn() {
@@ -953,15 +1190,19 @@ pub fn tests() -> TestSuite {
     it(
       "a live copy_to stream goes through a normalizer as it is",
       fn(runs: RecordedRuns) {
-        // Act and assert
-        recorder.recorder(file: new_path(runs, "live_copy"))
-        |> mode(Passthrough)
-        |> should
-        |> run_with_recorder(
-          server_pools.config(server_port)
-            |> intercept(timestamps_near_now(window_days: 1)),
-          read_series,
-        )
+        // Act
+        let actual_value =
+          recorder.recorder(file: new_path(runs, "live_copy"))
+          |> mode(Passthrough)
+          |> should
+          |> run_with_recorder(
+            server_pools.config(server_port)
+              |> intercept(timestamps_near_now(window_days: 1)),
+            read_series,
+          )
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal("[3, 2, 1]")
         |> or_fail_with("Expected the rows of the database")

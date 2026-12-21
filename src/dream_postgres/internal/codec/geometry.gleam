@@ -61,18 +61,6 @@ pub fn accepts_circle(
   is_base(description, ["circle"])
 }
 
-// --- encode --------------------------------------------------------------------
-
-fn point_bytes(value: Point) -> BitArray {
-  <<value.x:float-size(64), value.y:float-size(64)>>
-}
-
-fn points_bytes(points: List(Point)) -> BitArray {
-  fold(points, <<>>, fn(bytes, value) {
-    <<bytes:bits, point_bytes(value):bits>>
-  })
-}
-
 pub fn encode_point(
   value: Point,
   _description: TypeDescription,
@@ -173,35 +161,6 @@ pub fn encode_circle(
   }
 }
 
-// --- decode --------------------------------------------------------------------
-
-fn read_point(bytes: BitArray) -> Result(#(Point, BitArray), DecodeIssue) {
-  use #(x, rest) <- try(read_float8(bytes))
-  use #(y, rest) <- try(read_float8(rest))
-  Ok(#(Point(x, y), rest))
-}
-
-fn read_points(
-  bytes: BitArray,
-  remaining: Int,
-  points: List(Point),
-) -> Result(#(List(Point), BitArray), DecodeIssue) {
-  case remaining {
-    0 -> Ok(#(reverse(points), bytes))
-    _ -> {
-      use #(found, rest) <- try(read_point(bytes))
-      read_points(rest, remaining - 1, [found, ..points])
-    }
-  }
-}
-
-fn finish(value: a, rest: BitArray) -> Result(a, DecodeIssue) {
-  case rest {
-    <<>> -> Ok(value)
-    _ -> Error(Malformed("the value has bytes after its end"))
-  }
-}
-
 pub fn decode_point(
   value: Cell,
   _description: TypeDescription,
@@ -285,4 +244,45 @@ pub fn decode_circle(
   use #(center, rest) <- try(read_point(bytes))
   use #(radius, rest) <- try(read_float8(rest))
   finish(Circle(center, radius), rest)
+}
+
+// --- encode --------------------------------------------------------------------
+
+fn point_bytes(value: Point) -> BitArray {
+  <<value.x:float-size(64), value.y:float-size(64)>>
+}
+
+fn points_bytes(points: List(Point)) -> BitArray {
+  fold(points, <<>>, fn(bytes, value) {
+    <<bytes:bits, point_bytes(value):bits>>
+  })
+}
+
+// --- decode --------------------------------------------------------------------
+
+fn read_point(bytes: BitArray) -> Result(#(Point, BitArray), DecodeIssue) {
+  use #(x, rest) <- try(read_float8(bytes))
+  use #(y, rest) <- try(read_float8(rest))
+  Ok(#(Point(x, y), rest))
+}
+
+fn read_points(
+  bytes: BitArray,
+  remaining: Int,
+  points: List(Point),
+) -> Result(#(List(Point), BitArray), DecodeIssue) {
+  case remaining {
+    0 -> Ok(#(reverse(points), bytes))
+    _ -> {
+      use #(found, rest) <- try(read_point(bytes))
+      read_points(rest, remaining - 1, [found, ..points])
+    }
+  }
+}
+
+fn finish(value: a, rest: BitArray) -> Result(a, DecodeIssue) {
+  case rest {
+    <<>> -> Ok(value)
+    _ -> Error(Malformed("the value has bytes after its end"))
+  }
 }

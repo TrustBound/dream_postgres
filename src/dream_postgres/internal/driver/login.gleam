@@ -60,54 +60,6 @@ import gleam/string.{lowercase}
 /// (`SCRAM_RAW_NONCE_LEN`).
 pub const shortest_client_nonce = 18
 
-/// The most random bytes of a SCRAM client nonce: 618. The message holds
-/// the nonce as padded base64, 4 characters for each 3 bytes, so 618 bytes
-/// are 824 characters.
-///
-/// libpq makes a nonce of 18 random bytes (`SCRAM_RAW_NONCE_LEN` in
-/// PostgreSQL's `src/include/common/scram-common.h`, master e347dae2d4),
-/// which base64 makes 24 characters. Npgsql makes 18 bytes too (`GetNonce`
-/// in `NpgsqlConnector.Auth.cs`). RFC 5802 sets no length.
-///
-/// The limit comes from `scram.longest_sasl_message`, the 1024 bytes of
-/// length field and body that a PostgreSQL server reads in each SASL
-/// message. The nonce goes into two of them, and each must fit:
-///
-/// 1. The SASLInitialResponse: the type byte `p`, then the length field
-///    and `SCRAM-SHA-256-PLUS`, a zero byte, the length of the
-///    client-first-message, and the client-first-message
-///    `p=tls-server-end-point,,n=,r=<nonce>`. The longest one, with
-///    channel binding, leaves 1024 - 4 - 19 - 4 - 24 - 5 = 968 characters
-///    for the nonce.
-/// 2. The SASLResponse: its client-final-message holds the server nonce,
-///    which is the client nonce and the server's part. That part comes
-///    from the server, not from the driver: a PostgreSQL server adds the
-///    base64 of `SCRAM_RAW_NONCE_LEN` (18, `src/include/common/scram-common.h`
-///    line 37) random bytes, 24 characters (`src/backend/libpq/auth-scram.c`,
-///    `build_server_first_message`, lines 1228-1236 on REL_16_STABLE and
-///    1232-1240 on master). So this limit depends on the server: a server
-///    that adds a longer part leaves less room for the client nonce. The client nonce
-///    has the `scram.longest_server_nonce()` (848) characters less 24: 824
-///    characters.
-///
-/// The smaller of the two is 824 characters, which are the base64 of 618
-/// bytes. With a longer nonce, the server refuses the SASLResponse, so
-/// `client_nonce` refuses the nonce before the login.
-pub fn longest_client_nonce() -> Int {
-  let initial_response_characters =
-    longest_sasl_message
-    - length_field_bytes
-    - string.byte_size(scram_plus_mechanism)
-    - mechanism_end_bytes
-    - client_first_length_bytes
-    - string.byte_size(server_end_point_header)
-    - string.byte_size(bare_message_before_nonce(scram_user_name))
-  let response_characters =
-    longest_server_nonce() - base64_length(postgres_server_nonce_bytes)
-  min(initial_response_characters, response_characters)
-  |> longest_base64_input
-}
-
 /// The user name of the client-first-message. PostgreSQL ignores it and
 /// uses the user of the StartupMessage, so the login sends the empty name,
 /// as libpq does.
@@ -300,6 +252,54 @@ type Progress(text) {
   )
 }
 
+/// The most random bytes of a SCRAM client nonce: 618. The message holds
+/// the nonce as padded base64, 4 characters for each 3 bytes, so 618 bytes
+/// are 824 characters.
+///
+/// libpq makes a nonce of 18 random bytes (`SCRAM_RAW_NONCE_LEN` in
+/// PostgreSQL's `src/include/common/scram-common.h`, master e347dae2d4),
+/// which base64 makes 24 characters. Npgsql makes 18 bytes too (`GetNonce`
+/// in `NpgsqlConnector.Auth.cs`). RFC 5802 sets no length.
+///
+/// The limit comes from `scram.longest_sasl_message`, the 1024 bytes of
+/// length field and body that a PostgreSQL server reads in each SASL
+/// message. The nonce goes into two of them, and each must fit:
+///
+/// 1. The SASLInitialResponse: the type byte `p`, then the length field
+///    and `SCRAM-SHA-256-PLUS`, a zero byte, the length of the
+///    client-first-message, and the client-first-message
+///    `p=tls-server-end-point,,n=,r=<nonce>`. The longest one, with
+///    channel binding, leaves 1024 - 4 - 19 - 4 - 24 - 5 = 968 characters
+///    for the nonce.
+/// 2. The SASLResponse: its client-final-message holds the server nonce,
+///    which is the client nonce and the server's part. That part comes
+///    from the server, not from the driver: a PostgreSQL server adds the
+///    base64 of `SCRAM_RAW_NONCE_LEN` (18, `src/include/common/scram-common.h`
+///    line 37) random bytes, 24 characters (`src/backend/libpq/auth-scram.c`,
+///    `build_server_first_message`, lines 1228-1236 on REL_16_STABLE and
+///    1232-1240 on master). So this limit depends on the server: a server
+///    that adds a longer part leaves less room for the client nonce. The client nonce
+///    has the `scram.longest_server_nonce()` (848) characters less 24: 824
+///    characters.
+///
+/// The smaller of the two is 824 characters, which are the base64 of 618
+/// bytes. With a longer nonce, the server refuses the SASLResponse, so
+/// `client_nonce` refuses the nonce before the login.
+pub fn longest_client_nonce() -> Int {
+  let initial_response_characters =
+    longest_sasl_message
+    - length_field_bytes
+    - string.byte_size(scram_plus_mechanism)
+    - mechanism_end_bytes
+    - client_first_length_bytes
+    - string.byte_size(server_end_point_header)
+    - string.byte_size(bare_message_before_nonce(scram_user_name))
+  let response_characters =
+    longest_server_nonce() - base64_length(postgres_server_nonce_bytes)
+  min(initial_response_characters, response_characters)
+  |> longest_base64_input
+}
+
 // The state machine -----------------------------------------------------------
 
 /// A client nonce of `shortest_client_nonce` random bytes from
@@ -365,21 +365,6 @@ pub fn start(
   Ok(#(state, StartupMessage(config)))
 }
 
-fn initial_state(
-  config: LoginConfig(text),
-  client_nonce: ClientNonce,
-  server_certificate: Option(BitArray),
-) -> LoginState(text) {
-  let progress = Progress(False, protocol_version(config), [], new(), None, [])
-  LoginState(
-    AwaitingLoginRequest,
-    config,
-    client_nonce,
-    server_certificate,
-    progress,
-  )
-}
-
 /// How the session of the login reads and writes its texts: the bytes of
 /// each message of the server go to `decode_backend` with it.
 pub fn login_session_text(state: LoginState(text)) -> SessionText(text) {
@@ -410,6 +395,66 @@ pub fn step(
     NoticeResponse(report:) -> Ok(Continue(keep_notice(state, report), None))
     _ -> stage_step(state, message)
   }
+}
+
+// The bytes of a login message ------------------------------------------------
+
+/// Writes a login message as the bytes to send. The layouts are the ones
+/// of the PostgreSQL documentation, chapter "Frontend/Backend Protocol",
+/// section "Message Formats".
+///
+/// The function cannot fail. The values of each message are checked when
+/// the login makes it, so its length field holds its length:
+///
+/// - StartupMessage: `new` refuses a zero byte, an empty or repeated name,
+///   and a length above 2147483647 (`StartupMessageTooLong`).
+/// - PasswordMessage: at most `longest_password` bytes and no zero byte,
+///   or an MD5 hash of 35 characters.
+/// - SASLInitialResponse: a client nonce of at most `longest_client_nonce()`
+///   bytes, so a length field of at most 880: 4 for itself, 19 for
+///   `SCRAM-SHA-256-PLUS` and its zero byte, 4 for the data length, 24 for
+///   the gs2-header `p=tls-server-end-point,,`, 5 for `n=,r=`, and 824
+///   for the nonce in base64.
+/// - SASLResponse: a channel binding hash of at most 64 bytes (SHA-512)
+///   and a server nonce of at most `scram.longest_server_nonce()` bytes,
+///   so a length field of at most `scram.longest_sasl_message` (1024): 4
+///   for itself, 122 for `c=` and the gs2-header with the hash in base64,
+///   3 for `,r=`, 848 for the server nonce, and 47 for `,p=` and the
+///   proof in base64.
+///
+/// ## Parameters
+///
+/// - `message`: a message from `start` or `step`
+///
+/// ## Returns
+///
+/// The whole message, with its type byte (if it has one) and its length.
+pub fn encode_login_message(message: LoginMessage(text)) -> BitArray {
+  case message {
+    StartupMessage(config:) -> startup_message_bytes(config)
+    PasswordMessage(password:) -> typed_message("p", <<password:utf8, 0>>)
+    SaslInitialResponse(mechanism:, first:) -> {
+      let data = client_first_message(first)
+      let data_length = byte_size(data)
+      typed_message("p", <<mechanism:utf8, 0, data_length:32, data:bits>>)
+    }
+    SaslResponse(final:) -> typed_message("p", client_final_message(final))
+  }
+}
+
+fn initial_state(
+  config: LoginConfig(text),
+  client_nonce: ClientNonce,
+  server_certificate: Option(BitArray),
+) -> LoginState(text) {
+  let progress = Progress(False, protocol_version(config), [], new(), None, [])
+  LoginState(
+    AwaitingLoginRequest,
+    config,
+    client_nonce,
+    server_certificate,
+    progress,
+  )
 }
 
 fn keep_notice(
@@ -744,51 +789,6 @@ fn continue(
   reply: Option(LoginMessage(text)),
 ) -> Result(LoginStep(text), LoginError(text)) {
   Ok(Continue(LoginState(..state, stage:), reply))
-}
-
-// The bytes of a login message ------------------------------------------------
-
-/// Writes a login message as the bytes to send. The layouts are the ones
-/// of the PostgreSQL documentation, chapter "Frontend/Backend Protocol",
-/// section "Message Formats".
-///
-/// The function cannot fail. The values of each message are checked when
-/// the login makes it, so its length field holds its length:
-///
-/// - StartupMessage: `new` refuses a zero byte, an empty or repeated name,
-///   and a length above 2147483647 (`StartupMessageTooLong`).
-/// - PasswordMessage: at most `longest_password` bytes and no zero byte,
-///   or an MD5 hash of 35 characters.
-/// - SASLInitialResponse: a client nonce of at most `longest_client_nonce()`
-///   bytes, so a length field of at most 880: 4 for itself, 19 for
-///   `SCRAM-SHA-256-PLUS` and its zero byte, 4 for the data length, 24 for
-///   the gs2-header `p=tls-server-end-point,,`, 5 for `n=,r=`, and 824
-///   for the nonce in base64.
-/// - SASLResponse: a channel binding hash of at most 64 bytes (SHA-512)
-///   and a server nonce of at most `scram.longest_server_nonce()` bytes,
-///   so a length field of at most `scram.longest_sasl_message` (1024): 4
-///   for itself, 122 for `c=` and the gs2-header with the hash in base64,
-///   3 for `,r=`, 848 for the server nonce, and 47 for `,p=` and the
-///   proof in base64.
-///
-/// ## Parameters
-///
-/// - `message`: a message from `start` or `step`
-///
-/// ## Returns
-///
-/// The whole message, with its type byte (if it has one) and its length.
-pub fn encode_login_message(message: LoginMessage(text)) -> BitArray {
-  case message {
-    StartupMessage(config:) -> startup_message_bytes(config)
-    PasswordMessage(password:) -> typed_message("p", <<password:utf8, 0>>)
-    SaslInitialResponse(mechanism:, first:) -> {
-      let data = client_first_message(first)
-      let data_length = byte_size(data)
-      typed_message("p", <<mechanism:utf8, 0, data_length:32, data:bits>>)
-    }
-    SaslResponse(final:) -> typed_message("p", client_final_message(final))
-  }
 }
 
 /// The StartupMessage has no type byte: the length, the protocol version,

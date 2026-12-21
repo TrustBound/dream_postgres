@@ -42,7 +42,11 @@ pub fn tests() -> TestSuite {
 fn copy_in_tests() {
   [
     it("sends Parse, Bind, Execute and Sync", fn() {
-      start_copy("COPY t FROM STDIN", CopyFrom).messages
+      // Act
+      let actual_value = start_copy("COPY t FROM STDIN", CopyFrom).messages
+
+      // Assert
+      actual_value
       |> should
       |> be_equal([
         Parse(statement: "", query: "COPY t FROM STDIN", parameter_type_ids: []),
@@ -55,13 +59,18 @@ fn copy_in_tests() {
     it(
       "tells the start, ends with CopyDone and Sync, and gives the count",
       fn() {
-        after_copy_in_start([
-          AppFinishes,
-          FromServer(CommandComplete("COPY 2")),
-          FromServer(ReadyForQuery(Idle)),
-        ])
-        |> should
-        |> fed_to_copy_step(CopyFrom)
+        // Act
+        let actual_value =
+          after_copy_in_start([
+            AppFinishes,
+            FromServer(CommandComplete("COPY 2")),
+            FromServer(ReadyForQuery(Idle)),
+          ])
+          |> should
+          |> fed_to_copy_step(CopyFrom)
+
+        // Assert
+        actual_value
         |> be_equal([
           Waited,
           Waited,
@@ -74,13 +83,18 @@ fn copy_in_tests() {
       },
     ),
     it("sends Sync after a server error in the middle of the data", fn() {
-      after_copy_in_start([
-        FromServer(ErrorResponse(invalid_row())),
-        AppFinishes,
-        FromServer(ReadyForQuery(InFailedTransaction)),
-      ])
-      |> should
-      |> fed_to_copy_step(CopyFrom)
+      // Act
+      let actual_value =
+        after_copy_in_start([
+          FromServer(ErrorResponse(invalid_row())),
+          AppFinishes,
+          FromServer(ReadyForQuery(InFailedTransaction)),
+        ])
+        |> should
+        |> fed_to_copy_step(CopyFrom)
+
+      // Assert
+      actual_value
       |> be_equal([
         Waited,
         Waited,
@@ -92,23 +106,33 @@ fn copy_in_tests() {
       |> or_fail_with("Expected one Sync, and nothing for the app's end")
     }),
     it("sends no second Sync for an error after the CopyDone", fn() {
-      after_copy_in_start([
-        AppFinishes,
-        FromServer(ErrorResponse(invalid_row())),
-      ])
-      |> should
-      |> fed_to_copy_step(CopyFrom)
+      // Act
+      let actual_value =
+        after_copy_in_start([
+          AppFinishes,
+          FromServer(ErrorResponse(invalid_row())),
+        ])
+        |> should
+        |> fed_to_copy_step(CopyFrom)
+
+      // Assert
+      actual_value
       |> be_equal([Waited, Waited, Started, Sent(copy_done_and_sync()), Waited])
       |> or_fail_with("Expected no Sync after the error")
     }),
     it("abandons the data with CopyFail and Sync", fn() {
-      after_copy_in_start([
-        AppAbandons,
-        FromServer(ErrorResponse(abandoned_report())),
-        FromServer(ReadyForQuery(Idle)),
-      ])
-      |> should
-      |> fed_to_copy_step(CopyFrom)
+      // Act
+      let actual_value =
+        after_copy_in_start([
+          AppAbandons,
+          FromServer(ErrorResponse(abandoned_report())),
+          FromServer(ReadyForQuery(Idle)),
+        ])
+        |> should
+        |> fed_to_copy_step(CopyFrom)
+
+      // Assert
+      actual_value
       |> be_equal([
         Waited,
         Waited,
@@ -120,9 +144,14 @@ fn copy_in_tests() {
       |> or_fail_with("Expected CopyFail and Sync, then the server's error")
     }),
     it("sends CopyFail and Sync at the start of an abandoned COPY", fn() {
-      [AppAbandons, ..copy_in_start()]
-      |> should
-      |> fed_to_copy_step(CopyFrom)
+      // Act
+      let actual_value =
+        [AppAbandons, ..copy_in_start()]
+        |> should
+        |> fed_to_copy_step(CopyFrom)
+
+      // Assert
+      actual_value
       |> be_equal([Sent(<<>>), Waited, Waited, Sent(copy_fail_and_sync())])
       |> or_fail_with("Expected CopyFail and Sync instead of the start")
     }),
@@ -192,13 +221,21 @@ fn copy_in_tests() {
       |> or_fail_with("Expected no data after the end")
     }),
     it("frames a chunk as CopyData", fn() {
-      copy_data(<<"1\n":utf8>>)
+      // Act
+      let actual_value = copy_data(<<"1\n":utf8>>)
+
+      // Assert
+      actual_value
       |> should
       |> be_equal(<<"d", 6:32, "1\n":utf8>>)
       |> or_fail_with("Expected one CopyData")
     }),
     it("frames a chunk longer than the piece limit as two CopyData", fn() {
-      copy_data(<<repeated_byte(65_536):bits, "x":utf8>>)
+      // Act
+      let actual_value = copy_data(<<repeated_byte(65_536):bits, "x":utf8>>)
+
+      // Assert
+      actual_value
       |> should
       |> be_equal(<<
         "d",
@@ -211,15 +248,24 @@ fn copy_in_tests() {
       |> or_fail_with("Expected a full piece, then the rest")
     }),
     it("frames an empty chunk as no message", fn() {
-      copy_data(<<>>)
+      // Act
+      let actual_value = copy_data(<<>>)
+
+      // Assert
+      actual_value
       |> should
       |> be_equal(<<>>)
       |> or_fail_with("Expected no bytes")
     }),
     it("refuses a CommandComplete in the phase of the data", fn() {
-      after_copy_in_start([AppFinishes, FromServer(CommandComplete("COPY x"))])
-      |> should
-      |> fed_to_copy_step(CopyFrom)
+      // Act
+      let actual_value =
+        after_copy_in_start([AppFinishes, FromServer(CommandComplete("COPY x"))])
+        |> should
+        |> fed_to_copy_step(CopyFrom)
+
+      // Assert
+      actual_value
       |> be_equal([
         Waited,
         Waited,
@@ -230,13 +276,18 @@ fn copy_in_tests() {
       |> or_fail_with("Expected an unexpected tag in the phase of the data")
     }),
     it("ends at once on a FATAL error", fn() {
-      after_copy_in_start([
-        FromServer(
-          ErrorResponse(report("FATAL", "57P01", "terminating connection")),
-        ),
-      ])
-      |> should
-      |> fed_to_copy_step(CopyFrom)
+      // Act
+      let actual_value =
+        after_copy_in_start([
+          FromServer(
+            ErrorResponse(report("FATAL", "57P01", "terminating connection")),
+          ),
+        ])
+        |> should
+        |> fed_to_copy_step(CopyFrom)
+
+      // Assert
+      actual_value
       |> be_equal([
         Waited,
         Waited,
@@ -246,14 +297,19 @@ fn copy_in_tests() {
       |> or_fail_with("Expected the end of the connection")
     }),
     it("runs a COPY TO STDOUT to its end, with its tag and no row", fn() {
-      after_copy_out_start([
-        FromServer(CopyDataFromServer(<<"1\n":utf8>>)),
-        FromServer(CopyDoneFromServer),
-        FromServer(CommandComplete("COPY 1")),
-        FromServer(ReadyForQuery(Idle)),
-      ])
-      |> should
-      |> fed_to_copy_step(CopyFrom)
+      // Act
+      let actual_value =
+        after_copy_out_start([
+          FromServer(CopyDataFromServer(<<"1\n":utf8>>)),
+          FromServer(CopyDoneFromServer),
+          FromServer(CommandComplete("COPY 1")),
+          FromServer(ReadyForQuery(Idle)),
+        ])
+        |> should
+        |> fed_to_copy_step(CopyFrom)
+
+      // Assert
+      actual_value
       |> be_equal([
         Waited,
         Waited,
@@ -271,16 +327,21 @@ fn copy_in_tests() {
 fn copy_out_tests() {
   [
     it("tells the start and each row, and gives the count", fn() {
-      after_copy_out_start([
-        FromServer(CopyDataFromServer(<<"1\n":utf8>>)),
-        FromServer(NoticeResponse(report("NOTICE", "00000", "hello"))),
-        FromServer(CopyDataFromServer(<<"2\n":utf8>>)),
-        FromServer(CopyDoneFromServer),
-        FromServer(CommandComplete("COPY 2")),
-        FromServer(ReadyForQuery(Idle)),
-      ])
-      |> should
-      |> fed_to_copy_step(CopyTo)
+      // Act
+      let actual_value =
+        after_copy_out_start([
+          FromServer(CopyDataFromServer(<<"1\n":utf8>>)),
+          FromServer(NoticeResponse(report("NOTICE", "00000", "hello"))),
+          FromServer(CopyDataFromServer(<<"2\n":utf8>>)),
+          FromServer(CopyDoneFromServer),
+          FromServer(CommandComplete("COPY 2")),
+          FromServer(ReadyForQuery(Idle)),
+        ])
+        |> should
+        |> fed_to_copy_step(CopyTo)
+
+      // Assert
+      actual_value
       |> be_equal([
         Waited,
         Waited,
@@ -301,16 +362,21 @@ fn copy_out_tests() {
       |> or_fail_with("Expected the start, two rows and COPY 2")
     }),
     it("drops the rows after the app gave up the COPY", fn() {
-      after_copy_out_start([
-        FromServer(CopyDataFromServer(<<"1\n":utf8>>)),
-        AppFinishes,
-        FromServer(CopyDataFromServer(<<"2\n":utf8>>)),
-        FromServer(CopyDoneFromServer),
-        FromServer(CommandComplete("COPY 2")),
-        FromServer(ReadyForQuery(Idle)),
-      ])
-      |> should
-      |> fed_to_copy_step(CopyTo)
+      // Act
+      let actual_value =
+        after_copy_out_start([
+          FromServer(CopyDataFromServer(<<"1\n":utf8>>)),
+          AppFinishes,
+          FromServer(CopyDataFromServer(<<"2\n":utf8>>)),
+          FromServer(CopyDoneFromServer),
+          FromServer(CommandComplete("COPY 2")),
+          FromServer(ReadyForQuery(Idle)),
+        ])
+        |> should
+        |> fed_to_copy_step(CopyTo)
+
+      // Assert
+      actual_value
       |> be_equal([
         Waited,
         Waited,
@@ -325,41 +391,61 @@ fn copy_out_tests() {
       |> or_fail_with("Expected the second row dropped")
     }),
     it("drops the rows after the deadline", fn() {
-      after_copy_out_start([
-        DeadlinePasses,
-        FromServer(CopyDataFromServer(<<"1\n":utf8>>)),
-      ])
-      |> should
-      |> fed_to_copy_step(CopyTo)
+      // Act
+      let actual_value =
+        after_copy_out_start([
+          DeadlinePasses,
+          FromServer(CopyDataFromServer(<<"1\n":utf8>>)),
+        ])
+        |> should
+        |> fed_to_copy_step(CopyTo)
+
+      // Assert
+      actual_value
       |> be_equal([Waited, Waited, Started, Sent(<<>>), Waited])
       |> or_fail_with("Expected the row dropped")
     }),
     it("tells no start of a COPY that the app gave up before it", fn() {
-      [
-        AppAbandons,
-        ..after_copy_out_start([
-          FromServer(CopyDataFromServer(<<"1\n":utf8>>)),
-        ])
-      ]
-      |> should
-      |> fed_to_copy_step(CopyTo)
+      // Act
+      let actual_value =
+        [
+          AppAbandons,
+          ..after_copy_out_start([
+            FromServer(CopyDataFromServer(<<"1\n":utf8>>)),
+          ])
+        ]
+        |> should
+        |> fed_to_copy_step(CopyTo)
+
+      // Assert
+      actual_value
       |> be_equal([Sent(<<>>), Waited, Waited, Waited, Waited])
       |> or_fail_with("Expected no start and no row")
     }),
     it("refuses a COPY FROM STDIN with CopyFail and Sync", fn() {
-      copy_in_start()
-      |> should
-      |> fed_to_copy_step(CopyTo)
+      // Act
+      let actual_value =
+        copy_in_start()
+        |> should
+        |> fed_to_copy_step(CopyTo)
+
+      // Assert
+      actual_value
       |> be_equal([Waited, Waited, Sent(copy_refusal_and_sync())])
       |> or_fail_with("Expected the refusal of the COPY")
     }),
     it("gives the refusal of a COPY FROM STDIN with the server's error", fn() {
-      after_copy_in_start([
-        FromServer(ErrorResponse(abandoned_report())),
-        FromServer(ReadyForQuery(Idle)),
-      ])
-      |> should
-      |> fed_to_copy_step(CopyTo)
+      // Act
+      let actual_value =
+        after_copy_in_start([
+          FromServer(ErrorResponse(abandoned_report())),
+          FromServer(ReadyForQuery(Idle)),
+        ])
+        |> should
+        |> fed_to_copy_step(CopyTo)
+
+      // Assert
+      actual_value
       |> be_equal([
         Waited,
         Waited,
@@ -375,15 +461,20 @@ fn copy_out_tests() {
 fn other_statement_tests() {
   [
     it("runs a statement that is not a COPY to its end, with its rows", fn() {
-      [
-        FromServer(ParseComplete),
-        FromServer(BindComplete),
-        FromServer(DataRow([Some(<<"1":utf8>>)])),
-        FromServer(CommandComplete("SELECT 1")),
-        FromServer(ReadyForQuery(Idle)),
-      ]
-      |> should
-      |> fed_to_copy_step(CopyFrom)
+      // Act
+      let actual_value =
+        [
+          FromServer(ParseComplete),
+          FromServer(BindComplete),
+          FromServer(DataRow([Some(<<"1":utf8>>)])),
+          FromServer(CommandComplete("SELECT 1")),
+          FromServer(ReadyForQuery(Idle)),
+        ]
+        |> should
+        |> fed_to_copy_step(CopyFrom)
+
+      // Assert
+      actual_value
       |> be_equal([
         Waited,
         Waited,
@@ -399,20 +490,30 @@ fn other_statement_tests() {
       |> or_fail_with("Expected NoCopyStarted with the row")
     }),
     it("refuses a copy in both directions with CopyDone and Sync", fn() {
-      [
-        FromServer(ParseComplete),
-        FromServer(BindComplete),
-        FromServer(CopyBothResponse(TextFormat, [])),
-      ]
-      |> should
-      |> fed_to_copy_step(CopyTo)
+      // Act
+      let actual_value =
+        [
+          FromServer(ParseComplete),
+          FromServer(BindComplete),
+          FromServer(CopyBothResponse(TextFormat, [])),
+        ]
+        |> should
+        |> fed_to_copy_step(CopyTo)
+
+      // Assert
+      actual_value
       |> be_equal([Waited, Waited, Sent(copy_done_and_sync())])
       |> or_fail_with("Expected CopyDone and Sync")
     }),
     it("refuses a CopyInResponse before the ParseComplete", fn() {
-      [FromServer(CopyInResponse(TextFormat, [TextFormat]))]
-      |> should
-      |> fed_to_copy_step(CopyFrom)
+      // Act
+      let actual_value =
+        [FromServer(CopyInResponse(TextFormat, [TextFormat]))]
+        |> should
+        |> fed_to_copy_step(CopyFrom)
+
+      // Assert
+      actual_value
       |> be_equal([Unexpected(AwaitingParseComplete)])
       |> or_fail_with("Expected an unexpected message")
     }),

@@ -114,10 +114,14 @@ fn message_test(test_case: MessageCase) {
 
 fn every_cut_test(test_case: MessageCase) {
   it(test_case.name, fn() {
-    // Act and Assert
-    test_case.bytes
-    |> should
-    |> extract_wrong_cut_answers
+    // Act
+    let actual_value =
+      test_case.bytes
+      |> should
+      |> extract_wrong_cut_answers
+
+    // Assert
+    actual_value
     |> be_equal([])
     |> or_fail_with(
       "Expected NeedMoreBytes for every cut of " <> test_case.name,

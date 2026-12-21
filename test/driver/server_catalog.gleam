@@ -36,6 +36,58 @@ import gleam/option.{type Option, None, Some}
 import gleam/result.{map, map_error, replace, try}
 import gleam/string.{inspect, replace as replace_text}
 
+// Catalog sessions ------------------------------------------------------------
+
+/// A connection, a catalog and the subject of its events, a schema name
+/// that no other test uses, and the OIDs that the setup found: `type_id`
+/// and `part_type_id` are 0 until a hook finds them.
+pub type CatalogSession {
+  CatalogSession(
+    connection: Connection(String),
+    catalog: Catalog,
+    events: Subject(CatalogEvent),
+    schema: String,
+    type_id: Int,
+    part_type_id: Int,
+  )
+}
+
+// Blocked connections ---------------------------------------------------------
+
+/// A connection whose requests wait behind a statement that waits for an
+/// advisory lock of the control connection.
+pub type BlockedConnection {
+  BlockedConnection(
+    control: Connection(String),
+    blocked: Connection(String),
+    key: Int,
+    blocker: Caller(Result(List(Outcome(String)), SimpleQueryError(String))),
+  )
+}
+
+// Load races ------------------------------------------------------------------
+
+/// A catalog that sends its events to `events`, with three connections to
+/// one server: `control` holds the advisory lock `lock_key`, `blocked`
+/// waits for it, and `other` makes its types in the schema `schema`. The
+/// key and the schema are ones that no other test uses.
+pub type LoadRace {
+  LoadRace(
+    control: Connection(String),
+    blocked: Connection(String),
+    other: Connection(String),
+    catalog: Catalog,
+    events: Subject(CatalogEvent),
+    schema: String,
+    lock_key: Int,
+  )
+}
+
+/// What an act gave, with the load race that it ran on.
+pub type RaceOutcome(outcome) {
+  RaceOutcome(race: LoadRace, outcome: outcome)
+}
+
 // Catalogs --------------------------------------------------------------------
 
 /// Starts a catalog that sends its events to `events`, or to no one.
@@ -80,23 +132,6 @@ pub fn describe_in_new_catalog(
   Ok(description)
 }
 
-fn stop_after_error(
-  connections: List(Connection(String)),
-  error: String,
-) -> String {
-  each(connections, stop)
-  error
-}
-
-/// The number of `driver_connection_test_ffi`, which no other caller gets.
-@external(erlang, "driver_connection_test_ffi", "unique_lock_key")
-fn unique_number() -> Int
-
-/// A schema name that no other test uses.
-fn unique_schema() -> String {
-  "svc829_hidden_" <> to_string(unique_number())
-}
-
 // Types -----------------------------------------------------------------------
 
 /// The OID of the type `type_name`, as the connection sees it.
@@ -133,22 +168,6 @@ pub fn roll_back(connection: Connection(String)) -> Result(Nil, String) {
   run_control_simple_query(connection, "ROLLBACK")
 }
 
-// Catalog sessions ------------------------------------------------------------
-
-/// A connection, a catalog and the subject of its events, a schema name
-/// that no other test uses, and the OIDs that the setup found: `type_id`
-/// and `part_type_id` are 0 until a hook finds them.
-pub type CatalogSession {
-  CatalogSession(
-    connection: Connection(String),
-    catalog: Catalog,
-    events: Subject(CatalogEvent),
-    schema: String,
-    type_id: Int,
-    part_type_id: Int,
-  )
-}
-
 /// Starts a connection to `server` and a catalog with no subscriber.
 pub fn start_catalog_session(server: Server) -> Result(CatalogSession, String) {
   session_with(server, new_subject(), None)
@@ -159,25 +178,6 @@ pub fn start_catalog_session(server: Server) -> Result(CatalogSession, String) {
 pub fn start_watched_session(server: Server) -> Result(CatalogSession, String) {
   let events = new_subject()
   session_with(server, events, Some(events))
-}
-
-fn session_with(
-  server: Server,
-  events: Subject(CatalogEvent),
-  subscriber: Option(Subject(CatalogEvent)),
-) -> Result(CatalogSession, String) {
-  use connection <- try(start_connection(server.port))
-  use type_catalog <- try(
-    start_catalog(subscriber) |> map_error(stop_after_error([connection], _)),
-  )
-  Ok(CatalogSession(
-    connection:,
-    catalog: type_catalog,
-    events:,
-    schema: unique_schema(),
-    type_id: 0,
-    part_type_id: 0,
-  ))
 }
 
 /// Rolls back the transaction of the session, and stops its catalog and
@@ -262,16 +262,6 @@ pub fn find_part_type(
   }
 }
 
-fn session_type_oid(
-  session: CatalogSession,
-  type_name: String,
-) -> Result(Int, String) {
-  type_oid(
-    session.connection,
-    replace_text(type_name, "{schema}", session.schema),
-  )
-}
-
 /// A hook that describes `type_id` with the session's catalog, which must
 /// work.
 pub fn load_type(
@@ -288,17 +278,6 @@ pub fn load_found_type(
   describe_in_session(session, session.type_id)
 }
 
-fn describe_in_session(
-  session: CatalogSession,
-  type_id: Int,
-) -> Result(CatalogSession, String) {
-  describe(session.catalog, session.connection, type_id, Within(5000))
-  |> replace(session)
-  |> map_error(fn(error) {
-    "could not describe " <> to_string(type_id) <> ": " <> inspect(error)
-  })
-}
-
 /// A hook that describes `type_id` with the session's catalog, which must
 /// give `UnknownType`.
 pub fn load_unknown_type(
@@ -310,42 +289,12 @@ pub fn load_unknown_type(
   }
 }
 
-fn require_unknown(
-  answer: Result(TypeDescription, CatalogError),
-  session: CatalogSession,
-  type_id: Int,
-) -> Result(CatalogSession, String) {
-  case answer {
-    Error(UnknownType(_type_id)) -> Ok(session)
-    other ->
-      Error(
-        "expected UnknownType for "
-        <> to_string(type_id)
-        <> ", it gave "
-        <> inspect(other),
-      )
-  }
-}
-
 /// A hook that runs the connection hook `step` on the session's
 /// connection, for example `run_setup_simple_query("BEGIN")`.
 pub fn on_session_connection(
   step: fn(Connection(String)) -> Result(Connection(String), String),
 ) -> fn(CatalogSession) -> Result(CatalogSession, String) {
   fn(session: CatalogSession) { step(session.connection) |> replace(session) }
-}
-
-// Blocked connections ---------------------------------------------------------
-
-/// A connection whose requests wait behind a statement that waits for an
-/// advisory lock of the control connection.
-pub type BlockedConnection {
-  BlockedConnection(
-    control: Connection(String),
-    blocked: Connection(String),
-    key: Int,
-    blocker: Caller(Result(List(Outcome(String)), SimpleQueryError(String))),
-  )
 }
 
 /// Takes the advisory lock `key` on `control`, makes `blocked` wait for it,
@@ -377,29 +326,6 @@ pub fn unblock_connection(blocked: BlockedConnection) -> Result(Nil, String) {
     |> map_error(fn(error) { "the blocked lock failed: " <> inspect(error) }),
   )
   run_control_simple_query(blocked.blocked, unlock)
-}
-
-// Load races ------------------------------------------------------------------
-
-/// A catalog that sends its events to `events`, with three connections to
-/// one server: `control` holds the advisory lock `lock_key`, `blocked`
-/// waits for it, and `other` makes its types in the schema `schema`. The
-/// key and the schema are ones that no other test uses.
-pub type LoadRace {
-  LoadRace(
-    control: Connection(String),
-    blocked: Connection(String),
-    other: Connection(String),
-    catalog: Catalog,
-    events: Subject(CatalogEvent),
-    schema: String,
-    lock_key: Int,
-  )
-}
-
-/// What an act gave, with the load race that it ran on.
-pub type RaceOutcome(outcome) {
-  RaceOutcome(race: LoadRace, outcome: outcome)
 }
 
 /// Starts a load race on `server`.
@@ -450,6 +376,80 @@ pub fn race_act_setup(
     setup: fn() { start_load_race(server) |> try(run_race_act(_, act)) },
     teardown: fn(shared: RaceOutcome(outcome)) { stop_load_race(shared.race) },
   )
+}
+
+fn stop_after_error(
+  connections: List(Connection(String)),
+  error: String,
+) -> String {
+  each(connections, stop)
+  error
+}
+
+/// The number of `driver_connection_test_ffi`, which no other caller gets.
+@external(erlang, "driver_connection_test_ffi", "unique_lock_key")
+fn unique_number() -> Int
+
+/// A schema name that no other test uses.
+fn unique_schema() -> String {
+  "svc829_hidden_" <> to_string(unique_number())
+}
+
+fn session_with(
+  server: Server,
+  events: Subject(CatalogEvent),
+  subscriber: Option(Subject(CatalogEvent)),
+) -> Result(CatalogSession, String) {
+  use connection <- try(start_connection(server.port))
+  use type_catalog <- try(
+    start_catalog(subscriber) |> map_error(stop_after_error([connection], _)),
+  )
+  Ok(CatalogSession(
+    connection:,
+    catalog: type_catalog,
+    events:,
+    schema: unique_schema(),
+    type_id: 0,
+    part_type_id: 0,
+  ))
+}
+
+fn session_type_oid(
+  session: CatalogSession,
+  type_name: String,
+) -> Result(Int, String) {
+  type_oid(
+    session.connection,
+    replace_text(type_name, "{schema}", session.schema),
+  )
+}
+
+fn describe_in_session(
+  session: CatalogSession,
+  type_id: Int,
+) -> Result(CatalogSession, String) {
+  describe(session.catalog, session.connection, type_id, Within(5000))
+  |> replace(session)
+  |> map_error(fn(error) {
+    "could not describe " <> to_string(type_id) <> ": " <> inspect(error)
+  })
+}
+
+fn require_unknown(
+  answer: Result(TypeDescription, CatalogError),
+  session: CatalogSession,
+  type_id: Int,
+) -> Result(CatalogSession, String) {
+  case answer {
+    Error(UnknownType(_type_id)) -> Ok(session)
+    other ->
+      Error(
+        "expected UnknownType for "
+        <> to_string(type_id)
+        <> ", it gave "
+        <> inspect(other),
+      )
+  }
 }
 
 fn run_race_act(

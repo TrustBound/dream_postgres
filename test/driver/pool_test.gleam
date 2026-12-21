@@ -93,6 +93,100 @@ import matchers/extract_distinct_items.{extract_distinct_items}
 import matchers/extract_login_refusal_code.{extract_login_refusal_code}
 import matchers/extract_type_name.{extract_type_name}
 
+// Starting --------------------------------------------------------------------
+
+/// The settings of the start tests: a pool to the first driver server,
+/// and a pool through a proxy.
+type StartInputs {
+  StartInputs(
+    config: PoolConfig(Nil),
+    proxy: Proxy,
+    proxied_config: PoolConfig(Nil),
+  )
+}
+
+// Two pools -------------------------------------------------------------------
+
+/// Two pools with other users on the first driver server.
+type TwoPools {
+  TwoPools(first: Pool(Nil), second: Pool(Nil))
+}
+
+// A pool under a name that its supervisor started again ------------------------
+
+/// A pool under a name whose manager was killed and started again by its
+/// supervisor, with the backends of a hold before and after, through the
+/// same handle.
+type RestartedPool {
+  RestartedPool(
+    named: NamedPool,
+    backends: Result(#(String, String), String),
+    attachment: Result(String, PoolNotRunning),
+  )
+}
+
+// A lost server: one act for two tests ----------------------------------------
+
+type LostServer {
+  LostServer(
+    hold: Result(Result(String, String), HoldError),
+    status: PoolStatus,
+  )
+}
+
+// A rollback past its deadline: one act for two tests -------------------------
+
+type LateRollback {
+  LateRollback(status: TransactionStatus, backends: #(String, String))
+}
+
+// A drain: one act for three tests --------------------------------------------
+
+type Drain {
+  Drain(
+    refused: Result(Result(String, String), HoldError),
+    finished: Result(
+      Result(Result(List(Outcome(String)), SimpleQueryError(String)), HoldError),
+      String,
+    ),
+    stopped: Result(Nil, String),
+  )
+}
+
+// The events of a member: one act for the start and a replacement ------------
+
+/// What the subscribers of a pool of one connection through a proxy saw.
+/// Its connection connects again only after the test. The proxy closes the
+/// socket while a caller holds the connection, so the member's reset after
+/// the hold finds the connection lost and replaces it.
+type Replacement {
+  Replacement(
+    start_events: Result(List(PoolEvent), String),
+    replace_events: Result(List(PoolEvent), String),
+    connection_events: Result(List(ConnectionEvent(String)), String),
+    backends: Result(#(String, String), String),
+  )
+}
+
+/// The backend of the held connection, and the connection events up to
+/// its `Disconnected`, after the proxy closed its socket.
+type LostInHold {
+  LostInHold(backend: String, events: List(ConnectionEvent(String)))
+}
+
+// The events of holds and a stop: one act ------------------------------------
+
+/// A pool of one connection: a hold takes the connection, a second hold
+/// waits and passes its deadline, a stop starts while the first hold runs,
+/// a hold after the stop is refused, and the first hold ends.
+type HoldsAndStop {
+  HoldsAndStop(
+    events: List(PoolEvent),
+    timed_out: Result(Result(String, String), HoldError),
+    after_stop: Result(Result(String, String), HoldError),
+  )
+}
+
 /// The tests of the pool. The describes run one after the other; the
 /// tests of one describe run at the same time.
 pub fn tests() -> TestSuite {
@@ -166,7 +260,11 @@ fn server_tests(server: Server) -> ContextNode(PoolSession) {
         it(
           "rolls back a transaction that a hold leaves open",
           fn(session: PoolSession) {
-            held_transaction_status(session.pool)
+            // Act
+            let actual_value = held_transaction_status(session.pool)
+
+            // Assert
+            actual_value
             |> should
             |> be_ok
             |> be_equal(Idle)
@@ -197,7 +295,11 @@ fn server_tests(server: Server) -> ContextNode(PoolSession) {
         it(
           "rolls back the transaction of a caller that exits",
           fn(session: PoolSession) {
-            held_transaction_status(session.pool)
+            // Act
+            let actual_value = held_transaction_status(session.pool)
+
+            // Assert
+            actual_value
             |> should
             |> be_ok
             |> be_equal(Idle)
@@ -326,7 +428,11 @@ fn status_tests() -> ContextNode(PoolSession) {
   group("status", [
     before_each(start_test_pool(first_driver_server, 2)),
     it("gives the attachment of its settings", fn(session: PoolSession) {
-      pool_holds.attachment(session.pool)
+      // Act
+      let actual_value = pool_holds.attachment(session.pool)
+
+      // Assert
+      actual_value
       |> should
       |> be_ok
       |> be_equal(Nil)
@@ -419,7 +525,11 @@ fn connect_error_tests() -> ContextNode(PoolSession) {
       it(
         "gives the connect error of a wrong password",
         fn(session: PoolSession) {
-          pool_holds.hold(session.pool, 5000, backend_pid)
+          // Act
+          let actual_value = pool_holds.hold(session.pool, 5000, backend_pid)
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> extract_connect_failure
@@ -438,7 +548,11 @@ fn connect_error_tests() -> ContextNode(PoolSession) {
       it(
         "gives the connect error of a server that is down",
         fn(session: PoolSession) {
-          pool_holds.hold(session.pool, 5000, backend_pid)
+          // Act
+          let actual_value = pool_holds.hold(session.pool, 5000, backend_pid)
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> be_equal(ConnectFailed(TransportRefused(ConnectRefused)))
@@ -777,18 +891,6 @@ fn checked_and_slow_config(config: PoolConfig(Nil)) -> PoolConfig(Nil) {
   config |> health_check_config(10, 5000) |> slow_reconnect_config
 }
 
-// Starting --------------------------------------------------------------------
-
-/// The settings of the start tests: a pool to the first driver server,
-/// and a pool through a proxy.
-type StartInputs {
-  StartInputs(
-    config: PoolConfig(Nil),
-    proxy: Proxy,
-    proxied_config: PoolConfig(Nil),
-  )
-}
-
 fn build_start_inputs() -> Result(StartInputs, String) {
   use #(port, proxy) <- try(start_proxy(first_driver_server.port))
   {
@@ -919,13 +1021,6 @@ fn start_tests() -> TestSuite {
   )
 }
 
-// Two pools -------------------------------------------------------------------
-
-/// Two pools with other users on the first driver server.
-type TwoPools {
-  TwoPools(first: Pool(Nil), second: Pool(Nil))
-}
-
 fn start_two_pools() -> Result(TwoPools, String) {
   let port = first_driver_server.port
   use first <- try(dream_pool_config(port) |> try(start_pool(_, 1)))
@@ -950,21 +1045,44 @@ fn two_pool_tests() -> TestSuite {
       it(
         "keeps the settings and the catalog of each pool apart",
         fn(pools: TwoPools) {
-          #(pool_holds.catalog(pools.first), pool_holds.catalog(pools.second))
+          // Act
+          let actual_value = #(
+            pool_holds.catalog(pools.first),
+            pool_holds.catalog(pools.second),
+          )
+
+          // Assert
+          actual_value
           |> should
           |> be_different_parts
           |> or_fail_with("Expected each pool to have its own catalog")
         },
       ),
       it("logs in with the user of the first pool", fn(pools: TwoPools) {
-        hold_connection(pools.first, query_text(_, "SELECT current_user::text"))
+        // Act
+        let actual_value =
+          hold_connection(pools.first, query_text(
+            _,
+            "SELECT current_user::text",
+          ))
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> be_equal("dream")
         |> or_fail_with("Expected the user of the first pool")
       }),
       it("logs in with the user of the second pool", fn(pools: TwoPools) {
-        hold_connection(pools.second, query_text(_, "SELECT current_user::text"))
+        // Act
+        let actual_value =
+          hold_connection(pools.second, query_text(
+            _,
+            "SELECT current_user::text",
+          ))
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> be_equal("dream_trust")
@@ -983,7 +1101,11 @@ fn named_tests() -> TestSuite {
     it(
       "gives its attachment through a handle of its name",
       fn(named: NamedPool) {
-        pool_holds.attachment(named.handle)
+        // Act
+        let actual_value = pool_holds.attachment(named.handle)
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> be_equal("the settings of a named pool")
@@ -1007,7 +1129,12 @@ fn named_tests() -> TestSuite {
     it(
       "ends a hold quietly when its pool stopped during it",
       fn(named: NamedPool) {
-        pool_holds.hold(named.handle, 5000, stop_pool_inside(named.handle))
+        // Act
+        let actual_value =
+          pool_holds.hold(named.handle, 5000, stop_pool_inside(named.handle))
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> be_equal("stopped")
@@ -1036,19 +1163,6 @@ fn named_tests() -> TestSuite {
       },
     ),
   ])
-}
-
-// A pool under a name that its supervisor started again ------------------------
-
-/// A pool under a name whose manager was killed and started again by its
-/// supervisor, with the backends of a hold before and after, through the
-/// same handle.
-type RestartedPool {
-  RestartedPool(
-    named: NamedPool,
-    backends: Result(#(String, String), String),
-    attachment: Result(String, PoolNotRunning),
-  )
 }
 
 fn start_restarted_pool() -> Result(RestartedPool, String) {
@@ -1088,7 +1202,11 @@ fn restarted_tests() -> TestSuite {
       it(
         "holds a new connection through the same handle",
         fn(restarted: RestartedPool) {
-          restarted.backends
+          // Act
+          let actual_value = restarted.backends
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_different_parts
@@ -1098,7 +1216,11 @@ fn restarted_tests() -> TestSuite {
       it(
         "gives the attachment of its child spec again",
         fn(restarted: RestartedPool) {
-          restarted.attachment
+          // Act
+          let actual_value = restarted.attachment
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal("the settings of a named pool")
@@ -1108,7 +1230,8 @@ fn restarted_tests() -> TestSuite {
       it(
         "gives the catalog of the new pool through the same handle",
         fn(restarted: RestartedPool) {
-          {
+          // Act
+          let actual_value = {
             use types <- try(
               pool_holds.catalog(restarted.named.handle) |> map_error(inspect),
             )
@@ -1120,6 +1243,9 @@ fn restarted_tests() -> TestSuite {
             ))
             |> map_error(inspect)
           }
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_ok
@@ -1129,15 +1255,6 @@ fn restarted_tests() -> TestSuite {
         },
       ),
     ],
-  )
-}
-
-// A lost server: one act for two tests ----------------------------------------
-
-type LostServer {
-  LostServer(
-    hold: Result(Result(String, String), HoldError),
-    status: PoolStatus,
   )
 }
 
@@ -1159,7 +1276,11 @@ fn lost_server_tests() -> TestSuite {
       it(
         "gives the last connect error when every connection is lost",
         fn(shared: ActOutcome(ProxiedPool, LostServer)) {
-          shared.outcome.hold
+          // Act
+          let actual_value = shared.outcome.hold
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> be_equal(ConnectFailed(TransportRefused(ConnectRefused)))
@@ -1169,7 +1290,11 @@ fn lost_server_tests() -> TestSuite {
       it(
         "gives the last connect error in its status",
         fn(shared: ActOutcome(ProxiedPool, LostServer)) {
-          shared.outcome.status.last_connect_error
+          // Act
+          let actual_value = shared.outcome.status.last_connect_error
+
+          // Assert
+          actual_value
           |> should
           |> be_some
           |> be_equal(TransportRefused(ConnectRefused))
@@ -1178,12 +1303,6 @@ fn lost_server_tests() -> TestSuite {
       ),
     ],
   )
-}
-
-// A rollback past its deadline: one act for two tests -------------------------
-
-type LateRollback {
-  LateRollback(status: TransactionStatus, backends: #(String, String))
 }
 
 /// The hold leaves a transaction open, and the proxy keeps the ROLLBACK,
@@ -1216,7 +1335,11 @@ fn late_rollback_tests() -> TestSuite {
       it(
         "replaces a connection whose rollback passes its deadline",
         fn(shared: ActOutcome(ProxiedPool, LateRollback)) {
-          shared.outcome.backends
+          // Act
+          let actual_value = shared.outcome.backends
+
+          // Assert
+          actual_value
           |> should
           |> be_different_parts
           |> or_fail_with("Expected a new backend after the late rollback")
@@ -1225,26 +1348,17 @@ fn late_rollback_tests() -> TestSuite {
       it(
         "hands out the new connection outside any transaction",
         fn(shared: ActOutcome(ProxiedPool, LateRollback)) {
-          shared.outcome.status
+          // Act
+          let actual_value = shared.outcome.status
+
+          // Assert
+          actual_value
           |> should
           |> be_equal(Idle)
           |> or_fail_with("Expected the new connection outside any transaction")
         },
       ),
     ],
-  )
-}
-
-// A drain: one act for three tests --------------------------------------------
-
-type Drain {
-  Drain(
-    refused: Result(Result(String, String), HoldError),
-    finished: Result(
-      Result(Result(List(Outcome(String)), SimpleQueryError(String)), HoldError),
-      String,
-    ),
-    stopped: Result(Nil, String),
   )
 }
 
@@ -1272,7 +1386,11 @@ fn drain_tests() -> TestSuite {
     it(
       "lets a running hold finish when it stops",
       fn(shared: ActOutcome(PoolSession, Drain)) {
-        shared.outcome.finished
+        // Act
+        let actual_value = shared.outcome.finished
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> be_ok
@@ -1284,7 +1402,11 @@ fn drain_tests() -> TestSuite {
     it(
       "refuses a checkout while it stops",
       fn(shared: ActOutcome(PoolSession, Drain)) {
-        shared.outcome.refused
+        // Act
+        let actual_value = shared.outcome.refused
+
+        // Assert
+        actual_value
         |> should
         |> be_error
         |> be_equal(PoolStopped)
@@ -1294,7 +1416,11 @@ fn drain_tests() -> TestSuite {
     it(
       "closes after the running hold finished",
       fn(shared: ActOutcome(PoolSession, Drain)) {
-        shared.outcome.stopped
+        // Act
+        let actual_value = shared.outcome.stopped
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> be_equal(Nil)
@@ -1302,27 +1428,6 @@ fn drain_tests() -> TestSuite {
       },
     ),
   ])
-}
-
-// The events of a member: one act for the start and a replacement ------------
-
-/// What the subscribers of a pool of one connection through a proxy saw.
-/// Its connection connects again only after the test. The proxy closes the
-/// socket while a caller holds the connection, so the member's reset after
-/// the hold finds the connection lost and replaces it.
-type Replacement {
-  Replacement(
-    start_events: Result(List(PoolEvent), String),
-    replace_events: Result(List(PoolEvent), String),
-    connection_events: Result(List(ConnectionEvent(String)), String),
-    backends: Result(#(String, String), String),
-  )
-}
-
-/// The backend of the held connection, and the connection events up to
-/// its `Disconnected`, after the proxy closed its socket.
-type LostInHold {
-  LostInHold(backend: String, events: List(ConnectionEvent(String)))
 }
 
 fn replace_lost_connection(
@@ -1362,7 +1467,11 @@ fn replacement_tests() -> TestSuite {
       it(
         "tells MemberConnected, then MemberFree, when it starts",
         fn(shared: ActOutcome(ProxiedPool, Replacement)) {
-          shared.outcome.start_events
+          // Act
+          let actual_value = shared.outcome.start_events
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal([MemberConnected(0), MemberFree(0)])
@@ -1372,7 +1481,11 @@ fn replacement_tests() -> TestSuite {
       it(
         "tells the hold, the loss, the replacement and MemberFree",
         fn(shared: ActOutcome(ProxiedPool, Replacement)) {
-          shared.outcome.replace_events
+          // Act
+          let actual_value = shared.outcome.replace_events
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal([
@@ -1391,7 +1504,11 @@ fn replacement_tests() -> TestSuite {
       it(
         "gives the old process's Disconnected, then the new one's Connected",
         fn(shared: ActOutcome(ProxiedPool, Replacement)) {
-          shared.outcome.connection_events
+          // Act
+          let actual_value = shared.outcome.connection_events
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal([
@@ -1404,7 +1521,11 @@ fn replacement_tests() -> TestSuite {
       it(
         "hands out the new connection",
         fn(shared: ActOutcome(ProxiedPool, Replacement)) {
-          shared.outcome.backends
+          // Act
+          let actual_value = shared.outcome.backends
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_different_parts
@@ -1412,19 +1533,6 @@ fn replacement_tests() -> TestSuite {
         },
       ),
     ],
-  )
-}
-
-// The events of holds and a stop: one act ------------------------------------
-
-/// A pool of one connection: a hold takes the connection, a second hold
-/// waits and passes its deadline, a stop starts while the first hold runs,
-/// a hold after the stop is refused, and the first hold ends.
-type HoldsAndStop {
-  HoldsAndStop(
-    events: List(PoolEvent),
-    timed_out: Result(Result(String, String), HoldError),
-    after_stop: Result(Result(String, String), HoldError),
   )
 }
 
@@ -1457,7 +1565,11 @@ fn hold_event_tests() -> TestSuite {
       it(
         "tells each hold, wait, refusal, stop and return, in order",
         fn(shared: ActOutcome(PoolSession, HoldsAndStop)) {
-          shared.outcome.events
+          // Act
+          let actual_value = shared.outcome.events
+
+          // Assert
+          actual_value
           |> should
           |> be_equal([
             MemberHeld(0),
@@ -1473,7 +1585,11 @@ fn hold_event_tests() -> TestSuite {
       it(
         "refuses the waiting hold at its deadline",
         fn(shared: ActOutcome(PoolSession, HoldsAndStop)) {
-          shared.outcome.timed_out
+          // Act
+          let actual_value = shared.outcome.timed_out
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> be_equal(HoldDeadlinePassed)
@@ -1483,7 +1599,11 @@ fn hold_event_tests() -> TestSuite {
       it(
         "refuses a hold after the stop",
         fn(shared: ActOutcome(PoolSession, HoldsAndStop)) {
-          shared.outcome.after_stop
+          // Act
+          let actual_value = shared.outcome.after_stop
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> be_equal(PoolStopped)

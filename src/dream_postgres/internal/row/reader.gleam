@@ -57,64 +57,6 @@ type Selector {
   Named(name: String)
 }
 
-/// Reads the next column with the codec, then goes on with its value.
-pub fn column(codec: Codec(a), next: fn(a) -> Row(b)) -> Row(b) {
-  reading(Next, codec, next)
-}
-
-/// Reads the column at `position`, which counts from 1.
-pub fn column_at(
-  position: Int,
-  codec: Codec(a),
-  next: fn(a) -> Row(b),
-) -> Row(b) {
-  reading(At(position), codec, next)
-}
-
-/// Reads the column named `name`.
-pub fn column_named(
-  name: String,
-  codec: Codec(a),
-  next: fn(a) -> Row(b),
-) -> Row(b) {
-  reading(Named(name), codec, next)
-}
-
-/// Gives the value of the row.
-pub fn row(value: a) -> Row(a) {
-  Finished(value)
-}
-
-/// Reads a row of one column with the codec.
-pub fn single(codec: Codec(a)) -> Row(a) {
-  use value <- column(codec)
-  row(value)
-}
-
-fn reading(
-  selector: Selector,
-  codec: Codec(a),
-  next: fn(a) -> Row(b),
-) -> Row(b) {
-  Reading(
-    selector:,
-    codec_name: codec_type.name(codec),
-    format: codec_type.format(codec),
-    accepts: fn(description, lookup) {
-      codec_type.accepts(codec, description, lookup)
-    },
-    read: fn(value, description, lookup) {
-      decode(codec, value, description, lookup)
-      |> result.map(next)
-    },
-    read_part: fn(content, origin) {
-      codec_type.read(codec, content, origin)
-      |> result.map(next)
-    },
-    skip: fn() { next(placeholder(codec)) },
-  )
-}
-
 // --- The check -------------------------------------------------------------------
 
 /// A column of a result, with the description of its type.
@@ -157,6 +99,40 @@ type Step {
     format: Format,
     accepts: fn(TypeDescription, TypeLookup) -> Bool,
   )
+}
+
+/// Reads the next column with the codec, then goes on with its value.
+pub fn column(codec: Codec(a), next: fn(a) -> Row(b)) -> Row(b) {
+  reading(Next, codec, next)
+}
+
+/// Reads the column at `position`, which counts from 1.
+pub fn column_at(
+  position: Int,
+  codec: Codec(a),
+  next: fn(a) -> Row(b),
+) -> Row(b) {
+  reading(At(position), codec, next)
+}
+
+/// Reads the column named `name`.
+pub fn column_named(
+  name: String,
+  codec: Codec(a),
+  next: fn(a) -> Row(b),
+) -> Row(b) {
+  reading(Named(name), codec, next)
+}
+
+/// Gives the value of the row.
+pub fn row(value: a) -> Row(a) {
+  Finished(value)
+}
+
+/// Reads a row of one column with the codec.
+pub fn single(codec: Codec(a)) -> Row(a) {
+  use value <- column(codec)
+  row(value)
 }
 
 /// The formats in which the server must send the columns: the codec's
@@ -212,6 +188,78 @@ pub fn check(
       |> unwrap(TextFormat)
     })
   Ok(CheckedRow(reader:, reads:, column_count:, formats:))
+}
+
+// --- The read of the parts of a composite value -------------------------------
+
+/// Reads a value from the parts of a composite value, as `read_parameter`
+/// reads a composite parameter: `column` reads the next part, and
+/// `column_at` reads the part at its position. The reader must read every
+/// part.
+pub fn read_parts(
+  reader: Row(a),
+  parts: List(#(Dynamic, Origin)),
+) -> Result(a, ReadIssue) {
+  read_part_steps(reader, parts, length(parts), 0, 0)
+}
+
+// --- The read of a row --------------------------------------------------------------
+
+/// Reads a row: its cells, one for each column of the result.
+pub fn read(
+  checked: CheckedRow(a),
+  cells: List(Cell),
+  lookup: TypeLookup,
+) -> Result(a, Reason) {
+  let cell_count = length(cells)
+  case cell_count == checked.column_count {
+    False ->
+      Error(ProtocolViolation(
+        "a row has "
+        <> to_string(cell_count)
+        <> " values, and the result has "
+        <> to_string(checked.column_count)
+        <> " columns",
+      ))
+    True -> {
+      let by_position =
+        cells
+        |> index_map(fn(value, index) { #(index, value) })
+        |> from_list
+      // Each planned position is less than the number of cells, so each
+      // read finds its cell.
+      let reads_with_cells =
+        filter_map(checked.reads, fn(planned) {
+          get(by_position, planned.position)
+          |> result.map(fn(value) { #(planned, value) })
+        })
+      read_steps(checked.reader, reads_with_cells, lookup, 1)
+    }
+  }
+}
+
+fn reading(
+  selector: Selector,
+  codec: Codec(a),
+  next: fn(a) -> Row(b),
+) -> Row(b) {
+  Reading(
+    selector:,
+    codec_name: codec_type.name(codec),
+    format: codec_type.format(codec),
+    accepts: fn(description, lookup) {
+      codec_type.accepts(codec, description, lookup)
+    },
+    read: fn(value, description, lookup) {
+      decode(codec, value, description, lookup)
+      |> result.map(next)
+    },
+    read_part: fn(content, origin) {
+      codec_type.read(codec, content, origin)
+      |> result.map(next)
+    },
+    skip: fn() { next(placeholder(codec)) },
+  )
 }
 
 fn steps_of(reader: Row(a), steps: List(Step)) -> List(Step) {
@@ -331,19 +379,6 @@ fn checked_read(
   }
 }
 
-// --- The read of the parts of a composite value -------------------------------
-
-/// Reads a value from the parts of a composite value, as `read_parameter`
-/// reads a composite parameter: `column` reads the next part, and
-/// `column_at` reads the part at its position. The reader must read every
-/// part.
-pub fn read_parts(
-  reader: Row(a),
-  parts: List(#(Dynamic, Origin)),
-) -> Result(a, ReadIssue) {
-  read_part_steps(reader, parts, length(parts), 0, 0)
-}
-
 fn read_part_steps(
   reader: Row(a),
   parts: List(#(Dynamic, Origin)),
@@ -382,41 +417,6 @@ fn part_at(
       |> drop(index)
       |> first
       |> replace_error(NotSameType)
-  }
-}
-
-// --- The read of a row --------------------------------------------------------------
-
-/// Reads a row: its cells, one for each column of the result.
-pub fn read(
-  checked: CheckedRow(a),
-  cells: List(Cell),
-  lookup: TypeLookup,
-) -> Result(a, Reason) {
-  let cell_count = length(cells)
-  case cell_count == checked.column_count {
-    False ->
-      Error(ProtocolViolation(
-        "a row has "
-        <> to_string(cell_count)
-        <> " values, and the result has "
-        <> to_string(checked.column_count)
-        <> " columns",
-      ))
-    True -> {
-      let by_position =
-        cells
-        |> index_map(fn(value, index) { #(index, value) })
-        |> from_list
-      // Each planned position is less than the number of cells, so each
-      // read finds its cell.
-      let reads_with_cells =
-        filter_map(checked.reads, fn(planned) {
-          get(by_position, planned.position)
-          |> result.map(fn(value) { #(planned, value) })
-        })
-      read_steps(checked.reader, reads_with_cells, lookup, 1)
-    }
   }
 }
 

@@ -41,6 +41,39 @@ pub type NamedListener {
   )
 }
 
+// A crash of the session ------------------------------------------------------
+
+/// A listener under a name, through a gate proxy (see `listener_gate`) to
+/// a driver server, a control connection straight to the server, a
+/// subscriber of the calling process, and a channel that no other test
+/// uses.
+pub type GatedNamedListener {
+  GatedNamedListener(
+    named: NamedListener,
+    gate: Gate,
+    control: Connection(String),
+    subscriber: Subject(ListenerMessage),
+    channel: String,
+  )
+}
+
+/// What the subscriber got after the session of its listener crashed: at
+/// the crash, after the new session connected, and for a notification
+/// sent after that.
+pub type SessionCrash {
+  SessionCrash(
+    lost: Result(ListenerMessage, String),
+    again: Result(ListenerMessage, String),
+    notified: Result(ListenerMessage, String),
+  )
+}
+
+/// What the subscriber of a gated listener under a name got after its
+/// session crashed, with the listener.
+pub type CrashOutcome {
+  CrashOutcome(gated: GatedNamedListener, crash: SessionCrash)
+}
+
 /// Starts a supervisor of a listener to `server` under a new name, in an
 /// owner process that is not linked to the test.
 pub fn start_named_listener(server: Server) -> Result(NamedListener, String) {
@@ -68,26 +101,6 @@ pub fn start_configured_named_listener(
   Ok(NamedListener(name:, handle: from_name(name), supervisor:, owner:))
 }
 
-fn supervise_listener(
-  config: ListenerConfig,
-  name: Name(ListenerProcessMessage),
-  started: Subject(Result(#(Pid, Subject(Nil)), String)),
-) -> Result(Nil, Nil) {
-  process.trap_exits(True)
-  let owner = process.new_subject()
-  process.send(
-    started,
-    new(OneForOne)
-      |> add(supervised(config, name))
-      |> start
-      |> map(fn(supervisor) { #(supervisor.pid, owner) })
-      |> map_error(fn(error) {
-        "could not start the supervisor: " <> inspect(error)
-      }),
-  )
-  process.receive(owner, 60_000)
-}
-
 /// Stops the owner, which stops the supervisor and the listener.
 pub fn stop_named_listener(named: NamedListener) -> Result(Nil, String) {
   Ok(stop_owner(named))
@@ -101,10 +114,6 @@ pub fn stop_named_listener_after_error(
 ) -> String {
   stop_owner(named)
   error
-}
-
-fn stop_owner(named: NamedListener) -> Nil {
-  process.send(named.owner, Nil)
 }
 
 /// Stops the listener and starts it again under the same name, as its
@@ -123,10 +132,6 @@ pub fn listener_restart_type(supervisor: Pid) -> Result(String, String)
 @external(erlang, "driver_listener_test_ffi", "session_pid")
 pub fn listener_session_pid(listener: Listener) -> Pid
 
-/// The number of `driver_connection_test_ffi`, which no other caller gets.
-@external(erlang, "driver_connection_test_ffi", "unique_lock_key")
-fn unique_number() -> Int
-
 // A crash of the registry -----------------------------------------------------
 
 /// Monitors the registry of the listener with `monitor_registry`, kills
@@ -141,26 +146,6 @@ pub fn crash_registry(named: NamedListener) -> Result(ExitReason, String) {
   |> process.select_specific_monitor(monitor, down_reason)
   |> process.selector_receive(5000)
   |> replace_error("no Down of the registry within 5 seconds")
-}
-
-fn down_reason(down: Down) -> ExitReason {
-  down.reason
-}
-
-// A crash of the session ------------------------------------------------------
-
-/// A listener under a name, through a gate proxy (see `listener_gate`) to
-/// a driver server, a control connection straight to the server, a
-/// subscriber of the calling process, and a channel that no other test
-/// uses.
-pub type GatedNamedListener {
-  GatedNamedListener(
-    named: NamedListener,
-    gate: Gate,
-    control: Connection(String),
-    subscriber: Subject(ListenerMessage),
-    channel: String,
-  )
 }
 
 /// Starts a gate proxy to `server` with the gate closed, a listener under
@@ -178,57 +163,11 @@ pub fn start_gated_named_listener(
   })
 }
 
-fn start_behind_gate(
-  server: Server,
-  port: Int,
-  gate: Gate,
-) -> Result(GatedNamedListener, String) {
-  let number = to_string(unique_number())
-  use config <- try(listener_config(
-    port,
-    "svc895_crash_" <> number,
-    Backoff(10, 50, capped_delay),
-  ))
-  use named <- try(start_configured_named_listener(config))
-  start_connection(server.port)
-  |> map(GatedNamedListener(
-    named,
-    gate,
-    _,
-    process.new_subject(),
-    "svc895_crash_" <> number,
-  ))
-  |> map_error(stop_named_listener_after_error(named, _))
-}
-
 /// Stops the listener, the gate proxy and the control connection.
 pub fn stop_gated_named_listener(
   gated: GatedNamedListener,
 ) -> Result(Nil, String) {
   Ok(stop_gated(gated))
-}
-
-fn stop_gated(gated: GatedNamedListener) -> Nil {
-  stop_owner(gated.named)
-  stop_gate(gated.gate)
-  stop(gated.control)
-}
-
-/// What the subscriber got after the session of its listener crashed: at
-/// the crash, after the new session connected, and for a notification
-/// sent after that.
-pub type SessionCrash {
-  SessionCrash(
-    lost: Result(ListenerMessage, String),
-    again: Result(ListenerMessage, String),
-    notified: Result(ListenerMessage, String),
-  )
-}
-
-/// What the subscriber of a gated listener under a name got after its
-/// session crashed, with the listener.
-pub type CrashOutcome {
-  CrashOutcome(gated: GatedNamedListener, crash: SessionCrash)
 }
 
 /// The context of a describe whose tests each check one message of one
@@ -309,21 +248,6 @@ pub fn subscribe_before_up_report(
   Ok(#(first, second))
 }
 
-@external(erlang, "driver_listener_test_ffi", "registry_pid")
-fn registry_pid(listener: Listener) -> Pid
-
-@external(erlang, "driver_listener_test_ffi", "watch_received")
-fn watch_received(process: Pid) -> Nil
-
-@external(erlang, "driver_listener_test_ffi", "suspend_process")
-fn suspend_process(process: Pid) -> Nil
-
-@external(erlang, "driver_listener_test_ffi", "resume_process")
-fn resume_process(process: Pid) -> Nil
-
-@external(erlang, "driver_listener_test_ffi", "wait_received")
-fn wait_received(process: Pid, tag: Atom) -> Result(Nil, String)
-
 /// The first two messages of a subscriber whose subscribe the registry
 /// handled while the session was up, but after the connection was lost
 /// and before the registry handled the report of that loss. Its `LISTEN`
@@ -366,3 +290,79 @@ pub fn subscribe_during_unreported_loss(
   use again <- try(receive_message(second))
   Ok(#(lost, again))
 }
+
+fn supervise_listener(
+  config: ListenerConfig,
+  name: Name(ListenerProcessMessage),
+  started: Subject(Result(#(Pid, Subject(Nil)), String)),
+) -> Result(Nil, Nil) {
+  process.trap_exits(True)
+  let owner = process.new_subject()
+  process.send(
+    started,
+    new(OneForOne)
+      |> add(supervised(config, name))
+      |> start
+      |> map(fn(supervisor) { #(supervisor.pid, owner) })
+      |> map_error(fn(error) {
+        "could not start the supervisor: " <> inspect(error)
+      }),
+  )
+  process.receive(owner, 60_000)
+}
+
+fn stop_owner(named: NamedListener) -> Nil {
+  process.send(named.owner, Nil)
+}
+
+/// The number of `driver_connection_test_ffi`, which no other caller gets.
+@external(erlang, "driver_connection_test_ffi", "unique_lock_key")
+fn unique_number() -> Int
+
+fn down_reason(down: Down) -> ExitReason {
+  down.reason
+}
+
+fn start_behind_gate(
+  server: Server,
+  port: Int,
+  gate: Gate,
+) -> Result(GatedNamedListener, String) {
+  let number = to_string(unique_number())
+  use config <- try(listener_config(
+    port,
+    "svc895_crash_" <> number,
+    Backoff(10, 50, capped_delay),
+  ))
+  use named <- try(start_configured_named_listener(config))
+  start_connection(server.port)
+  |> map(GatedNamedListener(
+    named,
+    gate,
+    _,
+    process.new_subject(),
+    "svc895_crash_" <> number,
+  ))
+  |> map_error(stop_named_listener_after_error(named, _))
+}
+
+fn stop_gated(gated: GatedNamedListener) -> Nil {
+  stop_owner(gated.named)
+  stop_gate(gated.gate)
+  stop(gated.control)
+}
+
+@external(erlang, "driver_listener_test_ffi", "registry_pid")
+fn registry_pid(listener: Listener) -> Pid
+
+@external(erlang, "driver_listener_test_ffi", "watch_received")
+fn watch_received(process: Pid) -> Nil
+
+@external(erlang, "driver_listener_test_ffi", "suspend_process")
+fn suspend_process(process: Pid) -> Nil
+
+@external(erlang, "driver_listener_test_ffi", "resume_process")
+fn resume_process(process: Pid) -> Nil
+
+@external(erlang, "driver_listener_test_ffi", "wait_received")
+fn wait_received(process: Pid, tag: Atom) -> Result(Nil, String)

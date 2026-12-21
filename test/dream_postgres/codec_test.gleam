@@ -123,10 +123,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = codec.int
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(positive_int())
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(positive_int())
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected int to take a domain over int4")
       }),
@@ -134,10 +138,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = codec.int
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(lost_domain())
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(lost_domain())
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected int to refuse a domain over an unknown type")
       }),
@@ -145,10 +153,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = 7
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(codec.int, positive_int())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(codec.int, positive_int())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<7:size(32)>>))
         |> or_fail_with("Expected 7 as the four bytes of int4")
@@ -157,10 +169,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<7:size(32)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.int, positive_int())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.int, positive_int())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(7)
         |> or_fail_with("Expected 7 from the four bytes of int4")
@@ -171,10 +187,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = codec.int
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(int2())
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(int2())
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected int to take int2")
       }),
@@ -182,10 +202,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = codec.int
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(oid())
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(oid())
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected int to take oid")
       }),
@@ -193,10 +217,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = codec.int
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(type_catalog.text())
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(type_catalog.text())
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected int to refuse text")
       }),
@@ -204,10 +232,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = -2
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(codec.int, int2())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(codec.int, int2())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<-2:size(16)>>))
         |> or_fail_with("Expected -2 as two bytes")
@@ -216,10 +248,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = 7
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(codec.int, int4())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(codec.int, int4())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<7:size(32)>>))
         |> or_fail_with("Expected 7 as four bytes")
@@ -228,10 +264,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = 9_223_372_036_854_775_807
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(codec.int, int8())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(codec.int, int8())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<9_223_372_036_854_775_807:size(64)>>))
         |> or_fail_with("Expected the largest int8 as eight bytes")
@@ -240,10 +280,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = 4_294_967_295
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(codec.int, oid())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(codec.int, oid())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<4_294_967_295:size(32)>>))
         |> or_fail_with("Expected the largest oid as four bytes")
@@ -252,10 +296,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = 32_768
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(codec.int, int2())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(codec.int, int2())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("32768 is out of range for int2")
         |> or_fail_with("Expected 32768 to be out of range for int2")
@@ -264,10 +312,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = -2_147_483_649
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(codec.int, int4())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(codec.int, int4())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("-2147483649 is out of range for int4")
         |> or_fail_with("Expected -2147483649 to be out of range for int4")
@@ -276,10 +328,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = -1
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(codec.int, oid())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(codec.int, oid())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("-1 is out of range for oid")
         |> or_fail_with("Expected -1 to be out of range for oid")
@@ -288,10 +344,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = 9_223_372_036_854_775_808
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(codec.int, int8())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(codec.int, int8())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("9223372036854775808 is out of range for int8")
         |> or_fail_with("Expected 2 to the 63 to be out of range for int8")
@@ -300,10 +360,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<-2:size(16)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.int, int2())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.int, int2())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(-2)
         |> or_fail_with("Expected -2 from two bytes")
@@ -312,10 +376,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<-7:size(32)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.int, int4())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.int, int4())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(-7)
         |> or_fail_with("Expected -7 from four bytes")
@@ -324,10 +392,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<-9:size(64)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.int, int8())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.int, int8())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(-9)
         |> or_fail_with("Expected -9 from eight bytes")
@@ -336,10 +408,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<4_294_967_295:size(32)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.int, oid())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.int, oid())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(4_294_967_295)
         |> or_fail_with("Expected the largest oid, not -1")
@@ -348,10 +424,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1, 2, 3>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.int, int4())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.int, int4())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("3 bytes are not a int4 value"))
         |> or_fail_with("Expected three bytes to be no int4 value")
@@ -360,10 +440,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Null
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.int, int4())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.int, int4())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(NullValue)
         |> or_fail_with("Expected int to give NullValue for NULL")
@@ -374,10 +458,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = float
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(float4())
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(float4())
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected float to take float4")
       }),
@@ -385,10 +473,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = 1.5
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(float, float4())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(float, float4())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<1.5:float-size(32)>>))
         |> or_fail_with("Expected 1.5 as four bytes")
@@ -397,10 +489,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = 1.5
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(float, float8())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(float, float8())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<1.5:float-size(64)>>))
         |> or_fail_with("Expected 1.5 as eight bytes")
@@ -409,10 +505,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = 1.0e39
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(float, float4())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(float, float4())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("1.0e39 is out of range for float4")
         |> or_fail_with("Expected 1.0e39 to be out of range for float4")
@@ -421,10 +521,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = -1.0e39
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(float, float4())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(float, float4())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("-1.0e39 is out of range for float4")
         |> or_fail_with("Expected -1.0e39 to be out of range for float4")
@@ -433,10 +537,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1.5:float-size(32)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(float, float4())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(float, float4())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(1.5)
         |> or_fail_with("Expected 1.5 from four bytes")
@@ -445,10 +553,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1.5:float-size(64)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(float, float8())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(float, float8())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(1.5)
         |> or_fail_with("Expected 1.5 from eight bytes")
@@ -457,10 +569,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<0x7FC00000:size(32)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(float, float4())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(float, float4())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(OutOfRange("NaN"))
         |> or_fail_with("Expected OutOfRange for the float4 NaN")
@@ -469,10 +585,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<0x7FF0000000000000:size(64)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(float, float8())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(float, float8())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(OutOfRange("Infinity"))
         |> or_fail_with("Expected OutOfRange for the float8 Infinity")
@@ -481,10 +601,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<0xFFF0000000000000:size(64)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(float, float8())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(float, float8())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(OutOfRange("-Infinity"))
         |> or_fail_with("Expected OutOfRange for the float8 -Infinity")
@@ -493,10 +617,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1, 2>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(float, float8())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(float, float8())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("2 bytes are not a float8 value"))
         |> or_fail_with("Expected two bytes to be no float8 value")
@@ -507,10 +635,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = True
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(bool, base_with_id(16, "bool"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(bool, base_with_id(16, "bool"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<1>>))
         |> or_fail_with("Expected True as the byte 1")
@@ -519,10 +651,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = False
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(bool, base_with_id(16, "bool"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(bool, base_with_id(16, "bool"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<0>>))
         |> or_fail_with("Expected False as the byte 0")
@@ -531,10 +667,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(bool, base_with_id(16, "bool"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(bool, base_with_id(16, "bool"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_true()
         |> or_fail_with("Expected True from the byte 1")
@@ -543,10 +683,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<0>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(bool, base_with_id(16, "bool"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(bool, base_with_id(16, "bool"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_false()
         |> or_fail_with("Expected False from the byte 0")
@@ -555,10 +699,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<2>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(bool, base_with_id(16, "bool"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(bool, base_with_id(16, "bool"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("1 bytes are not a bool value"))
         |> or_fail_with("Expected the byte 2 to be no bool value")
@@ -567,10 +715,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = bool
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base_with_id(16, "bool"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base_with_id(16, "bool"))
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected bool to take bool")
       }),
@@ -580,10 +732,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = codec.text
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base_with_id(90_010, "citext"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base_with_id(90_010, "citext"))
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected text to take citext")
       }),
@@ -591,10 +747,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = "héllo"
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(codec.text, type_catalog.text())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(codec.text, type_catalog.text())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<"héllo":utf8>>))
         |> or_fail_with("Expected the UTF-8 bytes of héllo")
@@ -603,10 +763,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<"héllo":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.text, type_catalog.text())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.text, type_catalog.text())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal("héllo")
         |> or_fail_with("Expected héllo from its UTF-8 bytes")
@@ -615,10 +779,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Text(<<"hi":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.text, type_catalog.text())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.text, type_catalog.text())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal("hi")
         |> or_fail_with("Expected hi from a text cell")
@@ -627,10 +795,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<255>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.text, type_catalog.text())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.text, type_catalog.text())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the text is not UTF-8"))
         |> or_fail_with("Expected the byte 255 to be no UTF-8 text")
@@ -641,10 +813,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = bytea
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base_with_id(17, "bytea"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base_with_id(17, "bytea"))
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected bytea to take bytea")
       }),
@@ -652,10 +828,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = <<1, 2>>
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(bytea, base_with_id(17, "bytea"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(bytea, base_with_id(17, "bytea"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<1, 2>>))
         |> or_fail_with("Expected the bytes as they are")
@@ -664,10 +844,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1, 2>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(bytea, base_with_id(17, "bytea"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(bytea, base_with_id(17, "bytea"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(<<1, 2>>)
         |> or_fail_with("Expected the bytes as they are")
@@ -678,10 +862,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = uuid
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base_with_id(2950, "uuid"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base_with_id(2950, "uuid"))
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected uuid to take uuid")
       }),
@@ -689,10 +877,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = max
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(uuid, base_with_id(2950, "uuid"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(uuid, base_with_id(2950, "uuid"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(to_bit_array(max)))
         |> or_fail_with("Expected the 16 bytes of the max UUID")
@@ -701,10 +893,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(to_bit_array(max))
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(uuid, base_with_id(2950, "uuid"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(uuid, base_with_id(2950, "uuid"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(max)
         |> or_fail_with("Expected the max UUID from its 16 bytes")
@@ -713,10 +909,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<0:size(120)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(uuid, base_with_id(2950, "uuid"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(uuid, base_with_id(2950, "uuid"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("15 bytes are not a uuid value"))
         |> or_fail_with("Expected 15 bytes to be no uuid value")
@@ -740,10 +940,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = codec.json
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base_with_id(114, "json"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base_with_id(114, "json"))
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected json to take json")
       }),
@@ -751,10 +955,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = jsonb
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base_with_id(3802, "jsonb"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base_with_id(3802, "jsonb"))
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected jsonb to take jsonb")
       }),
@@ -762,10 +970,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let document = gleam_json_to_json(object([#("a", gleam_json.int(1))]))
 
-        // Act and assert
-        document
-        |> should
-        |> encode_as(codec.json, base_with_id(114, "json"))
+        // Act
+        let actual_value =
+          document
+          |> should
+          |> encode_as(codec.json, base_with_id(114, "json"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<"{\"a\":1}":utf8>>))
         |> or_fail_with("Expected the text {\"a\":1}")
@@ -774,10 +986,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<"{\"a\":1}":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.json, base_with_id(114, "json"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.json, base_with_id(114, "json"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(gleam_json_to_json(object([#("a", gleam_json.int(1))])))
         |> or_fail_with("Expected the document {\"a\":1}")
@@ -786,10 +1002,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<"{":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.json, base_with_id(114, "json"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.json, base_with_id(114, "json"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the server sent text that is not JSON"))
         |> or_fail_with("Expected the text { to be no JSON")
@@ -798,10 +1018,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let document = gleam_json_to_json(object([#("a", gleam_json.int(1))]))
 
-        // Act and assert
-        document
-        |> should
-        |> encode_as(jsonb, base_with_id(3802, "jsonb"))
+        // Act
+        let actual_value =
+          document
+          |> should
+          |> encode_as(jsonb, base_with_id(3802, "jsonb"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<1, "{\"a\":1}":utf8>>))
         |> or_fail_with("Expected the version byte 1 and the text {\"a\":1}")
@@ -810,10 +1034,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1, "{\"a\":1}":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(jsonb, base_with_id(3802, "jsonb"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(jsonb, base_with_id(3802, "jsonb"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(gleam_json_to_json(object([#("a", gleam_json.int(1))])))
         |> or_fail_with(
@@ -824,10 +1052,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<2, "{}":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(jsonb, base_with_id(3802, "jsonb"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(jsonb, base_with_id(3802, "jsonb"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("3 bytes are not a jsonb value"))
         |> or_fail_with("Expected the version byte 2 to be refused")
@@ -836,10 +1068,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1, 255>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(jsonb, base_with_id(3802, "jsonb"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(jsonb, base_with_id(3802, "jsonb"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the text is not UTF-8"))
         |> or_fail_with("Expected the byte 255 to be no UTF-8 text")
@@ -863,10 +1099,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = Some(7)
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(nullable(codec.int), int4())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(nullable(codec.int), int4())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<7:size(32)>>))
         |> or_fail_with("Expected Some(7) as the four bytes of 7")
@@ -875,10 +1115,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = None
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(nullable(codec.int), int4())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(nullable(codec.int), int4())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Null)
         |> or_fail_with("Expected None as NULL")
@@ -887,10 +1131,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Null
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(nullable(codec.int), int4())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(nullable(codec.int), int4())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_none()
         |> or_fail_with("Expected None from NULL")
@@ -899,10 +1147,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<7:size(32)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(nullable(codec.int), int4())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(nullable(codec.int), int4())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_some()
         |> be_equal(7)
@@ -912,10 +1164,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = nullable(codec.int)
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(int4())
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(int4())
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected nullable int to take int4")
       }),
@@ -938,10 +1194,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = [1, 2]
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(array(codec.int), int2_vector())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(array(codec.int), int2_vector())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(
           Binary(<<
@@ -962,10 +1222,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = []
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(array(codec.int), int2_vector())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(array(codec.int), int2_vector())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("int2vector cannot be empty in the binary format")
         |> or_fail_with("Expected an empty int2vector to be refused")
@@ -974,10 +1238,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = [Some(1), None]
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(array(nullable(codec.int)), int2_vector())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(array(nullable(codec.int)), int2_vector())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("int2vector cannot hold a NULL element")
         |> or_fail_with("Expected a NULL in an int2vector to be refused")
@@ -986,10 +1254,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = array(codec.int)
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(int4_array())
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(int4_array())
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected an array of int to take int4[]")
       }),
@@ -997,10 +1269,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = array(codec.int)
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(lost_array())
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(lost_array())
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected an array of int to refuse an unknown element")
       }),
@@ -1008,10 +1284,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = array(codec.int)
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(int4())
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(int4())
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected an array of int to refuse int4")
       }),
@@ -1019,10 +1299,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = [1, 2]
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(array(codec.int), int4_array())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(array(codec.int), int4_array())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(one_and_two()))
         |> or_fail_with("Expected the int4[] {1,2}")
@@ -1031,10 +1315,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = []
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(array(codec.int), int4_array())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(array(codec.int), int4_array())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(empty()))
         |> or_fail_with("Expected the empty int4[] with no dimensions")
@@ -1043,10 +1331,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = [Some(1), None]
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(array(nullable(codec.int)), int4_array())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(array(nullable(codec.int)), int4_array())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(one_and_null()))
         |> or_fail_with("Expected the int4[] {1,NULL}")
@@ -1055,10 +1347,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = [1, 9_999_999_999]
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(array(codec.int), int4_array())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(array(codec.int), int4_array())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("9999999999 is out of range for int4")
         |> or_fail_with("Expected the element 9999999999 to be refused")
@@ -1067,10 +1363,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = [1]
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(array(codec.int), int4())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(array(codec.int), int4())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("int4 is not an array type")
         |> or_fail_with("Expected int4 to be refused as an array type")
@@ -1079,10 +1379,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = [1]
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(array(codec.int), lost_array())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(array(codec.int), lost_array())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("the element type 99999 is unknown")
         |> or_fail_with("Expected the element type 99999 to be unknown")
@@ -1091,10 +1395,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(one_and_two())
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(array(codec.int), int4_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(array(codec.int), int4_array())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal([1, 2])
         |> or_fail_with("Expected [1, 2] from the int4[] {1,2}")
@@ -1103,10 +1411,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(empty())
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(array(codec.int), int4_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(array(codec.int), int4_array())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_empty()
         |> or_fail_with("Expected [] from the empty int4[]")
@@ -1115,10 +1427,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(one_and_null())
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(array(nullable(codec.int)), int4_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(array(nullable(codec.int)), int4_array())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal([Some(1), None])
         |> or_fail_with("Expected [Some(1), None] from the int4[] {1,NULL}")
@@ -1127,10 +1443,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(one_and_null())
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(array(codec.int), int4_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(array(codec.int), int4_array())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(NullValue)
         |> or_fail_with("Expected NullValue for the NULL element")
@@ -1139,10 +1459,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Null
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(array(codec.int), int4_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(array(codec.int), int4_array())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(NullValue)
         |> or_fail_with("Expected NullValue for a NULL array")
@@ -1151,10 +1475,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<2:size(32), 0:size(64)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(array(codec.int), int4_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(array(codec.int), int4_array())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed(
           "the array has 2 dimensions, and a List holds one",
@@ -1165,10 +1493,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(array(codec.int), int4_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(array(codec.int), int4_array())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the array's header is cut short"))
         |> or_fail_with("Expected a header of one byte to be cut short")
@@ -1177,10 +1509,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<one_and_two():bits, 9>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(array(codec.int), int4_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(array(codec.int), int4_array())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the array has bytes after its last element"))
         |> or_fail_with("Expected a byte after the last element to be refused")
@@ -1193,10 +1529,14 @@ pub fn tests() -> TestSuite {
             4:size(32), 1:size(32),
           >>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(array(codec.int), int4_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(array(codec.int), int4_array())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the array's elements are cut short"))
         |> or_fail_with("Expected one element of two to be cut short")
@@ -1205,10 +1545,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(one_and_two())
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(array(codec.int), lost_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(array(codec.int), lost_array())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the element type 99999 is unknown"))
         |> or_fail_with("Expected the element type 99999 to be unknown")
@@ -1232,10 +1576,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = array(ltree_codec())
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(ltree_array())
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(ltree_array())
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected an array of ltree to take ltree[]")
       }),
@@ -1243,10 +1591,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = ["a.b", "q\"x\\y"]
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(array(ltree_codec()), ltree_array())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(array(ltree_codec()), ltree_array())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Text(<<"{\"a.b\",\"q\\\"x\\\\y\"}":utf8>>))
         |> or_fail_with("Expected each element quoted, with \" and \\ escaped")
@@ -1255,10 +1607,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = [Some("a"), None]
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(array(nullable(ltree_codec())), ltree_array())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(array(nullable(ltree_codec())), ltree_array())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Text(<<"{\"a\",NULL}":utf8>>))
         |> or_fail_with("Expected the text {\"a\",NULL}")
@@ -1267,10 +1623,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = []
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(array(ltree_codec()), ltree_array())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(array(ltree_codec()), ltree_array())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Text(<<"{}":utf8>>))
         |> or_fail_with("Expected the text {}")
@@ -1279,10 +1639,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Text(<<"{}":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(array(ltree_codec()), ltree_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(array(ltree_codec()), ltree_array())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_empty()
         |> or_fail_with("Expected [] from the text {}")
@@ -1291,10 +1655,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Text(<<"{a.b,\"c \\\"d\\\"\",e\\,f}":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(array(ltree_codec()), ltree_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(array(ltree_codec()), ltree_array())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(["a.b", "c \"d\"", "e,f"])
         |> or_fail_with("Expected a.b, c \"d\" and e,f with the escapes read")
@@ -1303,10 +1671,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Text(<<"{a,NULL}":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(array(nullable(ltree_codec())), ltree_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(array(nullable(ltree_codec())), ltree_array())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal([Some("a"), None])
         |> or_fail_with("Expected [Some(\"a\"), None] from the text {a,NULL}")
@@ -1315,10 +1687,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Text(<<"{bad}":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(array(ltree_codec()), ltree_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(array(ltree_codec()), ltree_array())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("not an ltree"))
         |> or_fail_with("Expected the ltree parser's error for bad")
@@ -1327,10 +1703,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Text(<<"{{a},{b}}":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(array(ltree_codec()), ltree_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(array(ltree_codec()), ltree_array())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed(
           "the array has more than one dimension, and a List holds one",
@@ -1341,10 +1721,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Text(<<"{a":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(array(ltree_codec()), ltree_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(array(ltree_codec()), ltree_array())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the array text has no closing brace"))
         |> or_fail_with("Expected the text {a to be refused")
@@ -1353,10 +1737,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Text(<<"a}":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(array(ltree_codec()), ltree_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(array(ltree_codec()), ltree_array())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the array text does not start with a brace"))
         |> or_fail_with("Expected the text a} to be refused")
@@ -1365,10 +1753,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Text(<<"{\"a\"b}":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(array(ltree_codec()), ltree_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(array(ltree_codec()), ltree_array())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed(
           "the array text has a character after a quoted element",
@@ -1379,10 +1771,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Text(<<"{\"a}":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(array(ltree_codec()), ltree_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(array(ltree_codec()), ltree_array())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the array text has a quote that does not close"))
         |> or_fail_with("Expected the text {\"a} to be refused")
@@ -1391,10 +1787,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Text(<<255>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(array(ltree_codec()), ltree_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(array(ltree_codec()), ltree_array())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the text is not UTF-8"))
         |> or_fail_with("Expected the byte 255 to be no UTF-8 text")
@@ -1405,10 +1805,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = mood_codec()
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(mood())
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(mood())
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected the mood codec to take mood")
       }),
@@ -1417,10 +1821,14 @@ pub fn tests() -> TestSuite {
         let other_labels =
           TypeDescription(..mood(), kind: Enum(["happy", "sad", "ok"]))
 
-        // Act and assert
-        mood_codec()
-        |> should
-        |> accept_type(other_labels)
+        // Act
+        let actual_value =
+          mood_codec()
+          |> should
+          |> accept_type(other_labels)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected the mood codec to refuse the label ok")
       }),
@@ -1428,10 +1836,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let feeling = TypeDescription(..mood(), name: "feeling")
 
-        // Act and assert
-        mood_codec()
-        |> should
-        |> accept_type(feeling)
+        // Act
+        let actual_value =
+          mood_codec()
+          |> should
+          |> accept_type(feeling)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected the mood codec to refuse feeling")
       }),
@@ -1439,10 +1851,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = mood_codec()
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(type_catalog.text())
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(type_catalog.text())
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected the mood codec to refuse text")
       }),
@@ -1450,10 +1866,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = Sad
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(mood_codec(), mood())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(mood_codec(), mood())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<"sad":utf8>>))
         |> or_fail_with("Expected Sad as the label sad")
@@ -1462,10 +1882,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = Angry
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(mood_codec(), mood())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(mood_codec(), mood())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("the value is not one of the labels of mood")
         |> or_fail_with("Expected Angry to have no label")
@@ -1474,10 +1898,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<"happy":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(mood_codec(), mood())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(mood_codec(), mood())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Happy)
         |> or_fail_with("Expected Happy from the label happy")
@@ -1486,10 +1914,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<"ok":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(mood_codec(), mood())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(mood_codec(), mood())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the label ok is not a label of the codec"))
         |> or_fail_with("Expected the label ok to be refused")
@@ -1526,10 +1958,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = ltree_codec()
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(ltree())
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(ltree())
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected the ltree codec to take ltree")
       }),
@@ -1537,10 +1973,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = ltree_codec()
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(type_catalog.text())
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(type_catalog.text())
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected the ltree codec to refuse text")
       }),
@@ -1548,10 +1988,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = "a.b"
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(ltree_codec(), ltree())
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(ltree_codec(), ltree())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Text(<<"a.b":utf8>>))
         |> or_fail_with("Expected the text a.b")
@@ -1560,10 +2004,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Text(<<"a.b":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(ltree_codec(), ltree())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(ltree_codec(), ltree())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal("a.b")
         |> or_fail_with("Expected a.b from its text")
@@ -1572,10 +2020,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Text(<<"bad":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(ltree_codec(), ltree())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(ltree_codec(), ltree())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("not an ltree"))
         |> or_fail_with("Expected the ltree parser's error for bad")
@@ -1584,10 +2036,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Null
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(ltree_codec(), ltree())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(ltree_codec(), ltree())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(NullValue)
         |> or_fail_with("Expected the ltree codec to give NullValue for NULL")
@@ -1598,10 +2054,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let description = TypeDescription(1, "pg_catalog", "int4", Enum(["a"]))
 
-        // Act and assert
-        codec.int
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          codec.int
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected int to refuse an enum named int4")
       }),
@@ -1610,10 +2070,14 @@ pub fn tests() -> TestSuite {
         let description =
           TypeDescription(1, "pg_catalog", "int4", Composite([#("x", 23)]))
 
-        // Act and assert
-        codec.int
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          codec.int
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected int to refuse a composite named int4")
       }),
@@ -1621,10 +2085,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let description = TypeDescription(1, "pg_catalog", "int4", Range(23))
 
-        // Act and assert
-        codec.int
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          codec.int
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected int to refuse a range named int4")
       }),
@@ -1633,10 +2101,14 @@ pub fn tests() -> TestSuite {
         let description =
           TypeDescription(1, "pg_catalog", "int4", Multirange(3904))
 
-        // Act and assert
-        codec.int
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          codec.int
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected int to refuse a multirange named int4")
       }),
@@ -1644,10 +2116,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let description = TypeDescription(1, "pg_catalog", "int4", Array(23))
 
-        // Act and assert
-        codec.int
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          codec.int
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected int to refuse an array named int4")
       }),
@@ -1655,10 +2131,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let description = TypeDescription(1, "pg_catalog", "int4", Pseudo)
 
-        // Act and assert
-        codec.int
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          codec.int
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected int to refuse a pseudo-type named int4")
       }),
@@ -1666,10 +2146,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let description = TypeDescription(1, "public", "x", Base)
 
-        // Act and assert
-        array(codec.int)
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          array(codec.int)
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected an array of int to refuse a base type")
       }),
@@ -1677,10 +2161,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let description = TypeDescription(1, "public", "x", Enum(["a"]))
 
-        // Act and assert
-        array(codec.int)
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          array(codec.int)
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected an array of int to refuse an enum")
       }),
@@ -1688,10 +2176,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let description = TypeDescription(1, "public", "x", Composite([]))
 
-        // Act and assert
-        array(codec.int)
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          array(codec.int)
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected an array of int to refuse a composite")
       }),
@@ -1699,10 +2191,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let description = TypeDescription(1, "public", "x", Domain(99_999))
 
-        // Act and assert
-        array(codec.int)
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          array(codec.int)
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected an array of int to refuse a lost domain")
       }),
@@ -1710,10 +2206,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let description = TypeDescription(1, "public", "x", Range(23))
 
-        // Act and assert
-        array(codec.int)
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          array(codec.int)
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected an array of int to refuse a range")
       }),
@@ -1721,10 +2221,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let description = TypeDescription(1, "public", "x", Multirange(3904))
 
-        // Act and assert
-        array(codec.int)
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          array(codec.int)
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected an array of int to refuse a multirange")
       }),
@@ -1732,10 +2236,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let description = TypeDescription(1, "public", "x", Pseudo)
 
-        // Act and assert
-        array(codec.int)
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          array(codec.int)
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected an array of int to refuse a pseudo-type")
       }),
@@ -1743,10 +2251,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let description = TypeDescription(1, "public", "mood", Composite([]))
 
-        // Act and assert
-        mood_codec()
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          mood_codec()
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected the mood codec to refuse a composite")
       }),
@@ -1754,10 +2266,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let description = TypeDescription(1, "public", "mood", Range(23))
 
-        // Act and assert
-        mood_codec()
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          mood_codec()
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected the mood codec to refuse a range")
       }),
@@ -1765,10 +2281,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let description = TypeDescription(1, "public", "mood", Multirange(3904))
 
-        // Act and assert
-        mood_codec()
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          mood_codec()
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected the mood codec to refuse a multirange")
       }),
@@ -1776,10 +2296,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let description = TypeDescription(1, "public", "mood", Array(23))
 
-        // Act and assert
-        mood_codec()
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          mood_codec()
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected the mood codec to refuse an array")
       }),
@@ -1787,10 +2311,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let description = TypeDescription(1, "public", "mood", Pseudo)
 
-        // Act and assert
-        mood_codec()
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          mood_codec()
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected the mood codec to refuse a pseudo-type")
       }),
@@ -1798,10 +2326,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = codec.text
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(mood())
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(mood())
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected text to refuse the enum mood")
       }),
@@ -1809,10 +2341,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let description = TypeDescription(1, "public", "pair", Composite([]))
 
-        // Act and assert
-        codec.text
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          codec.text
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected text to refuse the composite pair")
       }),
@@ -1821,10 +2357,14 @@ pub fn tests() -> TestSuite {
         let description =
           TypeDescription(1, "pg_catalog", "int4range", Range(23))
 
-        // Act and assert
-        codec.text
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          codec.text
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected text to refuse the range int4range")
       }),
@@ -1833,10 +2373,14 @@ pub fn tests() -> TestSuite {
         let description =
           TypeDescription(1, "pg_catalog", "int4multirange", Multirange(3904))
 
-        // Act and assert
-        codec.text
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          codec.text
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected text to refuse the multirange int4multirange")
       }),
@@ -1844,10 +2388,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = codec.text
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(int4_array())
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(int4_array())
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected text to refuse the array int4[]")
       }),
@@ -1855,10 +2403,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let description = TypeDescription(1, "pg_catalog", "void", Pseudo)
 
-        // Act and assert
-        codec.text
-        |> should
-        |> accept_type(description)
+        // Act
+        let actual_value =
+          codec.text
+          |> should
+          |> accept_type(description)
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected text to refuse the pseudo-type void")
       }),

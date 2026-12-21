@@ -149,45 +149,6 @@ pub fn supervised(
   |> restart(Transient)
 }
 
-/// Starts the member. The supervisor calls it in its own process, so the
-/// caller is the member's parent.
-fn start(
-  slot: Int,
-  config: MemberConfig,
-  reports: Subject(MemberReport),
-) -> Result(Started(Member), StartError) {
-  let parent = self()
-  new_with_initialiser(1000, initialise(_, slot, config, reports, parent))
-  |> on_message(handle_message)
-  |> actor.start
-}
-
-/// Sets the member up without waiting for the server: the first connect
-/// is the member's first message.
-fn initialise(
-  subject: Subject(Message),
-  slot: Int,
-  config: MemberConfig,
-  reports: Subject(MemberReport),
-  parent: Pid,
-) -> Result(Initialised(State, Message, Member), String) {
-  trap_exits(True)
-  let events = new_subject()
-  let member = Member(subject:, pid: self())
-  send(reports, MemberStarted(slot, member))
-  send(subject, Connect(0, 0))
-  let selector =
-    new_selector()
-    |> select(subject)
-    |> select_map(events, EventReceived)
-    |> select_trapped_exits(ExitReceived)
-  State(slot:, config:, reports:, subject:, events:, parent:, connection: None)
-  |> initialised
-  |> selecting(selector)
-  |> returning(member)
-  |> Ok
-}
-
 // Requests of the pool ----------------------------------------------------------
 
 /// The process of the member, for the pool's monitor.
@@ -233,6 +194,45 @@ pub fn reset(member: Member, connection: Connection(String)) -> Nil {
 /// `Nil` at once. The member does the work in its own process.
 pub fn check_health(member: Member, connection: Connection(String)) -> Nil {
   send(member.subject, CheckHealth(connection))
+}
+
+/// Starts the member. The supervisor calls it in its own process, so the
+/// caller is the member's parent.
+fn start(
+  slot: Int,
+  config: MemberConfig,
+  reports: Subject(MemberReport),
+) -> Result(Started(Member), StartError) {
+  let parent = self()
+  new_with_initialiser(1000, initialise(_, slot, config, reports, parent))
+  |> on_message(handle_message)
+  |> actor.start
+}
+
+/// Sets the member up without waiting for the server: the first connect
+/// is the member's first message.
+fn initialise(
+  subject: Subject(Message),
+  slot: Int,
+  config: MemberConfig,
+  reports: Subject(MemberReport),
+  parent: Pid,
+) -> Result(Initialised(State, Message, Member), String) {
+  trap_exits(True)
+  let events = new_subject()
+  let member = Member(subject:, pid: self())
+  send(reports, MemberStarted(slot, member))
+  send(subject, Connect(0, 0))
+  let selector =
+    new_selector()
+    |> select(subject)
+    |> select_map(events, EventReceived)
+    |> select_trapped_exits(ExitReceived)
+  State(slot:, config:, reports:, subject:, events:, parent:, connection: None)
+  |> initialised
+  |> selecting(selector)
+  |> returning(member)
+  |> Ok
 }
 
 // The process -----------------------------------------------------------------

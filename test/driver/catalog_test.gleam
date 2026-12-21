@@ -60,6 +60,80 @@ const text_type = TypeDescription(25, "pg_catalog", "text", Base)
 
 const int4range = TypeDescription(3904, "pg_catalog", "int4range", Range(23))
 
+/// A built-in type and its description.
+type BuiltInTypeCase {
+  BuiltInTypeCase(name: String, type_id: Int, expected: TypeDescription)
+}
+
+/// An extension type of the schema `public`, by its name.
+type ExtensionTypeCase {
+  ExtensionTypeCase(name: String, type_name: String)
+}
+
+const domain_chain_setup =
+  "CREATE DOMAIN {schema}.inner_range AS int4range; "
+  <> "CREATE DOMAIN {schema}.outer_range AS {schema}.inner_range"
+
+// An older load of the built-in types that ends last ----------------------
+//
+// Load 1 of the built-in types waits on a blocked connection. A lookup of
+// another built-in type on another connection runs load 2, which ends
+// first. Load 1 ends last, so its table does not replace the table of
+// load 2, and both answers come from the built-in types.
+
+type OlderBuiltInLoad {
+  OlderBuiltInLoad(
+    during: Result(TypeDescription, CatalogError),
+    waited: Result(TypeDescription, CatalogError),
+  )
+}
+
+// A type of the caller's own transaction, while another connection loads --
+//
+// The blocked connection makes an enum in its open transaction, and its
+// lookup waits behind a lock. Another connection makes a composite in its
+// own open transaction and looks it up, and that load ends first. Then the
+// waiting lookup runs. Each answer comes from its own connection's session,
+// so the enum is found though the other load ended last-but-one.
+
+type OwnTypeDuringOtherLoad {
+  OwnTypeDuringOtherLoad(
+    other_answer: Result(TypeDescription, CatalogError),
+    own_answer: Result(TypeDescription, CatalogError),
+  )
+}
+
+// A lookup during a load: one act for four tests -------------------------------
+//
+// Load 1 waits on a blocked connection. A lookup on another connection, of
+// a type that its transaction made after load 1 started, loads again at
+// once, while load 1 still waits. Load 1 ends after load 2, so its older
+// table does not replace the table of load 2.
+
+type DuringLoad {
+  DuringLoad(
+    first_event: Result(CatalogEvent, Nil),
+    during: Result(TypeDescription, CatalogError),
+    later_events: List(CatalogEvent),
+    first_answer: Result(TypeDescription, CatalogError),
+  )
+}
+
+// A known type during a load: one act for five tests ---------------------------
+//
+// While load 2 waits on a blocked connection, a lookup of a type of load 1
+// is answered from load 1, with no load of its own.
+
+type KnownDuringLoad {
+  KnownDuringLoad(
+    first_events: List(CatalogEvent),
+    second_event: Result(CatalogEvent, Nil),
+    text: Result(TypeDescription, CatalogError),
+    events_during: List(CatalogEvent),
+    waiting_answer: Result(TypeDescription, CatalogError),
+  )
+}
+
 /// The tests of the type catalog. The describes run one after the other;
 /// the tests of one group run at the same time.
 pub fn tests() -> TestSuite {
@@ -102,11 +176,6 @@ fn server_tests(server: Server) {
       domain_tests(),
     ]),
   )
-}
-
-/// A built-in type and its description.
-type BuiltInTypeCase {
-  BuiltInTypeCase(name: String, type_id: Int, expected: TypeDescription)
 }
 
 fn built_in_type_cases() -> List(BuiltInTypeCase) {
@@ -153,11 +222,6 @@ fn built_in_type_test(test_case: BuiltInTypeCase) {
     |> be_equal(test_case.expected)
     |> or_fail_with("Expected the description of the built-in type")
   })
-}
-
-/// An extension type of the schema `public`, by its name.
-type ExtensionTypeCase {
-  ExtensionTypeCase(name: String, type_name: String)
 }
 
 fn extension_type_cases() -> List(ExtensionTypeCase) {
@@ -271,10 +335,6 @@ fn new_type_tests() {
     ]),
   ]
 }
-
-const domain_chain_setup =
-  "CREATE DOMAIN {schema}.inner_range AS int4range; "
-  <> "CREATE DOMAIN {schema}.outer_range AS {schema}.inner_range"
 
 fn domain_tests() {
   [
@@ -613,7 +673,11 @@ fn ended_connection_tests() -> TestSuite {
       it(
         "keeps answering the other connections",
         fn(shared: RaceOutcome(Result(TypeDescription, CatalogError))) {
-          shared.outcome
+          // Act
+          let actual_value = shared.outcome
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(int4)
@@ -621,20 +685,6 @@ fn ended_connection_tests() -> TestSuite {
         },
       ),
     ],
-  )
-}
-
-// An older load of the built-in types that ends last ----------------------
-//
-// Load 1 of the built-in types waits on a blocked connection. A lookup of
-// another built-in type on another connection runs load 2, which ends
-// first. Load 1 ends last, so its table does not replace the table of
-// load 2, and both answers come from the built-in types.
-
-type OlderBuiltInLoad {
-  OlderBuiltInLoad(
-    during: Result(TypeDescription, CatalogError),
-    waited: Result(TypeDescription, CatalogError),
   )
 }
 
@@ -665,7 +715,11 @@ fn older_built_in_load_tests() -> TestSuite {
       it(
         "answers the built-in type of the newer load",
         fn(shared: RaceOutcome(OlderBuiltInLoad)) {
-          shared.outcome.during
+          // Act
+          let actual_value = shared.outcome.during
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(text_type)
@@ -675,7 +729,11 @@ fn older_built_in_load_tests() -> TestSuite {
       it(
         "answers the lookup that waited from the built-in types",
         fn(shared: RaceOutcome(OlderBuiltInLoad)) {
-          shared.outcome.waited
+          // Act
+          let actual_value = shared.outcome.waited
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(int4)
@@ -683,21 +741,6 @@ fn older_built_in_load_tests() -> TestSuite {
         },
       ),
     ],
-  )
-}
-
-// A type of the caller's own transaction, while another connection loads --
-//
-// The blocked connection makes an enum in its open transaction, and its
-// lookup waits behind a lock. Another connection makes a composite in its
-// own open transaction and looks it up, and that load ends first. Then the
-// waiting lookup runs. Each answer comes from its own connection's session,
-// so the enum is found though the other load ended last-but-one.
-
-type OwnTypeDuringOtherLoad {
-  OwnTypeDuringOtherLoad(
-    other_answer: Result(TypeDescription, CatalogError),
-    own_answer: Result(TypeDescription, CatalogError),
   )
 }
 
@@ -741,7 +784,11 @@ fn own_type_during_other_load_tests() -> TestSuite {
       it(
         "finds the enum that the caller's open transaction made",
         fn(shared: RaceOutcome(OwnTypeDuringOtherLoad)) {
-          shared.outcome.own_answer
+          // Act
+          let actual_value = shared.outcome.own_answer
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_type_kind
@@ -754,7 +801,11 @@ fn own_type_during_other_load_tests() -> TestSuite {
       it(
         "finds the composite of the other connection's open transaction",
         fn(shared: RaceOutcome(OwnTypeDuringOtherLoad)) {
-          shared.outcome.other_answer
+          // Act
+          let actual_value = shared.outcome.other_answer
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_type_kind
@@ -765,22 +816,6 @@ fn own_type_during_other_load_tests() -> TestSuite {
         },
       ),
     ],
-  )
-}
-
-// A lookup during a load: one act for four tests -------------------------------
-//
-// Load 1 waits on a blocked connection. A lookup on another connection, of
-// a type that its transaction made after load 1 started, loads again at
-// once, while load 1 still waits. Load 1 ends after load 2, so its older
-// table does not replace the table of load 2.
-
-type DuringLoad {
-  DuringLoad(
-    first_event: Result(CatalogEvent, Nil),
-    during: Result(TypeDescription, CatalogError),
-    later_events: List(CatalogEvent),
-    first_answer: Result(TypeDescription, CatalogError),
   )
 }
 
@@ -816,7 +851,11 @@ fn lookup_during_load_tests() -> TestSuite {
       it(
         "loads again for a lookup during a load, without waiting for it",
         fn(shared: RaceOutcome(DuringLoad)) {
-          shared.outcome.during
+          // Act
+          let actual_value = shared.outcome.during
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_type_kind
@@ -829,7 +868,11 @@ fn lookup_during_load_tests() -> TestSuite {
       it(
         "starts load 1 for the lookup that waits",
         fn(shared: RaceOutcome(DuringLoad)) {
-          shared.outcome.first_event
+          // Act
+          let actual_value = shared.outcome.first_event
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(LoadStarted(1))
@@ -839,7 +882,11 @@ fn lookup_during_load_tests() -> TestSuite {
       it(
         "starts only load 2 for the lookup during load 1",
         fn(shared: RaceOutcome(DuringLoad)) {
-          shared.outcome.later_events
+          // Act
+          let actual_value = shared.outcome.later_events
+
+          // Assert
+          actual_value
           |> should
           |> be_equal([LoadStarted(2)])
           |> or_fail_with("Expected only load 2 after load 1 started")
@@ -848,7 +895,11 @@ fn lookup_during_load_tests() -> TestSuite {
       it(
         "answers the lookup that waited from its own load",
         fn(shared: RaceOutcome(DuringLoad)) {
-          shared.outcome.first_answer
+          // Act
+          let actual_value = shared.outcome.first_answer
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(int4)
@@ -856,21 +907,6 @@ fn lookup_during_load_tests() -> TestSuite {
         },
       ),
     ],
-  )
-}
-
-// A known type during a load: one act for five tests ---------------------------
-//
-// While load 2 waits on a blocked connection, a lookup of a type of load 1
-// is answered from load 1, with no load of its own.
-
-type KnownDuringLoad {
-  KnownDuringLoad(
-    first_events: List(CatalogEvent),
-    second_event: Result(CatalogEvent, Nil),
-    text: Result(TypeDescription, CatalogError),
-    events_during: List(CatalogEvent),
-    waiting_answer: Result(TypeDescription, CatalogError),
   )
 }
 
@@ -918,7 +954,11 @@ fn known_type_during_load_tests() -> TestSuite {
       it(
         "answers a known type during a load with the table it has",
         fn(shared: RaceOutcome(KnownDuringLoad)) {
-          shared.outcome.text
+          // Act
+          let actual_value = shared.outcome.text
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(TypeDescription(25, "pg_catalog", "text", Base))
@@ -928,7 +968,11 @@ fn known_type_during_load_tests() -> TestSuite {
       it(
         "starts load 1 for the first lookup",
         fn(shared: RaceOutcome(KnownDuringLoad)) {
-          shared.outcome.first_events
+          // Act
+          let actual_value = shared.outcome.first_events
+
+          // Assert
+          actual_value
           |> should
           |> be_equal([LoadStarted(1)])
           |> or_fail_with("Expected load 1 for the first lookup")
@@ -937,7 +981,11 @@ fn known_type_during_load_tests() -> TestSuite {
       it(
         "starts load 2 for a lookup of an unknown type",
         fn(shared: RaceOutcome(KnownDuringLoad)) {
-          shared.outcome.second_event
+          // Act
+          let actual_value = shared.outcome.second_event
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(LoadStarted(2))
@@ -947,7 +995,11 @@ fn known_type_during_load_tests() -> TestSuite {
       it(
         "starts no load for a known type during a load",
         fn(shared: RaceOutcome(KnownDuringLoad)) {
-          shared.outcome.events_during
+          // Act
+          let actual_value = shared.outcome.events_during
+
+          // Assert
+          actual_value
           |> should
           |> be_equal([])
           |> or_fail_with("Expected no load for text while load 2 waited")
@@ -956,7 +1008,11 @@ fn known_type_during_load_tests() -> TestSuite {
       it(
         "gives UnknownType to the lookup that waited for load 2",
         fn(shared: RaceOutcome(KnownDuringLoad)) {
-          shared.outcome.waiting_answer
+          // Act
+          let actual_value = shared.outcome.waiting_answer
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> be_equal(UnknownType(unknown_type_id))

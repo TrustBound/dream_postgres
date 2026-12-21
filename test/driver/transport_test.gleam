@@ -333,14 +333,22 @@ fn login_test(
       unit_context.it(
         "gets " <> inspect(answer) <> " first",
         fn(login: StartupAnswer) {
-          login.message
+          // Act
+          let actual_value = login.message
+
+          // Assert
+          actual_value
           |> should
           |> be_equal(answer)
           |> or_fail_with("Expected the first answer of the server")
         },
       ),
       unit_context.it("runs over " <> kind, fn(login: StartupAnswer) {
-        login.encrypted
+        // Act
+        let actual_value = login.encrypted
+
+        // Assert
+        actual_value
         |> should
         |> be_equal(encrypted)
         |> or_fail_with("Expected the TLS of the connection")

@@ -31,10 +31,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<float8_values([1.0]):bits, positive_infinity:bits>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.point, type_catalog.point())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.point, type_catalog.point())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(OutOfRange("Infinity"))
         |> or_fail_with("Expected a point with y at Infinity to be refused")
@@ -43,10 +47,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<negative_infinity:bits, float8_values([1.0]):bits>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.point, type_catalog.point())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.point, type_catalog.point())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(OutOfRange("-Infinity"))
         |> or_fail_with("Expected a point with x at -Infinity to be refused")
@@ -56,10 +64,14 @@ pub fn tests() -> TestSuite {
         let cell =
           Binary(<<float8_values([1.0, -1.0]):bits, not_a_number:bits>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(line, base_with_id(628, "line"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(line, base_with_id(628, "line"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(OutOfRange("NaN"))
         |> or_fail_with("Expected a line with a NaN constant to be refused")
@@ -69,10 +81,14 @@ pub fn tests() -> TestSuite {
         let cell =
           Binary(<<float8_values([0.0, 0.0, 1.0]):bits, not_a_number:bits>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(line_segment, base_with_id(601, "lseg"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(line_segment, base_with_id(601, "lseg"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(OutOfRange("NaN"))
         |> or_fail_with("Expected a line segment with a NaN y to be refused")
@@ -82,10 +98,14 @@ pub fn tests() -> TestSuite {
         let cell =
           Binary(<<not_a_number:bits, float8_values([3.0, 0.0, 1.0]):bits>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(box, base_with_id(603, "box"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(box, base_with_id(603, "box"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(OutOfRange("NaN"))
         |> or_fail_with("Expected a box with a NaN x to be refused")
@@ -100,10 +120,14 @@ pub fn tests() -> TestSuite {
             not_a_number:bits,
           >>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(path, base_with_id(602, "path"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(path, base_with_id(602, "path"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(OutOfRange("NaN"))
         |> or_fail_with("Expected a path with a NaN y to be refused")
@@ -118,10 +142,14 @@ pub fn tests() -> TestSuite {
             float8_values([1.0]):bits,
           >>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(polygon, base_with_id(604, "polygon"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(polygon, base_with_id(604, "polygon"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(OutOfRange("Infinity"))
         |> or_fail_with("Expected a polygon with x at Infinity to be refused")
@@ -131,10 +159,14 @@ pub fn tests() -> TestSuite {
         let cell =
           Binary(<<float8_values([0.0, 0.0]):bits, positive_infinity:bits>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(circle, base_with_id(718, "circle"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(circle, base_with_id(718, "circle"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(OutOfRange("Infinity"))
         |> or_fail_with("Expected a circle of radius Infinity to be refused")
@@ -154,10 +186,14 @@ pub fn tests() -> TestSuite {
             float8_values([0.0]):bits,
           >>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(points, point_array())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(points, point_array())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(OutOfRange("NaN"))
         |> or_fail_with("Expected a point array with a NaN x to be refused")
@@ -168,10 +204,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<0:16, 0:16, 0x4000:16, 0:16>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.numeric, type_catalog.numeric())
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.numeric, type_catalog.numeric())
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal("0")
         |> or_fail_with("Expected a negative zero to read as 0")
@@ -180,10 +220,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let bounds = Range(Inclusive("abc"), Unbounded)
 
-        // Act and assert
-        bounds
-        |> should
-        |> encode_as(codec.range(codec.numeric), numeric_range())
+        // Act
+        let actual_value =
+          bounds
+          |> should
+          |> encode_as(codec.range(codec.numeric), numeric_range())
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("\"abc\" is not a numeric value")
         |> or_fail_with("Expected the bound abc to be refused")
@@ -194,10 +238,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = int
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base_with_id(1033, "aclitem"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base_with_id(1033, "aclitem"))
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected int to refuse aclitem")
       }),
@@ -205,10 +253,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = codec.text
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base_with_id(194, "pg_node_tree"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base_with_id(194, "pg_node_tree"))
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected text to refuse pg_node_tree")
       }),
@@ -222,10 +274,14 @@ pub fn tests() -> TestSuite {
             placeholder: "",
           )
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base_with_id(194, "pg_node_tree"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base_with_id(194, "pg_node_tree"))
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected a custom pg_node_tree codec to take it")
       }),
@@ -233,10 +289,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = array(int)
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(pseudo(2277, "anyarray"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(pseudo(2277, "anyarray"))
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected an array of int to refuse anyarray")
       }),
@@ -253,10 +313,14 @@ pub fn tests() -> TestSuite {
             placeholder: 0,
           )
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(pseudo(2249, "record"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(pseudo(2249, "record"))
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected a composite codec to refuse record")
       }),

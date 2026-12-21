@@ -323,21 +323,6 @@ pub fn start_recorder(
   |> map_error(start_failure)
 }
 
-fn started_recorder(
-  started: Started(#(Subject(Message), Result(Session, Reason))),
-) -> Result(Recorder, Reason) {
-  let #(subject, loaded) = started.data
-  let new_recorder =
-    Recorder(session: PassingThrough, subject:, pid: started.pid)
-  case loaded {
-    Ok(session) -> Ok(Recorder(..new_recorder, session:))
-    Error(reason) -> {
-      stop(new_recorder)
-      Error(reason)
-    }
-  }
-}
-
 /// How `pool.start_pool` uses the recorder, with the secrets of the
 /// config it is attached to.
 @internal
@@ -451,6 +436,21 @@ pub fn sql_and_parameters(request: Request) -> String {
 /// ```
 pub fn sql_only(request: Request) -> String {
   kind_name(request) <> "\n" <> request.sql
+}
+
+fn started_recorder(
+  started: Started(#(Subject(Message), Result(Session, Reason))),
+) -> Result(Recorder, Reason) {
+  let #(subject, loaded) = started.data
+  let new_recorder =
+    Recorder(session: PassingThrough, subject:, pid: started.pid)
+  case loaded {
+    Ok(session) -> Ok(Recorder(..new_recorder, session:))
+    Error(reason) -> {
+      stop(new_recorder)
+      Error(reason)
+    }
+  }
 }
 
 fn kind_name(request: Request) -> String {

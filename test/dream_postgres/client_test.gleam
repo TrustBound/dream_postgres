@@ -62,65 +62,81 @@ pub fn tests() -> TestSuite {
       group(group_name(version), [
         before_all(choose_version(version)),
         it("all reads every row on a pool", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            query("SELECT generate_series(1, $1)")
-            |> parameter(int, 3)
-            |> all(single(int), connection)
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              query("SELECT generate_series(1, $1)")
+              |> parameter(int, 3)
+              |> all(single(int), connection)
+            })
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal([1, 2, 3])
           |> or_fail_with("Expected the rows 1, 2 and 3")
         }),
         it("one reads a row of two columns on a pool", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            query("SELECT 7, 'seven'::text")
-            |> named("seven")
-            |> one(
-              {
-                use number <- column(int)
-                use name <- column(text)
-                row(#(number, name))
-              },
-              connection,
-            )
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              query("SELECT 7, 'seven'::text")
+              |> named("seven")
+              |> one(
+                {
+                  use number <- column(int)
+                  use name <- column(text)
+                  row(#(number, name))
+                },
+                connection,
+              )
+            })
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal(#(7, "seven"))
           |> or_fail_with("Expected the row 7 and seven")
         }),
         it("column_at and column_named read some of the columns", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            query("SELECT 1 AS first, 'two'::text AS second, 3 AS third")
-            |> one(
-              {
-                use third <- column_at(3, int)
-                use second <- column_named("second", text)
-                row(#(third, second))
-              },
-              connection,
-            )
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              query("SELECT 1 AS first, 'two'::text AS second, 3 AS third")
+              |> one(
+                {
+                  use third <- column_at(3, int)
+                  use second <- column_named("second", text)
+                  row(#(third, second))
+                },
+                connection,
+              )
+            })
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal(#(3, "two"))
           |> or_fail_with("Expected the third column 3 and the second two")
         }),
         it("maybe_one gives None for no row on a pool", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            query("SELECT 1 WHERE false")
-            |> maybe_one(single(int), connection)
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              query("SELECT 1 WHERE false")
+              |> maybe_one(single(int), connection)
+            })
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_none()
           |> or_fail_with("Expected None for a query with no row")
@@ -128,14 +144,18 @@ pub fn tests() -> TestSuite {
         it(
           "reports a query that finds no row as missing, with the query as the cause",
           fn(pools) {
-            // Act and assert
-            pools
-            |> should
-            |> run_on_pool(fn(connection) {
-              query("SELECT 1 WHERE false")
-              |> named("user.find")
-              |> one(single(int), connection)
-            })
+            // Act
+            let actual_value =
+              pools
+              |> should
+              |> run_on_pool(fn(connection) {
+                query("SELECT 1 WHERE false")
+                |> named("user.find")
+                |> one(single(int), connection)
+              })
+
+            // Assert
+            actual_value
             |> be_error()
             |> be_equal(NotFound(
               "user.find: the query returned no row",
@@ -151,52 +171,68 @@ pub fn tests() -> TestSuite {
           },
         ),
         it("affected gives the row count of the tag on a pool", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            query("SELECT generate_series(1, 4)") |> affected(connection)
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              query("SELECT generate_series(1, 4)") |> affected(connection)
+            })
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal(4)
           |> or_fail_with("Expected the row count 4 of the tag SELECT 4")
         }),
         it("a query that the server refuses gives its error", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(divide_by_zero)
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(divide_by_zero)
+
+          // Assert
+          actual_value
           |> be_error()
           |> summarise_error()
           |> be_equal("invalid 22012")
           |> or_fail_with("Expected the division by zero as invalid 22012")
         }),
         it("with_connection runs each call on one connection", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_table("held_rows", fn(held) {
-            use _inserted <- try(insert(held, "held_rows", 1))
-            // A nested with_connection gets the same connection.
-            use inner <- try(
-              with_connection(held, fn(inner) { ids(inner, "held_rows") })
-              |> flatten,
-            )
-            stop_pool(held)
-            Ok(inner)
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_table("held_rows", fn(held) {
+              use _inserted <- try(insert(held, "held_rows", 1))
+              // A nested with_connection gets the same connection.
+              use inner <- try(
+                with_connection(held, fn(inner) { ids(inner, "held_rows") })
+                |> flatten,
+              )
+              stop_pool(held)
+              Ok(inner)
+            })
+
+          // Assert
+          actual_value
           |> leave_rows([1])
           |> be_ok()
           |> be_equal([1])
           |> or_fail_with("Expected the nested call to read the inserted row")
         }),
         it("run_sql runs several statements", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            run_sql("SELECT 1; SELECT 2", connection)
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              run_sql("SELECT 1; SELECT 2", connection)
+            })
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal(Nil)
           |> or_fail_with(
@@ -204,12 +240,16 @@ pub fn tests() -> TestSuite {
           )
         }),
         it("run_sql gives the error of a failed statement", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            run_sql("SELECT 1; SELECT 1 / 0", connection)
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              run_sql("SELECT 1; SELECT 1 / 0", connection)
+            })
+
+          // Assert
+          actual_value
           |> be_error()
           |> summarise_error()
           |> be_equal("invalid SqlStatementFailed 1 22012")
@@ -218,127 +258,147 @@ pub fn tests() -> TestSuite {
           )
         }),
         it("run_sql rolls back every statement when one fails", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            with_connection(connection, fn(held) {
-              #(
-                run_sql(
-                  "CREATE TEMPORARY TABLE run_sql_rolled_back (id int4); SELECT 1 / 0",
-                  held,
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              with_connection(connection, fn(held) {
+                #(
+                  run_sql(
+                    "CREATE TEMPORARY TABLE run_sql_rolled_back (id int4); SELECT 1 / 0",
+                    held,
+                  )
+                    |> is_error,
+                  query(
+                    "SELECT to_regclass('pg_temp.run_sql_rolled_back') IS NULL",
+                  )
+                    |> one(single(codec.bool), held),
                 )
-                  |> is_error,
-                query(
-                  "SELECT to_regclass('pg_temp.run_sql_rolled_back') IS NULL",
-                )
-                  |> one(single(codec.bool), held),
-              )
+              })
             })
-          })
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal(#(True, Ok(True)))
           |> or_fail_with("Expected the failed call to leave no table behind")
         }),
         it("every call on a stopped pool is Unavailable", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_stopped_pool(fn(connection) {
-            [
-              query("SELECT 1")
-                |> all(single(int), connection)
-                |> replace(Nil),
-              run_sql("SELECT 1", connection),
-              with_connection(connection, fn(_held) { Nil }),
-              transaction(
-                connection,
-                database: identity,
-                rollback_also_failed: keep_both_errors,
-              )
-                |> step(divide_by_zero)
-                |> commit
-                |> replace(Nil),
-              {
-                use _transaction_connection <- run_transaction(transaction(
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_stopped_pool(fn(connection) {
+              [
+                query("SELECT 1")
+                  |> all(single(int), connection)
+                  |> replace(Nil),
+                run_sql("SELECT 1", connection),
+                with_connection(connection, fn(_held) { Nil }),
+                transaction(
                   connection,
                   database: identity,
                   rollback_also_failed: keep_both_errors,
-                ))
-                Ok(Nil)
-              },
-              transaction(
-                connection,
-                database: identity,
-                rollback_also_failed: keep_both_errors,
-              )
-                |> step(divide_by_zero)
-                |> commit
-                |> replace(Nil),
-            ]
-          })
+                )
+                  |> step(divide_by_zero)
+                  |> commit
+                  |> replace(Nil),
+                {
+                  use _transaction_connection <- run_transaction(transaction(
+                    connection,
+                    database: identity,
+                    rollback_also_failed: keep_both_errors,
+                  ))
+                  Ok(Nil)
+                },
+                transaction(
+                  connection,
+                  database: identity,
+                  rollback_also_failed: keep_both_errors,
+                )
+                  |> step(divide_by_zero)
+                  |> commit
+                  |> replace(Nil),
+              ]
+            })
+
+          // Assert
+          actual_value
           |> summarise_errors()
           |> be_equal(repeat("unavailable PoolStopped", 6))
           |> or_fail_with("Expected each of the six calls to be unavailable")
         }),
         it("commit keeps the work of every step", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_table("committed_rows", fn(held) {
-            transaction(
-              held,
-              database: identity,
-              rollback_also_failed: keep_both_errors,
-            )
-            |> step(insert(_, "committed_rows", 1))
-            |> step(insert(_, "committed_rows", 2))
-            |> commit
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_table("committed_rows", fn(held) {
+              transaction(
+                held,
+                database: identity,
+                rollback_also_failed: keep_both_errors,
+              )
+              |> step(insert(_, "committed_rows", 1))
+              |> step(insert(_, "committed_rows", 2))
+              |> commit
+            })
+
+          // Assert
+          actual_value
           |> leave_rows([1, 2])
           |> be_ok()
           |> be_equal(1)
           |> or_fail_with("Expected both rows kept after the commit")
         }),
         it("commit on a pool commits on one held connection", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            transaction(
-              connection,
-              database: identity,
-              rollback_also_failed: keep_both_errors,
-            )
-            |> step(fn(transaction_connection) {
-              run_sql(
-                "CREATE TEMPORARY TABLE pooled_rows (id int4) ON COMMIT DROP",
-                transaction_connection,
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              transaction(
+                connection,
+                database: identity,
+                rollback_also_failed: keep_both_errors,
               )
+              |> step(fn(transaction_connection) {
+                run_sql(
+                  "CREATE TEMPORARY TABLE pooled_rows (id int4) ON COMMIT DROP",
+                  transaction_connection,
+                )
+              })
+              |> step(insert(_, "pooled_rows", 5))
+              |> step(ids(_, "pooled_rows"))
+              |> commit
             })
-            |> step(insert(_, "pooled_rows", 5))
-            |> step(ids(_, "pooled_rows"))
-            |> commit
-          })
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal([5])
           |> or_fail_with("Expected each step to see the table of the first")
         }),
         it("a step error rolls every step back", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_table("step_error_rows", fn(held) {
-            transaction(
-              held,
-              database: DatabaseFailed,
-              rollback_also_failed: RollbackFailed,
-            )
-            |> step(insert(_, "step_error_rows", 1))
-            |> step(divide_by_zero)
-            |> step(insert(_, "step_error_rows", 2))
-            |> commit
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_table("step_error_rows", fn(held) {
+              transaction(
+                held,
+                database: DatabaseFailed,
+                rollback_also_failed: RollbackFailed,
+              )
+              |> step(insert(_, "step_error_rows", 1))
+              |> step(divide_by_zero)
+              |> step(insert(_, "step_error_rows", 2))
+              |> commit
+            })
+
+          // Assert
+          actual_value
           |> leave_rows([])
           |> be_error()
           |> be_database_failed()
@@ -347,91 +407,107 @@ pub fn tests() -> TestSuite {
           |> or_fail_with("Expected the division by zero and no row kept")
         }),
         it("a check error rolls every step back", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_table("check_error_rows", fn(held) {
-            transaction(
-              held,
-              database: DatabaseFailed,
-              rollback_also_failed: RollbackFailed,
-            )
-            |> step(insert(_, "check_error_rows", 1))
-            |> check(require_more_than(_, 1))
-            |> step(insert(_, "check_error_rows", 2))
-            |> commit
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_table("check_error_rows", fn(held) {
+              transaction(
+                held,
+                database: DatabaseFailed,
+                rollback_also_failed: RollbackFailed,
+              )
+              |> step(insert(_, "check_error_rows", 1))
+              |> check(require_more_than(_, 1))
+              |> step(insert(_, "check_error_rows", 2))
+              |> commit
+            })
+
+          // Assert
+          actual_value
           |> leave_rows([])
           |> be_error()
           |> be_equal(Invalid("too few rows", NotEnough(found: 1)))
           |> or_fail_with("Expected NotEnough 1 and no row kept")
         }),
         it("a check that passes gives its value to the next step", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            transaction(
-              connection,
-              database: DatabaseFailed,
-              rollback_also_failed: RollbackFailed,
-            )
-            |> step(fn(transaction_connection) {
-              query("SELECT 5")
-              |> one(single(int), transaction_connection)
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              transaction(
+                connection,
+                database: DatabaseFailed,
+                rollback_also_failed: RollbackFailed,
+              )
+              |> step(fn(transaction_connection) {
+                query("SELECT 5")
+                |> one(single(int), transaction_connection)
+              })
+              |> check(require_more_than(_, 1))
+              |> step_with(fn(transaction_connection, found) {
+                query("SELECT $1 * 10")
+                |> parameter(int, found)
+                |> one(single(int), transaction_connection)
+              })
+              |> commit
             })
-            |> check(require_more_than(_, 1))
-            |> step_with(fn(transaction_connection, found) {
-              query("SELECT $1 * 10")
-              |> parameter(int, found)
-              |> one(single(int), transaction_connection)
-            })
-            |> commit
-          })
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal(50)
           |> or_fail_with("Expected 5 to pass the check and give 50")
         }),
         it("step_with gives the value of the step before it", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_table("step_with_rows", fn(held) {
-            transaction(
-              held,
-              database: identity,
-              rollback_also_failed: keep_both_errors,
-            )
-            |> step(fn(transaction_connection) {
-              query("SELECT 4")
-              |> one(single(int), transaction_connection)
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_table("step_with_rows", fn(held) {
+              transaction(
+                held,
+                database: identity,
+                rollback_also_failed: keep_both_errors,
+              )
+              |> step(fn(transaction_connection) {
+                query("SELECT 4")
+                |> one(single(int), transaction_connection)
+              })
+              |> step_with(fn(transaction_connection, id) {
+                insert(transaction_connection, "step_with_rows", id * 2)
+              })
+              |> commit
             })
-            |> step_with(fn(transaction_connection, id) {
-              insert(transaction_connection, "step_with_rows", id * 2)
-            })
-            |> commit
-          })
+
+          // Assert
+          actual_value
           |> leave_rows([8])
           |> be_ok()
           |> be_equal(1)
           |> or_fail_with("Expected the row 8 from the value 4")
         }),
         it("each isolation level is the level of the transaction", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            list.map([ReadCommitted, RepeatableRead, Serializable], fn(level) {
-              transaction(
-                connection,
-                database: identity,
-                rollback_also_failed: keep_both_errors,
-              )
-              |> isolation(level)
-              |> step(setting(_, "transaction_isolation"))
-              |> commit
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              list.map([ReadCommitted, RepeatableRead, Serializable], fn(level) {
+                transaction(
+                  connection,
+                  database: identity,
+                  rollback_also_failed: keep_both_errors,
+                )
+                |> isolation(level)
+                |> step(setting(_, "transaction_isolation"))
+                |> commit
+              })
             })
-          })
+
+          // Assert
+          actual_value
           |> be_equal([
             Ok("read committed"),
             Ok("repeatable read"),
@@ -440,47 +516,55 @@ pub fn tests() -> TestSuite {
           |> or_fail_with("Expected each level as the transaction isolation")
         }),
         it("read_only with an isolation level sets both", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            transaction(
-              connection,
-              database: identity,
-              rollback_also_failed: keep_both_errors,
-            )
-            |> isolation(RepeatableRead)
-            |> read_only
-            |> step(setting(_, "transaction_isolation"))
-            |> step_with(fn(transaction_connection, level) {
-              setting(transaction_connection, "transaction_read_only")
-              |> result.map(fn(read_only_setting) {
-                #(level, read_only_setting)
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              transaction(
+                connection,
+                database: identity,
+                rollback_also_failed: keep_both_errors,
+              )
+              |> isolation(RepeatableRead)
+              |> read_only
+              |> step(setting(_, "transaction_isolation"))
+              |> step_with(fn(transaction_connection, level) {
+                setting(transaction_connection, "transaction_read_only")
+                |> result.map(fn(read_only_setting) {
+                  #(level, read_only_setting)
+                })
               })
+              |> commit
             })
-            |> commit
-          })
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal(#("repeatable read", "on"))
           |> or_fail_with("Expected repeatable read and read only on")
         }),
         it("a write in a read only transaction fails", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            transaction(
-              connection,
-              database: identity,
-              rollback_also_failed: keep_both_errors,
-            )
-            |> read_only
-            |> step(run_sql(
-              "CREATE TEMPORARY TABLE read_only_rows (id int4)",
-              _,
-            ))
-            |> commit
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              transaction(
+                connection,
+                database: identity,
+                rollback_also_failed: keep_both_errors,
+              )
+              |> read_only
+              |> step(run_sql(
+                "CREATE TEMPORARY TABLE read_only_rows (id int4)",
+                _,
+              ))
+              |> commit
+            })
+
+          // Assert
+          actual_value
           |> be_error()
           |> summarise_error()
           |> be_equal("failed 25006")
@@ -489,22 +573,26 @@ pub fn tests() -> TestSuite {
         it(
           "a swallowed statement error makes commit CommitRolledBack",
           fn(pools) {
-            // Act and assert
-            pools
-            |> should
-            |> run_with_table("swallowed_rows", fn(held) {
-              transaction(
-                held,
-                database: identity,
-                rollback_also_failed: keep_both_errors,
-              )
-              |> step(insert(_, "swallowed_rows", 1))
-              |> step(fn(transaction_connection) {
-                divide_by_zero(transaction_connection)
-                |> lazy_or(fn() { Ok(0) })
+            // Act
+            let actual_value =
+              pools
+              |> should
+              |> run_with_table("swallowed_rows", fn(held) {
+                transaction(
+                  held,
+                  database: identity,
+                  rollback_also_failed: keep_both_errors,
+                )
+                |> step(insert(_, "swallowed_rows", 1))
+                |> step(fn(transaction_connection) {
+                  divide_by_zero(transaction_connection)
+                  |> lazy_or(fn() { Ok(0) })
+                })
+                |> commit
               })
-              |> commit
-            })
+
+            // Assert
+            actual_value
             |> leave_rows([])
             |> be_error()
             |> summarise_error()
@@ -513,22 +601,26 @@ pub fn tests() -> TestSuite {
           },
         ),
         it("a serialization failure (40001) is Retry", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            transaction(
-              connection,
-              database: DatabaseFailed,
-              rollback_also_failed: RollbackFailed,
-            )
-            |> isolation(Serializable)
-            |> step(run_sql(
-              "DO $$ BEGIN RAISE EXCEPTION 'conflict' USING ERRCODE = 'serialization_failure'; END $$",
-              _,
-            ))
-            |> commit
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              transaction(
+                connection,
+                database: DatabaseFailed,
+                rollback_also_failed: RollbackFailed,
+              )
+              |> isolation(Serializable)
+              |> step(run_sql(
+                "DO $$ BEGIN RAISE EXCEPTION 'conflict' USING ERRCODE = 'serialization_failure'; END $$",
+                _,
+              ))
+              |> commit
+            })
+
+          // Assert
+          actual_value
           |> be_error()
           |> be_database_failed()
           |> summarise_error()
@@ -536,78 +628,90 @@ pub fn tests() -> TestSuite {
           |> or_fail_with("Expected the serialization failure as retry 40001")
         }),
         it("run commits the branch that the callback takes", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_table("branch_rows", fn(held) {
-            use transaction_connection <- run_transaction(transaction(
-              held,
-              database: identity,
-              rollback_also_failed: keep_both_errors,
-            ))
-            use found <- try(
-              query("SELECT 2")
-              |> one(single(int), transaction_connection),
-            )
-            use <- lazy_guard(when: found <= 1, return: fn() {
-              insert(transaction_connection, "branch_rows", 0)
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_table("branch_rows", fn(held) {
+              use transaction_connection <- run_transaction(transaction(
+                held,
+                database: identity,
+                rollback_also_failed: keep_both_errors,
+              ))
+              use found <- try(
+                query("SELECT 2")
+                |> one(single(int), transaction_connection),
+              )
+              use <- lazy_guard(when: found <= 1, return: fn() {
+                insert(transaction_connection, "branch_rows", 0)
+              })
+              insert(transaction_connection, "branch_rows", found)
             })
-            insert(transaction_connection, "branch_rows", found)
-          })
+
+          // Assert
+          actual_value
           |> leave_rows([2])
           |> be_ok()
           |> be_equal(1)
           |> or_fail_with("Expected the branch for 2 to insert and commit 2")
         }),
         it("run rolls back when the callback gives an error", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_table("run_error_rows", fn(held) {
-            use transaction_connection <- run_transaction(transaction(
-              held,
-              database: DatabaseFailed,
-              rollback_also_failed: RollbackFailed,
-            ))
-            use _inserted <- try(
-              insert(transaction_connection, "run_error_rows", 1)
-              |> map_error(map_cause(_, DatabaseFailed)),
-            )
-            Error(Invalid("too few rows", NotEnough(found: 1)))
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_table("run_error_rows", fn(held) {
+              use transaction_connection <- run_transaction(transaction(
+                held,
+                database: DatabaseFailed,
+                rollback_also_failed: RollbackFailed,
+              ))
+              use _inserted <- try(
+                insert(transaction_connection, "run_error_rows", 1)
+                |> map_error(map_cause(_, DatabaseFailed)),
+              )
+              Error(Invalid("too few rows", NotEnough(found: 1)))
+            })
+
+          // Assert
+          actual_value
           |> leave_rows([])
           |> be_error()
           |> be_equal(Invalid("too few rows", NotEnough(found: 1)))
           |> or_fail_with("Expected NotEnough 1 and no row kept")
         }),
         it("a failed nested transaction undoes only its own work", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_table("nested_failed_rows", fn(held) {
-            transaction(
-              held,
-              database: identity,
-              rollback_also_failed: keep_both_errors,
-            )
-            |> step(insert(_, "nested_failed_rows", 1))
-            |> step(fn(transaction_connection) {
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_table("nested_failed_rows", fn(held) {
               transaction(
-                transaction_connection,
+                held,
                 database: identity,
                 rollback_also_failed: keep_both_errors,
               )
-              |> step(insert(_, "nested_failed_rows", 2))
-              |> step(divide_by_zero)
+              |> step(insert(_, "nested_failed_rows", 1))
+              |> step(fn(transaction_connection) {
+                transaction(
+                  transaction_connection,
+                  database: identity,
+                  rollback_also_failed: keep_both_errors,
+                )
+                |> step(insert(_, "nested_failed_rows", 2))
+                |> step(divide_by_zero)
+                |> commit
+                |> Ok
+              })
+              |> step_with(fn(transaction_connection, inner) {
+                insert(transaction_connection, "nested_failed_rows", 3)
+                |> replace(inner)
+              })
               |> commit
-              |> Ok
             })
-            |> step_with(fn(transaction_connection, inner) {
-              insert(transaction_connection, "nested_failed_rows", 3)
-              |> replace(inner)
-            })
-            |> commit
-          })
+
+          // Assert
+          actual_value
           |> leave_rows([1, 3])
           |> be_ok()
           |> be_error()
@@ -618,36 +722,40 @@ pub fn tests() -> TestSuite {
         it(
           "a nested transaction that succeeds keeps its work, also two deep",
           fn(pools) {
-            // Act and assert
-            pools
-            |> should
-            |> run_with_table("nested_kept_rows", fn(held) {
-              transaction(
-                held,
-                database: identity,
-                rollback_also_failed: keep_both_errors,
-              )
-              |> step(insert(_, "nested_kept_rows", 1))
-              |> step(fn(transaction_connection) {
+            // Act
+            let actual_value =
+              pools
+              |> should
+              |> run_with_table("nested_kept_rows", fn(held) {
                 transaction(
-                  transaction_connection,
+                  held,
                   database: identity,
                   rollback_also_failed: keep_both_errors,
                 )
-                |> step(insert(_, "nested_kept_rows", 2))
-                |> step(fn(inner_connection) {
+                |> step(insert(_, "nested_kept_rows", 1))
+                |> step(fn(transaction_connection) {
                   transaction(
-                    inner_connection,
+                    transaction_connection,
                     database: identity,
                     rollback_also_failed: keep_both_errors,
                   )
-                  |> step(insert(_, "nested_kept_rows", 3))
+                  |> step(insert(_, "nested_kept_rows", 2))
+                  |> step(fn(inner_connection) {
+                    transaction(
+                      inner_connection,
+                      database: identity,
+                      rollback_also_failed: keep_both_errors,
+                    )
+                    |> step(insert(_, "nested_kept_rows", 3))
+                    |> commit
+                  })
                   |> commit
                 })
                 |> commit
               })
-              |> commit
-            })
+
+            // Assert
+            actual_value
             |> leave_rows([1, 2, 3])
             |> be_ok()
             |> be_equal(1)
@@ -657,32 +765,36 @@ pub fn tests() -> TestSuite {
         it(
           "a swallowed error in a nested transaction rolls back only its savepoint",
           fn(pools) {
-            // Act and assert
-            pools
-            |> should
-            |> run_with_table("nested_swallowed_rows", fn(held) {
-              transaction(
-                held,
-                database: identity,
-                rollback_also_failed: keep_both_errors,
-              )
-              |> step(insert(_, "nested_swallowed_rows", 1))
-              |> step(fn(transaction_connection) {
+            // Act
+            let actual_value =
+              pools
+              |> should
+              |> run_with_table("nested_swallowed_rows", fn(held) {
                 transaction(
-                  transaction_connection,
+                  held,
                   database: identity,
                   rollback_also_failed: keep_both_errors,
                 )
-                |> step(insert(_, "nested_swallowed_rows", 2))
-                |> step(fn(inner_connection) {
-                  divide_by_zero(inner_connection)
-                  |> lazy_or(fn() { Ok(0) })
+                |> step(insert(_, "nested_swallowed_rows", 1))
+                |> step(fn(transaction_connection) {
+                  transaction(
+                    transaction_connection,
+                    database: identity,
+                    rollback_also_failed: keep_both_errors,
+                  )
+                  |> step(insert(_, "nested_swallowed_rows", 2))
+                  |> step(fn(inner_connection) {
+                    divide_by_zero(inner_connection)
+                    |> lazy_or(fn() { Ok(0) })
+                  })
+                  |> commit
+                  |> Ok
                 })
                 |> commit
-                |> Ok
               })
-              |> commit
-            })
+
+            // Assert
+            actual_value
             |> leave_rows([1])
             |> be_ok()
             |> be_error()
@@ -692,22 +804,26 @@ pub fn tests() -> TestSuite {
           },
         ),
         it("a failed ROLLBACK after a check error keeps both errors", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            transaction(
-              with_interceptor(connection, refuse_rollback()),
-              database: DatabaseFailed,
-              rollback_also_failed: RollbackFailed,
-            )
-            |> step(fn(transaction_connection) {
-              query("SELECT 1")
-              |> one(single(int), transaction_connection)
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              transaction(
+                with_interceptor(connection, refuse_rollback()),
+                database: DatabaseFailed,
+                rollback_also_failed: RollbackFailed,
+              )
+              |> step(fn(transaction_connection) {
+                query("SELECT 1")
+                |> one(single(int), transaction_connection)
+              })
+              |> check(require_more_than(_, 1))
+              |> commit
             })
-            |> check(require_more_than(_, 1))
-            |> commit
-          })
+
+          // Assert
+          actual_value
           |> be_error()
           |> be_equal(Unavailable(
             "the rollback after a failed step failed",
@@ -725,17 +841,21 @@ pub fn tests() -> TestSuite {
           )
         }),
         it("run keeps both errors when the ROLLBACK fails", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            use _transaction_connection <- run_transaction(transaction(
-              with_interceptor(connection, refuse_rollback()),
-              database: DatabaseFailed,
-              rollback_also_failed: RollbackFailed,
-            ))
-            Error(Invalid("too few rows", NotEnough(found: 0)))
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              use _transaction_connection <- run_transaction(transaction(
+                with_interceptor(connection, refuse_rollback()),
+                database: DatabaseFailed,
+                rollback_also_failed: RollbackFailed,
+              ))
+              Error(Invalid("too few rows", NotEnough(found: 0)))
+            })
+
+          // Assert
+          actual_value
           |> be_error()
           |> be_equal(Unavailable(
             "the rollback after a failed step failed",
@@ -753,18 +873,22 @@ pub fn tests() -> TestSuite {
           )
         }),
         it("keep_both joins a step error and a failed ROLLBACK", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_pool(fn(connection) {
-            transaction(
-              with_interceptor(connection, refuse_rollback()),
-              database: identity,
-              rollback_also_failed: keep_both_errors,
-            )
-            |> step(divide_by_zero)
-            |> commit
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_pool(fn(connection) {
+              transaction(
+                with_interceptor(connection, refuse_rollback()),
+                database: identity,
+                rollback_also_failed: keep_both_errors,
+              )
+              |> step(divide_by_zero)
+              |> commit
+            })
+
+          // Assert
+          actual_value
           |> be_error()
           |> summarise_error()
           |> be_equal(
@@ -777,23 +901,27 @@ pub fn tests() -> TestSuite {
         it(
           "a failed ROLLBACK TO SAVEPOINT keeps both errors, and the outer transaction rolls back",
           fn(pools) {
-            // Act and assert
-            pools
-            |> should
-            |> run_on_pool(fn(connection) {
-              use transaction_connection <- run_transaction(transaction(
-                connection,
-                database: identity,
-                rollback_also_failed: keep_both_errors,
-              ))
-              transaction(
-                with_interceptor(transaction_connection, refuse_rollback()),
-                database: identity,
-                rollback_also_failed: keep_both_errors,
-              )
-              |> step(divide_by_zero)
-              |> commit
-            })
+            // Act
+            let actual_value =
+              pools
+              |> should
+              |> run_on_pool(fn(connection) {
+                use transaction_connection <- run_transaction(transaction(
+                  connection,
+                  database: identity,
+                  rollback_also_failed: keep_both_errors,
+                ))
+                transaction(
+                  with_interceptor(transaction_connection, refuse_rollback()),
+                  database: identity,
+                  rollback_also_failed: keep_both_errors,
+                )
+                |> step(divide_by_zero)
+                |> commit
+              })
+
+            // Assert
+            actual_value
             |> be_error()
             |> summarise_error()
             |> be_equal(
@@ -807,37 +935,41 @@ pub fn tests() -> TestSuite {
         it(
           "a nested transaction cannot set an isolation level or read only",
           fn(pools) {
-            // Act and assert
-            pools
-            |> should
-            |> run_on_pool(fn(connection) {
-              transaction(
-                connection,
-                database: identity,
-                rollback_also_failed: keep_both_errors,
-              )
-              |> step(fn(transaction_connection) {
-                Ok([
-                  transaction(
-                    transaction_connection,
-                    database: identity,
-                    rollback_also_failed: keep_both_errors,
-                  )
-                    |> isolation(Serializable)
-                    |> step(setting(_, "transaction_isolation"))
-                    |> commit,
-                  transaction(
-                    transaction_connection,
-                    database: identity,
-                    rollback_also_failed: keep_both_errors,
-                  )
-                    |> read_only
-                    |> step(setting(_, "transaction_read_only"))
-                    |> commit,
-                ])
+            // Act
+            let actual_value =
+              pools
+              |> should
+              |> run_on_pool(fn(connection) {
+                transaction(
+                  connection,
+                  database: identity,
+                  rollback_also_failed: keep_both_errors,
+                )
+                |> step(fn(transaction_connection) {
+                  Ok([
+                    transaction(
+                      transaction_connection,
+                      database: identity,
+                      rollback_also_failed: keep_both_errors,
+                    )
+                      |> isolation(Serializable)
+                      |> step(setting(_, "transaction_isolation"))
+                      |> commit,
+                    transaction(
+                      transaction_connection,
+                      database: identity,
+                      rollback_also_failed: keep_both_errors,
+                    )
+                      |> read_only
+                      |> step(setting(_, "transaction_read_only"))
+                      |> commit,
+                  ])
+                })
+                |> commit
               })
-              |> commit
-            })
+
+            // Assert
+            actual_value
             |> be_ok()
             |> summarise_errors()
             |> be_equal(repeat("failed OptionsInNestedTransaction", 2))
@@ -847,31 +979,35 @@ pub fn tests() -> TestSuite {
         it(
           "a nested transaction after a swallowed error fails at its savepoint",
           fn(pools) {
-            // Act and assert
-            pools
-            |> should
-            |> run_on_pool(fn(connection) {
-              transaction(
-                connection,
-                database: identity,
-                rollback_also_failed: keep_both_errors,
-              )
-              |> step(fn(transaction_connection) {
-                divide_by_zero(transaction_connection)
-                |> lazy_or(fn() { Ok(0) })
-              })
-              |> step(fn(transaction_connection) {
+            // Act
+            let actual_value =
+              pools
+              |> should
+              |> run_on_pool(fn(connection) {
                 transaction(
-                  transaction_connection,
+                  connection,
                   database: identity,
                   rollback_also_failed: keep_both_errors,
                 )
-                |> step(setting(_, "transaction_isolation"))
+                |> step(fn(transaction_connection) {
+                  divide_by_zero(transaction_connection)
+                  |> lazy_or(fn() { Ok(0) })
+                })
+                |> step(fn(transaction_connection) {
+                  transaction(
+                    transaction_connection,
+                    database: identity,
+                    rollback_also_failed: keep_both_errors,
+                  )
+                  |> step(setting(_, "transaction_isolation"))
+                  |> commit
+                  |> Ok
+                })
                 |> commit
-                |> Ok
               })
-              |> commit
-            })
+
+            // Assert
+            actual_value
             |> be_error()
             |> summarise_error()
             |> be_equal("failed CommitRolledBack 22012")
@@ -888,10 +1024,14 @@ pub fn unit_tests() -> TestSuite {
   unit.describe("the client with no server", [
     unit.group("config", [
       unit.it("an empty host is InvalidConfig", fn() {
-        // Act and assert
-        config.default_config()
-        |> config.host("")
-        |> start_pool
+        // Act
+        let actual_value =
+          config.default_config()
+          |> config.host("")
+          |> start_pool
+
+        // Assert
+        actual_value
         |> should
         |> be_error()
         |> summarise_error()
@@ -899,10 +1039,14 @@ pub fn unit_tests() -> TestSuite {
         |> or_fail_with("Expected the empty host to be refused")
       }),
       unit.it("a port of 0 is InvalidConfig", fn() {
-        // Act and assert
-        config.default_config()
-        |> config.port(0)
-        |> start_pool
+        // Act
+        let actual_value =
+          config.default_config()
+          |> config.port(0)
+          |> start_pool
+
+        // Assert
+        actual_value
         |> should
         |> be_error()
         |> summarise_error()
@@ -910,10 +1054,14 @@ pub fn unit_tests() -> TestSuite {
         |> or_fail_with("Expected the port 0 to be refused")
       }),
       unit.it("an empty user is InvalidConfig", fn() {
-        // Act and assert
-        config.default_config()
-        |> config.user("")
-        |> start_pool
+        // Act
+        let actual_value =
+          config.default_config()
+          |> config.user("")
+          |> start_pool
+
+        // Assert
+        actual_value
         |> should
         |> be_error()
         |> summarise_error()
@@ -921,10 +1069,14 @@ pub fn unit_tests() -> TestSuite {
         |> or_fail_with("Expected the empty user to be refused")
       }),
       unit.it("a password with a zero byte is InvalidConfig", fn() {
-        // Act and assert
-        config.default_config()
-        |> config.password("a\u{0000}b")
-        |> start_pool
+        // Act
+        let actual_value =
+          config.default_config()
+          |> config.password("a\u{0000}b")
+          |> start_pool
+
+        // Assert
+        actual_value
         |> should
         |> be_error()
         |> summarise_error()
@@ -932,10 +1084,14 @@ pub fn unit_tests() -> TestSuite {
         |> or_fail_with("Expected the zero byte in the password to be refused")
       }),
       unit.it("a pool size of 0 is InvalidConfig", fn() {
-        // Act and assert
-        config.default_config()
-        |> config.pool_size(0)
-        |> start_pool
+        // Act
+        let actual_value =
+          config.default_config()
+          |> config.pool_size(0)
+          |> start_pool
+
+        // Assert
+        actual_value
         |> should
         |> be_error()
         |> summarise_error()
@@ -945,8 +1101,11 @@ pub fn unit_tests() -> TestSuite {
     ]),
     unit.group("the answer to COMMIT", [
       unit.it("COMMIT is a commit", fn() {
-        // Act and assert
-        commit_answer(["COMMIT"], None)
+        // Act
+        let actual_value = commit_answer(["COMMIT"], None)
+
+        // Assert
+        actual_value
         |> should
         |> be_ok()
         |> be_equal(Nil)
@@ -955,11 +1114,15 @@ pub fn unit_tests() -> TestSuite {
       unit.it(
         "ROLLBACK is CommitRolledBack with the report that failed it",
         fn() {
-          // Act and assert
-          commit_answer(
-            ["ROLLBACK"],
-            Some(report_to_server_error(division_by_zero())),
-          )
+          // Act
+          let actual_value =
+            commit_answer(
+              ["ROLLBACK"],
+              Some(report_to_server_error(division_by_zero())),
+            )
+
+          // Assert
+          actual_value
           |> should
           |> be_error()
           |> summarise_error()
@@ -968,8 +1131,11 @@ pub fn unit_tests() -> TestSuite {
         },
       ),
       unit.it("ROLLBACK with no report is CommitRolledBack with no cause", fn() {
-        // Act and assert
-        commit_answer(["ROLLBACK"], None)
+        // Act
+        let actual_value = commit_answer(["ROLLBACK"], None)
+
+        // Assert
+        actual_value
         |> should
         |> be_error()
         |> summarise_error()
@@ -977,8 +1143,11 @@ pub fn unit_tests() -> TestSuite {
         |> or_fail_with("Expected a rollback with no cause")
       }),
       unit.it("other tags are UnexpectedCommitAnswer", fn() {
-        // Act and assert
-        commit_answer(["COMMIT", "COMMIT"], None)
+        // Act
+        let actual_value = commit_answer(["COMMIT", "COMMIT"], None)
+
+        // Assert
+        actual_value
         |> should
         |> be_error()
         |> summarise_error()
@@ -998,12 +1167,16 @@ pub fn unit_tests() -> TestSuite {
           |> config.checkout_timeout(300)
           |> config.query_timeout(config.TimeoutAfter(milliseconds: 1000))
 
-        // Act and assert
-        config
-        |> should
-        |> run_on_started_pool(fn(connection) {
-          query("SELECT 1") |> all(single(int), connection)
-        })
+        // Act
+        let actual_value =
+          config
+          |> should
+          |> run_on_started_pool(fn(connection) {
+            query("SELECT 1") |> all(single(int), connection)
+          })
+
+        // Assert
+        actual_value
         |> be_error()
         |> have_kind_name()
         |> be_equal("unavailable")

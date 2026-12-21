@@ -67,6 +67,78 @@ import gleam/otp/supervision.{type ChildSpecification}
 import gleam/result.{flatten, map, map_error, replace, try}
 import gleam/string.{inspect}
 
+/// A pool, the events of its connections, a control connection straight
+/// to the server, and an advisory lock key that no other test uses.
+pub type PoolSession {
+  PoolSession(
+    pool: Pool(Nil),
+    control: Connection(String),
+    events: Subject(ConnectionEvent(String)),
+    /// The events of the pool's members.
+    pool_events: Subject(PoolEvent),
+    lock_key: Int,
+  )
+}
+
+// Pools through a proxy -------------------------------------------------------
+
+/// A pool of one connection through a test proxy, the events of its
+/// connections, a control connection straight to the server, and an
+/// advisory lock key that no other test uses. The proxy serves one client
+/// after the other, so the pool has one connection.
+pub type ProxiedPool {
+  ProxiedPool(
+    pool: Pool(Nil),
+    proxy: Proxy,
+    /// The port of the proxy, which the pool's connections connect to.
+    proxy_port: Int,
+    control: Connection(String),
+    events: Subject(ConnectionEvent(String)),
+    pool_events: Subject(PoolEvent),
+    lock_key: Int,
+  )
+}
+
+// A caller that holds a connection --------------------------------------------
+
+/// A process, not linked to the test, that holds a connection of a pool
+/// until `release_holder` or `kill_holder`, or 10 seconds at most, with
+/// what `prepare` gave on the connection.
+pub type Holder(prepared) {
+  Holder(
+    prepared: prepared,
+    release: Subject(Nil),
+    answer: Subject(Result(Result(Nil, Nil), HoldError)),
+    pid: Pid,
+  )
+}
+
+// A pool that another process owns ---------------------------------------------
+
+/// A pool that a process, not linked to the test, started and owns, and
+/// the subject that ends the owner. The owner ends after 10 seconds at
+/// most.
+pub type OwnedPool {
+  OwnedPool(pool: Pool(Nil), owner: Subject(Nil))
+}
+
+// A pool under a name ---------------------------------------------------------
+
+/// A pool under a name and a supervisor, a handle of the name, the config
+/// of the pool, the subject that ends the owner of the supervisor, and the
+/// supervisor.
+pub type NamedPool {
+  NamedPool(
+    name: Name(PoolMessage(String)),
+    handle: Pool(String),
+    config: PoolConfig(String),
+    owner: Subject(Nil),
+    supervisor: Pid,
+    /// The events of each pool that the supervisor starts under the name.
+    pool_events: Subject(PoolEvent),
+  )
+}
+
 // Configs ---------------------------------------------------------------------
 
 /// The settings of a pool of connections with `connection`, with no health
@@ -136,21 +208,6 @@ pub fn slow_reconnect_config(
   )
 }
 
-fn watched_pool_config(
-  config: PoolConfig(attachment),
-  events: Subject(ConnectionEvent(String)),
-  pool_events: Subject(PoolEvent),
-) -> PoolConfig(attachment) {
-  PoolConfig(
-    ..config,
-    connection: ConnectionConfig(
-      ..config.connection,
-      events: Some(identity_sink(events)),
-    ),
-    events: Some(identity_sink(pool_events)),
-  )
-}
-
 // Started pools ---------------------------------------------------------------
 
 /// Starts a pool of `size` connections with `config`.
@@ -166,19 +223,6 @@ pub fn start_pool(
 /// stopped already stays stopped.
 pub fn stop_pool(pool: Pool(attachment)) -> Result(Nil, String) {
   Ok(pool.stop(pool, 1000))
-}
-
-/// A pool, the events of its connections, a control connection straight
-/// to the server, and an advisory lock key that no other test uses.
-pub type PoolSession {
-  PoolSession(
-    pool: Pool(Nil),
-    control: Connection(String),
-    events: Subject(ConnectionEvent(String)),
-    /// The events of the pool's members.
-    pool_events: Subject(PoolEvent),
-    lock_key: Int,
-  )
 }
 
 /// Starts a pool of `size` connections with `config`, with its events sent
@@ -216,9 +260,6 @@ pub fn stop_pool_session(session: PoolSession) -> Result(Nil, String) {
   pool.stop(session.pool, 1000)
   Ok(stop(session.control))
 }
-
-@external(erlang, "driver_connection_test_ffi", "unique_lock_key")
-fn unique_lock_key() -> Int
 
 /// The context of a describe whose tests each get a pool: one pool of one
 /// connection to `server` for the tree, which gives the context its first
@@ -262,25 +303,6 @@ pub fn start_test_pool_configured(
   size: Int,
 ) -> fn(PoolSession) -> Result(PoolSession, String) {
   fn(_tree_session) { start_pool_session(server, config, size) }
-}
-
-// Pools through a proxy -------------------------------------------------------
-
-/// A pool of one connection through a test proxy, the events of its
-/// connections, a control connection straight to the server, and an
-/// advisory lock key that no other test uses. The proxy serves one client
-/// after the other, so the pool has one connection.
-pub type ProxiedPool {
-  ProxiedPool(
-    pool: Pool(Nil),
-    proxy: Proxy,
-    /// The port of the proxy, which the pool's connections connect to.
-    proxy_port: Int,
-    control: Connection(String),
-    events: Subject(ConnectionEvent(String)),
-    pool_events: Subject(PoolEvent),
-    lock_key: Int,
-  )
 }
 
 /// Starts a pool of one connection to `server` through a new proxy, with
@@ -470,21 +492,6 @@ pub fn while_holding(
   hold_more(pool, count, [], act)
 }
 
-fn hold_more(
-  pool: Pool(attachment),
-  count: Int,
-  held: List(Connection(String)),
-  act: fn(List(Connection(String))) -> value,
-) -> Result(value, String) {
-  case count {
-    0 -> Ok(act(held))
-    _ ->
-      hold_connection(pool, fn(connection) {
-        hold_more(pool, count - 1, [connection, ..held], act)
-      })
-  }
-}
-
 /// Gives the backend process ID, and the server's time after a query on
 /// the connection.
 pub fn backend_pid_and_time(
@@ -539,20 +546,6 @@ pub fn stop_pool_inside(
   }
 }
 
-// A caller that holds a connection --------------------------------------------
-
-/// A process, not linked to the test, that holds a connection of a pool
-/// until `release_holder` or `kill_holder`, or 10 seconds at most, with
-/// what `prepare` gave on the connection.
-pub type Holder(prepared) {
-  Holder(
-    prepared: prepared,
-    release: Subject(Nil),
-    answer: Subject(Result(Result(Nil, Nil), HoldError)),
-    pid: Pid,
-  )
-}
-
 /// Starts a holder of a connection of the pool, runs `prepare` on the
 /// connection, and waits until it did. An error after 5 seconds.
 pub fn start_holder(
@@ -571,16 +564,6 @@ pub fn start_holder(
     kill(pid)
     "the holder got no connection within 5 seconds"
   })
-}
-
-fn keep_held(
-  connection: Connection(String),
-  prepare: fn(Connection(String)) -> prepared,
-  ready: Subject(#(prepared, Subject(Nil))),
-) -> Result(Nil, Nil) {
-  let release = new_subject()
-  send(ready, #(prepare(connection), release))
-  receive(release, 10_000)
 }
 
 /// Starts a holder of a connection of the pool that does nothing with the
@@ -643,15 +626,6 @@ pub fn release_pool_lock(session: PoolSession) -> Result(Nil, String) {
   )
 }
 
-// A pool that another process owns ---------------------------------------------
-
-/// A pool that a process, not linked to the test, started and owns, and
-/// the subject that ends the owner. The owner ends after 10 seconds at
-/// most.
-pub type OwnedPool {
-  OwnedPool(pool: Pool(Nil), owner: Subject(Nil))
-}
-
 /// Starts a pool of `size` connections with `config` in a new owner
 /// process. An error after 5 seconds.
 pub fn start_owned_pool(
@@ -663,16 +637,6 @@ pub fn start_owned_pool(
   receive(started, 5000)
   |> map_error(fn(_timeout) { "the owner gave no pool within 5 seconds" })
   |> flatten
-}
-
-fn own_pool(
-  config: PoolConfig(Nil),
-  size: Int,
-  started: Subject(Result(OwnedPool, String)),
-) -> Result(Nil, Nil) {
-  let owner = new_subject()
-  send(started, start_pool(config, size) |> map(OwnedPool(_, owner)))
-  receive(owner, 10_000)
 }
 
 /// Ends the owner of the pool, so the pool stops with it.
@@ -691,44 +655,6 @@ pub fn exit_after_supervisor_kill(
   receive(exits, 5000)
   |> map_error(fn(_timeout) { "the owner gave no exit within 5 seconds" })
   |> flatten
-}
-
-fn kill_supervisor(
-  config: PoolConfig(attachment),
-  exits: Subject(Result(ExitReason, String)),
-) -> Nil {
-  trap_exits(True)
-  let reason = {
-    use started <- try(start_pool(config, 1))
-    use supervisor <- try(supervisor_of(started))
-    kill(supervisor)
-    new_selector()
-    |> select_trapped_exits(exit_reason)
-    |> selector_receive(5000)
-    |> map_error(fn(_timeout) { "the pool did not exit within 5 seconds" })
-  }
-  send(exits, reason)
-}
-
-fn exit_reason(exit: ExitMessage) -> ExitReason {
-  exit.reason
-}
-
-// A pool under a name ---------------------------------------------------------
-
-/// A pool under a name and a supervisor, a handle of the name, the config
-/// of the pool, the subject that ends the owner of the supervisor, and the
-/// supervisor.
-pub type NamedPool {
-  NamedPool(
-    name: Name(PoolMessage(String)),
-    handle: Pool(String),
-    config: PoolConfig(String),
-    owner: Subject(Nil),
-    supervisor: Pid,
-    /// The events of each pool that the supervisor starts under the name.
-    pool_events: Subject(PoolEvent),
-  )
 }
 
 /// Starts a supervisor of a pool of `size` connections to `server` under
@@ -774,48 +700,6 @@ pub fn start_pool_without_database(port: Int) -> Result(NamedPool, String) {
     config,
     pool_events,
   )
-}
-
-fn start_named_child(
-  child: ChildSpecification(Pool(String)),
-  name: Name(PoolMessage(String)),
-  config: PoolConfig(String),
-  pool_events: Subject(PoolEvent),
-) -> Result(NamedPool, String) {
-  let started = new_subject()
-  spawn_unlinked(fn() { supervise_pool(child, started) })
-  use #(supervisor, owner) <- try(
-    receive(started, 5000)
-    |> map_error(fn(_timeout) { "the owner gave no supervisor in 5 seconds" })
-    |> flatten,
-  )
-  Ok(NamedPool(
-    name:,
-    handle: pool.from_name(name),
-    config:,
-    owner:,
-    supervisor:,
-    pool_events:,
-  ))
-}
-
-fn supervise_pool(
-  child: ChildSpecification(Pool(attachment)),
-  started: Subject(Result(#(Pid, Subject(Nil)), String)),
-) -> Result(Nil, Nil) {
-  trap_exits(True)
-  let owner = new_subject()
-  send(
-    started,
-    new(OneForOne)
-      |> add(child)
-      |> start
-      |> map(fn(supervisor) { #(supervisor.pid, owner) })
-      |> map_error(fn(error) {
-        "could not start the supervisor: " <> inspect(error)
-      }),
-  )
-  receive(owner, 60_000)
 }
 
 /// Starts a supervisor of a pool of `size` connections with `config` under
@@ -883,9 +767,6 @@ pub fn kill_named_manager(
 @external(erlang, "pool_test_ffi", "supervisor_of")
 pub fn supervisor_of(pool: Pool(attachment)) -> Result(Pid, String)
 
-@external(erlang, "pool_test_ffi", "members_of")
-fn pool_members(pool: Pool(attachment)) -> Result(List(Pid), String)
-
 /// Kills the first member process of the pool, and waits until it is
 /// down.
 pub fn kill_member(pool: Pool(attachment)) -> Result(Nil, String) {
@@ -899,20 +780,6 @@ pub fn kill_member(pool: Pool(attachment)) -> Result(Nil, String) {
 /// Kills the process of the connection, as a bug would.
 pub fn kill_connection(connection: Connection(String)) -> Nil {
   kill(pid_of(connection))
-}
-
-fn kill_and_wait(pid: Pid) -> Result(Nil, String) {
-  let monitor = process.monitor(pid)
-  kill(pid)
-  new_selector()
-  |> select_specific_monitor(monitor, down_reason)
-  |> selector_receive(5000)
-  |> replace(Nil)
-  |> map_error(fn(_timeout) { "the process did not exit within 5 seconds" })
-}
-
-fn down_reason(down: Down) -> ExitReason {
-  down.reason
 }
 
 // Waiting without a sleep -----------------------------------------------------
@@ -986,6 +853,181 @@ pub fn pool_events_until_free(
   collect_until_free(pool_events, slot, [])
 }
 
+/// The connection events up to and with the next `Connected`, in their
+/// order.
+pub fn connection_events_until_connected(
+  events: Subject(ConnectionEvent(String)),
+) -> Result(List(ConnectionEvent(String)), String) {
+  collect_until_connected(events, [])
+}
+
+/// The connection events up to and with the next `Disconnected`, in their
+/// order.
+pub fn connection_events_until_disconnected(
+  events: Subject(ConnectionEvent(String)),
+) -> Result(List(ConnectionEvent(String)), String) {
+  collect_until_disconnected(events, [])
+}
+
+/// Waits until the last query of the backend `pid` is `wanted`, and gives
+/// it. It asks the control connection again each time, until 5 seconds
+/// passed: no sleep.
+pub fn wait_for_last_query(
+  control: Connection(String),
+  pid: String,
+  wanted: String,
+) -> Result(String, String) {
+  wait_for_last_query_until(control, pid, wanted, now_milliseconds() + 5000)
+}
+
+/// Starts a pool with no database on `port`, where nothing listens, asks
+/// for its status, and takes any pool event that came by then, with no
+/// wait. Stops the pool.
+pub fn event_after_status_without_database(
+  port: Int,
+) -> Result(Result(PoolEvent, Nil), String) {
+  use named <- try(start_pool_without_database(port))
+  let event = {
+    use _status <- try(pool_holds.status(named.handle) |> map_error(inspect))
+    Ok(receive(named.pool_events, 0))
+  }
+  use Nil <- try(stop_named_pool(named))
+  event
+}
+
+fn watched_pool_config(
+  config: PoolConfig(attachment),
+  events: Subject(ConnectionEvent(String)),
+  pool_events: Subject(PoolEvent),
+) -> PoolConfig(attachment) {
+  PoolConfig(
+    ..config,
+    connection: ConnectionConfig(
+      ..config.connection,
+      events: Some(identity_sink(events)),
+    ),
+    events: Some(identity_sink(pool_events)),
+  )
+}
+
+@external(erlang, "driver_connection_test_ffi", "unique_lock_key")
+fn unique_lock_key() -> Int
+
+fn hold_more(
+  pool: Pool(attachment),
+  count: Int,
+  held: List(Connection(String)),
+  act: fn(List(Connection(String))) -> value,
+) -> Result(value, String) {
+  case count {
+    0 -> Ok(act(held))
+    _ ->
+      hold_connection(pool, fn(connection) {
+        hold_more(pool, count - 1, [connection, ..held], act)
+      })
+  }
+}
+
+fn keep_held(
+  connection: Connection(String),
+  prepare: fn(Connection(String)) -> prepared,
+  ready: Subject(#(prepared, Subject(Nil))),
+) -> Result(Nil, Nil) {
+  let release = new_subject()
+  send(ready, #(prepare(connection), release))
+  receive(release, 10_000)
+}
+
+fn own_pool(
+  config: PoolConfig(Nil),
+  size: Int,
+  started: Subject(Result(OwnedPool, String)),
+) -> Result(Nil, Nil) {
+  let owner = new_subject()
+  send(started, start_pool(config, size) |> map(OwnedPool(_, owner)))
+  receive(owner, 10_000)
+}
+
+fn kill_supervisor(
+  config: PoolConfig(attachment),
+  exits: Subject(Result(ExitReason, String)),
+) -> Nil {
+  trap_exits(True)
+  let reason = {
+    use started <- try(start_pool(config, 1))
+    use supervisor <- try(supervisor_of(started))
+    kill(supervisor)
+    new_selector()
+    |> select_trapped_exits(exit_reason)
+    |> selector_receive(5000)
+    |> map_error(fn(_timeout) { "the pool did not exit within 5 seconds" })
+  }
+  send(exits, reason)
+}
+
+fn exit_reason(exit: ExitMessage) -> ExitReason {
+  exit.reason
+}
+
+fn start_named_child(
+  child: ChildSpecification(Pool(String)),
+  name: Name(PoolMessage(String)),
+  config: PoolConfig(String),
+  pool_events: Subject(PoolEvent),
+) -> Result(NamedPool, String) {
+  let started = new_subject()
+  spawn_unlinked(fn() { supervise_pool(child, started) })
+  use #(supervisor, owner) <- try(
+    receive(started, 5000)
+    |> map_error(fn(_timeout) { "the owner gave no supervisor in 5 seconds" })
+    |> flatten,
+  )
+  Ok(NamedPool(
+    name:,
+    handle: pool.from_name(name),
+    config:,
+    owner:,
+    supervisor:,
+    pool_events:,
+  ))
+}
+
+fn supervise_pool(
+  child: ChildSpecification(Pool(attachment)),
+  started: Subject(Result(#(Pid, Subject(Nil)), String)),
+) -> Result(Nil, Nil) {
+  trap_exits(True)
+  let owner = new_subject()
+  send(
+    started,
+    new(OneForOne)
+      |> add(child)
+      |> start
+      |> map(fn(supervisor) { #(supervisor.pid, owner) })
+      |> map_error(fn(error) {
+        "could not start the supervisor: " <> inspect(error)
+      }),
+  )
+  receive(owner, 60_000)
+}
+
+@external(erlang, "pool_test_ffi", "members_of")
+fn pool_members(pool: Pool(attachment)) -> Result(List(Pid), String)
+
+fn kill_and_wait(pid: Pid) -> Result(Nil, String) {
+  let monitor = process.monitor(pid)
+  kill(pid)
+  new_selector()
+  |> select_specific_monitor(monitor, down_reason)
+  |> selector_receive(5000)
+  |> replace(Nil)
+  |> map_error(fn(_timeout) { "the process did not exit within 5 seconds" })
+}
+
+fn down_reason(down: Down) -> ExitReason {
+  down.reason
+}
+
 fn collect_until_free(
   pool_events: Subject(PoolEvent),
   slot: Int,
@@ -999,14 +1041,6 @@ fn collect_until_free(
   }
 }
 
-/// The connection events up to and with the next `Connected`, in their
-/// order.
-pub fn connection_events_until_connected(
-  events: Subject(ConnectionEvent(String)),
-) -> Result(List(ConnectionEvent(String)), String) {
-  collect_until_connected(events, [])
-}
-
 fn collect_until_connected(
   events: Subject(ConnectionEvent(String)),
   seen: List(ConnectionEvent(String)),
@@ -1016,14 +1050,6 @@ fn collect_until_connected(
     Ok(event) -> collect_until_connected(events, [event, ..seen])
     Error(Nil) -> Error("no Connected within 5 seconds")
   }
-}
-
-/// The connection events up to and with the next `Disconnected`, in their
-/// order.
-pub fn connection_events_until_disconnected(
-  events: Subject(ConnectionEvent(String)),
-) -> Result(List(ConnectionEvent(String)), String) {
-  collect_until_disconnected(events, [])
 }
 
 fn collect_until_disconnected(
@@ -1063,17 +1089,6 @@ fn wait_for_event(
   }
 }
 
-/// Waits until the last query of the backend `pid` is `wanted`, and gives
-/// it. It asks the control connection again each time, until 5 seconds
-/// passed: no sleep.
-pub fn wait_for_last_query(
-  control: Connection(String),
-  pid: String,
-  wanted: String,
-) -> Result(String, String) {
-  wait_for_last_query_until(control, pid, wanted, now_milliseconds() + 5000)
-}
-
 fn wait_for_last_query_until(
   control: Connection(String),
   pid: String,
@@ -1089,19 +1104,4 @@ fn wait_for_last_query_until(
     Ok(_query), False ->
       wait_for_last_query_until(control, pid, wanted, deadline)
   }
-}
-
-/// Starts a pool with no database on `port`, where nothing listens, asks
-/// for its status, and takes any pool event that came by then, with no
-/// wait. Stops the pool.
-pub fn event_after_status_without_database(
-  port: Int,
-) -> Result(Result(PoolEvent, Nil), String) {
-  use named <- try(start_pool_without_database(port))
-  let event = {
-    use _status <- try(pool_holds.status(named.handle) |> map_error(inspect))
-    Ok(receive(named.pool_events, 0))
-  }
-  use Nil <- try(stop_named_pool(named))
-  event
 }

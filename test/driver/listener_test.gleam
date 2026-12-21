@@ -78,6 +78,63 @@ import gleam/string.{repeat}
 import matchers/extract_arrived_notification.{extract_arrived_notification}
 import matchers/extract_channel_and_payload.{extract_channel_and_payload}
 
+// Listening again after the backend ends: one act for three tests -------------
+
+/// What the subscriber got after the control connection ended the
+/// listener's backend: the loss, the new LISTEN, and a notification sent
+/// after it.
+type ListeningAgainOutcome {
+  ListeningAgainOutcome(
+    lost: Result(ListenerMessage, String),
+    again: Result(ListenerMessage, String),
+    back: Result(ListenerMessage, String),
+  )
+}
+
+// A subscription while the connection is lost: one act for three tests --------
+
+/// What the two subscribers got: the gate keeps the connection lost while
+/// a second subscriber comes on a second channel, and refuses one
+/// reconnect. Both channels listen again when the gate opens.
+type GateOutcome {
+  GateOutcome(
+    second_lost: Result(ListenerMessage, String),
+    first_again: Result(ListenerMessage, String),
+    second_again: Result(ListenerMessage, String),
+  )
+}
+
+// Starting --------------------------------------------------------------------
+
+/// The configs of the start tests: one to a port with no server, one to
+/// the first driver server.
+type StartInputs {
+  StartInputs(refused: ListenerConfig, served: ListenerConfig)
+}
+
+// A supervised listener whose server is down at first: one act, four tests --
+
+/// What two subscribers of a supervised listener got: one subscribed to a
+/// plain channel, one to a channel with a zero byte, whose `LISTEN` cannot
+/// be written. Both subscribed before the server listened.
+type LateListener {
+  LateListener(
+    named: NamedListener,
+    plain_first: Result(ListenerMessage, String),
+    plain_after: Result(ListenerMessage, String),
+    zero_byte_first: Result(ListenerMessage, String),
+    zero_byte_after: Result(ListenerMessage, String),
+  )
+}
+
+// A LISTEN after a reconnect: one act, one test for each message --------------
+
+/// The two messages that a subscriber gets after the gate cut its
+/// connection: the one of the loss, and the one after the reconnect.
+type ReconnectMessages {
+  ReconnectMessages(lost: ListenerMessage, next: ListenerMessage)
+}
+
 /// The tests of the listener. The describes run one after the other; the
 /// tests of one group run at the same time.
 pub fn tests() -> TestSuite {
@@ -479,19 +536,6 @@ fn lost_tests() {
   ]
 }
 
-// Listening again after the backend ends: one act for three tests -------------
-
-/// What the subscriber got after the control connection ended the
-/// listener's backend: the loss, the new LISTEN, and a notification sent
-/// after it.
-type ListeningAgainOutcome {
-  ListeningAgainOutcome(
-    lost: Result(ListenerMessage, String),
-    again: Result(ListenerMessage, String),
-    back: Result(ListenerMessage, String),
-  )
-}
-
 fn lose_and_listen_again(
   session: ListenerSession,
 ) -> Result(ListeningAgainOutcome, String) {
@@ -516,7 +560,11 @@ fn reconnect_tests(server: Server) -> TestSuite {
       it(
         "says NotListening when the backend ends",
         fn(shared: ListenerOutcome(ListeningAgainOutcome)) {
-          shared.outcome.lost
+          // Act
+          let actual_value = shared.outcome.lost
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(NotListening)
@@ -526,7 +574,11 @@ fn reconnect_tests(server: Server) -> TestSuite {
       it(
         "listens again after a reconnect and says so",
         fn(shared: ListenerOutcome(ListeningAgainOutcome)) {
-          shared.outcome.again
+          // Act
+          let actual_value = shared.outcome.again
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(Listening(shared.session.channel))
@@ -536,7 +588,11 @@ fn reconnect_tests(server: Server) -> TestSuite {
       it(
         "gives notifications after a reconnect",
         fn(shared: ListenerOutcome(ListeningAgainOutcome)) {
-          shared.outcome.back
+          // Act
+          let actual_value = shared.outcome.back
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_arrived_notification
@@ -546,19 +602,6 @@ fn reconnect_tests(server: Server) -> TestSuite {
         },
       ),
     ],
-  )
-}
-
-// A subscription while the connection is lost: one act for three tests --------
-
-/// What the two subscribers got: the gate keeps the connection lost while
-/// a second subscriber comes on a second channel, and refuses one
-/// reconnect. Both channels listen again when the gate opens.
-type GateOutcome {
-  GateOutcome(
-    second_lost: Result(ListenerMessage, String),
-    first_again: Result(ListenerMessage, String),
-    second_again: Result(ListenerMessage, String),
   )
 }
 
@@ -587,7 +630,11 @@ fn gate_tests() -> TestSuite {
       it(
         "listens at the reconnect for a subscription made while lost",
         fn(shared: GatedOutcome(GateOutcome)) {
-          shared.outcome.second_again
+          // Act
+          let actual_value = shared.outcome.second_again
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(Listening("svc827_gate_two"))
@@ -597,7 +644,11 @@ fn gate_tests() -> TestSuite {
       it(
         "listens again for a subscription made before the loss",
         fn(shared: GatedOutcome(GateOutcome)) {
-          shared.outcome.first_again
+          // Act
+          let actual_value = shared.outcome.first_again
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(Listening("svc827_gate_one"))
@@ -607,7 +658,11 @@ fn gate_tests() -> TestSuite {
       it(
         "gives NotListening to a subscription made while lost",
         fn(shared: GatedOutcome(GateOutcome)) {
-          shared.outcome.second_lost
+          // Act
+          let actual_value = shared.outcome.second_lost
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(NotListening)
@@ -678,14 +733,6 @@ fn subscription_tests() -> TestSuite {
   ])
 }
 
-// Starting --------------------------------------------------------------------
-
-/// The configs of the start tests: one to a port with no server, one to
-/// the first driver server.
-type StartInputs {
-  StartInputs(refused: ListenerConfig, served: ListenerConfig)
-}
-
 fn build_start_inputs() -> Result(StartInputs, String) {
   use refused <- try(listener_config(
     free_port(),
@@ -740,21 +787,6 @@ fn start_tests() -> TestSuite {
   )
 }
 
-// A supervised listener whose server is down at first: one act, four tests --
-
-/// What two subscribers of a supervised listener got: one subscribed to a
-/// plain channel, one to a channel with a zero byte, whose `LISTEN` cannot
-/// be written. Both subscribed before the server listened.
-type LateListener {
-  LateListener(
-    named: NamedListener,
-    plain_first: Result(ListenerMessage, String),
-    plain_after: Result(ListenerMessage, String),
-    zero_byte_first: Result(ListenerMessage, String),
-    zero_byte_after: Result(ListenerMessage, String),
-  )
-}
-
 fn start_listener_before_server() -> Result(LateListener, String) {
   let port = free_port()
   use config <- try(listener_config(
@@ -806,7 +838,11 @@ fn late_server_tests() -> TestSuite {
       it(
         "says NotListening to a subscriber before the server listens",
         fn(outcome: LateListener) {
-          outcome.plain_first
+          // Act
+          let actual_value = outcome.plain_first
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(NotListening)
@@ -814,7 +850,11 @@ fn late_server_tests() -> TestSuite {
         },
       ),
       it("says Listening once the server listens", fn(outcome: LateListener) {
-        outcome.plain_after
+        // Act
+        let actual_value = outcome.plain_after
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> be_equal(Listening("svc827_late"))
@@ -823,7 +863,11 @@ fn late_server_tests() -> TestSuite {
       it(
         "keeps a subscription whose LISTEN was not written yet",
         fn(outcome: LateListener) {
-          outcome.zero_byte_first
+          // Act
+          let actual_value = outcome.zero_byte_first
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(NotListening)
@@ -833,7 +877,11 @@ fn late_server_tests() -> TestSuite {
       it(
         "says ListenFailed when the LISTEN fails on the session",
         fn(outcome: LateListener) {
-          outcome.zero_byte_after
+          // Act
+          let actual_value = outcome.zero_byte_after
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(ListenFailed(
@@ -845,14 +893,6 @@ fn late_server_tests() -> TestSuite {
       ),
     ],
   )
-}
-
-// A LISTEN after a reconnect: one act, one test for each message --------------
-
-/// The two messages that a subscriber gets after the gate cut its
-/// connection: the one of the loss, and the one after the reconnect.
-type ReconnectMessages {
-  ReconnectMessages(lost: ListenerMessage, next: ListenerMessage)
 }
 
 /// What the subscriber got after the gate cut its connection and then
@@ -876,7 +916,11 @@ fn cut_query_tests() -> TestSuite {
       it(
         "gives no ListenFailed, only Listening after the next reconnect",
         fn(shared: GatedOutcome(ReconnectMessages)) {
-          shared.outcome.next
+          // Act
+          let actual_value = shared.outcome.next
+
+          // Assert
+          actual_value
           |> should
           |> be_equal(Listening("svc895_cut"))
           |> or_fail_with("Expected Listening")
@@ -934,7 +978,11 @@ fn not_listening_at_loss_test() -> ContextNode(GatedOutcome(ReconnectMessages)) 
   it(
     "gives NotListening at the loss",
     fn(shared: GatedOutcome(ReconnectMessages)) {
-      shared.outcome.lost
+      // Act
+      let actual_value = shared.outcome.lost
+
+      // Assert
+      actual_value
       |> should
       |> be_equal(NotListening)
       |> or_fail_with("Expected NotListening")
@@ -952,7 +1000,11 @@ fn reconnect_listen_failure_tests() -> TestSuite {
         it(
           "gives ListenRefused with the report after the reconnect",
           fn(shared: GatedOutcome(ReconnectMessages)) {
-            shared.outcome.next
+            // Act
+            let actual_value = shared.outcome.next
+
+            // Assert
+            actual_value
             |> should
             |> be_equal(ListenFailed(
               "svc895_refused",
@@ -974,7 +1026,11 @@ fn reconnect_listen_failure_tests() -> TestSuite {
         it(
           "gives ListenDeadlinePassed after the reconnect",
           fn(shared: GatedOutcome(ReconnectMessages)) {
-            shared.outcome.next
+            // Act
+            let actual_value = shared.outcome.next
+
+            // Assert
+            actual_value
             |> should
             |> be_equal(ListenFailed(
               "svc895_held",
@@ -996,7 +1052,11 @@ fn reconnect_listen_failure_tests() -> TestSuite {
         it(
           "gives ListenerConnectionDown after the reconnect",
           fn(shared: GatedOutcome(ReconnectMessages)) {
-            shared.outcome.next
+            // Act
+            let actual_value = shared.outcome.next
+
+            // Assert
+            actual_value
             |> should
             |> be_equal(ListenFailed("svc895_down", ListenerConnectionDown))
             |> or_fail_with("Expected ListenerConnectionDown")

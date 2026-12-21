@@ -40,6 +40,76 @@ import gleam/int.{parse, to_string}
 import gleam/result.{map, map_error, replace, try}
 import gleam/string.{inspect, replace as replace_text}
 
+// A listener with a control connection ----------------------------------------
+
+/// A listener and a control connection straight to the same server, the
+/// backend process ID of the control connection, the listener's own
+/// application name, two channels that no other test uses, and two
+/// subscribers of the test process.
+pub type ListenerSession {
+  ListenerSession(
+    listener: Listener,
+    control: Connection(String),
+    control_process_id: Int,
+    application_name: String,
+    channel: String,
+    other_channel: String,
+    first: Subject(ListenerMessage),
+    second: Subject(ListenerMessage),
+  )
+}
+
+/// What an act gave, with the listener session that it ran on.
+pub type ListenerOutcome(outcome) {
+  ListenerOutcome(session: ListenerSession, outcome: outcome)
+}
+
+// A listener with one subscription --------------------------------------------
+
+/// A listener with one subscription of `subscriber` on a channel that no
+/// other test uses.
+pub type SubscribedListener {
+  SubscribedListener(
+    listener: Listener,
+    subscriber: Subject(ListenerMessage),
+    subscription: Subscription,
+  )
+}
+
+// A listener behind a gate ----------------------------------------------------
+
+/// A listener to a driver server through a gate proxy (see
+/// `listener_gate`), with a first reconnect delay of 10 milliseconds, and
+/// two subscribers of the calling process.
+pub type GatedListener {
+  GatedListener(
+    listener: Listener,
+    gate: Gate,
+    first: Subject(ListenerMessage),
+    second: Subject(ListenerMessage),
+  )
+}
+
+/// What an act gave, with the gated listener that it ran on.
+pub type GatedOutcome(outcome) {
+  GatedOutcome(gated: GatedListener, outcome: outcome)
+}
+
+// A listener through a proxy, with short timeouts -------------------------------
+
+/// A listener to a driver server through a proxy (see `proxy`), a
+/// subscriber of the calling process, and a channel that no other test
+/// uses. Each `LISTEN` has 100 milliseconds, and a caller of the
+/// connection waits 1.1 seconds more.
+pub type ProxiedListener {
+  ProxiedListener(
+    listener: Listener,
+    proxy: Proxy,
+    subscriber: Subject(ListenerMessage),
+    channel: String,
+  )
+}
+
 // Listeners -------------------------------------------------------------------
 
 /// The config of a listener to localhost on `port` as `dream`, with the
@@ -108,25 +178,6 @@ pub fn receive_message(
   |> map_error(fn(_timeout) { "no listener message within 5 seconds" })
 }
 
-// A listener with a control connection ----------------------------------------
-
-/// A listener and a control connection straight to the same server, the
-/// backend process ID of the control connection, the listener's own
-/// application name, two channels that no other test uses, and two
-/// subscribers of the test process.
-pub type ListenerSession {
-  ListenerSession(
-    listener: Listener,
-    control: Connection(String),
-    control_process_id: Int,
-    application_name: String,
-    channel: String,
-    other_channel: String,
-    first: Subject(ListenerMessage),
-    second: Subject(ListenerMessage),
-  )
-}
-
 /// Starts a listener to `server`, with a first reconnect delay of
 /// `first_delay` milliseconds, and a control connection. The application
 /// name and the channels get a number that no other test uses.
@@ -142,47 +193,12 @@ pub fn start_listener_session(
   |> map_error(stop_listener_after_error(listener, _))
 }
 
-fn session_of(
-  listener: Listener,
-  control: Connection(String),
-  application_name: String,
-  number: String,
-) -> Result(ListenerSession, String) {
-  use control_process_id <- try(
-    backend_process_id(control) |> map_error(stop_after_error(control, _)),
-  )
-  Ok(ListenerSession(
-    listener:,
-    control:,
-    control_process_id:,
-    application_name:,
-    channel: "svc827_channel_" <> number,
-    other_channel: "svc827_other_" <> number,
-    first: new_subject(),
-    second: new_subject(),
-  ))
-}
-
-fn stop_listener_after_error(listener: Listener, error: String) -> String {
-  stop(listener)
-  error
-}
-
 /// Stops the listener and the control connection. A teardown for
 /// `after_each` and for the context setup. A listener that stopped already
 /// stays stopped.
 pub fn stop_listener_session(session: ListenerSession) -> Result(Nil, String) {
   Ok(stop_session(session))
 }
-
-fn stop_session(session: ListenerSession) -> Nil {
-  stop(session.listener)
-  connection.stop(session.control)
-}
-
-/// The number of `driver_connection_test_ffi`, which no other caller gets.
-@external(erlang, "driver_connection_test_ffi", "unique_lock_key")
-fn unique_number() -> Int
 
 /// The context of a describe whose tests each get a listener session: one
 /// session on `server` for the tree, which gives the context its first
@@ -280,11 +296,6 @@ pub fn wait_for_first_message(
   receive_message(session.first) |> replace(session)
 }
 
-/// What an act gave, with the listener session that it ran on.
-pub type ListenerOutcome(outcome) {
-  ListenerOutcome(session: ListenerSession, outcome: outcome)
-}
-
 /// The context of a describe whose tests each check one value of one
 /// shared act: the setup starts a listener session on `server` and runs
 /// `act` on it once, and the teardown stops the session. Use it when the
@@ -301,30 +312,6 @@ pub fn listener_act_setup(
     teardown: fn(shared: ListenerOutcome(outcome)) {
       stop_listener_session(shared.session)
     },
-  )
-}
-
-fn run_act(
-  session: ListenerSession,
-  act: fn(ListenerSession) -> Result(outcome, String),
-) -> Result(ListenerOutcome(outcome), String) {
-  act(session)
-  |> map(ListenerOutcome(session, _))
-  |> map_error(fn(error) {
-    stop_session(session)
-    error
-  })
-}
-
-// A listener with one subscription --------------------------------------------
-
-/// A listener with one subscription of `subscriber` on a channel that no
-/// other test uses.
-pub type SubscribedListener {
-  SubscribedListener(
-    listener: Listener,
-    subscriber: Subject(ListenerMessage),
-    subscription: Subscription,
   )
 }
 
@@ -379,56 +366,14 @@ pub fn end_subscription(
   |> replace(subscribed)
 }
 
-// A listener behind a gate ----------------------------------------------------
-
-/// A listener to a driver server through a gate proxy (see
-/// `listener_gate`), with a first reconnect delay of 10 milliseconds, and
-/// two subscribers of the calling process.
-pub type GatedListener {
-  GatedListener(
-    listener: Listener,
-    gate: Gate,
-    first: Subject(ListenerMessage),
-    second: Subject(ListenerMessage),
-  )
-}
-
-/// What an act gave, with the gated listener that it ran on.
-pub type GatedOutcome(outcome) {
-  GatedOutcome(gated: GatedListener, outcome: outcome)
-}
-
 /// Starts a gate proxy to `server` and a listener through it.
 pub fn start_gated_listener(server: Server) -> Result(GatedListener, String) {
   start_gated_with(server, gated_listener_config)
 }
 
-fn gated_listener_config(port: Int) -> Result(ListenerConfig, String) {
-  listener_config(port, "svc827_gate", Backoff(10, 50, capped_delay))
-}
-
-fn start_gated_with(
-  server: Server,
-  config: fn(Int) -> Result(ListenerConfig, String),
-) -> Result(GatedListener, String) {
-  use #(port, gate) <- try(start_gate(server.port))
-  config(port)
-  |> try(start_configured_listener)
-  |> map(GatedListener(_, gate, new_subject(), new_subject()))
-  |> map_error(fn(error) {
-    stop_gate(gate)
-    error
-  })
-}
-
 /// Stops the listener and the gate proxy.
 pub fn stop_gated_listener(gated: GatedListener) -> Result(Nil, String) {
   Ok(stop_listener_and_gate(gated))
-}
-
-fn stop_listener_and_gate(gated: GatedListener) -> Nil {
-  stop(gated.listener)
-  stop_gate(gated.gate)
 }
 
 /// The context of a describe whose tests each check one value of one
@@ -463,33 +408,6 @@ pub fn short_gated_act_setup(
   )
 }
 
-fn run_gated_act(
-  gated: GatedListener,
-  act: fn(GatedListener) -> Result(outcome, String),
-) -> Result(GatedOutcome(outcome), String) {
-  act(gated)
-  |> map(GatedOutcome(gated, _))
-  |> map_error(fn(error) {
-    stop_listener_and_gate(gated)
-    error
-  })
-}
-
-// A listener through a proxy, with short timeouts -------------------------------
-
-/// A listener to a driver server through a proxy (see `proxy`), a
-/// subscriber of the calling process, and a channel that no other test
-/// uses. Each `LISTEN` has 100 milliseconds, and a caller of the
-/// connection waits 1.1 seconds more.
-pub type ProxiedListener {
-  ProxiedListener(
-    listener: Listener,
-    proxy: Proxy,
-    subscriber: Subject(ListenerMessage),
-    channel: String,
-  )
-}
-
 /// Starts a proxy to `server` and a listener through it.
 pub fn start_proxied_listener(
   server: Server,
@@ -504,27 +422,6 @@ pub fn start_proxied_listener(
     "svc895_listen_" <> to_string(unique_number()),
   ))
   |> map_error(stop_proxy_after_error(proxy, _))
-}
-
-fn short_listener_config(port: Int) -> Result(ListenerConfig, String) {
-  use config <- try(listener_config(
-    port,
-    "svc895_proxied",
-    Backoff(10, 50, capped_delay),
-  ))
-  Ok(ListenerConfig(
-    connection: ConnectionConfig(
-      ..config.connection,
-      setup_timeout_milliseconds: 1000,
-      cancel_timeout_milliseconds: 100,
-    ),
-    deadline: Within(100),
-  ))
-}
-
-fn stop_proxy_after_error(proxy: Proxy, error: String) -> String {
-  stop_proxy(proxy)
-  error
 }
 
 /// Stops the listener and the proxy.
@@ -578,15 +475,6 @@ pub fn suspend_listener_connection(listener: Listener) -> Nil {
 pub fn resume_listener_connection(listener: Listener) -> Nil {
   resume(connection_pid(listener))
 }
-
-@external(erlang, "sys", "suspend")
-fn suspend(pid: Pid) -> Nil
-
-@external(erlang, "sys", "resume")
-fn resume(pid: Pid) -> Nil
-
-@external(erlang, "driver_listener_test_ffi", "connection_pid")
-fn connection_pid(listener: Listener) -> Pid
 
 /// The connection process of the listener. A listener that waits for its
 /// connection does not answer this read, so a test reads it before.
@@ -661,6 +549,133 @@ pub fn wait_for_statement(
   )
 }
 
+/// Ends the listener's backend from the control connection, and waits
+/// until the server has no backend of the listener left.
+pub fn end_listener_backend(
+  control: Connection(String),
+  application_name: String,
+) -> Result(Nil, String) {
+  use _ended <- try(query_text(
+    control,
+    "SELECT bool_and(pg_terminate_backend(pid))::text FROM pg_stat_activity"
+      <> " WHERE application_name = "
+      <> literal(application_name),
+  ))
+  wait_for_no_backend(control, application_name, now_milliseconds() + 5000)
+}
+
+fn session_of(
+  listener: Listener,
+  control: Connection(String),
+  application_name: String,
+  number: String,
+) -> Result(ListenerSession, String) {
+  use control_process_id <- try(
+    backend_process_id(control) |> map_error(stop_after_error(control, _)),
+  )
+  Ok(ListenerSession(
+    listener:,
+    control:,
+    control_process_id:,
+    application_name:,
+    channel: "svc827_channel_" <> number,
+    other_channel: "svc827_other_" <> number,
+    first: new_subject(),
+    second: new_subject(),
+  ))
+}
+
+fn stop_listener_after_error(listener: Listener, error: String) -> String {
+  stop(listener)
+  error
+}
+
+fn stop_session(session: ListenerSession) -> Nil {
+  stop(session.listener)
+  connection.stop(session.control)
+}
+
+/// The number of `driver_connection_test_ffi`, which no other caller gets.
+@external(erlang, "driver_connection_test_ffi", "unique_lock_key")
+fn unique_number() -> Int
+
+fn run_act(
+  session: ListenerSession,
+  act: fn(ListenerSession) -> Result(outcome, String),
+) -> Result(ListenerOutcome(outcome), String) {
+  act(session)
+  |> map(ListenerOutcome(session, _))
+  |> map_error(fn(error) {
+    stop_session(session)
+    error
+  })
+}
+
+fn gated_listener_config(port: Int) -> Result(ListenerConfig, String) {
+  listener_config(port, "svc827_gate", Backoff(10, 50, capped_delay))
+}
+
+fn start_gated_with(
+  server: Server,
+  config: fn(Int) -> Result(ListenerConfig, String),
+) -> Result(GatedListener, String) {
+  use #(port, gate) <- try(start_gate(server.port))
+  config(port)
+  |> try(start_configured_listener)
+  |> map(GatedListener(_, gate, new_subject(), new_subject()))
+  |> map_error(fn(error) {
+    stop_gate(gate)
+    error
+  })
+}
+
+fn stop_listener_and_gate(gated: GatedListener) -> Nil {
+  stop(gated.listener)
+  stop_gate(gated.gate)
+}
+
+fn run_gated_act(
+  gated: GatedListener,
+  act: fn(GatedListener) -> Result(outcome, String),
+) -> Result(GatedOutcome(outcome), String) {
+  act(gated)
+  |> map(GatedOutcome(gated, _))
+  |> map_error(fn(error) {
+    stop_listener_and_gate(gated)
+    error
+  })
+}
+
+fn short_listener_config(port: Int) -> Result(ListenerConfig, String) {
+  use config <- try(listener_config(
+    port,
+    "svc895_proxied",
+    Backoff(10, 50, capped_delay),
+  ))
+  Ok(ListenerConfig(
+    connection: ConnectionConfig(
+      ..config.connection,
+      setup_timeout_milliseconds: 1000,
+      cancel_timeout_milliseconds: 100,
+    ),
+    deadline: Within(100),
+  ))
+}
+
+fn stop_proxy_after_error(proxy: Proxy, error: String) -> String {
+  stop_proxy(proxy)
+  error
+}
+
+@external(erlang, "sys", "suspend")
+fn suspend(pid: Pid) -> Nil
+
+@external(erlang, "sys", "resume")
+fn resume(pid: Pid) -> Nil
+
+@external(erlang, "driver_listener_test_ffi", "connection_pid")
+fn connection_pid(listener: Listener) -> Pid
+
 fn wait_for_expected_statement(
   control: Connection(String),
   application_name: String,
@@ -676,21 +691,6 @@ fn wait_for_expected_statement(
     False, False ->
       wait_for_expected_statement(control, application_name, expected, deadline)
   }
-}
-
-/// Ends the listener's backend from the control connection, and waits
-/// until the server has no backend of the listener left.
-pub fn end_listener_backend(
-  control: Connection(String),
-  application_name: String,
-) -> Result(Nil, String) {
-  use _ended <- try(query_text(
-    control,
-    "SELECT bool_and(pg_terminate_backend(pid))::text FROM pg_stat_activity"
-      <> " WHERE application_name = "
-      <> literal(application_name),
-  ))
-  wait_for_no_backend(control, application_name, now_milliseconds() + 5000)
 }
 
 fn wait_for_no_backend(

@@ -76,6 +76,22 @@ const microseconds_in_a_day = 86_400_000_000
 /// The types whose binary cells hold UTF-8 text.
 const text_types = ["text", "varchar", "bpchar", "name", "json", "xml"]
 
+// --- UUIDs --------------------------------------------------------------------------
+
+/// The UUIDs that a `generated_uuids` interceptor knows, with the number
+/// of the placeholder of each, and the number of the next placeholder.
+type UuidMap {
+  UuidMap(numbers: Dict(String, Int), next_number: Int)
+}
+
+/// What a `generated_uuids` interceptor does with one UUID.
+type UuidChange {
+  /// A UUID of `keep`: it stays as it was.
+  Kept
+  /// The UUID becomes the placeholder with this number.
+  Placeholder(number: Int)
+}
+
 /// An interceptor that replaces each random UUID with a placeholder:
 /// `deadbeef-dead-4eef-8ead-beef00000001` for the first UUID it sees,
 /// `...00000002` for the second, and so on. The same UUID gets the same
@@ -275,22 +291,6 @@ fn type_at(
   |> list.first
   |> from_result
   |> flatten
-}
-
-// --- UUIDs --------------------------------------------------------------------------
-
-/// The UUIDs that a `generated_uuids` interceptor knows, with the number
-/// of the placeholder of each, and the number of the next placeholder.
-type UuidMap {
-  UuidMap(numbers: Dict(String, Int), next_number: Int)
-}
-
-/// What a `generated_uuids` interceptor does with one UUID.
-type UuidChange {
-  /// A UUID of `keep`: it stays as it was.
-  Kept
-  /// The UUID becomes the placeholder with this number.
-  Placeholder(number: Int)
 }
 
 // The cell with each UUID in it replaced: the bytes of a `uuid` cell, and

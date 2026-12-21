@@ -97,6 +97,109 @@ const deadline = Within(5000)
 /// The printed form of the password `dream`, as a binary.
 const printed_password = "<<\"dream\">>"
 
+const terminate_own_session = "SELECT pg_terminate_backend(pg_backend_pid())"
+
+// Startup parameters ------------------------------------------------------------
+
+/// A test of the settings that a connection with the startup parameters
+/// `parameters` has: `sql` gives the rows `expected`.
+type SettingCase {
+  SettingCase(
+    name: String,
+    setup: String,
+    parameters: List(#(String, String)),
+    sql: String,
+    expected: List(List(Cell)),
+  )
+}
+
+const application_name_setting = "SELECT current_setting('application_name')"
+
+const three_settings =
+  "SELECT current_setting('application_name'), current_setting('client_encoding'), current_setting('TimeZone')"
+
+const three_settings_rows = [
+  [Text(<<"billing">>), Text(<<"UTF8">>), Text(<<"Europe/Paris">>)],
+]
+
+// Requests ----------------------------------------------------------------------
+
+const set_application_name = "SET application_name = 'testset'"
+
+const unreadable_uuid = "SELECT $1::uuid"
+
+const insert_update_statements = [
+  "CREATE TEMP TABLE parity_rows (id integer PRIMARY KEY, some_text text)",
+  "INSERT INTO parity_rows (id, some_text) VALUES (1, 'hello')",
+  "UPDATE parity_rows SET some_text = 'hello world'",
+  "INSERT INTO parity_rows (id, some_text) VALUES (2, 'hello again')",
+  "UPDATE parity_rows SET some_text = 'hello world' WHERE id = 1",
+  "UPDATE parity_rows SET some_text = 'goodbye, all' WHERE id = 3",
+  "SELECT * FROM parity_rows WHERE id = 3",
+]
+
+// Column type changes -------------------------------------------------------------
+
+/// A column of type `from` with `value`, altered to `to` with `using`. The
+/// value of the new type as text is `expected`.
+type TypeChange {
+  TypeChange(
+    from: String,
+    value: String,
+    to: String,
+    using: String,
+    expected: String,
+  )
+}
+
+const changing_select = "SELECT c FROM parity_change"
+
+const returning_insert =
+  "INSERT INTO parity_returning (v) VALUES (1) RETURNING w"
+
+const returning_table =
+  "CREATE TEMP TABLE parity_returning (v int4, w aclitem DEFAULT 'dream=r/dream')"
+
+const returning_change =
+  "ALTER TABLE parity_returning ALTER COLUMN w DROP DEFAULT; ALTER TABLE parity_returning ALTER COLUMN w TYPE int8 USING 1; ALTER TABLE parity_returning ALTER COLUMN w SET DEFAULT 5"
+
+const returning_count = "SELECT count(*) FROM parity_returning"
+
+const added_select = "SELECT * FROM parity_added"
+
+/// A table with `column` and one row of `value`, that gets the column
+/// `added`. The row then holds `expected`.
+type AddedColumn {
+  AddedColumn(
+    setup: String,
+    changed_name: String,
+    name: String,
+    column: String,
+    value: String,
+    added: String,
+    expected: List(Cell),
+  )
+}
+
+const transaction_select = "SELECT c FROM parity_in_transaction"
+
+/// The SQL of the prepared statements of the session. A simple query runs with
+/// the simple protocol, so it adds no statement of its own.
+const prepared_statements =
+  "SELECT statement FROM pg_prepared_statements ORDER BY statement"
+
+// Closed sockets ----------------------------------------------------------------
+
+const missing_authority_file = "test/fixtures/ssl/parity_missing_ca.crt"
+
+const missing_authority_tls =
+  RequireTls(
+    CheckAuthorityAndHost(AuthorityFile(missing_authority_file)),
+    PostgresNegotiation,
+  )
+
+const closing_tls = RequireTls(NoCertificateCheck, PostgresNegotiation)
+
 /// The tests of the parity suite. The describes run one after the other;
 /// the tests of one describe run at the same time.
 pub fn tests() -> TestSuite {
@@ -143,9 +246,14 @@ fn connection_tests() -> TestSuite {
       group("the password", [
         before_each(start_test_configured(md5_config())),
         it("stays out of the status of the connection process", fn(connection) {
-          pid_of(connection)
-          |> should
-          |> extract_printed_status
+          // Act
+          let actual_value =
+            pid_of(connection)
+            |> should
+            |> extract_printed_status
+
+          // Assert
+          actual_value
           |> not_contain_text(printed_password)
           |> or_fail_with("Expected no password in the status")
         }),
@@ -209,22 +317,6 @@ fn server_tests(server: Server) -> ContextNode(Connection(String)) {
   ])
 }
 
-const terminate_own_session = "SELECT pg_terminate_backend(pg_backend_pid())"
-
-// Startup parameters ------------------------------------------------------------
-
-/// A test of the settings that a connection with the startup parameters
-/// `parameters` has: `sql` gives the rows `expected`.
-type SettingCase {
-  SettingCase(
-    name: String,
-    setup: String,
-    parameters: List(#(String, String)),
-    sql: String,
-    expected: List(List(Cell)),
-  )
-}
-
 fn setting_cases() -> List(SettingCase) {
   [
     SettingCase(
@@ -273,15 +365,6 @@ fn setting_cases() -> List(SettingCase) {
   ]
 }
 
-const application_name_setting = "SELECT current_setting('application_name')"
-
-const three_settings =
-  "SELECT current_setting('application_name'), current_setting('client_encoding'), current_setting('TimeZone')"
-
-const three_settings_rows = [
-  [Text(<<"billing">>), Text(<<"UTF8">>), Text(<<"Europe/Paris">>)],
-]
-
 fn setting_test(
   server: Server,
   test_case: SettingCase,
@@ -305,22 +388,6 @@ fn setting_test(
     }),
   ])
 }
-
-// Requests ----------------------------------------------------------------------
-
-const set_application_name = "SET application_name = 'testset'"
-
-const unreadable_uuid = "SELECT $1::uuid"
-
-const insert_update_statements = [
-  "CREATE TEMP TABLE parity_rows (id integer PRIMARY KEY, some_text text)",
-  "INSERT INTO parity_rows (id, some_text) VALUES (1, 'hello')",
-  "UPDATE parity_rows SET some_text = 'hello world'",
-  "INSERT INTO parity_rows (id, some_text) VALUES (2, 'hello again')",
-  "UPDATE parity_rows SET some_text = 'hello world' WHERE id = 1",
-  "UPDATE parity_rows SET some_text = 'goodbye, all' WHERE id = 3",
-  "SELECT * FROM parity_rows WHERE id = 3",
-]
 
 fn request_tests(server: Server) -> List(ContextNode(Connection(String))) {
   [
@@ -698,20 +765,6 @@ fn format_tests(server: Server) -> List(ContextNode(Connection(String))) {
   ]
 }
 
-// Column type changes -------------------------------------------------------------
-
-/// A column of type `from` with `value`, altered to `to` with `using`. The
-/// value of the new type as text is `expected`.
-type TypeChange {
-  TypeChange(
-    from: String,
-    value: String,
-    to: String,
-    using: String,
-    expected: String,
-  )
-}
-
 fn type_changes() -> List(TypeChange) {
   [
     TypeChange("int8", "5", "float8", "c::float8", "5"),
@@ -749,8 +802,6 @@ fn type_changes() -> List(TypeChange) {
 fn change_name(change: TypeChange) -> String {
   change.from <> " to " <> change.to
 }
-
-const changing_select = "SELECT c FROM parity_change"
 
 /// The hooks that make the table, run the select two times, and alter the
 /// column.
@@ -888,24 +939,18 @@ fn schema_tests(server: Server) -> List(ContextNode(Connection(String))) {
   ]
 }
 
-const returning_insert =
-  "INSERT INTO parity_returning (v) VALUES (1) RETURNING w"
-
-const returning_table =
-  "CREATE TEMP TABLE parity_returning (v int4, w aclitem DEFAULT 'dream=r/dream')"
-
-const returning_change =
-  "ALTER TABLE parity_returning ALTER COLUMN w DROP DEFAULT; ALTER TABLE parity_returning ALTER COLUMN w TYPE int8 USING 1; ALTER TABLE parity_returning ALTER COLUMN w SET DEFAULT 5"
-
-const returning_count = "SELECT count(*) FROM parity_returning"
-
 fn cached_returning_tests() -> List(ContextNode(Connection(String))) {
   [
     before_each(run_setup_simple_query(returning_table)),
     it(
       "gives the old default from an INSERT RETURNING before the change",
       fn(connection) {
-        run(connection, statement(returning_insert), [], [], deadline)
+        // Act
+        let actual_value =
+          run(connection, statement(returning_insert), [], [], deadline)
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> extract_command_result
@@ -921,7 +966,12 @@ fn cached_returning_tests() -> List(ContextNode(Connection(String))) {
       it(
         "gives the new default from a changed INSERT RETURNING after StatementChanged",
         fn(connection) {
-          run(connection, statement(returning_insert), [], [], deadline)
+          // Act
+          let actual_value =
+            run(connection, statement(returning_insert), [], [], deadline)
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_command_result
@@ -935,7 +985,12 @@ fn cached_returning_tests() -> List(ContextNode(Connection(String))) {
         it(
           "inserts one row for each run of a changed INSERT RETURNING",
           fn(connection) {
-            run(connection, statement(returning_count), [], [], deadline)
+            // Act
+            let actual_value =
+              run(connection, statement(returning_count), [], [], deadline)
+
+            // Assert
+            actual_value
             |> should
             |> be_ok
             |> extract_command_result
@@ -955,7 +1010,12 @@ fn unnamed_returning_tests() -> List(ContextNode(Connection(String))) {
     it(
       "gives the old default from an INSERT RETURNING, unnamed",
       fn(connection) {
-        run(connection, statement(returning_insert), [], [], deadline)
+        // Act
+        let actual_value =
+          run(connection, statement(returning_insert), [], [], deadline)
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> extract_command_result
@@ -970,7 +1030,12 @@ fn unnamed_returning_tests() -> List(ContextNode(Connection(String))) {
       it(
         "gives the new default from a changed INSERT RETURNING, unnamed",
         fn(connection) {
-          run(connection, statement(returning_insert), [], [], deadline)
+          // Act
+          let actual_value =
+            run(connection, statement(returning_insert), [], [], deadline)
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_command_result
@@ -984,7 +1049,12 @@ fn unnamed_returning_tests() -> List(ContextNode(Connection(String))) {
         it(
           "inserts one row for each changed INSERT RETURNING, unnamed",
           fn(connection) {
-            run(connection, statement(returning_count), [], [], deadline)
+            // Act
+            let actual_value =
+              run(connection, statement(returning_count), [], [], deadline)
+
+            // Assert
+            actual_value
             |> should
             |> be_ok
             |> extract_command_result
@@ -996,22 +1066,6 @@ fn unnamed_returning_tests() -> List(ContextNode(Connection(String))) {
       ]),
     ]),
   ]
-}
-
-const added_select = "SELECT * FROM parity_added"
-
-/// A table with `column` and one row of `value`, that gets the column
-/// `added`. The row then holds `expected`.
-type AddedColumn {
-  AddedColumn(
-    setup: String,
-    changed_name: String,
-    name: String,
-    column: String,
-    value: String,
-    added: String,
-    expected: List(Cell),
-  )
 }
 
 fn added_columns() -> List(AddedColumn) {
@@ -1051,7 +1105,12 @@ fn added_column_tests(change: AddedColumn) -> ContextNode(Connection(String)) {
       "ALTER TABLE parity_added ADD COLUMN " <> change.added,
     )),
     it(change.changed_name, fn(connection) {
-      run(connection, statement(added_select), [], [], deadline)
+      // Act
+      let actual_value =
+        run(connection, statement(added_select), [], [], deadline)
+
+      // Assert
+      actual_value
       |> should
       |> be_error
       |> extract_changed_column_names
@@ -1061,7 +1120,12 @@ fn added_column_tests(change: AddedColumn) -> ContextNode(Connection(String)) {
     group("after the StatementChanged", [
       before_each(run_failing_statement(added_select)),
       it(change.name, fn(connection) {
-        run(connection, statement(added_select), [], [], deadline)
+        // Act
+        let actual_value =
+          run(connection, statement(added_select), [], [], deadline)
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> extract_command_result
@@ -1072,8 +1136,6 @@ fn added_column_tests(change: AddedColumn) -> ContextNode(Connection(String)) {
     ]),
   ])
 }
-
-const transaction_select = "SELECT c FROM parity_in_transaction"
 
 fn transaction_tests() -> List(ContextNode(Connection(String))) {
   [
@@ -1088,7 +1150,12 @@ fn transaction_tests() -> List(ContextNode(Connection(String))) {
     it(
       "refuses a changed statement in a transaction with 0A000",
       fn(connection) {
-        run(connection, statement(transaction_select), [], [], deadline)
+        // Act
+        let actual_value =
+          run(connection, statement(transaction_select), [], [], deadline)
+
+        // Assert
+        actual_value
         |> should
         |> be_error
         |> extract_run_refusal_code
@@ -1101,7 +1168,12 @@ fn transaction_tests() -> List(ContextNode(Connection(String))) {
       it(
         "refuses the next statement of the failed transaction with 25P02",
         fn(connection) {
-          run(connection, statement("SELECT 1"), [], [], deadline)
+          // Act
+          let actual_value =
+            run(connection, statement("SELECT 1"), [], [], deadline)
+
+          // Assert
+          actual_value
           |> should
           |> be_error
           |> extract_run_refusal_code
@@ -1115,7 +1187,12 @@ fn transaction_tests() -> List(ContextNode(Connection(String))) {
         it(
           "refuses a changed statement in a transaction, then prepares it",
           fn(connection) {
-            run(connection, statement(transaction_select), [], [], deadline)
+            // Act
+            let actual_value =
+              run(connection, statement(transaction_select), [], [], deadline)
+
+            // Assert
+            actual_value
             |> should
             |> be_ok
             |> extract_command_result
@@ -1141,11 +1218,6 @@ fn proxied_tests() -> TestSuite {
     ],
   )
 }
-
-/// The SQL of the prepared statements of the session. A simple query runs with
-/// the simple protocol, so it adds no statement of its own.
-const prepared_statements =
-  "SELECT statement FROM pg_prepared_statements ORDER BY statement"
 
 fn session_tests(server: Server) -> ContextNode(ProxiedConnection) {
   group("PostgreSQL " <> to_string(server.version), [
@@ -1220,7 +1292,12 @@ fn reconnected_tests() -> ContextNode(ProxiedConnection) {
     it(
       "runs on a new session after the server ended the last one",
       fn(proxied: ProxiedConnection) {
-        run(proxied.connection, statement("SELECT 1"), [], [], deadline)
+        // Act
+        let actual_value =
+          run(proxied.connection, statement("SELECT 1"), [], [], deadline)
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> extract_command_result
@@ -1232,7 +1309,12 @@ fn reconnected_tests() -> ContextNode(ProxiedConnection) {
     it(
       "runs a statement again on the new session",
       fn(proxied: ProxiedConnection) {
-        run(proxied.connection, statement("SELECT 42"), [], [], deadline)
+        // Act
+        let actual_value =
+          run(proxied.connection, statement("SELECT 42"), [], [], deadline)
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> extract_command_result
@@ -1474,7 +1556,11 @@ fn login_error_tests(server: Server) -> ContextNode(Nil) {
 fn address_tests() -> List(ContextNode(Nil)) {
   [
     it("refuses a negative port", fn(_nothing) {
-      address("localhost", -1)
+      // Act
+      let actual_value = address("localhost", -1)
+
+      // Assert
+      actual_value
       |> should
       |> be_error
       |> be_equal(InvalidPort(-1))
@@ -1483,8 +1569,13 @@ fn address_tests() -> List(ContextNode(Nil)) {
     it(
       "takes the ports 1 and 65535 and an IP address as the host",
       fn(_nothing) {
-        address("127.0.0.1", 1)
-        |> result.map(port)
+        // Act
+        let actual_value =
+          address("127.0.0.1", 1)
+          |> result.map(port)
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> be_equal(1)
@@ -1494,8 +1585,13 @@ fn address_tests() -> List(ContextNode(Nil)) {
     it(
       "takes the IPv6 address ::1 as the host with the port 65535",
       fn(_nothing) {
-        address("::1", 65_535)
-        |> result.map(host)
+        // Act
+        let actual_value =
+          address("::1", 65_535)
+          |> result.map(host)
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> be_equal("::1")
@@ -1535,18 +1631,6 @@ fn address_tests() -> List(ContextNode(Nil)) {
     }),
   ]
 }
-
-// Closed sockets ----------------------------------------------------------------
-
-const missing_authority_file = "test/fixtures/ssl/parity_missing_ca.crt"
-
-const missing_authority_tls =
-  RequireTls(
-    CheckAuthorityAndHost(AuthorityFile(missing_authority_file)),
-    PostgresNegotiation,
-  )
-
-const closing_tls = RequireTls(NoCertificateCheck, PostgresNegotiation)
 
 fn socket_tests() -> List(ContextNode(Nil)) {
   [
@@ -1720,9 +1804,14 @@ fn supervisor_tests() -> TestSuite {
     [
       group("the password", [
         it("stays out of the status of the supervisor", fn(supervisor) {
-          supervisor
-          |> should
-          |> extract_printed_status
+          // Act
+          let actual_value =
+            supervisor
+            |> should
+            |> extract_printed_status
+
+          // Assert
+          actual_value
           |> not_contain_text(printed_password)
           |> or_fail_with("Expected no password in the status")
         }),

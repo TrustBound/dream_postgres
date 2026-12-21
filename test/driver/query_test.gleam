@@ -49,6 +49,12 @@ import matchers/extract_last_step.{extract_last_step}
 import matchers/extract_query_feed.{extract_query_feed}
 import matchers/extract_sent_messages.{extract_sent_messages}
 
+// Row counts ----------------------------------------------------------------
+
+type CountCase {
+  CountCase(tag: String, count: Int)
+}
+
 /// The tests of the query steps.
 pub fn tests() -> TestSuite {
   describe("dream_postgres/internal/driver/query", [
@@ -141,10 +147,14 @@ fn prepare_tests() {
         ReadyForQuery(Idle),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_prepare)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_prepare)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -218,10 +228,14 @@ fn prepare_tests() {
         ReadyForQuery(Idle),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_prepare)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_prepare)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -253,10 +267,14 @@ fn prepare_tests() {
         ReadyForQuery(InTransaction),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_prepare)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_prepare)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -285,10 +303,14 @@ fn prepare_tests() {
         ReadyForQuery(Idle),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_prepare)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_prepare)
+
+      // Assert
+      actual_value
       |> extract_sent_messages
       |> be_equal(<<>>)
       |> or_fail_with("Expected no messages to send")
@@ -333,10 +355,14 @@ fn run_tests() {
         ReadyForQuery(Idle),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_run)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_run)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -367,10 +393,14 @@ fn run_tests() {
         ReadyForQuery(Idle),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_run)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_run)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -398,10 +428,14 @@ fn run_tests() {
         ReadyForQuery(Idle),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_run)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_run)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -424,10 +458,14 @@ fn run_tests() {
       let start = start_run("", [], [])
       let messages = [BindComplete, EmptyQueryResponse, ReadyForQuery(Idle)]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_run)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_run)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -488,10 +526,14 @@ fn prepare_and_run_tests() {
         ReadyForQuery(Idle),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_prepare_and_run)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_prepare_and_run)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -523,10 +565,14 @@ fn prepare_and_run_tests() {
         ReadyForQuery(Idle),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_prepare_and_run)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_prepare_and_run)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -576,10 +622,14 @@ fn simple_query_tests() {
         ReadyForQuery(Idle),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_simple_query)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_simple_query)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -615,10 +665,14 @@ fn simple_query_tests() {
       let start = start_simple_query("  ")
       let messages = [EmptyQueryResponse, ReadyForQuery(Idle)]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_simple_query)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_simple_query)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -638,10 +692,14 @@ fn simple_query_tests() {
         ReadyForQuery(InTransaction),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_simple_query)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_simple_query)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -681,10 +739,14 @@ fn simple_query_tests() {
           frame("Z", <<"I">>),
         ])
 
-      // Act and Assert
-      bytes
-      |> should
-      |> extract_backend_messages
+      // Act
+      let actual_value =
+        bytes
+        |> should
+        |> extract_backend_messages
+
+      // Assert
+      actual_value
       |> extract_query_feed(start.state, step_simple_query)
       |> extract_last_step
       |> be_ok
@@ -734,10 +796,14 @@ fn server_error_tests() {
         ReadyForQuery(InFailedTransaction),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_prepare)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_prepare)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -762,10 +828,14 @@ fn server_error_tests() {
         ReadyForQuery(Idle),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_prepare)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_prepare)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -788,10 +858,14 @@ fn server_error_tests() {
         ReadyForQuery(Idle),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_run)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_run)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -818,10 +892,14 @@ fn server_error_tests() {
         ReadyForQuery(InFailedTransaction),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_simple_query)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_simple_query)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -862,10 +940,14 @@ fn server_error_tests() {
         ErrorResponse(shutdown),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_run)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_run)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(ConnectionEnded(shutdown, [Notice(notice())]))
@@ -880,10 +962,14 @@ fn server_error_tests() {
         ErrorResponse(panic_report),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_simple_query)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_simple_query)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(ConnectionEnded(panic_report, []))
@@ -927,10 +1013,14 @@ fn copy_tests() {
         ReadyForQuery(Idle),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_run)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_run)
+
+      // Assert
+      actual_value
       |> extract_sent_messages
       |> be_equal(<<
         "f", 39:32, "COPY is not supported by this step":utf8, 0, "S", 4:32,
@@ -947,10 +1037,14 @@ fn copy_tests() {
         ReadyForQuery(Idle),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_run)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_run)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -980,10 +1074,14 @@ fn copy_tests() {
         ReadyForQuery(Idle),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_prepare_and_run)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_prepare_and_run)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -1007,10 +1105,14 @@ fn copy_tests() {
         ReadyForQuery(Idle),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_run)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_run)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -1029,10 +1131,14 @@ fn copy_tests() {
       let start = start_run("s1", [], [])
       let messages = [BindComplete, CopyBothResponse(BinaryFormat, [])]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_run)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_run)
+
+      // Assert
+      actual_value
       |> extract_sent_messages
       |> be_equal(<<"c", 4:32, "S", 4:32>>)
       |> or_fail_with("Expected CopyDone and Sync")
@@ -1046,10 +1152,14 @@ fn copy_tests() {
         ReadyForQuery(Idle),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_simple_query)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_simple_query)
+
+      // Assert
+      actual_value
       |> extract_sent_messages
       |> be_equal(<<"f", 39:32, "COPY is not supported by this step":utf8, 0>>)
       |> or_fail_with("Expected CopyFail only")
@@ -1059,10 +1169,14 @@ fn copy_tests() {
       let start = start_simple_query("START_REPLICATION 0/0")
       let messages = [CopyBothResponse(BinaryFormat, [])]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_simple_query)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_simple_query)
+
+      // Assert
+      actual_value
       |> extract_sent_messages
       |> be_equal(<<"c", 4:32>>)
       |> or_fail_with("Expected CopyDone only")
@@ -1081,10 +1195,14 @@ fn copy_tests() {
         ReadyForQuery(Idle),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_simple_query)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_simple_query)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -1131,10 +1249,14 @@ fn asynchronous_tests() {
         ReadyForQuery(Idle),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_prepare)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_prepare)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -1162,10 +1284,14 @@ fn asynchronous_tests() {
         ReadyForQuery(Idle),
       ]
 
-      // Act and Assert
-      messages
-      |> should
-      |> extract_query_feed(start.state, step_run)
+      // Act
+      let actual_value =
+        messages
+        |> should
+        |> extract_query_feed(start.state, step_run)
+
+      // Assert
+      actual_value
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -1180,12 +1306,6 @@ fn asynchronous_tests() {
       |> or_fail_with("Expected the ParameterStatus with the error")
     }),
   ]
-}
-
-// Row counts ----------------------------------------------------------------
-
-type CountCase {
-  CountCase(tag: String, count: Int)
 }
 
 fn count_cases() -> List(CountCase) {
@@ -1214,10 +1334,14 @@ fn count_test(test_case: CountCase) {
       ReadyForQuery(Idle),
     ]
 
-    // Act and Assert
-    messages
-    |> should
-    |> extract_query_feed(start.state, step_run)
+    // Act
+    let actual_value =
+      messages
+      |> should
+      |> extract_query_feed(start.state, step_run)
+
+    // Assert
+    actual_value
     |> extract_last_step
     |> be_ok
     |> be_equal(
@@ -1248,10 +1372,14 @@ fn prepare_unexpected_test(
     // Arrange
     let start = start_prepare("s1", "SELECT 1", [])
 
-    // Act and Assert
-    messages
-    |> should
-    |> extract_query_feed(start.state, step_prepare)
+    // Act
+    let actual_value =
+      messages
+      |> should
+      |> extract_query_feed(start.state, step_prepare)
+
+    // Assert
+    actual_value
     |> extract_last_step
     |> be_error
     |> be_equal(error)
@@ -1269,10 +1397,14 @@ fn run_unexpected_test(
     // Arrange
     let start = start_run("s1", [], result_formats)
 
-    // Act and Assert
-    messages
-    |> should
-    |> extract_query_feed(start.state, step_run)
+    // Act
+    let actual_value =
+      messages
+      |> should
+      |> extract_query_feed(start.state, step_run)
+
+    // Assert
+    actual_value
     |> extract_last_step
     |> be_error
     |> be_equal(error)
@@ -1289,10 +1421,14 @@ fn prepare_and_run_unexpected_test(
     // Arrange
     let start = start_prepare_and_run("SELECT 1", [], [], [])
 
-    // Act and Assert
-    messages
-    |> should
-    |> extract_query_feed(start.state, step_prepare_and_run)
+    // Act
+    let actual_value =
+      messages
+      |> should
+      |> extract_query_feed(start.state, step_prepare_and_run)
+
+    // Assert
+    actual_value
     |> extract_last_step
     |> be_error
     |> be_equal(error)
@@ -1309,10 +1445,14 @@ fn simple_query_unexpected_test(
     // Arrange
     let start = start_simple_query("SELECT 1")
 
-    // Act and Assert
-    messages
-    |> should
-    |> extract_query_feed(start.state, step_simple_query)
+    // Act
+    let actual_value =
+      messages
+      |> should
+      |> extract_query_feed(start.state, step_simple_query)
+
+    // Assert
+    actual_value
     |> extract_last_step
     |> be_error
     |> be_equal(error)

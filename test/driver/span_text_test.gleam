@@ -36,7 +36,8 @@ pub fn tests() -> TestSuite {
       it(
         "is the query text of the span of a run",
         fn(connection: Connection(String)) {
-          {
+          // Act
+          let actual_value = {
             record_spans_here()
             use _outcome <- try(
               run(connection, secret_select(), [], [], Within(5000))
@@ -44,6 +45,9 @@ pub fn tests() -> TestSuite {
             )
             next_span()
           }
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_span_attribute(key: "db.query.text")
@@ -54,7 +58,12 @@ pub fn tests() -> TestSuite {
       it(
         "leaves the real SQL to the server in a run",
         fn(connection: Connection(String)) {
-          run(connection, secret_select(), [], [], Within(5000))
+          // Act
+          let actual_value =
+            run(connection, secret_select(), [], [], Within(5000))
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_command_result
@@ -66,7 +75,8 @@ pub fn tests() -> TestSuite {
       it(
         "is the query text of the span of a prepare",
         fn(connection: Connection(String)) {
-          {
+          // Act
+          let actual_value = {
             record_spans_here()
             use _description <- try(
               prepare(connection, secret_select(), Within(5000))
@@ -74,6 +84,9 @@ pub fn tests() -> TestSuite {
             )
             next_span()
           }
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_span_attribute(key: "db.query.text")
@@ -84,7 +97,8 @@ pub fn tests() -> TestSuite {
       it(
         "is the query text of the span of a describe_current",
         fn(connection: Connection(String)) {
-          {
+          // Act
+          let actual_value = {
             record_spans_here()
             use _description <- try(
               describe_current(connection, secret_select(), Within(5000))
@@ -92,6 +106,9 @@ pub fn tests() -> TestSuite {
             )
             next_span()
           }
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_span_attribute(key: "db.query.text")
@@ -102,7 +119,8 @@ pub fn tests() -> TestSuite {
       it(
         "is the query text of the span of a simple query",
         fn(connection: Connection(String)) {
-          {
+          // Act
+          let actual_value = {
             record_spans_here()
             use _outcomes <- try(
               run_simple_query(connection, secret_select(), Within(5000))
@@ -110,6 +128,9 @@ pub fn tests() -> TestSuite {
             )
             next_span()
           }
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_span_attribute(key: "db.query.text")
@@ -120,7 +141,8 @@ pub fn tests() -> TestSuite {
       it(
         "is the query text of the span of a COPY TO",
         fn(connection: Connection(String)) {
-          {
+          // Act
+          let actual_value = {
             record_spans_here()
             use _rows <- try(
               copy_to(
@@ -135,6 +157,9 @@ pub fn tests() -> TestSuite {
             )
             next_span()
           }
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_span_attribute(key: "db.query.text")
@@ -145,7 +170,8 @@ pub fn tests() -> TestSuite {
       it(
         "is the query text of the span of a COPY FROM",
         fn(connection: Connection(String)) {
-          {
+          // Act
+          let actual_value = {
             use _created <- try(
               run_simple_query(
                 connection,
@@ -169,6 +195,9 @@ pub fn tests() -> TestSuite {
             )
             next_span()
           }
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_span_attribute(key: "db.query.text")
@@ -179,7 +208,8 @@ pub fn tests() -> TestSuite {
       it(
         "keys the statement cache by the real SQL",
         fn(connection: Connection(String)) {
-          {
+          // Act
+          let actual_value = {
             use _first <- try(
               run(
                 connection,
@@ -209,6 +239,9 @@ pub fn tests() -> TestSuite {
             )
             |> map_error(inspect)
           }
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_command_result

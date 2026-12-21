@@ -32,9 +32,16 @@ import snippets/app_config.{app_config}
 pub fn unit_tests() -> TestSuite {
   unit.describe("secrets", [
     unit.it("an error of a name that no pool has keeps no SQL", fn() {
-      // Act and assert
-      query("SELECT 'sk_live_1'")
-      |> one(single(codec.text), named_connection(create_pool_name("no_pool")))
+      // Act
+      let actual_value =
+        query("SELECT 'sk_live_1'")
+        |> one(
+          single(codec.text),
+          named_connection(create_pool_name("no_pool")),
+        )
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()
@@ -43,27 +50,35 @@ pub fn unit_tests() -> TestSuite {
       |> or_fail_with("Expected no SQL, because the secrets are not known")
     }),
     unit.it("replace_text replaces each secret text in order", fn() {
-      // Act and assert
-      secrets()
-      |> secrets.text("sk_live_", with: "sk_test_")
-      |> secrets.text("sk_test_1", with: "one")
-      |> replace_text("SELECT 'sk_live_1', 'sk_live_2'")
+      // Act
+      let actual_value =
+        secrets()
+        |> secrets.text("sk_live_", with: "sk_test_")
+        |> secrets.text("sk_test_1", with: "one")
+        |> replace_text("SELECT 'sk_live_1', 'sk_live_2'")
+
+      // Assert
+      actual_value
       |> should
       |> be_equal("SELECT 'one', 'sk_test_2'")
       |> or_fail_with("Expected both texts replaced in order")
     }),
     unit.it("replace_columns replaces the value of a secret column", fn() {
-      // Act and assert
-      secrets()
-      |> column("token", codec.text, with: "token-redacted")
-      |> replace_columns(
-        StatementDescription(parameters: [], columns: [
-          new("id", 1),
-          new("token", 1),
-        ]),
-        [type_named("text")],
-        [[Binary(<<"7":utf8>>), Binary(<<"sk_live_abc":utf8>>)]],
-      )
+      // Act
+      let actual_value =
+        secrets()
+        |> column("token", codec.text, with: "token-redacted")
+        |> replace_columns(
+          StatementDescription(parameters: [], columns: [
+            new("id", 1),
+            new("token", 1),
+          ]),
+          [type_named("text")],
+          [[Binary(<<"7":utf8>>), Binary(<<"sk_live_abc":utf8>>)]],
+        )
+
+      // Assert
+      actual_value
       |> should
       |> be_equal(
         Ok([[Binary(<<"7":utf8>>), Binary(<<"token-redacted":utf8>>)]]),
@@ -71,31 +86,39 @@ pub fn unit_tests() -> TestSuite {
       |> or_fail_with("Expected only the token replaced")
     }),
     unit.it("replace_columns leaves a NULL of a secret column", fn() {
-      // Act and assert
-      secrets()
-      |> column("token", codec.text, with: "token-redacted")
-      |> replace_columns(
-        StatementDescription(parameters: [], columns: [
-          new("token", 1),
-        ]),
-        [type_named("text")],
-        [[Null]],
-      )
+      // Act
+      let actual_value =
+        secrets()
+        |> column("token", codec.text, with: "token-redacted")
+        |> replace_columns(
+          StatementDescription(parameters: [], columns: [
+            new("token", 1),
+          ]),
+          [type_named("text")],
+          [[Null]],
+        )
+
+      // Assert
+      actual_value
       |> should
       |> be_equal(Ok([[Null]]))
       |> or_fail_with("Expected the NULL as it was")
     }),
     unit.it("replace_columns refuses a codec that does not take the type", fn() {
-      // Act and assert
-      secrets()
-      |> column("token", int, with: 1)
-      |> replace_columns(
-        StatementDescription(parameters: [], columns: [
-          new("token", 1),
-        ]),
-        [type_named("text")],
-        [],
-      )
+      // Act
+      let actual_value =
+        secrets()
+        |> column("token", int, with: 1)
+        |> replace_columns(
+          StatementDescription(parameters: [], columns: [
+            new("token", 1),
+          ]),
+          [type_named("text")],
+          [],
+        )
+
+      // Assert
+      actual_value
       |> should
       |> be_equal(
         Error(SecretColumnNotReplaced(
@@ -106,16 +129,20 @@ pub fn unit_tests() -> TestSuite {
       |> or_fail_with("Expected the codec refused")
     }),
     unit.it("replace_columns gives the reason a value cannot be written", fn() {
-      // Act and assert
-      secrets()
-      |> column("small", int, with: 100_000)
-      |> replace_columns(
-        StatementDescription(parameters: [], columns: [
-          new("small", 1),
-        ]),
-        [type_named("int2")],
-        [],
-      )
+      // Act
+      let actual_value =
+        secrets()
+        |> column("small", int, with: 100_000)
+        |> replace_columns(
+          StatementDescription(parameters: [], columns: [
+            new("small", 1),
+          ]),
+          [type_named("int2")],
+          [],
+        )
+
+      // Assert
+      actual_value
       |> should
       |> be_equal(
         Error(SecretColumnNotReplaced(
@@ -128,16 +155,20 @@ pub fn unit_tests() -> TestSuite {
     unit.it(
       "replace_columns refuses a column whose type is not in the answer",
       fn() {
-        // Act and assert
-        secrets()
-        |> column("token", codec.text, with: "token-redacted")
-        |> replace_columns(
-          StatementDescription(parameters: [], columns: [
-            new("token", 2),
-          ]),
-          [type_named("text")],
-          [],
-        )
+        // Act
+        let actual_value =
+          secrets()
+          |> column("token", codec.text, with: "token-redacted")
+          |> replace_columns(
+            StatementDescription(parameters: [], columns: [
+              new("token", 2),
+            ]),
+            [type_named("text")],
+            [],
+          )
+
+        // Assert
+        actual_value
         |> should
         |> be_equal(
           Error(SecretColumnNotReplaced(
@@ -163,13 +194,17 @@ pub fn tests() -> TestSuite {
         unit_context.it(
           "the SQL of an error has the text secrets replaced",
           fn(pools) {
-            // Act and assert
-            pools
-            |> should
-            |> run_on_configured_pool(app_config, fn(connection) {
-              query("SELECT 'sk_live_1' +")
-              |> one(single(codec.text), connection)
-            })
+            // Act
+            let actual_value =
+              pools
+              |> should
+              |> run_on_configured_pool(app_config, fn(connection) {
+                query("SELECT 'sk_live_1' +")
+                |> one(single(codec.text), connection)
+              })
+
+            // Assert
+            actual_value
             |> be_error()
             |> have_cause()
             |> have_sql()
@@ -180,30 +215,38 @@ pub fn tests() -> TestSuite {
         unit_context.it(
           "the span text of a statement has the text secrets replaced",
           fn(pools) {
-            // Act and assert
-            pools
-            |> should
-            |> run_on_configured_pool(app_config, fn(connection) {
-              install_test_tracer()
-              record_spans_here()
-              let _token =
-                query("SELECT 'sk_live_1'")
-                |> one(single(codec.text), connection)
-              spans_now()
-            })
+            // Act
+            let actual_value =
+              pools
+              |> should
+              |> run_on_configured_pool(app_config, fn(connection) {
+                install_test_tracer()
+                record_spans_here()
+                let _token =
+                  query("SELECT 'sk_live_1'")
+                  |> one(single(codec.text), connection)
+                spans_now()
+              })
+
+            // Assert
+            actual_value
             |> extract_span_attributes()
             |> contain(#("db.query.text", "/* billing */ SELECT 'sk_test_1'"))
             |> or_fail_with("Expected sk_test_ in db.query.text")
           },
         ),
         unit_context.it("the app still gets the real values", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_on_configured_pool(app_config, fn(connection) {
-            query("SELECT 'sk_live_1' AS token")
-            |> one(single(codec.text), connection)
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_on_configured_pool(app_config, fn(connection) {
+              query("SELECT 'sk_live_1' AS token")
+              |> one(single(codec.text), connection)
+            })
+
+          // Assert
+          actual_value
           |> be_equal(Ok("sk_live_1"))
           |> or_fail_with("Expected the live value")
         }),

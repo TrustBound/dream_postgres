@@ -15,50 +15,70 @@ import gleam/option.{None}
 pub fn tests() -> TestSuite {
   describe("match", [
     it("sql_and_parameters keys a binary parameter by its type and bytes", fn() {
-      // Act and assert
-      statement("SELECT $1", [
-        written("int4", Binary(<<1:32>>)),
-      ])
-      |> sql_and_parameters
+      // Act
+      let actual_value =
+        statement("SELECT $1", [
+          written("int4", Binary(<<1:32>>)),
+        ])
+        |> sql_and_parameters
+
+      // Assert
+      actual_value
       |> should
       |> be_equal("statement\nSELECT $1\n$1 int4 binary 00000001")
       |> or_fail_with("Expected the type and the hex of the cell")
     }),
     it("sql_and_parameters keys a text parameter by its type and bytes", fn() {
-      // Act and assert
-      statement("SELECT $1", [
-        written("text", Text(<<"ab":utf8>>)),
-      ])
-      |> sql_and_parameters
+      // Act
+      let actual_value =
+        statement("SELECT $1", [
+          written("text", Text(<<"ab":utf8>>)),
+        ])
+        |> sql_and_parameters
+
+      // Assert
+      actual_value
       |> should
       |> be_equal("statement\nSELECT $1\n$1 text text 6162")
       |> or_fail_with("Expected the type and the hex of the text cell")
     }),
     it("sql_and_parameters keys a NULL parameter by its type", fn() {
-      // Act and assert
-      statement("SELECT $1", [
-        written("int4", Null),
-      ])
-      |> sql_and_parameters
+      // Act
+      let actual_value =
+        statement("SELECT $1", [
+          written("int4", Null),
+        ])
+        |> sql_and_parameters
+
+      // Assert
+      actual_value
       |> should
       |> be_equal("statement\nSELECT $1\n$1 int4 null")
       |> or_fail_with("Expected the NULL")
     }),
     it("sql_and_parameters keys a secret parameter by its codec only", fn() {
-      // Act and assert
-      statement("SELECT $1", written_secret())
-      |> sql_and_parameters
+      // Act
+      let actual_value =
+        statement("SELECT $1", written_secret())
+        |> sql_and_parameters
+
+      // Assert
+      actual_value
       |> should
       |> be_equal("statement\nSELECT $1\n$1 secret text")
       |> or_fail_with("Expected the codec of the secret and no value")
     }),
     it("sql_and_parameters keys each written row of a COPY FROM", fn() {
-      // Act and assert
-      copy_from([
-        [written("int4", Binary(<<1:32>>))],
-        [written("int4", Null)],
-      ])
-      |> sql_and_parameters
+      // Act
+      let actual_value =
+        copy_from([
+          [written("int4", Binary(<<1:32>>))],
+          [written("int4", Null)],
+        ])
+        |> sql_and_parameters
+
+      // Assert
+      actual_value
       |> should
       |> be_equal(
         "copy_from\nCOPY items FROM STDIN\nrow 1 int4 binary 00000001\nrow 2 int4 null",
@@ -66,27 +86,39 @@ pub fn tests() -> TestSuite {
       |> or_fail_with("Expected a line for each row")
     }),
     it("sql_only keys a statement by its SQL alone", fn() {
-      // Act and assert
-      statement("SELECT $1", [
-        written("int4", Binary(<<1:32>>)),
-      ])
-      |> sql_only
+      // Act
+      let actual_value =
+        statement("SELECT $1", [
+          written("int4", Binary(<<1:32>>)),
+        ])
+        |> sql_only
+
+      // Assert
+      actual_value
       |> should
       |> be_equal("statement\nSELECT $1")
       |> or_fail_with("Expected the kind and the SQL")
     }),
     it("sql_only keys a `run_sql` call by its kind and SQL", fn() {
-      // Act and assert
-      Request(sql: "SELECT 1", name: None, parameters: [], kind: Sql)
-      |> sql_only
+      // Act
+      let actual_value =
+        Request(sql: "SELECT 1", name: None, parameters: [], kind: Sql)
+        |> sql_only
+
+      // Assert
+      actual_value
       |> should
       |> be_equal("sql\nSELECT 1")
       |> or_fail_with("Expected the kind sql")
     }),
     it("sql_only keys a COPY TO by its kind and SQL", fn() {
-      // Act and assert
-      Request(sql: "SELECT 1", name: None, parameters: [], kind: CopyTo)
-      |> sql_only
+      // Act
+      let actual_value =
+        Request(sql: "SELECT 1", name: None, parameters: [], kind: CopyTo)
+        |> sql_only
+
+      // Assert
+      actual_value
       |> should
       |> be_equal("copy_to\nSELECT 1")
       |> or_fail_with("Expected the kind copy_to")

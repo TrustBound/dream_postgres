@@ -76,8 +76,11 @@ type LateServer {
 pub fn tests() -> TestSuite {
   describe("a supervised connection whose server is down", late_server_setup(), [
     it("tells ConnectFailed for its first attempt", fn(outcome: LateServer) {
+      // Act
+      let actual_value = outcome.first_event
+
       // Assert
-      outcome.first_event
+      actual_value
       |> should
       |> be_equal(Ok(ConnectFailed(TransportRefused(ConnectRefused))))
       |> or_fail_with("Expected ConnectFailed")
@@ -85,8 +88,11 @@ pub fn tests() -> TestSuite {
     it(
       "refuses a simple query with SimpleQueryNotConnected before its first login",
       fn(outcome: LateServer) {
+        // Act
+        let actual_value = outcome.early_simple_query
+
         // Assert
-        outcome.early_simple_query
+        actual_value
         |> should
         |> be_error
         |> be_equal(SimpleQueryNotConnected(TransportRefused(ConnectRefused)))
@@ -96,8 +102,11 @@ pub fn tests() -> TestSuite {
     it(
       "refuses a prepare with PrepareNotConnected before its first login",
       fn(outcome: LateServer) {
+        // Act
+        let actual_value = outcome.early_prepare
+
         // Assert
-        outcome.early_prepare
+        actual_value
         |> should
         |> be_error
         |> be_equal(PrepareNotConnected(TransportRefused(ConnectRefused)))
@@ -107,8 +116,11 @@ pub fn tests() -> TestSuite {
     it(
       "refuses a run with RunNotConnected before its first login",
       fn(outcome: LateServer) {
+        // Act
+        let actual_value = outcome.early_run
+
         // Assert
-        outcome.early_run
+        actual_value
         |> should
         |> be_error
         |> be_equal(RunNotConnected(TransportRefused(ConnectRefused)))
@@ -118,8 +130,11 @@ pub fn tests() -> TestSuite {
     it(
       "refuses a settled status with SettleNotConnected before its first login",
       fn(outcome: LateServer) {
+        // Act
+        let actual_value = outcome.early_settle
+
         // Assert
-        outcome.early_settle
+        actual_value
         |> should
         |> be_error
         |> be_equal(SettleNotConnected(TransportRefused(ConnectRefused)))
@@ -129,8 +144,11 @@ pub fn tests() -> TestSuite {
     it(
       "refuses a COPY with CopyNotConnected before its first login",
       fn(outcome: LateServer) {
+        // Act
+        let actual_value = outcome.early_copy
+
         // Assert
-        outcome.early_copy
+        actual_value
         |> should
         |> be_error
         |> be_equal(CopyNotConnected(TransportRefused(ConnectRefused)))
@@ -140,8 +158,11 @@ pub fn tests() -> TestSuite {
     it(
       "refuses a fixed statement run with FixedStatementNotConnected before its first login",
       fn(outcome: LateServer) {
+        // Act
+        let actual_value = outcome.early_fixed_statement_run
+
         // Assert
-        outcome.early_fixed_statement_run
+        actual_value
         |> should
         |> be_error
         |> be_equal(
@@ -153,8 +174,11 @@ pub fn tests() -> TestSuite {
     it(
       "refuses a fixed statement simple query with FixedStatementNotConnected before its first login",
       fn(outcome: LateServer) {
+        // Act
+        let actual_value = outcome.early_fixed_statement_simple_query
+
         // Assert
-        outcome.early_fixed_statement_simple_query
+        actual_value
         |> should
         |> be_error
         |> be_equal(
@@ -164,15 +188,21 @@ pub fn tests() -> TestSuite {
       },
     ),
     it("tells Connected once the server listens", fn(outcome: LateServer) {
+      // Act
+      let actual_value = outcome.connected_event
+
       // Assert
-      outcome.connected_event
+      actual_value
       |> should
       |> be_equal(Ok(Connected))
       |> or_fail_with("Expected Connected")
     }),
     it("runs a request after its first login", fn(outcome: LateServer) {
+      // Act
+      let actual_value = outcome.late_request
+
       // Assert
-      outcome.late_request
+      actual_value
       |> should
       |> be_ok
       |> or_fail_with("Expected the request to run")

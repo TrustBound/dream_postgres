@@ -55,8 +55,11 @@ fn server_tests(server: Server) {
       let sql = "SELECT $1::int4 AS n, relname FROM pg_class WHERE relname = $2"
       let session = open_session(server)
 
-      // Act and Assert
-      session
+      // Act
+      let actual_value = session
+
+      // Assert
+      actual_value
       |> should
       |> be_ok
       |> extract_session_step(start_prepare("", sql, []), step_prepare)
@@ -82,8 +85,11 @@ fn server_tests(server: Server) {
       let parameters = [Binary(<<7:32>>), Text(<<"pg_class":utf8>>)]
       let session = open_session(server)
 
-      // Act and Assert
-      session
+      // Act
+      let actual_value = session
+
+      // Assert
+      actual_value
       |> should
       |> be_ok
       |> extract_session_step(
@@ -109,8 +115,11 @@ fn server_tests(server: Server) {
       // Arrange
       let session = open_session(server)
 
-      // Act and Assert
-      session
+      // Act
+      let actual_value = session
+
+      // Assert
+      actual_value
       |> should
       |> be_ok
       |> extract_session_step(
@@ -132,8 +141,11 @@ fn server_tests(server: Server) {
         "CREATE TEMP TABLE t (id int); INSERT INTO t VALUES (1), (2); SELECT id FROM t ORDER BY id"
       let session = open_session(server)
 
-      // Act and Assert
-      session
+      // Act
+      let actual_value = session
+
+      // Assert
+      actual_value
       |> should
       |> be_ok
       |> extract_session_step(start_simple_query(sql), step_simple_query)
@@ -148,8 +160,11 @@ fn server_tests(server: Server) {
       // Arrange
       let session = open_session(server)
 
-      // Act and Assert
-      session
+      // Act
+      let actual_value = session
+
+      // Assert
+      actual_value
       |> should
       |> be_ok
       |> extract_session_step(
@@ -167,8 +182,11 @@ fn server_tests(server: Server) {
       // Arrange
       let session = open_session(server)
 
-      // Act and Assert
-      session
+      // Act
+      let actual_value = session
+
+      // Assert
+      actual_value
       |> should
       |> be_ok
       |> extract_session_step(
@@ -188,8 +206,11 @@ fn server_tests(server: Server) {
       // Arrange
       let session = open_session(server)
 
-      // Act and Assert
-      session
+      // Act
+      let actual_value = session
+
+      // Assert
+      actual_value
       |> should
       |> be_ok
       |> extract_simple_query_tracker(["BEGIN; SELECT 1/0"])
@@ -201,8 +222,11 @@ fn server_tests(server: Server) {
       // Arrange
       let session = open_session(server)
 
-      // Act and Assert
-      session
+      // Act
+      let actual_value = session
+
+      // Assert
+      actual_value
       |> should
       |> be_ok
       |> extract_simple_query_tracker(["BEGIN; SELECT 1/0", "ROLLBACK"])
@@ -216,8 +240,11 @@ fn server_tests(server: Server) {
         "DO $$ BEGIN RAISE NOTICE 'first'; RAISE NOTICE 'second'; END $$"
       let session = open_session(server)
 
-      // Act and Assert
-      session
+      // Act
+      let actual_value = session
+
+      // Assert
+      actual_value
       |> should
       |> be_ok
       |> extract_session_step(start_simple_query(sql), step_simple_query)
@@ -231,8 +258,11 @@ fn server_tests(server: Server) {
       // Arrange
       let session = open_session(server)
 
-      // Act and Assert
-      session
+      // Act
+      let actual_value = session
+
+      // Assert
+      actual_value
       |> should
       |> be_ok
       |> extract_session_step(
@@ -249,8 +279,11 @@ fn server_tests(server: Server) {
       // Arrange
       let session = open_session(server)
 
-      // Act and Assert
-      session
+      // Act
+      let actual_value = session
+
+      // Assert
+      actual_value
       |> should
       |> be_ok
       |> extract_session_step(
@@ -267,8 +300,11 @@ fn server_tests(server: Server) {
       // Arrange
       let session = open_session(server)
 
-      // Act and Assert
-      session
+      // Act
+      let actual_value = session
+
+      // Assert
+      actual_value
       |> should
       |> be_ok
       |> extract_session_step(
@@ -285,8 +321,11 @@ fn server_tests(server: Server) {
       // Arrange
       let session = open_session(server)
 
-      // Act and Assert
-      session
+      // Act
+      let actual_value = session
+
+      // Assert
+      actual_value
       |> should
       |> be_ok
       |> extract_session_step(
@@ -306,8 +345,11 @@ fn server_tests(server: Server) {
       // Arrange
       let session = open_session(server)
 
-      // Act and Assert
-      session
+      // Act
+      let actual_value = session
+
+      // Assert
+      actual_value
       |> should
       |> be_ok
       |> extract_session_step(
@@ -330,8 +372,11 @@ fn server_tests(server: Server) {
       // Arrange
       let session = open_session(server)
 
-      // Act and Assert
-      session
+      // Act
+      let actual_value = session
+
+      // Assert
+      actual_value
       |> should
       |> be_ok
       |> extract_session_step(

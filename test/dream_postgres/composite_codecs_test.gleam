@@ -25,10 +25,14 @@ pub fn tests() -> TestSuite {
       // Arrange
       let subject = address_codec()
 
-      // Act and assert
-      subject
-      |> should
-      |> accept_type(type_catalog.address())
+      // Act
+      let actual_value =
+        subject
+        |> should
+        |> accept_type(type_catalog.address())
+
+      // Assert
+      actual_value
       |> be_true()
       |> or_fail_with("Expected the address codec to take address")
     }),
@@ -40,10 +44,14 @@ pub fn tests() -> TestSuite {
           #("city", 25),
         ])
 
-      // Act and assert
-      address_codec()
-      |> should
-      |> accept_type(place)
+      // Act
+      let actual_value =
+        address_codec()
+        |> should
+        |> accept_type(place)
+
+      // Assert
+      actual_value
       |> be_false()
       |> or_fail_with("Expected the address codec to refuse place")
     }),
@@ -57,10 +65,14 @@ pub fn tests() -> TestSuite {
           kind: Base,
         )
 
-      // Act and assert
-      address_codec()
-      |> should
-      |> accept_type(base_address)
+      // Act
+      let actual_value =
+        address_codec()
+        |> should
+        |> accept_type(base_address)
+
+      // Assert
+      actual_value
       |> be_false()
       |> or_fail_with("Expected the address codec to refuse a base address")
     }),
@@ -73,10 +85,14 @@ pub fn tests() -> TestSuite {
           #("zip", 25),
         ])
 
-      // Act and assert
-      address_codec()
-      |> should
-      |> accept_type(three_fields)
+      // Act
+      let actual_value =
+        address_codec()
+        |> should
+        |> accept_type(three_fields)
+
+      // Assert
+      actual_value
       |> be_false()
       |> or_fail_with("Expected the address codec to refuse three fields")
     }),
@@ -88,10 +104,14 @@ pub fn tests() -> TestSuite {
           #("city", 999),
         ])
 
-      // Act and assert
-      address_codec()
-      |> should
-      |> accept_type(unknown_field)
+      // Act
+      let actual_value =
+        address_codec()
+        |> should
+        |> accept_type(unknown_field)
+
+      // Assert
+      actual_value
       |> be_false()
       |> or_fail_with("Expected the address codec to refuse the field type 999")
     }),
@@ -99,10 +119,14 @@ pub fn tests() -> TestSuite {
       // Arrange
       let subject = label_codec()
 
-      // Act and assert
-      subject
-      |> should
-      |> accept_type(type_catalog.label())
+      // Act
+      let actual_value =
+        subject
+        |> should
+        |> accept_type(type_catalog.label())
+
+      // Assert
+      actual_value
       |> be_false()
       |> or_fail_with(
         "Expected the label codec to refuse its text-format field",
@@ -112,10 +136,14 @@ pub fn tests() -> TestSuite {
       // Arrange
       let address = Address("1 Main St", Some("Lyon"))
 
-      // Act and assert
-      address
-      |> should
-      |> encode_as(address_codec(), type_catalog.address())
+      // Act
+      let actual_value =
+        address
+        |> should
+        |> encode_as(address_codec(), type_catalog.address())
+
+      // Assert
+      actual_value
       |> be_ok()
       |> be_equal(Binary(main_street_in_lyon_bytes()))
       |> or_fail_with("Expected the record of 1 Main St in Lyon")
@@ -124,10 +152,14 @@ pub fn tests() -> TestSuite {
       // Arrange
       let address = Address("1 Main St", None)
 
-      // Act and assert
-      address
-      |> should
-      |> encode_as(address_codec(), type_catalog.address())
+      // Act
+      let actual_value =
+        address
+        |> should
+        |> encode_as(address_codec(), type_catalog.address())
+
+      // Assert
+      actual_value
       |> be_ok()
       |> be_equal(Binary(main_street_with_no_city_bytes()))
       |> or_fail_with("Expected the record of 1 Main St with a NULL city")
@@ -136,10 +168,14 @@ pub fn tests() -> TestSuite {
       // Arrange
       let one_field = composite(90_200, "address", [#("street", 25)])
 
-      // Act and assert
-      Address("1 Main St", None)
-      |> should
-      |> encode_as(address_codec(), one_field)
+      // Act
+      let actual_value =
+        Address("1 Main St", None)
+        |> should
+        |> encode_as(address_codec(), one_field)
+
+      // Assert
+      actual_value
       |> be_error()
       |> be_equal("address: the query has 1 parameters, and 2 were given")
       |> or_fail_with("Expected two fields to be refused for a type of one")
@@ -148,10 +184,14 @@ pub fn tests() -> TestSuite {
       // Arrange
       let label = #("home", "top.home")
 
-      // Act and assert
-      label
-      |> should
-      |> encode_as(label_codec(), type_catalog.label())
+      // Act
+      let actual_value =
+        label
+        |> should
+        |> encode_as(label_codec(), type_catalog.label())
+
+      // Assert
+      actual_value
       |> be_error()
       |> be_equal(
         "label: the field path has a codec in the text format, and a composite field needs one in the binary format",
@@ -168,10 +208,14 @@ pub fn tests() -> TestSuite {
           kind: Base,
         )
 
-      // Act and assert
-      Address("1 Main St", None)
-      |> should
-      |> encode_as(address_codec(), base_address)
+      // Act
+      let actual_value =
+        Address("1 Main St", None)
+        |> should
+        |> encode_as(address_codec(), base_address)
+
+      // Assert
+      actual_value
       |> be_error()
       |> be_equal("address: address is not a composite type")
       |> or_fail_with("Expected a base address to be refused")
@@ -180,10 +224,14 @@ pub fn tests() -> TestSuite {
       // Arrange
       let cell = Binary(main_street_in_lyon_bytes())
 
-      // Act and assert
-      cell
-      |> should
-      |> decode_as(address_codec(), type_catalog.address())
+      // Act
+      let actual_value =
+        cell
+        |> should
+        |> decode_as(address_codec(), type_catalog.address())
+
+      // Assert
+      actual_value
       |> be_ok()
       |> be_equal(Address("1 Main St", Some("Lyon")))
       |> or_fail_with("Expected 1 Main St in Lyon")
@@ -192,10 +240,14 @@ pub fn tests() -> TestSuite {
       // Arrange
       let cell = Binary(main_street_with_no_city_bytes())
 
-      // Act and assert
-      cell
-      |> should
-      |> decode_as(address_codec(), type_catalog.address())
+      // Act
+      let actual_value =
+        cell
+        |> should
+        |> decode_as(address_codec(), type_catalog.address())
+
+      // Assert
+      actual_value
       |> be_ok()
       |> be_equal(Address("1 Main St", None))
       |> or_fail_with("Expected 1 Main St with no city")
@@ -204,10 +256,14 @@ pub fn tests() -> TestSuite {
       // Arrange
       let cell = Null
 
-      // Act and assert
-      cell
-      |> should
-      |> decode_as(address_codec(), type_catalog.address())
+      // Act
+      let actual_value =
+        cell
+        |> should
+        |> decode_as(address_codec(), type_catalog.address())
+
+      // Assert
+      actual_value
       |> be_error()
       |> be_equal(NullValue)
       |> or_fail_with("Expected NullValue for NULL")
@@ -224,10 +280,14 @@ pub fn tests() -> TestSuite {
           "Lyon":utf8,
         >>)
 
-      // Act and assert
-      cell
-      |> should
-      |> decode_as(address_codec(), type_catalog.address())
+      // Act
+      let actual_value =
+        cell
+        |> should
+        |> decode_as(address_codec(), type_catalog.address())
+
+      // Assert
+      actual_value
       |> be_error()
       |> be_equal(Malformed(
         "address: column 1 (street) is NULL, and the query reads it as not NULL",
@@ -238,10 +298,14 @@ pub fn tests() -> TestSuite {
       // Arrange
       let cell = Binary(<<1:size(32), 25:size(32), 4:size(32), "Lyon":utf8>>)
 
-      // Act and assert
-      cell
-      |> should
-      |> decode_as(address_codec(), type_catalog.address())
+      // Act
+      let actual_value =
+        cell
+        |> should
+        |> decode_as(address_codec(), type_catalog.address())
+
+      // Assert
+      actual_value
       |> be_error()
       |> be_equal(Malformed(
         "address: the server broke the protocol: a row has 1 values, and the result has 2 columns",
@@ -252,10 +316,14 @@ pub fn tests() -> TestSuite {
       // Arrange
       let cell = Binary(<<1>>)
 
-      // Act and assert
-      cell
-      |> should
-      |> decode_as(address_codec(), type_catalog.address())
+      // Act
+      let actual_value =
+        cell
+        |> should
+        |> decode_as(address_codec(), type_catalog.address())
+
+      // Assert
+      actual_value
       |> be_error()
       |> be_equal(Malformed("address: the composite value is cut short"))
       |> or_fail_with("Expected one byte to be cut short")
@@ -264,10 +332,14 @@ pub fn tests() -> TestSuite {
       // Arrange
       let cell = Binary(<<0:size(32), 1>>)
 
-      // Act and assert
-      cell
-      |> should
-      |> decode_as(address_codec(), type_catalog.address())
+      // Act
+      let actual_value =
+        cell
+        |> should
+        |> decode_as(address_codec(), type_catalog.address())
+
+      // Assert
+      actual_value
       |> be_error()
       |> be_equal(Malformed(
         "address: the composite value has bytes after its last field",
@@ -278,10 +350,14 @@ pub fn tests() -> TestSuite {
       // Arrange
       let cell = Binary(<<1:size(32), 25:size(32), 9:size(32), "1":utf8>>)
 
-      // Act and assert
-      cell
-      |> should
-      |> decode_as(address_codec(), type_catalog.address())
+      // Act
+      let actual_value =
+        cell
+        |> should
+        |> decode_as(address_codec(), type_catalog.address())
+
+      // Assert
+      actual_value
       |> be_error()
       |> be_equal(Malformed(
         "address: the fields of the composite value are cut short",
@@ -296,10 +372,14 @@ pub fn tests() -> TestSuite {
           #("city", 999),
         ])
 
-      // Act and assert
-      Binary(main_street_in_lyon_bytes())
-      |> should
-      |> decode_as(address_codec(), unknown_field)
+      // Act
+      let actual_value =
+        Binary(main_street_in_lyon_bytes())
+        |> should
+        |> decode_as(address_codec(), unknown_field)
+
+      // Assert
+      actual_value
       |> be_error()
       |> be_equal(Malformed(
         "address: the type 999 of the field city is not known",

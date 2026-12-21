@@ -75,6 +75,31 @@ pub type RunFailure {
   RunFailed(reason: Reason)
 }
 
+// --- The steps ---------------------------------------------------------------------
+
+type Ran(checked) {
+  Ran(result: CommandResult, checked: checked, lookup: TypeLookup)
+}
+
+// Checks the columns of a statement before the run, and gives what the
+// read needs and the format of each column.
+type ColumnCheck(checked) =
+  fn(List(ColumnDescription(String)), TypeCache, TypeLookup) ->
+    Result(#(checked, List(Format)), Reason)
+
+// --- The types of a statement ------------------------------------------------------
+
+// The types described so far for one run. Each type comes with the types
+// of its parts (array elements, domain bases, range elements, multirange
+// ranges, composite fields), so a codec finds them all without a call to
+// the server.
+type TypeCache {
+  TypeCache(
+    describe_type: fn(Int) -> Result(TypeDescription, Reason),
+    types: Dict(Int, TypeDescription),
+  )
+}
+
 /// Runs a query through the interceptors and reads every row.
 pub fn all(
   query: Query,
@@ -177,17 +202,50 @@ pub fn intercept(
   chain(request)
 }
 
-// --- The steps ---------------------------------------------------------------------
-
-type Ran(checked) {
-  Ran(result: CommandResult, checked: checked, lookup: TypeLookup)
+/// Describes each type, with the types of its parts, for a statement that
+/// is not a query run, such as a COPY. Gives the descriptions in order,
+/// and a lookup of every type that was described.
+pub fn describe_types(
+  executor: Executor,
+  type_ids: List(Int),
+) -> Result(#(List(TypeDescription), TypeLookup), Reason) {
+  use #(descriptions, cache) <- result.try(describe_all(
+    type_ids,
+    TypeCache(describe_type: executor.describe_type, types: new()),
+  ))
+  Ok(#(descriptions, lookup_of(cache)))
 }
 
-// Checks the columns of a statement before the run, and gives what the
-// read needs and the format of each column.
-type ColumnCheck(checked) =
-  fn(List(ColumnDescription(String)), TypeCache, TypeLookup) ->
-    Result(#(checked, List(Format)), Reason)
+/// Describes each type, with the types of its parts, and gives every type
+/// that was described: the types that an answer of the statement needs.
+pub fn describe_every_type(
+  executor: Executor,
+  type_ids: List(Int),
+) -> Result(List(TypeDescription), Reason) {
+  use #(_descriptions, cache) <- result.try(describe_all(
+    type_ids,
+    TypeCache(describe_type: executor.describe_type, types: new()),
+  ))
+  Ok(dict.values(cache.types))
+}
+
+/// The types of the type IDs from the types of an answer, in order, and a
+/// lookup of every type of the answer. A type that the answer does not
+/// hold is `UnknownType`.
+pub fn answer_types(
+  types: List(TypeDescription),
+  type_ids: List(Int),
+) -> Result(#(List(TypeDescription), TypeLookup), Reason) {
+  let cache =
+    TypeCache(
+      describe_type: unknown_type,
+      types: types
+        |> map(fn(description) { #(description.id, description) })
+        |> from_list,
+    )
+  use #(descriptions, cache) <- result.try(describe_all(type_ids, cache))
+  Ok(#(descriptions, lookup_of(cache)))
+}
 
 // Sends the request of the query through the interceptors, then checks the
 // columns of the answer with the types that it holds. The answer of an
@@ -383,64 +441,6 @@ fn no_reader(
   _lookup: TypeLookup,
 ) -> Result(#(Nil, List(Format)), Reason) {
   Ok(#(Nil, map(columns, fn(_column) { TextFormat })))
-}
-
-// --- The types of a statement ------------------------------------------------------
-
-// The types described so far for one run. Each type comes with the types
-// of its parts (array elements, domain bases, range elements, multirange
-// ranges, composite fields), so a codec finds them all without a call to
-// the server.
-type TypeCache {
-  TypeCache(
-    describe_type: fn(Int) -> Result(TypeDescription, Reason),
-    types: Dict(Int, TypeDescription),
-  )
-}
-
-/// Describes each type, with the types of its parts, for a statement that
-/// is not a query run, such as a COPY. Gives the descriptions in order,
-/// and a lookup of every type that was described.
-pub fn describe_types(
-  executor: Executor,
-  type_ids: List(Int),
-) -> Result(#(List(TypeDescription), TypeLookup), Reason) {
-  use #(descriptions, cache) <- result.try(describe_all(
-    type_ids,
-    TypeCache(describe_type: executor.describe_type, types: new()),
-  ))
-  Ok(#(descriptions, lookup_of(cache)))
-}
-
-/// Describes each type, with the types of its parts, and gives every type
-/// that was described: the types that an answer of the statement needs.
-pub fn describe_every_type(
-  executor: Executor,
-  type_ids: List(Int),
-) -> Result(List(TypeDescription), Reason) {
-  use #(_descriptions, cache) <- result.try(describe_all(
-    type_ids,
-    TypeCache(describe_type: executor.describe_type, types: new()),
-  ))
-  Ok(dict.values(cache.types))
-}
-
-/// The types of the type IDs from the types of an answer, in order, and a
-/// lookup of every type of the answer. A type that the answer does not
-/// hold is `UnknownType`.
-pub fn answer_types(
-  types: List(TypeDescription),
-  type_ids: List(Int),
-) -> Result(#(List(TypeDescription), TypeLookup), Reason) {
-  let cache =
-    TypeCache(
-      describe_type: unknown_type,
-      types: types
-        |> map(fn(description) { #(description.id, description) })
-        |> from_list,
-    )
-  use #(descriptions, cache) <- result.try(describe_all(type_ids, cache))
-  Ok(#(descriptions, lookup_of(cache)))
 }
 
 fn describe_all(

@@ -365,10 +365,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = codec.vector
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base("vector"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base("vector"))
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected vector to take the type vector")
       }),
@@ -376,10 +380,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = half_vector
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base("halfvec"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base("halfvec"))
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected half_vector to take the type halfvec")
       }),
@@ -387,10 +395,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = sparse_vector
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base("sparsevec"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base("sparsevec"))
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected sparse_vector to take the type sparsevec")
       }),
@@ -398,10 +410,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = codec.vector
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base("halfvec"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base("halfvec"))
+
+        // Assert
+        actual_value
         |> be_false()
         |> or_fail_with("Expected vector to refuse the type halfvec")
       }),
@@ -427,10 +443,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(vector_of_two())
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.vector, base("vector"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.vector, base("vector"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> have_vector_floats()
         |> be_equal([1.5, -2.0])
@@ -440,10 +460,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<0:size(16), 0:size(16)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.vector, base("vector"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.vector, base("vector"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the vector's dimensions do not match its floats"))
         |> or_fail_with("Expected a vector of 0 dimensions to be malformed")
@@ -452,10 +476,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<2:size(16), 0:size(16), 0x3FC00000:size(32)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.vector, base("vector"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.vector, base("vector"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the vector's dimensions do not match its floats"))
         |> or_fail_with("Expected 2 dimensions with one float to be malformed")
@@ -464,10 +492,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1:size(16), 0:size(16), 0x7FC00000:size(32)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.vector, base("vector"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.vector, base("vector"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the vector holds a float that is not finite"))
         |> or_fail_with("Expected a vector that holds NaN to be malformed")
@@ -476,10 +508,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Null
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(codec.vector, base("vector"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(codec.vector, base("vector"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(NullValue)
         |> or_fail_with("Expected NULL to be refused as a vector")
@@ -506,10 +542,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(half_vector_of_two())
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(half_vector, base("halfvec"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(half_vector, base("halfvec"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> have_half_vector_floats()
         |> be_equal([1.5, -2.0])
@@ -519,10 +559,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<0:size(16), 0:size(16)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(half_vector, base("halfvec"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(half_vector, base("halfvec"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed(
           "the half vector's dimensions do not match its floats",
@@ -535,10 +579,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1:size(16), 0:size(16), 0x7C00:size(16)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(half_vector, base("halfvec"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(half_vector, base("halfvec"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed(
           "the half vector holds a float that is not finite",
@@ -569,10 +617,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(sparse_vector_of_two())
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(sparse_vector, base("sparsevec"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(sparse_vector, base("sparsevec"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> have_sparse_vector_elements()
         |> be_equal(from_list([#(0, 1.5), #(3, -2.0)]))
@@ -582,10 +634,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<5:size(32), 0:size(32), 0:size(32)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(sparse_vector, base("sparsevec"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(sparse_vector, base("sparsevec"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> have_sparse_vector_dimensions()
         |> be_equal(5)
@@ -595,10 +651,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<0:size(32), 0:size(32), 0:size(32)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(sparse_vector, base("sparsevec"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(sparse_vector, base("sparsevec"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed(
           "the sparse vector's sizes do not match its elements",
@@ -620,10 +680,14 @@ pub fn tests() -> TestSuite {
             0xC0000000:size(32),
           >>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(sparse_vector, base("sparsevec"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(sparse_vector, base("sparsevec"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed(
           "the sparse vector holds an index out of order or out of range, or a float that is not finite",
@@ -641,10 +705,14 @@ pub fn tests() -> TestSuite {
             0x3FC00000:size(32),
           >>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(sparse_vector, base("sparsevec"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(sparse_vector, base("sparsevec"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed(
           "the sparse vector holds an index out of order or out of range, or a float that is not finite",
@@ -662,10 +730,14 @@ pub fn tests() -> TestSuite {
             0x7FC00000:size(32),
           >>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(sparse_vector, base("sparsevec"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(sparse_vector, base("sparsevec"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed(
           "the sparse vector holds an index out of order or out of range, or a float that is not finite",
@@ -680,10 +752,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = text_search_vector
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base("tsvector"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected text_search_vector to take the type tsvector")
       }),
@@ -694,10 +770,14 @@ pub fn tests() -> TestSuite {
           Lexeme("dog", []),
         ]
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(text_search_vector, base("tsvector"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(text_search_vector, base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(cat_and_dog_vector_bytes()))
         |> or_fail_with(
@@ -708,10 +788,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(cat_and_dog_vector_bytes())
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(text_search_vector, base("tsvector"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(text_search_vector, base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal([
           Lexeme("cat", [#(1, WeightA), #(3, WeightD)]),
@@ -723,10 +807,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = [Lexeme("cat", [#(1, WeightB), #(16_383, WeightC)])]
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(text_search_vector, base("tsvector"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(text_search_vector, base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(weights_b_and_c_vector_bytes()))
         |> or_fail_with("Expected the weight bits 10 for B and 01 for C")
@@ -735,10 +823,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(weights_b_and_c_vector_bytes())
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(text_search_vector, base("tsvector"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(text_search_vector, base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal([Lexeme("cat", [#(1, WeightB), #(16_383, WeightC)])])
         |> or_fail_with("Expected the weights B and C")
@@ -747,10 +839,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = []
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(text_search_vector, base("tsvector"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(text_search_vector, base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<0:size(32)>>))
         |> or_fail_with("Expected the count 0")
@@ -759,10 +855,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = [Lexeme("", [])]
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(text_search_vector, base("tsvector"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(text_search_vector, base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("a lexeme or a query word cannot be empty")
         |> or_fail_with("Expected an empty lexeme to be refused")
@@ -771,10 +871,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let word = string.repeat("a", 2048)
 
-        // Act and assert
-        [Lexeme(word, [])]
-        |> should
-        |> encode_as(text_search_vector, base("tsvector"))
+        // Act
+        let actual_value =
+          [Lexeme(word, [])]
+          |> should
+          |> encode_as(text_search_vector, base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("the word " <> word <> " is longer than 2047 bytes")
         |> or_fail_with("Expected a lexeme of 2048 bytes to be too long")
@@ -783,10 +887,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = [Lexeme(string.repeat("a", 2047), [])]
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(text_search_vector, base("tsvector"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(text_search_vector, base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> or_fail_with("Expected a lexeme of 2047 bytes to be written")
       }),
@@ -794,10 +902,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = [Lexeme("a\u{0}b", [])]
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(text_search_vector, base("tsvector"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(text_search_vector, base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("a lexeme or a query word cannot hold a 0 byte")
         |> or_fail_with("Expected a lexeme that holds a 0 byte to be refused")
@@ -806,10 +918,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = [Lexeme("cat", []), Lexeme("cat", [#(1, WeightA)])]
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(text_search_vector, base("tsvector"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(text_search_vector, base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("the lexeme cat is in the vector twice")
         |> or_fail_with("Expected the lexeme cat twice to be refused")
@@ -820,10 +936,14 @@ pub fn tests() -> TestSuite {
           list.repeat(WeightD, 257)
           |> index_map(fn(weight, index) { #(index + 1, weight) })
 
-        // Act and assert
-        [Lexeme("cat", positions)]
-        |> should
-        |> encode_as(text_search_vector, base("tsvector"))
+        // Act
+        let actual_value =
+          [Lexeme("cat", positions)]
+          |> should
+          |> encode_as(text_search_vector, base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("the lexeme cat has more than 256 positions")
         |> or_fail_with("Expected 257 positions to be refused")
@@ -832,10 +952,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = [Lexeme("cat", [#(0, WeightD)])]
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(text_search_vector, base("tsvector"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(text_search_vector, base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("the position 0 of cat is outside 1 to 16383")
         |> or_fail_with("Expected the position 0 to be refused")
@@ -844,10 +968,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = [Lexeme("cat", [#(16_384, WeightD)])]
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(text_search_vector, base("tsvector"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(text_search_vector, base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("the position 16384 of cat is outside 1 to 16383")
         |> or_fail_with("Expected the position 16384 to be refused")
@@ -856,10 +984,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = [Lexeme("cat", [#(2, WeightA), #(2, WeightB)])]
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(text_search_vector, base("tsvector"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(text_search_vector, base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("the positions of cat must go up, each once")
         |> or_fail_with("Expected the position 2 twice to be refused")
@@ -868,10 +1000,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(text_search_vector, base("tsvector"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(text_search_vector, base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("1 bytes are not a tsvector value"))
         |> or_fail_with("Expected a count of one byte to be malformed")
@@ -880,10 +1016,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<0:size(32), 1>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(text_search_vector, base("tsvector"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(text_search_vector, base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the vector has bytes after its last lexeme"))
         |> or_fail_with("Expected a byte after the last lexeme to be malformed")
@@ -892,10 +1032,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1:size(32), "cat":utf8, 0>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(text_search_vector, base("tsvector"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(text_search_vector, base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the lexeme cat is cut short"))
         |> or_fail_with(
@@ -907,10 +1051,14 @@ pub fn tests() -> TestSuite {
         let cell =
           Binary(<<1:size(32), "cat":utf8, 0, 2:size(16), 0xC001:size(16)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(text_search_vector, base("tsvector"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(text_search_vector, base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the positions are cut short"))
         |> or_fail_with("Expected one of two positions to be malformed")
@@ -919,10 +1067,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1:size(32), "cat":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(text_search_vector, base("tsvector"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(text_search_vector, base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("a word has no 0 byte at its end"))
         |> or_fail_with(
@@ -933,10 +1085,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1:size(32), 0xFF, 0, 0:size(16)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(text_search_vector, base("tsvector"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(text_search_vector, base("tsvector"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the text is not UTF-8"))
         |> or_fail_with(
@@ -949,10 +1105,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = text_search_query
 
-        // Act and assert
-        subject
-        |> should
-        |> accept_type(base("tsquery"))
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> accept_type(base("tsquery"))
+
+        // Assert
+        actual_value
         |> be_true()
         |> or_fail_with("Expected text_search_query to take the type tsquery")
       }),
@@ -960,10 +1120,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = query()
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(text_search_query, base("tsquery"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(text_search_query, base("tsquery"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(query_bytes()))
         |> or_fail_with(
@@ -974,10 +1138,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(query_bytes())
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(text_search_query, base("tsquery"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(text_search_query, base("tsquery"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(query())
         |> or_fail_with("Expected the query cat & (dog:AC* | !fox)")
@@ -986,10 +1154,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = phrase()
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(text_search_query, base("tsquery"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(text_search_query, base("tsquery"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(phrase_bytes()))
         |> or_fail_with("Expected the phrase operator with the distance 2")
@@ -998,10 +1170,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(phrase_bytes())
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(text_search_query, base("tsquery"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(text_search_query, base("tsquery"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(phrase())
         |> or_fail_with("Expected the phrase a:ABCD <2> b:B")
@@ -1010,10 +1186,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = EmptyQuery
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(text_search_query, base("tsquery"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(text_search_query, base("tsquery"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(Binary(<<0:size(32)>>))
         |> or_fail_with("Expected the empty query as the count 0")
@@ -1022,10 +1202,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<0:size(32)>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(text_search_query, base("tsquery"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(text_search_query, base("tsquery"))
+
+        // Assert
+        actual_value
         |> be_ok()
         |> be_equal(EmptyQuery)
         |> or_fail_with("Expected the count 0 to be the empty query")
@@ -1034,10 +1218,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = Not(EmptyQuery)
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(text_search_query, base("tsquery"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(text_search_query, base("tsquery"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(
           "an empty query can only be the whole query, not a part of one",
@@ -1048,10 +1236,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = Term("", [], False)
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(text_search_query, base("tsquery"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(text_search_query, base("tsquery"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("a lexeme or a query word cannot be empty")
         |> or_fail_with("Expected an empty query word to be refused")
@@ -1060,10 +1252,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = Phrase(-1, Term("a", [], False), Term("b", [], False))
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(text_search_query, base("tsquery"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(text_search_query, base("tsquery"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("the phrase distance -1 is outside 0 to 16384")
         |> or_fail_with("Expected the phrase distance -1 to be refused")
@@ -1072,10 +1268,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = Phrase(16_385, Term("a", [], False), Term("b", [], False))
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(text_search_query, base("tsquery"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(text_search_query, base("tsquery"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal("the phrase distance 16385 is outside 0 to 16384")
         |> or_fail_with("Expected the phrase distance 16385 to be refused")
@@ -1084,10 +1284,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let value = And(EmptyQuery, Term("b", [], False))
 
-        // Act and assert
-        value
-        |> should
-        |> encode_as(text_search_query, base("tsquery"))
+        // Act
+        let actual_value =
+          value
+          |> should
+          |> encode_as(text_search_query, base("tsquery"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(
           "an empty query can only be the whole query, not a part of one",
@@ -1100,10 +1304,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(text_search_query, base("tsquery"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(text_search_query, base("tsquery"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("1 bytes are not a tsquery value"))
         |> or_fail_with("Expected a count of one byte to be malformed")
@@ -1112,10 +1320,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1:size(32), 1, 0, 0, "a":utf8, 0, 9>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(text_search_query, base("tsquery"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(text_search_query, base("tsquery"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the query has bytes after its last item"))
         |> or_fail_with("Expected a byte after the last item to be malformed")
@@ -1124,10 +1336,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1:size(32), 7>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(text_search_query, base("tsquery"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(text_search_query, base("tsquery"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("the query has an item of an unknown kind"))
         |> or_fail_with("Expected the item kind 7 to be malformed")
@@ -1136,10 +1352,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let cell = Binary(<<1:size(32), 1, 0, 0, "a":utf8>>)
 
-        // Act and assert
-        cell
-        |> should
-        |> decode_as(text_search_query, base("tsquery"))
+        // Act
+        let actual_value =
+          cell
+          |> should
+          |> decode_as(text_search_query, base("tsquery"))
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(Malformed("a word has no 0 byte at its end"))
         |> or_fail_with(

@@ -24,10 +24,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let codes = named_codes("16")
 
-        // Act and assert
-        codes
-        |> should
-        |> find_round_trip_mismatches()
+        // Act
+        let actual_value =
+          codes
+          |> should
+          |> find_round_trip_mismatches()
+
+        // Assert
+        actual_value
         |> be_empty()
         |> or_fail_with(
           "Expected every code of PostgreSQL 16 to round trip with its name and class",
@@ -37,10 +41,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let codes = named_codes("17")
 
-        // Act and assert
-        codes
-        |> should
-        |> find_round_trip_mismatches()
+        // Act
+        let actual_value =
+          codes
+          |> should
+          |> find_round_trip_mismatches()
+
+        // Assert
+        actual_value
         |> be_empty()
         |> or_fail_with(
           "Expected every code of PostgreSQL 17 to round trip with its name and class",
@@ -50,10 +58,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let codes = named_codes("18")
 
-        // Act and assert
-        codes
-        |> should
-        |> find_round_trip_mismatches()
+        // Act
+        let actual_value =
+          codes
+          |> should
+          |> find_round_trip_mismatches()
+
+        // Assert
+        actual_value
         |> be_empty()
         |> or_fail_with(
           "Expected every code of PostgreSQL 18 to round trip with its name and class",
@@ -63,10 +75,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let codes = named_codes("19")
 
-        // Act and assert
-        codes
-        |> should
-        |> find_round_trip_mismatches()
+        // Act
+        let actual_value =
+          codes
+          |> should
+          |> find_round_trip_mismatches()
+
+        // Assert
+        actual_value
         |> be_empty()
         |> or_fail_with(
           "Expected every code of PostgreSQL 19 to round trip with its name and class",
@@ -78,10 +94,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let codes = named_codes("16")
 
-        // Act and assert
-        codes
-        |> should
-        |> find_unlisted_class_mismatches()
+        // Act
+        let actual_value =
+          codes
+          |> should
+          |> find_unlisted_class_mismatches()
+
+        // Assert
+        actual_value
         |> be_empty()
         |> or_fail_with(
           "Expected an unlisted code of each class of PostgreSQL 16 to get its class",
@@ -91,10 +111,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let codes = named_codes("17")
 
-        // Act and assert
-        codes
-        |> should
-        |> find_unlisted_class_mismatches()
+        // Act
+        let actual_value =
+          codes
+          |> should
+          |> find_unlisted_class_mismatches()
+
+        // Assert
+        actual_value
         |> be_empty()
         |> or_fail_with(
           "Expected an unlisted code of each class of PostgreSQL 17 to get its class",
@@ -104,10 +128,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let codes = named_codes("18")
 
-        // Act and assert
-        codes
-        |> should
-        |> find_unlisted_class_mismatches()
+        // Act
+        let actual_value =
+          codes
+          |> should
+          |> find_unlisted_class_mismatches()
+
+        // Assert
+        actual_value
         |> be_empty()
         |> or_fail_with(
           "Expected an unlisted code of each class of PostgreSQL 18 to get its class",
@@ -117,10 +145,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let codes = named_codes("19")
 
-        // Act and assert
-        codes
-        |> should
-        |> find_unlisted_class_mismatches()
+        // Act
+        let actual_value =
+          codes
+          |> should
+          |> find_unlisted_class_mismatches()
+
+        // Assert
+        actual_value
         |> be_empty()
         |> or_fail_with(
           "Expected an unlisted code of each class of PostgreSQL 19 to get its class",

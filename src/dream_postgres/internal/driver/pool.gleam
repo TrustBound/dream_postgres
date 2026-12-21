@@ -143,15 +143,6 @@ pub fn supervised(
   |> timeout(config.shutdown_deadline_milliseconds + 10_000)
 }
 
-fn start_child(
-  config: PoolConfig(attachment),
-  size: Int,
-  name: Name(PoolMessage(attachment)),
-) -> Result(Started(Pool(attachment)), actor.StartError) {
-  use Nil <- try(check_settings(config, size) |> map_error(setting_refused))
-  start_manager(config, size, Some(name)) |> map(started_child)
-}
-
 /// A pool under a name that has no database, as a child of a gleam_otp
 /// supervisor, for a program that runs with no database, for example
 /// with recorded answers in place of the server. It is a `supervised`
@@ -182,6 +173,49 @@ pub fn supervised_without_database(
   |> timeout(config.shutdown_deadline_milliseconds + 10_000)
 }
 
+/// The pool that runs, or will run, under a name. It makes the handle
+/// from the name alone, with no call to the pool, so a handle made once
+/// stays valid when the supervisor starts the pool again under the name.
+///
+/// ## Parameters
+///
+/// - `name`: the name of `supervised`
+///
+/// ## Returns
+///
+/// A handle of the pool. While no pool has the name, each call with it
+/// gives `PoolStopped`.
+pub fn from_name(name: Name(PoolMessage(attachment))) -> Pool(attachment) {
+  Pool(subject: named_subject(name))
+}
+
+/// Stops the pool. It hands out nothing more, and each checkout that
+/// waits gets `PoolStopped`. The holds that run may finish until the
+/// deadline. Then each connection sends Terminate and closes.
+///
+/// ## Parameters
+///
+/// - `pool`: the pool
+/// - `deadline_milliseconds`: the longest time to wait for the holds that
+///   run
+///
+/// ## Returns
+///
+/// `Nil` when every connection is closed, also when the pool is gone
+/// already.
+pub fn stop(pool: Pool(attachment), deadline_milliseconds: Int) -> Nil {
+  ask(pool, StopRequest(deadline_milliseconds, _)) |> unwrap(Nil)
+}
+
+fn start_child(
+  config: PoolConfig(attachment),
+  size: Int,
+  name: Name(PoolMessage(attachment)),
+) -> Result(Started(Pool(attachment)), actor.StartError) {
+  use Nil <- try(check_settings(config, size) |> map_error(setting_refused))
+  start_manager(config, size, Some(name)) |> map(started_child)
+}
+
 fn start_child_without_database(
   config: PoolConfig(attachment),
   name: Name(PoolMessage(attachment)),
@@ -197,22 +231,6 @@ fn started_child(
   started: Started(Subject(PoolMessage(attachment))),
 ) -> Started(Pool(attachment)) {
   Started(pid: started.pid, data: started_pool(started))
-}
-
-/// The pool that runs, or will run, under a name. It makes the handle
-/// from the name alone, with no call to the pool, so a handle made once
-/// stays valid when the supervisor starts the pool again under the name.
-///
-/// ## Parameters
-///
-/// - `name`: the name of `supervised`
-///
-/// ## Returns
-///
-/// A handle of the pool. While no pool has the name, each call with it
-/// gives `PoolStopped`.
-pub fn from_name(name: Name(PoolMessage(attachment))) -> Pool(attachment) {
-  Pool(subject: named_subject(name))
 }
 
 fn started_pool(
@@ -370,22 +388,4 @@ fn new_state(
 
 fn monitor_fired(down: Down) -> PoolMessage(attachment) {
   MonitorFired(down.monitor)
-}
-
-/// Stops the pool. It hands out nothing more, and each checkout that
-/// waits gets `PoolStopped`. The holds that run may finish until the
-/// deadline. Then each connection sends Terminate and closes.
-///
-/// ## Parameters
-///
-/// - `pool`: the pool
-/// - `deadline_milliseconds`: the longest time to wait for the holds that
-///   run
-///
-/// ## Returns
-///
-/// `Nil` when every connection is closed, also when the pool is gone
-/// already.
-pub fn stop(pool: Pool(attachment), deadline_milliseconds: Int) -> Nil {
-  ask(pool, StopRequest(deadline_milliseconds, _)) |> unwrap(Nil)
 }

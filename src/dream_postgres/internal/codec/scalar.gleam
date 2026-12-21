@@ -15,6 +15,9 @@ import gleam/float
 import gleam/int
 import gleam/result.{replace, replace_error, try}
 
+// The largest finite float4.
+const largest_float4 = 3.4028234663852886e38
+
 // --- int -----------------------------------------------------------------------
 
 pub fn accepts_int(description: TypeDescription, _lookup: TypeLookup) -> Bool {
@@ -44,18 +47,6 @@ pub fn encode_int(
         "int8",
       )
       |> replace(Binary(<<value:size(64)>>))
-  }
-}
-
-fn in_range(
-  value: Int,
-  lowest: Int,
-  highest: Int,
-  type_name: String,
-) -> Result(Nil, String) {
-  case value >= lowest && value <= highest {
-    True -> Ok(Nil)
-    False -> Error(int.to_string(value) <> " is out of range for " <> type_name)
   }
 }
 
@@ -168,13 +159,6 @@ pub fn encode_float(
   }
 }
 
-fn encode_float4(value: Float) -> Result(Cell, String) {
-  case value >. largest_float4 || value <. 0.0 -. largest_float4 {
-    True -> Error(float.to_string(value) <> " is out of range for float4")
-    False -> Ok(Binary(<<value:float-size(32)>>))
-  }
-}
-
 pub fn decode_float(
   value: Cell,
   description: TypeDescription,
@@ -191,9 +175,6 @@ pub fn decode_float(
     _ -> Error(wrong_size(description, bytes))
   }
 }
-
-// The largest finite float4.
-const largest_float4 = 3.4028234663852886e38
 
 // --- bool ----------------------------------------------------------------------
 
@@ -302,4 +283,23 @@ pub fn decode_uuid(
   use bytes <- try(binary_bytes(value))
   from_bit_array(bytes)
   |> replace_error(wrong_size(description, bytes))
+}
+
+fn in_range(
+  value: Int,
+  lowest: Int,
+  highest: Int,
+  type_name: String,
+) -> Result(Nil, String) {
+  case value >= lowest && value <= highest {
+    True -> Ok(Nil)
+    False -> Error(int.to_string(value) <> " is out of range for " <> type_name)
+  }
+}
+
+fn encode_float4(value: Float) -> Result(Cell, String) {
+  case value >. largest_float4 || value <. 0.0 -. largest_float4 {
+    True -> Error(float.to_string(value) <> " is out of range for float4")
+    False -> Ok(Binary(<<value:float-size(32)>>))
+  }
 }

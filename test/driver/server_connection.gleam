@@ -63,6 +63,52 @@ import gleam/otp/static_supervisor.{OneForOne, add, new}
 import gleam/result.{map, map_error, replace, try, try_recover}
 import gleam/string.{inspect}
 
+// Connections through a proxy -------------------------------------------------
+
+/// A connection through a test proxy, with its events, a control
+/// connection straight to the server, and an advisory lock key that no
+/// other test uses.
+pub type ProxiedConnection {
+  ProxiedConnection(
+    connection: Connection(String),
+    control: Connection(String),
+    proxy: Proxy,
+    events: Subject(ConnectionEvent(String)),
+    lock_key: Int,
+  )
+}
+
+/// What an act gave, with the proxied connection that it ran on.
+pub type ProxiedOutcome(outcome) {
+  ProxiedOutcome(proxied: ProxiedConnection, outcome: outcome)
+}
+
+// One act for several tests ---------------------------------------------------
+
+/// What an act gave, with what the setup started for it.
+pub type ActOutcome(started, outcome) {
+  ActOutcome(started: started, outcome: outcome)
+}
+
+// A connection with a control connection ---------------------------------------
+
+/// A connection straight to the server, its backend process ID, and a
+/// control connection beside it.
+pub type ControlledConnection {
+  ControlledConnection(
+    connection: Connection(String),
+    backend_pid: String,
+    control: Connection(String),
+  )
+}
+
+// Callers in their own processes ----------------------------------------------
+
+/// A process that makes one call and sends its answer back.
+pub type Caller(answer) {
+  Caller(answers: Subject(answer), pid: Pid)
+}
+
 // Configs ---------------------------------------------------------------------
 
 /// The config of a connection to localhost on `port` as `user`, over plain
@@ -172,23 +218,6 @@ pub fn host_config(
   )
 }
 
-fn login_settings_config(
-  port: Int,
-  database: String,
-  password: Password,
-  parameters: List(#(String, String)),
-) -> Result(ConnectionConfig(String), String) {
-  use config <- try(connection_config(port))
-  use login <- try(login_settings(
-    "dream",
-    database,
-    password,
-    parameters,
-    Protocol30,
-  ))
-  Ok(ConnectionConfig(..config, login:))
-}
-
 /// The config of a connection as `dream` that asks for the protocol
 /// version `protocol_version`.
 pub fn protocol_config(
@@ -263,11 +292,6 @@ pub fn cancel_timeout_config(
   ConnectionConfig(..config, cancel_timeout_milliseconds: milliseconds)
 }
 
-fn server_address(port: Int) -> Result(Address, String) {
-  address("localhost", port)
-  |> map_error(fn(error) { "could not build the address: " <> inspect(error) })
-}
-
 /// The config of a connection to localhost on `port` as `dream`, over plain
 /// TCP, whose login requires channel binding.
 pub fn required_binding_config(
@@ -283,60 +307,6 @@ pub fn required_binding_config(
     RequireChannelBinding,
   ))
   Ok(ConnectionConfig(..config, login:))
-}
-
-fn login_config(
-  user: String,
-  password: String,
-  parameters: List(#(String, String)),
-  protocol_version: ProtocolVersion,
-) -> Result(LoginConfig(String), String) {
-  login_settings(
-    user,
-    servers.database,
-    login_config.password(password),
-    parameters,
-    protocol_version,
-  )
-}
-
-fn login_settings(
-  user: String,
-  database: String,
-  password: Password,
-  parameters: List(#(String, String)),
-  protocol_version: ProtocolVersion,
-) -> Result(LoginConfig(String), String) {
-  login_settings_with(
-    user,
-    database,
-    password,
-    parameters,
-    protocol_version,
-    PreferChannelBinding,
-  )
-}
-
-fn login_settings_with(
-  user: String,
-  database: String,
-  password: Password,
-  parameters: List(#(String, String)),
-  protocol_version: ProtocolVersion,
-  channel_binding: ChannelBindingSetting,
-) -> Result(LoginConfig(String), String) {
-  login_config.new(
-    user:,
-    database:,
-    password:,
-    parameters:,
-    channel_binding:,
-    protocol_version:,
-    text: utf8_text(),
-  )
-  |> map_error(fn(error) {
-    "could not build the login config: " <> inspect(error)
-  })
 }
 
 // Started connections ---------------------------------------------------------
@@ -524,21 +494,6 @@ pub fn require_failure(
   }
 }
 
-// Connections through a proxy -------------------------------------------------
-
-/// A connection through a test proxy, with its events, a control
-/// connection straight to the server, and an advisory lock key that no
-/// other test uses.
-pub type ProxiedConnection {
-  ProxiedConnection(
-    connection: Connection(String),
-    control: Connection(String),
-    proxy: Proxy,
-    events: Subject(ConnectionEvent(String)),
-    lock_key: Int,
-  )
-}
-
 /// Starts a connection to `server` through a new proxy, with a first
 /// reconnect delay of `first_delay` milliseconds, and a control connection.
 pub fn start_proxied(
@@ -572,41 +527,6 @@ pub fn start_proxied_with_tls(
   start_proxied_configured(server, first_delay, tls_config(_, tls))
 }
 
-fn start_proxied_configured(
-  server: Server,
-  first_delay: Int,
-  configure: fn(ConnectionConfig(String)) -> ConnectionConfig(String),
-) -> Result(ProxiedConnection, String) {
-  use #(port, proxy) <- try(start_proxy(server.port))
-  start_through_proxy(server, first_delay, configure, port, proxy)
-  |> map_error(fn(error) {
-    stop_proxy(proxy)
-    error
-  })
-}
-
-fn start_through_proxy(
-  server: Server,
-  first_delay: Int,
-  configure: fn(ConnectionConfig(String)) -> ConnectionConfig(String),
-  port: Int,
-  proxy: Proxy,
-) -> Result(ProxiedConnection, String) {
-  let events = new_subject()
-  use config <- try(connection_config(port))
-  use connection <- try(start_watched(
-    config
-      |> watched_config(events, first_delay)
-      |> configure,
-    events,
-  ))
-  use control <- try(
-    start_connection(server.port) |> map_error(stop_after_error(connection, _)),
-  )
-  let lock_key = unique_lock_key()
-  Ok(ProxiedConnection(connection:, control:, proxy:, events:, lock_key:))
-}
-
 /// Stops the connection and gives `error`: for a setup that fails after it
 /// started the connection.
 pub fn stop_after_error(
@@ -622,15 +542,6 @@ pub fn stop_after_error(
 pub fn stop_proxied(proxied: ProxiedConnection) -> Result(Nil, String) {
   Ok(stop_both(proxied))
 }
-
-fn stop_both(proxied: ProxiedConnection) -> Nil {
-  stop(proxied.connection)
-  stop_proxy(proxied.proxy)
-  stop(proxied.control)
-}
-
-@external(erlang, "driver_connection_test_ffi", "unique_lock_key")
-fn unique_lock_key() -> Int
 
 /// The context of a describe whose tests each get a proxied connection:
 /// one for the tree, which gives the context its first value.
@@ -699,11 +610,6 @@ pub fn wait_for_proxied_reconnect(
   wait_for_reconnect(proxied.events) |> replace(proxied)
 }
 
-/// What an act gave, with the proxied connection that it ran on.
-pub type ProxiedOutcome(outcome) {
-  ProxiedOutcome(proxied: ProxiedConnection, outcome: outcome)
-}
-
 /// The context of a describe whose tests each check one value of one
 /// shared act: the setup starts a proxied connection and runs `act` on it
 /// once, and the teardown stops the connection. Use it when the act waits
@@ -728,24 +634,6 @@ pub fn proxied_act_setup(
     setup: fn() { start_proxied(server, first_delay) |> try(run_act(_, act)) },
     teardown: stop_proxied_outcome,
   )
-}
-
-fn run_act(
-  proxied: ProxiedConnection,
-  act: fn(ProxiedConnection) -> Result(outcome, String),
-) -> Result(ProxiedOutcome(outcome), String) {
-  act(proxied)
-  |> map(ProxiedOutcome(proxied, _))
-  |> map_error(fn(error) {
-    stop_both(proxied)
-    error
-  })
-}
-
-fn stop_proxied_outcome(
-  shared: ProxiedOutcome(outcome),
-) -> Result(Nil, String) {
-  stop_proxied(shared.proxied)
 }
 
 /// Takes the advisory lock `proxied.lock_key` on the control connection. A
@@ -818,14 +706,6 @@ pub fn break_session(
   }
 }
 
-fn wait_for_event(
-  proxied: ProxiedConnection,
-) -> Result(ProxiedConnection, String) {
-  next_event(proxied.events)
-  |> replace(proxied)
-  |> map_error(fn(_timeout) { "no event within 5 seconds" })
-}
-
 /// A hook that sends `bytes` to the client as if the server sent them, and
 /// waits until the server parameter `name` is `value`.
 pub fn inject_and_wait_for_parameter(
@@ -837,13 +717,6 @@ pub fn inject_and_wait_for_parameter(
     inject(proxied.proxy, bytes)
     wait_for_parameter(proxied.connection, name, value) |> replace(proxied)
   }
-}
-
-// One act for several tests ---------------------------------------------------
-
-/// What an act gave, with what the setup started for it.
-pub type ActOutcome(started, outcome) {
-  ActOutcome(started: started, outcome: outcome)
 }
 
 /// The context of a describe whose tests each check one value of one
@@ -860,18 +733,6 @@ pub fn act_setup(
     setup: fn() { start() |> try(run_shared_act(_, stop, act)) },
     teardown: fn(shared: ActOutcome(started, outcome)) { stop(shared.started) },
   )
-}
-
-fn run_shared_act(
-  started: started,
-  stop: fn(started) -> Result(Nil, String),
-  act: fn(started) -> Result(outcome, String),
-) -> Result(ActOutcome(started, outcome), String) {
-  act(started)
-  |> map(ActOutcome(started, _))
-  |> try_recover(fn(error) {
-    stop(started) |> try(fn(_stopped) { Error(error) })
-  })
 }
 
 /// An `act_setup` whose act runs on a new connection to `server`.
@@ -941,18 +802,6 @@ pub fn start_in_transaction(
   run_control_simple_query(connection, "BEGIN")
   |> replace(connection)
   |> map_error(stop_after_error(connection, _))
-}
-
-// A connection with a control connection ---------------------------------------
-
-/// A connection straight to the server, its backend process ID, and a
-/// control connection beside it.
-pub type ControlledConnection {
-  ControlledConnection(
-    connection: Connection(String),
-    backend_pid: String,
-    control: Connection(String),
-  )
 }
 
 /// Starts a connection to `server`, asks for its backend process ID, and
@@ -1075,17 +924,6 @@ pub fn lock_waiter_pid(
   query_text(control, lock_waiters(key, "pid::text"))
 }
 
-fn single_text(
-  answer: Result(List(Outcome(String)), SimpleQueryError(String)),
-) -> Result(String, String) {
-  case answer {
-    Ok([Outcome(result: CommandResult(rows: [[Text(bytes)]], ..), ..)]) ->
-      bit_array.to_string(bytes)
-      |> map_error(fn(_nil) { "expected UTF-8 text" })
-    other -> Error("expected one text cell: " <> inspect(other))
-  }
-}
-
 /// Ends the backend of `pid` from the control connection. The server sends
 /// it the FATAL error 57P01, then closes its socket.
 pub fn terminate_backend(
@@ -1112,12 +950,6 @@ pub fn suspend_connection(connection: Connection(String)) -> Nil {
 pub fn resume_connection(connection: Connection(String)) -> Nil {
   resume(pid_of(connection))
 }
-
-@external(erlang, "sys", "suspend")
-fn suspend(pid: Pid) -> Nil
-
-@external(erlang, "sys", "resume")
-fn resume(pid: Pid) -> Nil
 
 /// The process of a connection.
 @external(erlang, "driver_connection_test_ffi", "pid_of")
@@ -1176,28 +1008,6 @@ pub fn wait_for_idle_backend(
   wait_for_text(control, sql, "idle", now_milliseconds() + 30_000)
 }
 
-fn wait_for_text(
-  control: Connection(String),
-  sql: String,
-  text: String,
-  deadline: Int,
-) -> Result(Nil, String) {
-  let reached = query_text(control, sql) == Ok(text)
-  let expired = now_milliseconds() > deadline
-  case reached, expired {
-    True, _ -> Ok(Nil)
-    False, True ->
-      Error(
-        "the answer to "
-        <> sql
-        <> " did not become "
-        <> text
-        <> " within 30 seconds",
-      )
-    False, False -> wait_for_text(control, sql, text, deadline)
-  }
-}
-
 /// Waits until one session of the server waits for the advisory lock
 /// `key`. It asks the control connection again each time: no sleep.
 pub fn wait_for_lock_waiter(
@@ -1223,29 +1033,6 @@ pub fn wait_for_table_waiter(
   wait_for_one(control, sql, now_milliseconds() + 5000)
 }
 
-fn lock_waiters(key: Int, column: String) -> String {
-  "SELECT "
-  <> column
-  <> " FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = "
-  <> to_string(key)
-}
-
-fn wait_for_one(
-  control: Connection(String),
-  sql: String,
-  deadline: Int,
-) -> Result(Nil, String) {
-  let answer = run_simple_query(control, statement(sql), Within(5000))
-  let expired = now_milliseconds() > deadline
-  case answer, expired {
-    Ok([Outcome(result: CommandResult(rows: [[Text(<<"1">>)]], ..), ..)]), _ ->
-      Ok(Nil)
-    Error(error), _ -> Error("could not ask for waiters: " <> inspect(error))
-    _, True -> Error("no session waited within 5 seconds: " <> sql)
-    _, False -> wait_for_one(control, sql, deadline)
-  }
-}
-
 /// Asks for the server parameter `name` until it is `value`. A snapshot
 /// request comes after the bytes that came before it, so once the value is
 /// there, the process handled all of them. No sleep.
@@ -1255,28 +1042,6 @@ pub fn wait_for_parameter(
   value: String,
 ) -> Result(Nil, String) {
   wait_for_value(connection, name, value, now_milliseconds() + 5000)
-}
-
-fn wait_for_value(
-  connection: Connection(String),
-  name: String,
-  value: String,
-  deadline: Int,
-) -> Result(Nil, String) {
-  let reached = server_parameter(connection, name) == Ok(Some(value))
-  let expired = now_milliseconds() > deadline
-  case reached, expired {
-    True, _ -> Ok(Nil)
-    False, True ->
-      Error(
-        "the parameter "
-        <> name
-        <> " did not become "
-        <> value
-        <> " within 5 seconds",
-      )
-    False, False -> wait_for_value(connection, name, value, deadline)
-  }
 }
 
 /// Asks for the transaction status `count` times more, so a request that
@@ -1291,13 +1056,6 @@ pub fn ask_transaction_status(
     Ok(_status), 0 -> Ok(Nil)
     Ok(_status), _ -> ask_transaction_status(connection, count - 1)
   }
-}
-
-// Callers in their own processes ----------------------------------------------
-
-/// A process that makes one call and sends its answer back.
-pub type Caller(answer) {
-  Caller(answers: Subject(answer), pid: Pid)
 }
 
 /// Starts a process, not linked to the test, that makes `call` and sends
@@ -1319,11 +1077,6 @@ pub fn start_announced_caller(
   receive(calling, 5000)
   |> replace(caller)
   |> map_error(fn(_timeout) { "the caller did not start within 5 seconds" })
-}
-
-fn announce_and_call(call: fn() -> answer, calling: Subject(Nil)) -> answer {
-  send(calling, Nil)
-  call()
 }
 
 /// The answer of the caller, or an error after 5 seconds.
@@ -1353,11 +1106,6 @@ pub fn start_in_ended_owner(start: fn() -> answer) -> Result(answer, String) {
   spawn_unlinked(fn() { owner_body(start, answers) })
   receive(answers, 5000)
   |> map_error(fn(_timeout) { "the owner gave no answer within 5 seconds" })
-}
-
-fn owner_body(start: fn() -> answer, answers: Subject(answer)) -> Nil {
-  trap_exits(True)
-  send(answers, start())
 }
 
 // Supervised connections -------------------------------------------------------
@@ -1391,6 +1139,258 @@ pub fn supervised_connection_setup(
 /// context setup.
 pub fn stop_supervisor(supervisor: Pid) -> Result(Nil, String) {
   Ok(stop_process(supervisor))
+}
+
+fn login_settings_config(
+  port: Int,
+  database: String,
+  password: Password,
+  parameters: List(#(String, String)),
+) -> Result(ConnectionConfig(String), String) {
+  use config <- try(connection_config(port))
+  use login <- try(login_settings(
+    "dream",
+    database,
+    password,
+    parameters,
+    Protocol30,
+  ))
+  Ok(ConnectionConfig(..config, login:))
+}
+
+fn server_address(port: Int) -> Result(Address, String) {
+  address("localhost", port)
+  |> map_error(fn(error) { "could not build the address: " <> inspect(error) })
+}
+
+fn login_config(
+  user: String,
+  password: String,
+  parameters: List(#(String, String)),
+  protocol_version: ProtocolVersion,
+) -> Result(LoginConfig(String), String) {
+  login_settings(
+    user,
+    servers.database,
+    login_config.password(password),
+    parameters,
+    protocol_version,
+  )
+}
+
+fn login_settings(
+  user: String,
+  database: String,
+  password: Password,
+  parameters: List(#(String, String)),
+  protocol_version: ProtocolVersion,
+) -> Result(LoginConfig(String), String) {
+  login_settings_with(
+    user,
+    database,
+    password,
+    parameters,
+    protocol_version,
+    PreferChannelBinding,
+  )
+}
+
+fn login_settings_with(
+  user: String,
+  database: String,
+  password: Password,
+  parameters: List(#(String, String)),
+  protocol_version: ProtocolVersion,
+  channel_binding: ChannelBindingSetting,
+) -> Result(LoginConfig(String), String) {
+  login_config.new(
+    user:,
+    database:,
+    password:,
+    parameters:,
+    channel_binding:,
+    protocol_version:,
+    text: utf8_text(),
+  )
+  |> map_error(fn(error) {
+    "could not build the login config: " <> inspect(error)
+  })
+}
+
+fn start_proxied_configured(
+  server: Server,
+  first_delay: Int,
+  configure: fn(ConnectionConfig(String)) -> ConnectionConfig(String),
+) -> Result(ProxiedConnection, String) {
+  use #(port, proxy) <- try(start_proxy(server.port))
+  start_through_proxy(server, first_delay, configure, port, proxy)
+  |> map_error(fn(error) {
+    stop_proxy(proxy)
+    error
+  })
+}
+
+fn start_through_proxy(
+  server: Server,
+  first_delay: Int,
+  configure: fn(ConnectionConfig(String)) -> ConnectionConfig(String),
+  port: Int,
+  proxy: Proxy,
+) -> Result(ProxiedConnection, String) {
+  let events = new_subject()
+  use config <- try(connection_config(port))
+  use connection <- try(start_watched(
+    config
+      |> watched_config(events, first_delay)
+      |> configure,
+    events,
+  ))
+  use control <- try(
+    start_connection(server.port) |> map_error(stop_after_error(connection, _)),
+  )
+  let lock_key = unique_lock_key()
+  Ok(ProxiedConnection(connection:, control:, proxy:, events:, lock_key:))
+}
+
+fn stop_both(proxied: ProxiedConnection) -> Nil {
+  stop(proxied.connection)
+  stop_proxy(proxied.proxy)
+  stop(proxied.control)
+}
+
+@external(erlang, "driver_connection_test_ffi", "unique_lock_key")
+fn unique_lock_key() -> Int
+
+fn run_act(
+  proxied: ProxiedConnection,
+  act: fn(ProxiedConnection) -> Result(outcome, String),
+) -> Result(ProxiedOutcome(outcome), String) {
+  act(proxied)
+  |> map(ProxiedOutcome(proxied, _))
+  |> map_error(fn(error) {
+    stop_both(proxied)
+    error
+  })
+}
+
+fn stop_proxied_outcome(
+  shared: ProxiedOutcome(outcome),
+) -> Result(Nil, String) {
+  stop_proxied(shared.proxied)
+}
+
+fn wait_for_event(
+  proxied: ProxiedConnection,
+) -> Result(ProxiedConnection, String) {
+  next_event(proxied.events)
+  |> replace(proxied)
+  |> map_error(fn(_timeout) { "no event within 5 seconds" })
+}
+
+fn run_shared_act(
+  started: started,
+  stop: fn(started) -> Result(Nil, String),
+  act: fn(started) -> Result(outcome, String),
+) -> Result(ActOutcome(started, outcome), String) {
+  act(started)
+  |> map(ActOutcome(started, _))
+  |> try_recover(fn(error) {
+    stop(started) |> try(fn(_stopped) { Error(error) })
+  })
+}
+
+fn single_text(
+  answer: Result(List(Outcome(String)), SimpleQueryError(String)),
+) -> Result(String, String) {
+  case answer {
+    Ok([Outcome(result: CommandResult(rows: [[Text(bytes)]], ..), ..)]) ->
+      bit_array.to_string(bytes)
+      |> map_error(fn(_nil) { "expected UTF-8 text" })
+    other -> Error("expected one text cell: " <> inspect(other))
+  }
+}
+
+@external(erlang, "sys", "suspend")
+fn suspend(pid: Pid) -> Nil
+
+@external(erlang, "sys", "resume")
+fn resume(pid: Pid) -> Nil
+
+fn wait_for_text(
+  control: Connection(String),
+  sql: String,
+  text: String,
+  deadline: Int,
+) -> Result(Nil, String) {
+  let reached = query_text(control, sql) == Ok(text)
+  let expired = now_milliseconds() > deadline
+  case reached, expired {
+    True, _ -> Ok(Nil)
+    False, True ->
+      Error(
+        "the answer to "
+        <> sql
+        <> " did not become "
+        <> text
+        <> " within 30 seconds",
+      )
+    False, False -> wait_for_text(control, sql, text, deadline)
+  }
+}
+
+fn lock_waiters(key: Int, column: String) -> String {
+  "SELECT "
+  <> column
+  <> " FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = "
+  <> to_string(key)
+}
+
+fn wait_for_one(
+  control: Connection(String),
+  sql: String,
+  deadline: Int,
+) -> Result(Nil, String) {
+  let answer = run_simple_query(control, statement(sql), Within(5000))
+  let expired = now_milliseconds() > deadline
+  case answer, expired {
+    Ok([Outcome(result: CommandResult(rows: [[Text(<<"1">>)]], ..), ..)]), _ ->
+      Ok(Nil)
+    Error(error), _ -> Error("could not ask for waiters: " <> inspect(error))
+    _, True -> Error("no session waited within 5 seconds: " <> sql)
+    _, False -> wait_for_one(control, sql, deadline)
+  }
+}
+
+fn wait_for_value(
+  connection: Connection(String),
+  name: String,
+  value: String,
+  deadline: Int,
+) -> Result(Nil, String) {
+  let reached = server_parameter(connection, name) == Ok(Some(value))
+  let expired = now_milliseconds() > deadline
+  case reached, expired {
+    True, _ -> Ok(Nil)
+    False, True ->
+      Error(
+        "the parameter "
+        <> name
+        <> " did not become "
+        <> value
+        <> " within 5 seconds",
+      )
+    False, False -> wait_for_value(connection, name, value, deadline)
+  }
+}
+
+fn announce_and_call(call: fn() -> answer, calling: Subject(Nil)) -> answer {
+  send(calling, Nil)
+  call()
+}
+
+fn owner_body(start: fn() -> answer, answers: Subject(answer)) -> Nil {
+  trap_exits(True)
+  send(answers, start())
 }
 
 @external(erlang, "driver_parity_ffi", "stop_process")

@@ -35,14 +35,18 @@ pub fn tests() -> TestSuite {
 fn on_a_server_tests() {
   group("on a server", [
     it("a query that passes its timeout is QueryTimeout", fn() {
-      // Act and assert
-      server_pools.config(first_driver_server.port)
-      |> query_timeout(TimeoutAfter(milliseconds: 200))
-      |> should
-      |> run_on_started_pool(fn(connection) {
-        query("SELECT 1 FROM pg_sleep(0.5)")
-        |> one(single(int), connection)
-      })
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> query_timeout(TimeoutAfter(milliseconds: 200))
+        |> should
+        |> run_on_started_pool(fn(connection) {
+          query("SELECT 1 FROM pg_sleep(0.5)")
+          |> one(single(int), connection)
+        })
+
+      // Assert
+      actual_value
       |> be_error()
       |> have_cause()
       |> have_reason()
@@ -50,48 +54,60 @@ fn on_a_server_tests() {
       |> or_fail_with("Expected QueryTimeout after 200 ms")
     }),
     it("a query with no timeout runs past the old limit", fn() {
-      // Act and assert
-      server_pools.config(first_driver_server.port)
-      |> query_timeout(TimeoutAfter(milliseconds: 200))
-      |> query_timeout(NoTimeout)
-      |> should
-      |> run_on_started_pool(fn(connection) {
-        query("SELECT 1 FROM pg_sleep(0.5)")
-        |> one(single(int), connection)
-      })
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> query_timeout(TimeoutAfter(milliseconds: 200))
+        |> query_timeout(NoTimeout)
+        |> should
+        |> run_on_started_pool(fn(connection) {
+          query("SELECT 1 FROM pg_sleep(0.5)")
+          |> one(single(int), connection)
+        })
+
+      // Assert
+      actual_value
       |> be_ok()
       |> be_equal(1)
       |> or_fail_with("Expected the query to run for 500 ms with no timeout")
     }),
     it("run_sql with no timeout runs past the old limit", fn() {
-      // Act and assert
-      server_pools.config(first_driver_server.port)
-      |> query_timeout(NoTimeout)
-      |> should
-      |> run_on_started_pool(fn(connection) {
-        run_sql("SELECT pg_sleep(0.5)", connection)
-      })
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> query_timeout(NoTimeout)
+        |> should
+        |> run_on_started_pool(fn(connection) {
+          run_sql("SELECT pg_sleep(0.5)", connection)
+        })
+
+      // Assert
+      actual_value
       |> be_ok()
       |> be_equal(Nil)
       |> or_fail_with("Expected run_sql to run for 500 ms with no timeout")
     }),
     it("a transaction with no timeout runs a step past the old limit", fn() {
-      // Act and assert
-      server_pools.config(first_driver_server.port)
-      |> query_timeout(NoTimeout)
-      |> should
-      |> run_on_started_pool(fn(connection) {
-        transaction(
-          connection,
-          database: identity,
-          rollback_also_failed: keep_both_errors,
-        )
-        |> step(fn(transaction_connection) {
-          query("SELECT 1 FROM pg_sleep(0.5)")
-          |> one(single(int), transaction_connection)
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> query_timeout(NoTimeout)
+        |> should
+        |> run_on_started_pool(fn(connection) {
+          transaction(
+            connection,
+            database: identity,
+            rollback_also_failed: keep_both_errors,
+          )
+          |> step(fn(transaction_connection) {
+            query("SELECT 1 FROM pg_sleep(0.5)")
+            |> one(single(int), transaction_connection)
+          })
+          |> commit
         })
-        |> commit
-      })
+
+      // Assert
+      actual_value
       |> be_ok()
       |> be_equal(1)
       |> or_fail_with("Expected the step to run for 500 ms with no timeout")
@@ -100,22 +116,26 @@ fn on_a_server_tests() {
       // Arrange
       let messages = new_subject()
 
-      // Act and assert
-      server_pools.config(first_driver_server.port)
-      |> query_timeout(NoTimeout)
-      |> should
-      |> collect_with_listener_of(
-        messages,
-        within: 500,
-        work: fn(started_listener, connection) {
-          use _subscription <- try(listen(
-            started_listener,
-            "untimed_jobs",
-            messages,
-          ))
-          run_sql("NOTIFY untimed_jobs, 'hello'", connection)
-        },
-      )
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> query_timeout(NoTimeout)
+        |> should
+        |> collect_with_listener_of(
+          messages,
+          within: 500,
+          work: fn(started_listener, connection) {
+            use _subscription <- try(listen(
+              started_listener,
+              "untimed_jobs",
+              messages,
+            ))
+            run_sql("NOTIFY untimed_jobs, 'hello'", connection)
+          },
+        )
+
+      // Assert
+      actual_value
       |> extract_listen_payloads()
       |> be_equal([#("untimed_jobs", "hello")])
       |> or_fail_with("Expected the notification with no timeout")
@@ -126,10 +146,14 @@ fn on_a_server_tests() {
 fn refused_timeout_tests() {
   group("a timeout below 1 ms", [
     it("a query timeout of 0 ms is InvalidConfig at start", fn() {
-      // Act and assert
-      server_pools.config(first_driver_server.port)
-      |> query_timeout(TimeoutAfter(milliseconds: 0))
-      |> start_pool
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> query_timeout(TimeoutAfter(milliseconds: 0))
+        |> start_pool
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()
@@ -138,10 +162,14 @@ fn refused_timeout_tests() {
       |> or_fail_with("Expected InvalidQueryTimeout(0) at start")
     }),
     it("a negative query timeout is InvalidConfig at start", fn() {
-      // Act and assert
-      server_pools.config(first_driver_server.port)
-      |> query_timeout(TimeoutAfter(milliseconds: -5))
-      |> start_pool
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> query_timeout(TimeoutAfter(milliseconds: -5))
+        |> start_pool
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()
@@ -150,10 +178,14 @@ fn refused_timeout_tests() {
       |> or_fail_with("Expected InvalidQueryTimeout(-5) at start")
     }),
     it("a query timeout of 0 ms is InvalidConfig at supervised_pool", fn() {
-      // Act and assert
-      server_pools.config(first_driver_server.port)
-      |> query_timeout(TimeoutAfter(milliseconds: 0))
-      |> supervised_pool(name: create_pool_name("refused_query_timeout"))
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> query_timeout(TimeoutAfter(milliseconds: 0))
+        |> supervised_pool(name: create_pool_name("refused_query_timeout"))
+
+      // Assert
+      actual_value
       |> should
       |> be_error()
       |> have_cause()

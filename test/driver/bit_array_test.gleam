@@ -47,10 +47,14 @@ fn sized_integer_tests() {
       // Arrange
       let bytes = <<255, 255, 255, 255>>
 
-      // Act and Assert
-      bytes
-      |> should
-      |> extract_unsigned_integer(bits: 32)
+      // Act
+      let actual_value =
+        bytes
+        |> should
+        |> extract_unsigned_integer(bits: 32)
+
+      // Assert
+      actual_value
       |> be_equal(4_294_967_295)
       |> or_fail_with("Expected 4294967295")
     }),
@@ -73,10 +77,14 @@ fn signed_integer_tests() {
       // Arrange
       let bytes = <<255, 255, 255, 255>>
 
-      // Act and Assert
-      bytes
-      |> should
-      |> extract_signed_integer(bits: 32)
+      // Act
+      let actual_value =
+        bytes
+        |> should
+        |> extract_signed_integer(bits: 32)
+
+      // Assert
+      actual_value
       |> be_equal(-1)
       |> or_fail_with("Expected -1")
     }),
@@ -84,10 +92,14 @@ fn signed_integer_tests() {
       // Arrange
       let bytes = <<255, 254>>
 
-      // Act and Assert
-      bytes
-      |> should
-      |> extract_signed_integer(bits: 16)
+      // Act
+      let actual_value =
+        bytes
+        |> should
+        |> extract_signed_integer(bits: 16)
+
+      // Assert
+      actual_value
       |> be_equal(-2)
       |> or_fail_with("Expected -2")
     }),
@@ -110,10 +122,14 @@ fn float_tests() {
       // Arrange
       let bytes = <<64, 32, 0, 0>>
 
-      // Act and Assert
-      bytes
-      |> should
-      |> extract_float(bits: 32)
+      // Act
+      let actual_value =
+        bytes
+        |> should
+        |> extract_float(bits: 32)
+
+      // Assert
+      actual_value
       |> be_equal(2.5)
       |> or_fail_with("Expected 2.5")
     }),
@@ -126,10 +142,14 @@ fn byte_slice_tests() {
       // Arrange
       let bytes = <<3:32, "abcdef":utf8>>
 
-      // Act and Assert
-      bytes
-      |> should
-      |> extract_length_prefixed_bytes
+      // Act
+      let actual_value =
+        bytes
+        |> should
+        |> extract_length_prefixed_bytes
+
+      // Assert
+      actual_value
       |> be_equal(<<"abc":utf8>>)
       |> or_fail_with("Expected the first three bytes")
     }),
@@ -137,10 +157,14 @@ fn byte_slice_tests() {
       // Arrange
       let bytes = <<"abcdef":utf8>>
 
-      // Act and Assert
-      bytes
-      |> should
-      |> split_bytes(at: 2)
+      // Act
+      let actual_value =
+        bytes
+        |> should
+        |> split_bytes(at: 2)
+
+      // Assert
+      actual_value
       |> be_ok
       |> be_equal(#(<<"ab":utf8>>, <<"cdef":utf8>>))
       |> or_fail_with("Expected the bytes after the first two")
@@ -149,10 +173,14 @@ fn byte_slice_tests() {
       // Arrange
       let bytes = <<"ab":utf8>>
 
-      // Act and Assert
-      bytes
-      |> should
-      |> split_bytes(at: 3)
+      // Act
+      let actual_value =
+        bytes
+        |> should
+        |> split_bytes(at: 3)
+
+      // Assert
+      actual_value
       |> be_error
       |> be_equal(Nil)
       |> or_fail_with("Expected no match for a slice of 3 bytes out of 2")
@@ -162,10 +190,14 @@ fn byte_slice_tests() {
       let size = -1
       let bytes = <<"ab":utf8>>
 
-      // Act and Assert
-      bytes
-      |> should
-      |> split_bytes(at: size)
+      // Act
+      let actual_value =
+        bytes
+        |> should
+        |> split_bytes(at: size)
+
+      // Assert
+      actual_value
       |> be_error
       |> be_equal(Nil)
       |> or_fail_with("Expected no match for a slice of size -1")

@@ -157,14 +157,18 @@ pub fn tests() -> TestSuite {
             |> definition.parameter(codec_to_hidden(nullable(codec.text)), None)
             |> definition.parameter(codec_to_hidden(codec.numeric), "9.5")
 
-          // Act and assert
-          subject
-          |> should
-          |> write_parameters([
-            int4(),
-            type_catalog.text(),
-            type_catalog.numeric(),
-          ])
+          // Act
+          let actual_value =
+            subject
+            |> should
+            |> write_parameters([
+              int4(),
+              type_catalog.text(),
+              type_catalog.numeric(),
+            ])
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal(
             WrittenParameters(
@@ -183,10 +187,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = definition.query("SELECT $1, $2")
 
-        // Act and assert
-        subject
-        |> should
-        |> write_parameters([int4(), int4()])
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> write_parameters([int4(), int4()])
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(ParameterCountMismatch(expected: 2, got: 0))
         |> or_fail_with("Expected a count mismatch of 2 expected and 0 given")
@@ -201,10 +209,14 @@ pub fn tests() -> TestSuite {
           |> definition.parameter(codec_to_hidden(nullable(codec.text)), None)
           |> definition.parameter(codec_to_hidden(codec.numeric), "9.5")
 
-        // Act and assert
-        subject
-        |> should
-        |> write_parameters([int4()])
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> write_parameters([int4()])
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(ParameterCountMismatch(expected: 1, got: 3))
         |> or_fail_with("Expected a count mismatch of 1 expected and 3 given")
@@ -219,14 +231,18 @@ pub fn tests() -> TestSuite {
           |> definition.parameter(codec_to_hidden(nullable(codec.text)), None)
           |> definition.parameter(codec_to_hidden(codec.numeric), "9.5")
 
-        // Act and assert
-        subject
-        |> should
-        |> write_parameters([
-          int4(),
-          int4(),
-          type_catalog.numeric(),
-        ])
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> write_parameters([
+            int4(),
+            int4(),
+            type_catalog.numeric(),
+          ])
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(ParameterTypeMismatch(
           position: 2,
@@ -241,10 +257,14 @@ pub fn tests() -> TestSuite {
           definition.query("SELECT $1")
           |> definition.parameter(codec_to_hidden(int), 40_000)
 
-        // Act and assert
-        subject
-        |> should
-        |> write_parameters([int2()])
+        // Act
+        let actual_value =
+          subject
+          |> should
+          |> write_parameters([int2()])
+
+        // Assert
+        actual_value
         |> be_error()
         |> be_equal(EncodeFailed(
           position: 1,

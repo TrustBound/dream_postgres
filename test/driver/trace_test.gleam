@@ -56,18 +56,6 @@ import matchers/extract_command_rows.{extract_command_rows}
 import matchers/extract_span_attribute.{extract_span_attribute}
 import matchers/extract_span_name.{extract_span_name}
 
-/// The tests of the spans of statements.
-pub fn tests() -> TestSuite {
-  install_test_tracer()
-  group("the span of a statement", [
-    statement_tests(),
-    copy_tests(),
-    prepare_warning_tests(),
-    span_tests(),
-    fixed_statement_tests(),
-  ])
-}
-
 // The driver's own statements: one act -----------------------------------------
 
 /// The spans of every process while a proxied pool runs health checks, a
@@ -81,6 +69,42 @@ type FixedStatementRun {
     listener_proxy: Proxy,
     spans: List(RecordedSpan),
   )
+}
+
+const port = "5441"
+
+/// A statement that raises one warning, of the default code 01000.
+const warning_sql = "DO $$BEGIN RAISE WARNING 'late'; END$$"
+
+/// A statement that raises the warnings 01003 and 01004, then a notice of
+/// the code 00000.
+const several_warnings_sql =
+  "DO $$BEGIN RAISE WARNING 'first' USING ERRCODE = '01003'; RAISE WARNING 'second' USING ERRCODE = '01004'; RAISE NOTICE 'plain'; END$$"
+
+/// A statement that raises a warning, then fails.
+const warns_then_fails_sql =
+  "DO $$BEGIN RAISE WARNING 'disk almost full'; RAISE EXCEPTION 'boom'; END$$"
+
+/// Makes a function that warns, for a COPY of its result.
+const warning_function_sql =
+  "CREATE OR REPLACE FUNCTION pg_temp.warn() RETURNS int LANGUAGE plpgsql AS $$BEGIN RAISE WARNING 'copied'; RETURN 1; END$$"
+
+/// A COPY of the result of the function that warns.
+const warning_copy_sql = "COPY (SELECT pg_temp.warn()) TO STDOUT"
+
+/// A statement that raises a notice of the code 00000 only.
+const notice_sql = "DO $$BEGIN RAISE NOTICE 'plain'; END$$"
+
+/// The tests of the spans of statements.
+pub fn tests() -> TestSuite {
+  install_test_tracer()
+  group("the span of a statement", [
+    statement_tests(),
+    copy_tests(),
+    prepare_warning_tests(),
+    span_tests(),
+    fixed_statement_tests(),
+  ])
 }
 
 fn watch_fixed_statement() -> Result(FixedStatementRun, String) {
@@ -135,7 +159,11 @@ fn fixed_statement_tests() -> TestSuite {
       it(
         "leaves only the caller's statement with a span",
         fn(outcome: FixedStatementRun) {
-          outcome.spans
+          // Act
+          let actual_value = outcome.spans
+
+          // Assert
+          actual_value
           |> should
           |> be_equal([
             RecordedSpan(
@@ -159,36 +187,13 @@ fn fixed_statement_tests() -> TestSuite {
   )
 }
 
-const port = "5441"
-
-/// A statement that raises one warning, of the default code 01000.
-const warning_sql = "DO $$BEGIN RAISE WARNING 'late'; END$$"
-
-/// A statement that raises the warnings 01003 and 01004, then a notice of
-/// the code 00000.
-const several_warnings_sql =
-  "DO $$BEGIN RAISE WARNING 'first' USING ERRCODE = '01003'; RAISE WARNING 'second' USING ERRCODE = '01004'; RAISE NOTICE 'plain'; END$$"
-
-/// A statement that raises a warning, then fails.
-const warns_then_fails_sql =
-  "DO $$BEGIN RAISE WARNING 'disk almost full'; RAISE EXCEPTION 'boom'; END$$"
-
-/// Makes a function that warns, for a COPY of its result.
-const warning_function_sql =
-  "CREATE OR REPLACE FUNCTION pg_temp.warn() RETURNS int LANGUAGE plpgsql AS $$BEGIN RAISE WARNING 'copied'; RETURN 1; END$$"
-
-/// A COPY of the result of the function that warns.
-const warning_copy_sql = "COPY (SELECT pg_temp.warn()) TO STDOUT"
-
-/// A statement that raises a notice of the code 00000 only.
-const notice_sql = "DO $$BEGIN RAISE NOTICE 'plain'; END$$"
-
 fn statement_tests() -> TestSuite {
   describe("of a statement", connection_setup(first_driver_server), [
     it(
       "is named after the statement's name",
       fn(connection: Connection(String)) {
-        {
+        // Act
+        let actual_value = {
           record_spans_here()
           use _outcome <- try(
             run(
@@ -202,6 +207,9 @@ fn statement_tests() -> TestSuite {
           )
           next_span()
         }
+
+        // Assert
+        actual_value
         |> should
         |> be_equal(
           Ok(RecordedSpan(
@@ -225,7 +233,8 @@ fn statement_tests() -> TestSuite {
     it(
       "records a warning's code as its status code and stays OK",
       fn(connection: Connection(String)) {
-        {
+        // Act
+        let actual_value = {
           record_spans_here()
           use _outcome <- try(
             run(connection, statement(warning_sql), [], [], Within(5000))
@@ -233,6 +242,9 @@ fn statement_tests() -> TestSuite {
           )
           next_span()
         }
+
+        // Assert
+        actual_value
         |> should
         |> be_equal(
           Ok(RecordedSpan(
@@ -256,7 +268,8 @@ fn statement_tests() -> TestSuite {
     it(
       "records the code of the last of several warnings",
       fn(connection: Connection(String)) {
-        {
+        // Act
+        let actual_value = {
           record_spans_here()
           use _outcome <- try(
             run(
@@ -270,6 +283,9 @@ fn statement_tests() -> TestSuite {
           )
           next_span()
         }
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> extract_span_attribute(key: "db.response.status_code")
@@ -280,7 +296,8 @@ fn statement_tests() -> TestSuite {
     it(
       "records no status code for a notice that is no warning",
       fn(connection: Connection(String)) {
-        {
+        // Act
+        let actual_value = {
           record_spans_here()
           use _outcome <- try(
             run(connection, statement(notice_sql), [], [], Within(5000))
@@ -288,6 +305,9 @@ fn statement_tests() -> TestSuite {
           )
           next_span()
         }
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> extract_span_attribute(key: "db.response.status_code")
@@ -298,7 +318,8 @@ fn statement_tests() -> TestSuite {
     it(
       "records no warning of a failed statement on the next statement",
       fn(connection: Connection(String)) {
-        {
+        // Act
+        let actual_value = {
           record_spans_here()
           use Nil <- try(
             expect_failure(run(
@@ -316,6 +337,9 @@ fn statement_tests() -> TestSuite {
           use _failed_span <- try(next_span())
           next_span()
         }
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> extract_span_attribute(key: "db.response.status_code")
@@ -324,7 +348,8 @@ fn statement_tests() -> TestSuite {
       },
     ),
     it("records no parameter value", fn(connection: Connection(String)) {
-      {
+      // Act
+      let actual_value = {
         record_spans_here()
         use _outcome <- try(
           run(
@@ -338,6 +363,9 @@ fn statement_tests() -> TestSuite {
         )
         next_span()
       }
+
+      // Assert
+      actual_value
       |> should
       |> be_equal(
         Ok(RecordedSpan(
@@ -359,7 +387,8 @@ fn statement_tests() -> TestSuite {
     it(
       "of a simple query records no text, and the operation of its statement",
       fn(connection: Connection(String)) {
-        {
+        // Act
+        let actual_value = {
           record_spans_here()
           use _outcomes <- try(
             run_simple_query(
@@ -371,6 +400,9 @@ fn statement_tests() -> TestSuite {
           )
           next_span()
         }
+
+        // Assert
+        actual_value
         |> should
         |> be_equal(
           Ok(RecordedSpan(
@@ -392,7 +424,8 @@ fn statement_tests() -> TestSuite {
     it(
       "of a simple query of two statements records no operation",
       fn(connection: Connection(String)) {
-        {
+        // Act
+        let actual_value = {
           record_spans_here()
           use _outcomes <- try(
             run_simple_query(
@@ -404,6 +437,9 @@ fn statement_tests() -> TestSuite {
           )
           next_span()
         }
+
+        // Assert
+        actual_value
         |> should
         |> be_equal(
           Ok(RecordedSpan(
@@ -424,7 +460,8 @@ fn statement_tests() -> TestSuite {
     it(
       "of a prepare records the text and no operation",
       fn(connection: Connection(String)) {
-        {
+        // Act
+        let actual_value = {
           record_spans_here()
           use _description <- try(
             prepare(connection, statement("SELECT $1::int"), Within(5000))
@@ -432,6 +469,9 @@ fn statement_tests() -> TestSuite {
           )
           next_span()
         }
+
+        // Assert
+        actual_value
         |> should
         |> be_equal(
           Ok(RecordedSpan(
@@ -453,7 +493,8 @@ fn statement_tests() -> TestSuite {
     it(
       "of a refused statement has its SQLSTATE and the status Error",
       fn(connection: Connection(String)) {
-        {
+        // Act
+        let actual_value = {
           record_spans_here()
           use Nil <- try(
             expect_failure(run(
@@ -466,6 +507,9 @@ fn statement_tests() -> TestSuite {
           )
           next_span()
         }
+
+        // Assert
+        actual_value
         |> should
         |> be_equal(
           Ok(RecordedSpan(
@@ -489,7 +533,8 @@ fn statement_tests() -> TestSuite {
     it(
       "of a request that fails in the driver has the error's name",
       fn(connection: Connection(String)) {
-        {
+        // Act
+        let actual_value = {
           record_spans_here()
           use Nil <- try(
             expect_failure(prepare(
@@ -500,6 +545,9 @@ fn statement_tests() -> TestSuite {
           )
           next_span()
         }
+
+        // Assert
+        actual_value
         |> should
         |> be_equal(
           Ok(RecordedSpan(
@@ -522,7 +570,8 @@ fn statement_tests() -> TestSuite {
     it(
       "shares one prepared statement between two names of one text",
       fn(connection: Connection(String)) {
-        {
+        // Act
+        let actual_value = {
           use _first <- try(
             run(
               connection,
@@ -554,6 +603,9 @@ fn statement_tests() -> TestSuite {
           )
           |> map_error(inspect)
         }
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> extract_command_result
@@ -570,7 +622,8 @@ fn statement_tests() -> TestSuite {
 fn prepare_warning_tests() -> TestSuite {
   unit.describe("of a prepare", [
     unit.it("records the warning code of its own notice", fn() {
-      {
+      // Act
+      let actual_value = {
         use #(proxy_port, proxy) <- try(start_proxy(first_driver_server.port))
         use connection <- try(start_connection(proxy_port))
         record_spans_here()
@@ -593,6 +646,9 @@ fn prepare_warning_tests() -> TestSuite {
         stop_proxy(proxy)
         span
       }
+
+      // Assert
+      actual_value
       |> should
       |> be_ok
       |> extract_span_attribute(key: "db.response.status_code")
@@ -607,7 +663,8 @@ fn copy_tests() -> TestSuite {
     it(
       "records the warning code of its own notice",
       fn(connection: Connection(String)) {
-        {
+        // Act
+        let actual_value = {
           use Nil <- try(run_control_simple_query(
             connection,
             warning_function_sql,
@@ -625,6 +682,9 @@ fn copy_tests() -> TestSuite {
           )
           next_span()
         }
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> extract_span_attribute(key: "db.response.status_code")
@@ -635,7 +695,8 @@ fn copy_tests() -> TestSuite {
     it(
       "records no warning of a COPY on the next statement",
       fn(connection: Connection(String)) {
-        {
+        // Act
+        let actual_value = {
           use Nil <- try(run_control_simple_query(
             connection,
             warning_function_sql,
@@ -658,6 +719,9 @@ fn copy_tests() -> TestSuite {
           use _copy_span <- try(next_span())
           next_span()
         }
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> extract_span_attribute(key: "db.response.status_code")
@@ -668,7 +732,8 @@ fn copy_tests() -> TestSuite {
     it(
       "of a COPY TO records the operation COPY",
       fn(connection: Connection(String)) {
-        {
+        // Act
+        let actual_value = {
           record_spans_here()
           use _rows <- try(
             copy_to(
@@ -682,6 +747,9 @@ fn copy_tests() -> TestSuite {
           )
           next_span()
         }
+
+        // Assert
+        actual_value
         |> should
         |> be_equal(
           Ok(RecordedSpan(
@@ -704,7 +772,8 @@ fn copy_tests() -> TestSuite {
     it(
       "of a COPY whose function failed has the error AppFailed",
       fn(connection: Connection(String)) {
-        {
+        // Act
+        let actual_value = {
           use _created <- try(
             run_simple_query(
               connection,
@@ -724,6 +793,9 @@ fn copy_tests() -> TestSuite {
           )
           next_span()
         }
+
+        // Assert
+        actual_value
         |> should
         |> be_equal(
           Ok(RecordedSpan(
@@ -749,7 +821,8 @@ fn copy_tests() -> TestSuite {
 fn span_tests() -> TestSuite {
   unit.describe("of a target", [
     unit.it("leaves out the default port", fn() {
-      {
+      // Act
+      let actual_value = {
         record_spans_here()
         start(
           SpanTarget(database: "app", host: "db.example.com", port: 5432),
@@ -758,6 +831,9 @@ fn span_tests() -> TestSuite {
         |> end(Worked(operation: None, warning_code: None))
         next_span()
       }
+
+      // Assert
+      actual_value
       |> should
       |> be_equal(
         Ok(RecordedSpan(
@@ -774,7 +850,8 @@ fn span_tests() -> TestSuite {
       |> or_fail_with("Expected no server.port for 5432")
     }),
     unit.it("without a summary is named after its operation and target", fn() {
-      {
+      // Act
+      let actual_value = {
         record_spans_here()
         start(
           SpanTarget(database: "app", host: "db.example.com", port: 5432),
@@ -783,6 +860,9 @@ fn span_tests() -> TestSuite {
         |> end(Worked(operation: Some("INSERT"), warning_code: None))
         next_span()
       }
+
+      // Assert
+      actual_value
       |> should
       |> be_ok
       |> extract_span_name
@@ -790,7 +870,8 @@ fn span_tests() -> TestSuite {
       |> or_fail_with("Expected the name INSERT app")
     }),
     unit.it("with a summary keeps the summary as its name", fn() {
-      {
+      // Act
+      let actual_value = {
         record_spans_here()
         start(
           SpanTarget(database: "app", host: "db.example.com", port: 5432),
@@ -799,6 +880,9 @@ fn span_tests() -> TestSuite {
         |> end(Worked(operation: Some("INSERT"), warning_code: None))
         next_span()
       }
+
+      // Assert
+      actual_value
       |> should
       |> be_ok
       |> extract_span_name
@@ -806,7 +890,8 @@ fn span_tests() -> TestSuite {
       |> or_fail_with("Expected the summary as the name")
     }),
     unit.it("with an empty operation keeps its target as its name", fn() {
-      {
+      // Act
+      let actual_value = {
         record_spans_here()
         start(
           SpanTarget(database: "app", host: "db.example.com", port: 5432),
@@ -815,6 +900,9 @@ fn span_tests() -> TestSuite {
         |> end(Worked(operation: Some(""), warning_code: None))
         next_span()
       }
+
+      // Assert
+      actual_value
       |> should
       |> be_ok
       |> extract_span_name
@@ -822,16 +910,21 @@ fn span_tests() -> TestSuite {
       |> or_fail_with("Expected the target as the name")
     }),
     unit.it("names the user's database for an empty database", fn() {
-      new(
-        user: "app_user",
-        database: "",
-        password: no_password(),
-        parameters: [],
-        channel_binding: PreferChannelBinding,
-        protocol_version: Protocol30,
-        text: utf8_text(),
-      )
-      |> map(login_config.database)
+      // Act
+      let actual_value =
+        new(
+          user: "app_user",
+          database: "",
+          password: no_password(),
+          parameters: [],
+          channel_binding: PreferChannelBinding,
+          protocol_version: Protocol30,
+          text: utf8_text(),
+        )
+        |> map(login_config.database)
+
+      // Assert
+      actual_value
       |> should
       |> be_equal(Ok("app_user"))
       |> or_fail_with("Expected the user's name as the database")
