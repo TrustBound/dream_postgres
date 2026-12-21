@@ -62,7 +62,7 @@ import fixtures/reported_errors.{shutdown_error}
 import gleam/erlang/process.{named_subject, new_name, new_subject, receive}
 import gleam/int.{to_string}
 import gleam/list.{map}
-import gleam/otp/static_supervisor.{OneForOne, add, new}
+import gleam/otp/static_supervisor.{OneForOne, add, new, start}
 import gleam/result.{flatten, map_error, try}
 import gleam/string.{inspect, repeat}
 import matchers/extract_arrived_notification.{extract_arrived_notification}
@@ -736,7 +736,7 @@ fn start_supervised(options) {
   let name = create_listener_name("listener_test_supervised")
   use child <- try(create_listener_child(options, name:) |> map_error(inspect))
   let supervisor = new(OneForOne) |> add(child)
-  static_supervisor.start(supervisor) |> map_error(inspect)
+  start(supervisor) |> map_error(inspect)
 }
 
 fn start_tests() -> TestSuite {

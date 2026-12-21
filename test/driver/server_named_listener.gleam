@@ -17,7 +17,11 @@ import driver/server_listener.{
   subscribe_to,
 }
 import driver/servers.{type Server}
-import gleam/erlang/process.{type Down, type ExitReason, type Pid, type Subject}
+import gleam/erlang/process.{
+  type Down, type ExitReason, type Pid, type Subject, kill, new_selector,
+  new_subject, receive, select_specific_monitor, selector_receive, send, spawn,
+  spawn_unlinked, trap_exits,
+}
 import gleam/int.{to_string}
 import gleam/otp/static_supervisor.{OneForOne, add, new, start}
 import gleam/result.{flatten, map, map_error, replace_error, try}
@@ -79,10 +83,10 @@ pub fn start_configured_named_listener(
 ) -> Result(NamedListener, String) {
   let name = create_listener_name("listener_test_named")
   use spec <- try(create_listener_child(config, name:) |> map_error(inspect))
-  let started = process.new_subject()
-  process.spawn_unlinked(fn() { supervise_listener(spec, started) })
+  let started = new_subject()
+  spawn_unlinked(fn() { supervise_listener(spec, started) })
   use #(supervisor, owner) <- try(
-    process.receive(started, 5000)
+    receive(started, 5000)
     |> map_error(fn(_timeout) { "the owner gave no supervisor in 5 seconds" })
     |> flatten,
   )
@@ -114,21 +118,17 @@ pub fn restart_listener(supervisor: Pid) -> Result(Nil, String)
 @external(erlang, "driver_listener_test_ffi", "first_child_restart")
 pub fn listener_restart_type(supervisor: Pid) -> Result(String, String)
 
-/// Locate the registered worker and its sibling under our supervisor.
-@external(erlang, "driver_listener_test_ffi", "workers")
-fn workers(supervisor: Pid) -> Result(#(Pid, Pid), String)
-
 // A crash of the registry -----------------------------------------------------
 
-/// Monitors the registry of the listener with `monitor_registry`, kills
+/// Monitors the registry of the listener with `start_listener_monitor`, kills
 /// the registry, and gives the reason of the monitor's `Down`.
 pub fn crash_registry(named: NamedListener) -> Result(ExitReason, String) {
   use monitor <- try(start_listener_monitor(named.handle) |> map_error(inspect))
   use #(registry, _session) <- try(workers(named.supervisor))
-  process.kill(registry)
-  process.new_selector()
-  |> process.select_specific_monitor(monitor, down_reason)
-  |> process.selector_receive(5000)
+  kill(registry)
+  new_selector()
+  |> select_specific_monitor(monitor, down_reason)
+  |> selector_receive(5000)
   |> replace_error("no Down of the registry within 5 seconds")
 }
 
@@ -186,7 +186,7 @@ pub fn crash_session(
   open_gate(gated.gate)
   use _listening <- try(receive_message(gated.subscriber))
   use #(_registry, session) <- try(workers(gated.named.supervisor))
-  process.kill(session)
+  kill(session)
   let lost = receive_message(gated.subscriber)
   let again = receive_message(gated.subscriber)
   use Nil <- try(send_notification(gated.channel, "again", gated.control))
@@ -210,23 +210,21 @@ pub fn subscribe_before_up_report(
 ) -> Result(#(ListenMessage, ListenMessage), String) {
   wait_refused(gated.gate)
   use #(registry, _session) <- try(workers(gated.named.supervisor))
-  let answers = process.new_subject()
-  let subscriber = process.new_subject()
+  let answers = new_subject()
+  let subscriber = new_subject()
   let channel = gated.channel
   let handle = gated.named.handle
   use Nil <- try(
     schedule(
       registry,
       fn() {
-        process.spawn(fn() {
-          process.send(answers, subscribe_to(handle, channel, subscriber))
-        })
+        spawn(fn() { send(answers, subscribe_to(handle, channel, subscriber)) })
       },
       fn() { open_gate(gated.gate) },
     ),
   )
   use subscribed <- try(
-    process.receive(answers, 5000)
+    receive(answers, 5000)
     |> replace_error("the subscribe gave no answer within 5 seconds"),
   )
   use _subscription <- try(subscribed)
@@ -249,28 +247,26 @@ pub fn subscribe_during_unreported_loss(
   gated: GatedNamedListener,
 ) -> Result(#(ListenMessage, ListenMessage), String) {
   let handle = gated.named.handle
-  let first = process.new_subject()
+  let first = new_subject()
   use _first_subscription <- try(subscribe_to(handle, gated.channel, first))
   use _not_listening <- try(receive_message(first))
   open_gate(gated.gate)
   use _listening <- try(receive_message(first))
   use #(registry, _session) <- try(workers(gated.named.supervisor))
-  let answers = process.new_subject()
-  let second = process.new_subject()
+  let answers = new_subject()
+  let second = new_subject()
   let channel = gated.channel <> "_second"
   use Nil <- try(
     schedule(
       registry,
       fn() {
-        process.spawn(fn() {
-          process.send(answers, subscribe_to(handle, channel, second))
-        })
+        spawn(fn() { send(answers, subscribe_to(handle, channel, second)) })
       },
       fn() { break_gate(gated.gate) },
     ),
   )
   use subscribed <- try(
-    process.receive(answers, 5000)
+    receive(answers, 5000)
     |> replace_error("the subscribe gave no answer within 5 seconds"),
   )
   use _subscription <- try(subscribed)
@@ -280,13 +276,17 @@ pub fn subscribe_during_unreported_loss(
   Ok(#(lost, again))
 }
 
+/// Locate the registered worker and its sibling under our supervisor.
+@external(erlang, "driver_listener_test_ffi", "workers")
+fn workers(supervisor: Pid) -> Result(#(Pid, Pid), String)
+
 fn supervise_listener(
   spec,
   started: Subject(Result(#(Pid, Subject(Nil)), String)),
 ) -> Result(Nil, Nil) {
-  process.trap_exits(True)
-  let owner = process.new_subject()
-  process.send(
+  trap_exits(True)
+  let owner = new_subject()
+  send(
     started,
     new(OneForOne)
       |> add(spec)
@@ -296,11 +296,11 @@ fn supervise_listener(
         "could not start the supervisor: " <> inspect(error)
       }),
   )
-  process.receive(owner, 60_000)
+  receive(owner, 60_000)
 }
 
 fn stop_owner(named: NamedListener) -> Nil {
-  process.send(named.owner, Nil)
+  send(named.owner, Nil)
 }
 
 /// The number of `driver_connection_test_ffi`, which no other caller gets.
@@ -324,7 +324,7 @@ fn start_behind_gate(
     named,
     gate,
     _,
-    process.new_subject(),
+    new_subject(),
     "svc895_crash_" <> number,
   ))
   |> map_error(stop_named_listener_after_error(named, _))

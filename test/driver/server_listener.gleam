@@ -447,25 +447,12 @@ pub fn result_then_refusal_bytes() -> BitArray {
   <<"C", 11:32, "LISTEN":utf8, 0, refusal_bytes():bits>>
 }
 
-fn start_observed(options) {
-  observe_worker(fn() { start_configured_listener(options) }, stop_listener)
-}
-
-@external(erlang, "driver_listener_test_ffi", "observe_worker")
-fn observe_worker(
-  start: fn() -> Result(Listener, String),
-  stop: fn(Listener) -> Nil,
-) -> Result(#(Listener, Pid), String)
-
 /// Attempt LISTEN while a test-owned worker cannot run.
 pub fn listen_while_paused(proxied: ProxiedListener) {
   with_pause(proxied.worker, fn() {
     listen(proxied.listener, proxied.channel, proxied.subscriber)
   })
 }
-
-@external(erlang, "driver_listener_test_ffi", "with_pause")
-fn with_pause(pid: Pid, run: fn() -> a) -> a
 
 /// Terminate the test-owned worker before authentication completes.
 pub fn read_start_exit() {
@@ -501,10 +488,6 @@ pub fn stop_connection_process(pid: Pid) -> Nil
 /// A single session keeps the same backend for notifications and queries.
 pub fn start_control(port: Int) -> Result(Connection, String) {
   config(port) |> set_pool_size(1) |> start_pool |> map_error(inspect)
-}
-
-fn query_text(sql, control) {
-  one(query(sql), single(text), control) |> map_error(inspect)
 }
 
 /// The backend process ID of the connection, as the number that a
@@ -573,6 +556,23 @@ pub fn end_listener_backend(
     control,
   ))
   wait_for_no_backend(backend, now_milliseconds() + 5000, control)
+}
+
+fn start_observed(options) {
+  observe_worker(fn() { start_configured_listener(options) }, stop_listener)
+}
+
+@external(erlang, "driver_listener_test_ffi", "observe_worker")
+fn observe_worker(
+  start: fn() -> Result(Listener, String),
+  stop: fn(Listener) -> Nil,
+) -> Result(#(Listener, Pid), String)
+
+@external(erlang, "driver_listener_test_ffi", "with_pause")
+fn with_pause(pid: Pid, run: fn() -> a) -> a
+
+fn query_text(sql, control) {
+  one(query(sql), single(text), control) |> map_error(inspect)
 }
 
 fn session_of(
