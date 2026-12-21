@@ -1,39 +1,24 @@
-//// The sessions of the codec probes: one driver connection to each driver
+//// The sessions of the codec probes: one public connection to each driver
 //// server, with the server's type catalog, and the version that a group of
 //// tests probes. Start them with `start` and stop them with `stop` in the
 //// lifecycle hooks of a suite, and pick the version of a group with
 //// `choose_version` in its `before_all`.
 
-import dream_postgres/codec.{type Codec, codec_to_hidden}
-import dream_postgres/internal/codec/codec_type.{accepts, encode}
-import dream_postgres/internal/codec/value_reading.{type DecodeIssue}
-import dream_postgres/internal/driver/connection
-import dream_postgres/internal/driver/connection/backoff.{
-  Backoff, get_jitter_delay,
-}
-import dream_postgres/internal/driver/connection/call.{type Connection}
-import dream_postgres/internal/driver/connection/extended_query.{prepare, run}
-import dream_postgres/internal/driver/connection/outcome.{type Outcome}
-import dream_postgres/internal/driver/connection/settings.{
-  CacheStatements, ConnectionConfig,
-}
-import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
-import dream_postgres/internal/driver/connection/statement as connection_statement
-import dream_postgres/internal/driver/deadline.{Within}
-import dream_postgres/internal/driver/login/login_config.{PreferChannelBinding}
-import dream_postgres/internal/driver/message.{Protocol30, TextFormat}
-import dream_postgres/internal/driver/session_text.{utf8_text}
-import dream_postgres/internal/driver/transport.{NoTls, TransportConfig}
+import dream_postgres/codec.{type Codec, nullable, text}
+import dream_postgres/config.{TimeoutAfter, set_pool_size, set_query_timeout}
+import dream_postgres/pool.{type Connection, start_pool, stop_pool}
+import dream_postgres/query.{one, parameter, query, run_sql}
 import dream_postgres/raw.{
-  type Cell, type TypeDescription, type TypeKind, Array, Base, Binary, Composite,
-  Domain, Enum, Multirange, Null, Pseudo, Range, Text, TypeDescription,
+  type TypeDescription, type TypeKind, Array, Base, Composite, Domain, Enum,
+  Multirange, Pseudo, Range, TypeDescription,
 }
-import driver/servers.{type Server, database, driver_servers, password}
-import gleam/bit_array
-import gleam/dict.{type Dict, from_list, get}
+import dream_postgres/row.{column, row, single}
+import driver/servers.{type Server, driver_servers}
+import fixtures/server_pools
+import gleam/dict.{type Dict, from_list}
 import gleam/int.{parse}
-import gleam/list.{each, find, length, try_map}
-import gleam/option.{type Option, None, Some}
+import gleam/list.{each, find, try_map}
+import gleam/option.{type Option}
 import gleam/result.{all, map_error, replace, replace_error, try, values}
 import gleam/string.{inspect, split, split_once}
 
@@ -41,7 +26,7 @@ import gleam/string.{inspect, split, split_once}
 pub type ProbeSession {
   ProbeSession(
     version: Int,
-    connection: Connection(String),
+    connection: Connection,
     types: Dict(Int, TypeDescription),
   )
 }
@@ -51,19 +36,6 @@ pub type ProbeSession {
 pub type ProbeSessions {
   ProbeSessions(sessions: List(ProbeSession), version: Int)
 }
-
-/// Why a read on the server gave no value.
-pub type ReadFailure {
-  /// The server refused the query, or the reply had no cell.
-  ReadRefused(reason: String)
-  /// The codec does not take the column's type.
-  ReadNotAccepted(codec_name: String, type_name: String)
-  /// The codec could not read the cell.
-  ReadDecodeFailed(issue: DecodeIssue)
-}
-
-/// The deadline of each call on a probe connection.
-pub const deadline_milliseconds = 5000
 
 // The settings of each session, so the texts do not depend on the server's
 // defaults, and the temporary types of the composite, enum and domain
@@ -93,8 +65,8 @@ ANALYZE probe_counts;
 // description needs. The composite types are only the temporary ones.
 const catalog_query =
   "
-SELECT t.oid, n.nspname, t.typname, t.typtype, t.typcategory, t.typelem,
-  t.typbasetype, coalesce(r.rngsubtype, 0), coalesce(m.rngtypid, 0),
+SELECT t.oid::text, n.nspname::text, t.typname::text, t.typtype::text, t.typcategory::text, t.typelem::text,
+  t.typbasetype::text, coalesce(r.rngsubtype, 0)::text, coalesce(m.rngtypid, 0)::text,
   coalesce((SELECT string_agg(e.enumlabel, ',' ORDER BY e.enumsortorder)
     FROM pg_enum e WHERE e.enumtypid = t.oid), ''),
   coalesce((SELECT string_agg(a.attname || ':' || a.atttypid, ','
@@ -176,183 +148,48 @@ pub fn chosen(sessions: ProbeSessions) -> Result(ProbeSession, String) {
   )
 }
 
-/// The lookup of the types of the session's catalog, as a codec needs it.
-///
-/// ## Example
-///
-/// ```gleam
-/// codec_type.accepts(codec, description, probe_sessions.lookup(session))
-/// ```
-pub fn lookup(
-  session: ProbeSession,
-) -> fn(Int) -> Result(TypeDescription, Nil) {
-  fn(type_id) { get(session.types, type_id) }
-}
-
-/// The description of a type of the session's catalog.
-///
-/// ## Example
-///
-/// ```gleam
-/// probe_sessions.type_of(session, 23)
-/// // -> Ok(TypeDescription(id: 23, schema: "pg_catalog", name: "int4", ..))
-/// ```
-pub fn type_of(
-  session: ProbeSession,
-  type_id: Int,
-) -> Result(TypeDescription, String) {
-  get(session.types, type_id)
-  |> replace_error("the type " <> int.to_string(type_id) <> " is unknown")
-}
-
-/// The first cell of the first row of an outcome.
-///
-/// ## Example
-///
-/// ```gleam
-/// probe_sessions.first_cell(outcome)
-/// // -> Ok(Text(<<"7">>))
-/// ```
-pub fn first_cell(outcome: Outcome(String)) -> Result(Cell, String) {
-  outcome.result.rows
-  |> list.first
-  |> try(list.first)
-  |> replace_error("the result has no cell")
-}
-
-/// Runs `sql` on the session with the value, written with `codec`, as
-/// its parameter `$1`, and gives the text of the first cell: `None` for
-/// NULL, or the reason that the run failed.
-///
-/// ## Example
-///
-/// ```gleam
-/// probe_sessions.write_text(session, codec.int, 7, "SELECT $1::int4::text")
-/// // -> Ok(Some("7"))
-/// ```
+/// Send one typed parameter and read the server's text representation.
 pub fn write_text(
   session: ProbeSession,
   codec: Codec(a),
   value: a,
   sql: String,
 ) -> Result(Option(String), String) {
-  use statement <- try(
-    prepare(
-      connection_statement.statement(sql),
-      Within(deadline_milliseconds),
-      session.connection,
-    )
-    |> map_error(inspect),
-  )
-  use parameter <- try(
-    list.first(statement.parameters)
-    |> replace_error("the statement has no parameter"),
-  )
-  use parameter_type <- try(type_of(session, parameter.type_id))
-  use _ <- try(check_accepts(session, codec, parameter_type))
-  use parameter_cell <- try(encode(
-    codec_to_hidden(codec),
-    value,
-    parameter_type,
-    lookup(session),
-  ))
-  use outcome <- try(
-    run(
-      connection_statement.statement(sql),
-      [parameter_cell],
-      [TextFormat],
-      Within(deadline_milliseconds),
-      session.connection,
-    )
-    |> map_error(inspect),
-  )
-  use first <- try(first_cell(outcome))
-  get_first_text(first)
-}
-
-fn check_accepts(
-  session: ProbeSession,
-  codec: Codec(a),
-  description: TypeDescription,
-) -> Result(Nil, String) {
-  case accepts(codec_to_hidden(codec), description, lookup(session)) {
-    True -> Ok(Nil)
-    False ->
-      Error(
-        codec_type.name(codec_to_hidden(codec))
-        <> " does not take "
-        <> description.name,
-      )
-  }
+  query(sql)
+  |> parameter(codec, value)
+  |> one(single(nullable(text)), session.connection)
+  |> map_error(inspect)
 }
 
 fn stop_each(sessions: List(ProbeSession)) -> Nil {
-  each(sessions, fn(session) { connection.stop(session.connection) })
+  each(sessions, fn(session) { stop_pool(session.connection) })
 }
 
 fn start_session(server: Server) -> Result(ProbeSession, String) {
-  use address <- try(
-    transport.address("localhost", server.port)
-    |> map_error(inspect),
-  )
-  use login_config <- try(
-    login_config.new(
-      user: "dream",
-      database: database,
-      password: login_config.password(password),
-      parameters: [],
-      channel_binding: PreferChannelBinding,
-      protocol_version: Protocol30,
-      text: utf8_text(),
-    )
-    |> map_error(inspect),
-  )
-  use started <- try(
-    connection.start(ConnectionConfig(
-      transport: TransportConfig(address, NoTls, 5000, 500),
-      login: login_config,
-      setup_timeout_milliseconds: 5000,
-      cancel_timeout_milliseconds: 2000,
-      reconnect: Backoff(10, 60_000, get_jitter_delay),
-      events: None,
-      notifications: None,
-      notices: None,
-      statements: CacheStatements(limit: 512),
-    ))
-    |> map_error(inspect),
-  )
-  case prepare_session(started) {
-    Ok(types) ->
-      Ok(ProbeSession(version: server.version, connection: started, types:))
+  let settings =
+    server_pools.config(server.port)
+    |> set_pool_size(1)
+    |> set_query_timeout(TimeoutAfter(5000))
+  use connection <- try(start_pool(settings) |> map_error(inspect))
+  case prepare_session(connection) {
+    Ok(types) -> Ok(ProbeSession(version: server.version, connection:, types:))
     Error(reason) -> {
-      connection.stop(started)
+      stop_pool(connection)
       Error(reason)
     }
   }
 }
 
 fn prepare_session(
-  started: Connection(String),
+  connection: Connection,
 ) -> Result(Dict(Int, TypeDescription), String) {
-  use _ <- try(
-    run_simple_query(
-      connection_statement.statement(session_setup),
-      Within(deadline_milliseconds),
-      started,
-    )
+  use Nil <- try(run_sql(session_setup, connection) |> map_error(inspect))
+  use rows <- try(
+    query(catalog_query)
+    |> query.all(read_catalog_row(), connection)
     |> map_error(inspect),
   )
-  use outcome <- try(
-    run(
-      connection_statement.statement(catalog_query),
-      [],
-      [],
-      Within(deadline_milliseconds),
-      started,
-    )
-    |> map_error(inspect),
-  )
-  use descriptions <- try(try_map(outcome.result.rows, catalog_row))
+  use descriptions <- try(all(rows))
   Ok(
     descriptions
     |> list.map(fn(description) { #(description.id, description) })
@@ -360,34 +197,34 @@ fn prepare_session(
   )
 }
 
-fn catalog_row(cells: List(Cell)) -> Result(TypeDescription, String) {
-  use texts <- try(try_map(cells, catalog_text))
-  case texts {
-    [
-      id,
-      schema,
-      name,
-      type_code,
-      category,
-      element,
-      base,
-      subtype,
-      range_type,
-      labels,
-      fields,
-    ] -> {
-      use id <- try(catalog_int(id))
-      use kind <- try(type_kind(
-        type_code,
-        category,
-        [element, base, subtype, range_type],
-        labels,
-        fields,
-      ))
-      Ok(TypeDescription(id:, schema:, name:, kind:))
-    }
-    _ -> Error("a catalog row has " <> int.to_string(length(texts)))
-  }
+fn read_catalog_row() {
+  use id <- column(text)
+  use schema <- column(text)
+  use name <- column(text)
+  use type_code <- column(text)
+  use category <- column(text)
+  use element <- column(text)
+  use base <- column(text)
+  use subtype <- column(text)
+  use range_type <- column(text)
+  use labels <- column(text)
+  use fields <- column(text)
+  row(parse_type(
+    id,
+    schema,
+    name,
+    type_code,
+    category,
+    [element, base, subtype, range_type],
+    labels,
+    fields,
+  ))
+}
+
+fn parse_type(id, schema, name, type_code, category, parts, labels, fields) {
+  use id <- try(catalog_int(id))
+  use kind <- try(type_kind(type_code, category, parts, labels, fields))
+  Ok(TypeDescription(id:, schema:, name:, kind:))
 }
 
 fn type_kind(
@@ -409,28 +246,8 @@ fn composite_field(text: String) -> Result(#(String, Int), String) {
   catalog_int(type_id) |> result.map(fn(id) { #(name, id) })
 }
 
-fn catalog_text(value: Cell) -> Result(String, String) {
-  case value {
-    Text(bytes:) ->
-      bit_array.to_string(bytes)
-      |> replace_error("a catalog cell is not UTF-8")
-    Binary(..) | Null -> Error("a catalog cell is not text")
-  }
-}
-
 fn catalog_int(text: String) -> Result(Int, String) {
   parse(text) |> replace_error("not an integer: " <> text)
-}
-
-fn get_first_text(first: Cell) {
-  case first {
-    Text(bytes:) ->
-      bit_array.to_string(bytes)
-      |> result.map(Some)
-      |> replace_error("the server text is not UTF-8")
-    Null -> Ok(None)
-    Binary(..) -> Error("the server sent binary for a text column")
-  }
 }
 
 fn create_type_kind(

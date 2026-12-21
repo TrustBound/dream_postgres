@@ -1,14 +1,12 @@
 //// A matcher that checks a standard codec against its mapping in
 //// `codec.standard_codecs`, on a probe server.
 
-import dream_postgres/codec.{type Codec, codec_to_hidden, standard_codecs}
-import dream_postgres/internal/codec/codec_type.{accepts}
+import dream_postgres/codec.{type Codec, standard_codecs}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import fixtures/probe_sessions.{
-  type ProbeSession, type ProbeSessions, chosen, lookup,
-}
+import fixtures/codec_rows.{check_mapped_type}
+import fixtures/probe_sessions.{type ProbeSession, type ProbeSessions, chosen}
 import gleam/dict.{values}
 import gleam/list.{filter, find}
 import gleam/option.{Some}
@@ -72,7 +70,7 @@ fn refused(session: ProbeSession, codec: Codec(a), type_name: String) -> Bool {
     |> find(fn(description) { description.name == type_name })
   {
     Ok(description) ->
-      !accepts(codec_to_hidden(codec), description, lookup(session))
+      check_mapped_type(codec, description, values(session.types)) != Ok(True)
     Error(Nil) -> True
   }
 }

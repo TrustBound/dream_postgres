@@ -35,7 +35,7 @@ pub fn read_result(
   columns: List(DescribedColumn),
   cells: List(Cell),
 ) -> Result(a, Reason) {
-  let session = answer_cells(columns, [cells])
+  let session = answer_cells(columns, [cells], type_catalog.all())
   let outcome = query("SELECT value") |> one(reader, session)
   stop_pool(session)
   map_error(outcome, get_reason)
@@ -54,10 +54,22 @@ pub fn check_columns(
   reader: Row(a),
   columns: List(DescribedColumn),
 ) -> Result(List(a), Reason) {
-  let session = answer_cells(columns, [])
+  let session = answer_cells(columns, [], type_catalog.all())
   let outcome = query("SELECT value") |> all(reader, session)
   stop_pool(session)
   map_error(outcome, get_reason)
+}
+
+/// Check a type with the server's descriptions of its referenced types.
+pub fn check_mapped_type(
+  codec: Codec(a),
+  description: TypeDescription,
+  catalog: List(TypeDescription),
+) -> Result(Bool, Reason) {
+  let session = answer_cells([new("value", description)], [], catalog)
+  let outcome = query("SELECT value") |> all(single(codec), session)
+  stop_pool(session)
+  get_acceptance(map_error(outcome, get_reason))
 }
 
 fn get_acceptance(result) {
@@ -69,14 +81,14 @@ fn get_acceptance(result) {
   }
 }
 
-fn answer_cells(columns: List(DescribedColumn), rows) {
+fn answer_cells(columns: List(DescribedColumn), rows, catalog) {
   let fields = map(columns, fn(field) { field.column })
   let types = map(columns, fn(field) { field.type_description })
   let count = length(rows)
   let answer =
     StatementAnswer(
       description: StatementDescription(parameters: [], columns: fields),
-      types: append(type_catalog.all(), types),
+      types: append(catalog, types),
       result: CommandResult(rows:, tag: "SELECT " <> to_string(count), count:),
     )
   add_connection_interceptor(connection(), using: answer_with(Ok(answer)))

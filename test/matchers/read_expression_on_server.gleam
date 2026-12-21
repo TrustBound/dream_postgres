@@ -1,23 +1,17 @@
 //// A matcher that runs `SELECT <expression>` on a probe server, with the
 //// expression of the chain, and reads the value with a codec.
 
-import dream_postgres/codec.{type Codec, codec_to_hidden}
-import dream_postgres/internal/codec/codec_type.{accepts, decode, format, name}
-import dream_postgres/internal/driver/connection/extended_query.{run}
-import dream_postgres/internal/driver/connection/statement.{statement}
-import dream_postgres/internal/driver/deadline.{Within}
+import dream_errors.{type Error, get_cause}
+import dream_postgres/codec.{type Codec}
+import dream_postgres/error.{type PostgresError, type Reason}
+import dream_postgres/query.{one, query}
+import dream_postgres/row.{single}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import fixtures/probe_sessions.{
-  type ProbeSession, type ProbeSessions, type ReadFailure, ReadDecodeFailed,
-  ReadNotAccepted, ReadRefused, chosen, deadline_milliseconds, first_cell,
-  lookup, type_of,
-}
-import gleam/list
+import fixtures/probe_sessions.{type ProbeSession, type ProbeSessions, chosen}
 import gleam/option.{Some}
 import gleam/result
-import gleam/string.{inspect}
 
 /// Run `SELECT <expression>` on the server of the chosen version, in the
 /// format of `codec`, and read the cell with `codec`. The chain goes on
@@ -37,7 +31,7 @@ pub fn read_expression_on_server(
   result: MatchResult(String),
   sessions: ProbeSessions,
   codec: Codec(a),
-) -> MatchResult(Result(a, ReadFailure)) {
+) -> MatchResult(Result(a, Reason)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(expression) -> read_on_chosen(sessions, codec, expression)
@@ -48,7 +42,7 @@ fn read_on_chosen(
   sessions: ProbeSessions,
   codec: Codec(a),
   expression: String,
-) -> MatchResult(Result(a, ReadFailure)) {
+) -> MatchResult(Result(a, Reason)) {
   case chosen(sessions) {
     Ok(session) -> MatchOk(read_value(session, codec, expression))
     Error(reason) ->
@@ -67,34 +61,12 @@ fn read_value(
   session: ProbeSession,
   codec: Codec(a),
   expression: String,
-) -> Result(a, ReadFailure) {
-  let sql = "SELECT " <> expression
-  use outcome <- result.try(
-    run(
-      statement(sql),
-      [],
-      [format(codec_to_hidden(codec))],
-      Within(deadline_milliseconds),
-      session.connection,
-    )
-    |> result.map_error(fn(error) { ReadRefused(inspect(error)) }),
-  )
-  use first <- result.try(first_cell(outcome) |> result.map_error(ReadRefused))
-  use column <- result.try(
-    list.first(outcome.columns)
-    |> result.replace_error(ReadRefused("the result has no column")),
-  )
-  use column_type <- result.try(
-    type_of(session, column.type_id)
-    |> result.map_error(ReadRefused),
-  )
-  use _ <- result.try(
-    case accepts(codec_to_hidden(codec), column_type, lookup(session)) {
-      True -> Ok(Nil)
-      False ->
-        Error(ReadNotAccepted(name(codec_to_hidden(codec)), column_type.name))
-    },
-  )
-  decode(codec_to_hidden(codec), first, column_type, lookup(session))
-  |> result.map_error(ReadDecodeFailed)
+) -> Result(a, Reason) {
+  query("SELECT * FROM (SELECT " <> expression <> ") AS probe(value)")
+  |> one(single(codec), session.connection)
+  |> result.map_error(get_reason)
+}
+
+fn get_reason(failure: Error(PostgresError)) {
+  get_cause(failure).reason
 }

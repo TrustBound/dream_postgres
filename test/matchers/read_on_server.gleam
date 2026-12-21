@@ -1,8 +1,9 @@
 //// A matcher that reads a literal of a type on a probe server with a codec.
 
 import dream_postgres/codec.{type Codec}
+import dream_postgres/error.{type Reason}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
-import fixtures/probe_sessions.{type ProbeSessions, type ReadFailure}
+import fixtures/probe_sessions.{type ProbeSessions}
 import gleam/option.{type Option, None, Some}
 import gleam/string.{replace}
 import matchers/read_expression_on_server.{read_expression_on_server}
@@ -27,7 +28,7 @@ pub fn read_on_server(
   sessions: ProbeSessions,
   codec: Codec(a),
   type_sql: String,
-) -> MatchResult(Result(a, ReadFailure)) {
+) -> MatchResult(Result(a, Reason)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(literal) ->

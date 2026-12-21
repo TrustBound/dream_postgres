@@ -12,10 +12,10 @@ import dream_postgres/codec.{
   timestamp_with_time_zone, timestamp_with_time_zone_or_infinite, transaction_id,
   uuid, xml,
 }
+import dream_postgres/error.{ValueOutOfRange}
 import dream_postgres/geometry.{
   Box, Circle, Line, LineSegment, Path, Point, Polygon,
 }
-import dream_postgres/internal/codec/value_reading.{OutOfRange}
 import dream_postgres/json.{parse_json}
 import dream_postgres/network.{IpNetwork, Ipv4, Ipv6, parse_mac_address}
 import dream_postgres/range.{EmptyRange, Exclusive, Inclusive, Range, Unbounded}
@@ -36,7 +36,7 @@ import dream_test/matchers.{
 import dream_test/suite.{type TestSuite}
 import dream_test/unit_context.{before_all, describe, group, it}
 import dream_uuid.{from_string}
-import fixtures/probe_sessions.{ReadDecodeFailed, choose_version, start, stop}
+import fixtures/probe_sessions.{choose_version, start, stop}
 import fixtures/probe_types.{
   Address, Happy, LineItem, Okay, Order, Sad, address_codec, line_item_codec,
   mood_codec, order_codec, text_form_codec,
@@ -918,7 +918,7 @@ pub fn tests() -> TestSuite {
             // Assert
             actual_value
             |> be_error()
-            |> be_equal(ReadDecodeFailed(OutOfRange("NaN")))
+            |> be_equal(ValueOutOfRange(1, "value", "NaN"))
             |> or_fail_with("Expected the codec to refuse the float8 NaN")
           }),
           it("refuses to read float8 -Infinity", fn(sessions) {
@@ -931,7 +931,7 @@ pub fn tests() -> TestSuite {
             // Assert
             actual_value
             |> be_error()
-            |> be_equal(ReadDecodeFailed(OutOfRange("-Infinity")))
+            |> be_equal(ValueOutOfRange(1, "value", "-Infinity"))
             |> or_fail_with("Expected the codec to refuse the float8 -Infinity")
           }),
           it("refuses to read float4 Infinity", fn(sessions) {
@@ -944,7 +944,7 @@ pub fn tests() -> TestSuite {
             // Assert
             actual_value
             |> be_error()
-            |> be_equal(ReadDecodeFailed(OutOfRange("Infinity")))
+            |> be_equal(ValueOutOfRange(1, "value", "Infinity"))
             |> or_fail_with("Expected the codec to refuse the float4 Infinity")
           }),
           // The texts, bytes, UUIDs, JSON, hstore and ltree.
@@ -1738,7 +1738,7 @@ pub fn tests() -> TestSuite {
             // Assert
             actual_value
             |> be_error()
-            |> be_equal(ReadDecodeFailed(OutOfRange("infinity")))
+            |> be_equal(ValueOutOfRange(1, "value", "infinity"))
             |> or_fail_with("Expected the codec to refuse the date infinity")
           }),
           it("writes date 2000-01-01", fn(sessions) {
@@ -5895,7 +5895,7 @@ pub fn tests() -> TestSuite {
             // Assert
             actual_value
             |> be_error()
-            |> be_equal(ReadDecodeFailed(OutOfRange("infinity")))
+            |> be_equal(ValueOutOfRange(1, "value", "infinity"))
             |> or_fail_with(
               "Expected the codec to refuse the interval infinity",
             )
