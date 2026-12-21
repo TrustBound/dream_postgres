@@ -5,7 +5,7 @@ import dream_errors.{type Error, get_cause}
 import dream_postgres/codec.{custom, field, int}
 import dream_postgres/config.{
   NoStatementCache, TimeoutAfter, set_query_timeout, set_reconnect_delays,
-  set_statement_cache,
+  set_reconnect_strategy, set_statement_cache,
 }
 import dream_postgres/copy.{run_copy_from}
 import dream_postgres/error.{type PostgresError, Server}
@@ -21,6 +21,7 @@ import driver/proxy.{
 }
 import driver/server_connection.{caller_answer, start_caller}
 import driver/servers.{first_driver_server}
+import fixtures/backoff_strategies.{capped_delay}
 import fixtures/column_description.{new}
 import fixtures/pool_faults.{run_observed_session}
 import fixtures/protocol_peer.{frame}
@@ -38,7 +39,7 @@ pub fn read_closed(port, mode) {
   let options =
     config(local)
     |> set_statement_cache(mode)
-    |> set_reconnect_delays(5000, 5000)
+    |> set_retry_delay
   let result =
     run_observed_session(options, fn(held, session) {
       query_after_close(held, session, proxy)
@@ -67,7 +68,7 @@ pub fn read_keyless() {
   let options =
     config(port)
     |> set_query_timeout(TimeoutAfter(200))
-    |> set_reconnect_delays(5000, 5000)
+    |> set_retry_delay
   use session <- try(
     start_connection(options, options: "") |> map_error(inspect),
   )
@@ -175,9 +176,17 @@ fn read_fault(result: Result(a, Error(PostgresError))) {
   }
 }
 
+// These tests observe the first loss on the original checkout. A random
+// zero delay would allow a replacement socket to answer a later query.
+fn set_retry_delay(options) {
+  options
+  |> set_reconnect_delays(5000, 5000)
+  |> set_reconnect_strategy(capped_delay)
+}
+
 fn run_proxy(run) {
   use #(port, proxy) <- try(start_proxy(first_driver_server.port))
-  let options = config(port) |> set_reconnect_delays(5000, 5000)
+  let options = config(port) |> set_retry_delay
   let result =
     run_observed_session(options, fn(held, session) {
       run(held, session, proxy)

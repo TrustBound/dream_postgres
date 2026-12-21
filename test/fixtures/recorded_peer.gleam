@@ -18,6 +18,7 @@ import dream_postgres/raw.{CommandResult, Text}
 import dream_postgres/server_text.{describe, start_connection, stop_connection}
 import dream_postgres/sql_state.{sql_state_to_string}
 import driver/proxy.{type Exchange, CancelKey, Prepare, Simple}
+import driver/server_listener.{listener_config}
 import driver/test_files.{read_recording}
 import fixtures/protocol_peer.{observe_connection}
 import fixtures/server_pools.{config}
@@ -86,7 +87,9 @@ pub fn check_cuts(version) {
 /// Disconnect a real listener after every proper prefix of one message.
 pub fn check_message_cuts(bytes) {
   use #(port, tracker) <- try(start_prefixes(bytes))
-  let local = config(port) |> host("127.0.0.1")
+  // Each login owns exactly one prefix. The listener must finish its
+  // failed first attempt before a retry can consume the next prefix.
+  let local = listener_config(port, 5000, 5000) |> host("127.0.0.1")
   check_prefixes(local, tracker, 0, byte_size(bytes))
 }
 
