@@ -26,7 +26,7 @@
 start(SecondBehavior) ->
     Caller = self(),
     Reference = make_ref(),
-    case gen_tcp:listen(0, [binary, {active, false}, {reuseaddr, true}]) of
+    case gen_tcp:listen(0, [binary, {ip, {127,0,0,1}}, {active, false}, {reuseaddr, true}]) of
         {ok, Listen} -> started(Caller, Reference, Listen, SecondBehavior);
         {error, Reason} -> {error, reason_text(Reason)}
     end.
@@ -133,7 +133,7 @@ reason_text(Reason) -> unicode:characters_to_binary(io_lib:format("~p", [Reason]
 start_silent() ->
     Caller = self(),
     Reference = make_ref(),
-    case gen_tcp:listen(0, [binary, {active, false}, {reuseaddr, true}]) of
+    case gen_tcp:listen(0, [binary, {ip, {127,0,0,1}}, {active, false}, {reuseaddr, true}]) of
         {ok, Listen} -> started_silent(Caller, Reference, Listen);
         {error, Reason} -> {error, reason_text(Reason)}
     end.

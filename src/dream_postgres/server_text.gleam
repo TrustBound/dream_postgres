@@ -100,7 +100,8 @@ pub type Described {
 
 /// Starts a connection with `client_encoding` set to `SQL_ASCII`, with the
 /// server, the login and the timeouts of `config`. `options` are the
-/// session's startup options, as in `-c debug_print_rewritten=on`.
+/// session's startup options. Invalid session timeouts fail before opening a socket.
+/// An example option is `-c debug_print_rewritten=on`.
 ///
 /// ## Returns
 ///

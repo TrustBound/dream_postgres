@@ -2,7 +2,9 @@
 //// sends the notifications of its channels to the subjects that subscribed.
 
 import dream_errors.{type Error}
-import dream_postgres/config.{type Config, create_pool_config}
+import dream_postgres/config.{
+  type Config, create_pool_config, validate_session_times,
+}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/internal/driver/listener.{
   create_from_name, start, start_registry_monitor, stop, subscribe, supervised,
@@ -118,7 +120,7 @@ pub fn create_listener_name(prefix: String) -> ListenerName {
 /// config, linked to the calling process. It waits until its connection
 /// is up: a server that does not answer gives an error. Each `LISTEN` may
 /// take the query timeout of the config, with no limit for `NoTimeout`.
-/// The pool settings of the config do not apply.
+/// Invalid session timeouts fail before startup. Pool-only settings do not apply.
 ///
 /// ### Start a listener and listen on a channel <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/listen_for_jobs.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
@@ -145,6 +147,7 @@ pub fn create_listener_name(prefix: String) -> ListenerName {
 pub fn start_listener(
   config: Config,
 ) -> Result(Listener, Error(PostgresError)) {
+  use Nil <- try(validate_session_times(config))
   use checked <- try(create_pool_config(config, [], None))
   start(ListenerConfig(
     connection: checked.connection,
@@ -191,6 +194,7 @@ pub fn create_listener_child(
   config: Config,
   name name: ListenerName,
 ) -> Result(ChildSpecification(Listener), Error(PostgresError)) {
+  use Nil <- try(validate_session_times(config))
   use checked <- try(create_pool_config(config, [], None))
   supervised(
     ListenerConfig(

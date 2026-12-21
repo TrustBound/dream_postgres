@@ -1110,6 +1110,32 @@ pub fn validate_times(config: Config) -> Result(Nil, Error(PostgresError)) {
     config.checkout_timeout_milliseconds,
     InvalidCheckoutTimeout,
   )
+  use Nil <- try(validate_transport_times(config))
+  use Nil <- try(
+    validate_health_check_interval(config.health_check_interval_milliseconds)
+    |> map_error(create_pool_start_failure),
+  )
+  use <- handle_below_one_refusal(
+    config.return_rollback_timeout_milliseconds,
+    InvalidReturnRollbackTimeout,
+  )
+  validate_session_policy(config)
+}
+
+/// Standalone connections and listeners use the session deadlines but
+/// never wait for a pool checkout, health check or return rollback.
+@internal
+pub fn validate_session_times(
+  config: Config,
+) -> Result(Nil, Error(PostgresError)) {
+  use <- handle_query_timeout_below_one_refusal(config.query_timeout)
+  use Nil <- try(validate_transport_times(config))
+  validate_session_policy(config)
+}
+
+fn validate_transport_times(
+  config: Config,
+) -> Result(Nil, Error(PostgresError)) {
   use <- handle_below_one_refusal(
     config.connect_timeout_milliseconds,
     InvalidConnectTimeout,
@@ -1122,14 +1148,12 @@ pub fn validate_times(config: Config) -> Result(Nil, Error(PostgresError)) {
     config.cancel_timeout_milliseconds,
     InvalidCancelTimeout,
   )
-  use Nil <- try(
-    validate_health_check_interval(config.health_check_interval_milliseconds)
-    |> map_error(create_pool_start_failure),
-  )
-  use <- handle_below_one_refusal(
-    config.return_rollback_timeout_milliseconds,
-    InvalidReturnRollbackTimeout,
-  )
+  Ok(Nil)
+}
+
+fn validate_session_policy(
+  config: Config,
+) -> Result(Nil, Error(PostgresError)) {
   use <- handle_reconnect_delays_refusal(
     config.reconnect_first_delay_milliseconds,
     config.reconnect_longest_delay_milliseconds,
@@ -1318,6 +1342,7 @@ pub fn create_server_text_connection_config(
   options: String,
   notices: Subject(ServerNotice(BitArray)),
 ) -> Result(ConnectionConfig(BitArray), Error(PostgresError)) {
+  use Nil <- try(validate_session_times(config))
   use address <- try(get_address(config))
   use login_config <- try(
     create_login_config(config, server_encoded_text(), [#("options", options)]),

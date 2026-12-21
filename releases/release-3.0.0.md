@@ -69,13 +69,14 @@ A function that reads a property of one value starts with `get_`, such as `query
 
 ## Bug Fixes
 
-3.0.0 replaces the client of 2.x, so it has no fix to a function of 2.0.0. The URL reader keeps the fixes of 2.0.0: the user and the password come from the URL, and the query string sets parameters, never the name of the database.
+Standalone server-text connections and listeners now validate session timeouts before starting. Zero or negative setup time returns an error with the cause `InvalidConfig(InvalidSetupTimeout(milliseconds))`. Pool checkout and health check settings have no effect on these connections.
+
+The URL reader keeps the 2.0.0 behavior. The user and password come from the URL. The query string sets parameters and leaves the database name alone.
 
 ## Known Limits
 
 - No Unix socket connection. A URL with no host, or with a host that is a path, is an `Invalid` error with the fault `UnixSocketNotSupported` or `UnixSocketHost`
 - One host for each pool. A URL with more than one host is an `Invalid` error with the fault `MultipleHosts`
-- `dream_uuid` is not on Hex yet. The release waits for it, because a package on Hex cannot depend on a path
 - The Erlang target only
 
 ## Testing

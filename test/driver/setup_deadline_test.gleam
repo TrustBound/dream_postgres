@@ -1,25 +1,24 @@
-//// Proves the one deadline of a setup: the deadline itself, a transport
-//// step that it cuts short, and a reconnect that it ends.
+//// Observe startup, deadlines, the starter's monitors and reconnection
+//// through server text sessions and the public pool event stream.
 
+import dream_postgres/config.{
+  NoCertificateCheck, TimeoutAfter, TlsRequired, set_checkout_timeout,
+  set_connect_timeout, set_query_timeout, set_setup_timeout, tls,
+}
+import dream_postgres/error.{
+  ClosedByServer, ConnectFailed, ConnectTimedOut, ConnectionLost, InvalidConfig,
+  InvalidConnectTimeout, InvalidQueryTimeout, InvalidSetupTimeout,
+  SetupProcessExited,
+}
 import dream_postgres/internal/driver/connection.{start_failure}
 import dream_postgres/internal/driver/connection/event.{
-  ConnectionLost, Disconnected, ReconnectFailed, SetupExited, SetupTimedOut,
-  SocketFailed,
+  SetupExited, SetupTimedOut,
 }
-import dream_postgres/internal/driver/connection/request_failure.{
-  ConnectionEnded, SimpleQueryRequestFailed,
+import dream_postgres/listener.{
+  create_listener_child, create_listener_name, start_listener,
 }
-import dream_postgres/internal/driver/connection/settings.{ConnectionConfig}
-import dream_postgres/internal/driver/deadline.{
-  create_deadline, get_bounded_wait, get_time_left, has_passed,
-}
-import dream_postgres/internal/driver/transport.{
-  ConnectTimedOut, NoCertificateCheck, PostgresNegotiation, RequireTls,
-  SocketClosed, TransportConfig,
-}
-import dream_test/matchers.{
-  be_equal, be_error, be_false, be_ok, be_true, or_fail_with, should,
-}
+import dream_postgres/server_text.{start_connection, stop_connection}
+import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite, group}
 import dream_test/unit
 import dream_test/unit_context
@@ -29,8 +28,9 @@ import driver/reconnect_server.{
   kill_linked_process, linked_process, monitor_count, monitored_by_count,
   start_watched_silent_server, wait_for_connection,
 }
-import driver/server_connection.{connection_config}
 import driver/servers.{first_driver_server}
+import fixtures/protocol_peer.{observe_connection}
+import fixtures/server_pools.{config}
 import gleam/bool.{guard}
 import gleam/erlang/process.{
   Normal, kill, monitor, new_selector, new_subject, receive,
@@ -40,11 +40,14 @@ import gleam/erlang/process.{
 import gleam/otp/actor.{InitExited, InitFailed, InitTimeout}
 import gleam/result.{flatten, is_ok, map_error, replace_error, try}
 import gleam/string.{inspect}
+import matchers/have_cause.{have_cause}
+import matchers/have_reason.{have_reason}
 
 /// The tests of the setup deadline.
 pub fn tests() -> TestSuite {
   group("the setup deadline", [
     deadline_tests(),
+    session_time_tests(),
     start_failure_tests(),
     start_tests(),
     start_monitor_tests(),
@@ -58,56 +61,119 @@ pub fn tests() -> TestSuite {
 }
 
 fn deadline_tests() -> TestSuite {
-  unit.describe("a deadline", [
-    unit.it("has passed when it is now", fn() {
+  unit.describe("a setup deadline", [
+    unit.it("refuses zero setup time before contacting a server", fn() {
+      // Arrange
+      let settings = config(first_driver_server.port) |> set_setup_timeout(0)
       // Act
-      let passed = has_passed(create_deadline(0))
-
+      let actual = observe_connection(settings, "")
       // Assert
-      passed
+      actual
       |> should
-      |> be_true
-      |> or_fail_with("Expected a deadline of now to have passed")
+      |> be_equal(Ok(InvalidConfig(InvalidSetupTimeout(0))))
+      |> or_fail_with("Expected zero to be rejected before open")
     }),
-    unit.it("has not passed when it is a minute away", fn() {
+    unit.it("starts a real connection when a minute is available", fn() {
+      // Arrange
+      let settings =
+        config(first_driver_server.port) |> set_setup_timeout(60_000)
       // Act
-      let passed = has_passed(create_deadline(60_000))
-
+      let actual =
+        start_connection(settings, options: "") |> result.map(stop_connection)
       // Assert
-      passed
+      actual
       |> should
-      |> be_false
-      |> or_fail_with("Expected a deadline a minute away not to have passed")
+      |> be_equal(Ok(Nil))
+      |> or_fail_with("Expected startup within a minute")
     }),
-    unit.it("leaves no time when it is in the past", fn() {
+    unit.it("refuses a negative setup timeout", fn() {
+      // Arrange
+      let settings = config(first_driver_server.port) |> set_setup_timeout(-5)
       // Act
-      let left = get_time_left(create_deadline(-5))
-
+      let actual = observe_connection(settings, "")
       // Assert
-      left
+      actual
       |> should
-      |> be_equal(0)
-      |> or_fail_with("Expected 0 milliseconds left")
+      |> be_equal(Ok(InvalidConfig(InvalidSetupTimeout(-5))))
+      |> or_fail_with("Expected the invalid setting in the error")
     }),
-    unit.it("lets a step wait its own timeout when more time is left", fn() {
+    unit.it("keeps the shorter TLS timeout when setup has time left", fn() {
+      // Arrange
+      let timeouts = #(100, 60_000)
       // Act
-      let wait = get_bounded_wait(create_deadline(60_000), 100)
-
+      let actual = tls_deadline(timeouts)
       // Assert
-      wait
+      actual
       |> should
-      |> be_equal(100)
-      |> or_fail_with("Expected the step's own 100 milliseconds")
+      |> be_equal(Ok(True))
+      |> or_fail_with("Expected a connect timeout on the original endpoint")
     }),
-    unit.it("cuts the wait of a step to the time that is left", fn() {
+    unit.it("bounds a slow login by the shorter setup deadline", fn() {
       // Act
-      let wait = get_bounded_wait(create_deadline(0), 100)
-
+      let actual = protocol_peer.stalled_login()
       // Assert
-      wait
+      actual
       |> should
-      |> be_equal(0)
-      |> or_fail_with("Expected no wait once the deadline passed")
+      |> be_equal(Ok(ConnectFailed(error.SetupTimedOut)))
+      |> or_fail_with("Expected an expired setup")
+    }),
+  ])
+}
+
+fn session_time_tests() -> TestSuite {
+  unit.describe("standalone session timeouts", [
+    unit.it("refuses a negative setup timeout on a listener", fn() {
+      // Arrange
+      let settings = config(first_driver_server.port) |> set_setup_timeout(-5)
+      // Act
+      let answer = start_listener(settings)
+      // Assert
+      answer
+      |> should
+      |> be_error
+      |> have_cause
+      |> have_reason
+      |> be_equal(InvalidConfig(InvalidSetupTimeout(-5)))
+      |> or_fail_with("Expected the invalid setup time before connecting")
+    }),
+    unit.it("refuses an invalid connect timeout before creating a child", fn() {
+      // Arrange
+      let settings = config(first_driver_server.port) |> set_connect_timeout(0)
+      let name = create_listener_name("deadline_listener")
+      // Act
+      let answer = create_listener_child(settings, name: name)
+      // Assert
+      answer
+      |> should
+      |> be_error
+      |> have_cause
+      |> have_reason
+      |> be_equal(InvalidConfig(InvalidConnectTimeout(0)))
+      |> or_fail_with("Expected the invalid connect time before supervision")
+    }),
+    unit.it("refuses a negative query timeout on a server text session", fn() {
+      // Arrange
+      let settings =
+        config(first_driver_server.port) |> set_query_timeout(TimeoutAfter(-1))
+      // Act
+      let result = observe_connection(settings, "")
+      // Assert
+      result
+      |> should
+      |> be_equal(Ok(InvalidConfig(InvalidQueryTimeout(-1))))
+      |> or_fail_with("Expected a typed query timeout setting failure")
+    }),
+    unit.it("ignores an unused pool checkout deadline", fn() {
+      // Arrange
+      let settings = config(first_driver_server.port) |> set_checkout_timeout(0)
+      // Act
+      let result =
+        start_connection(settings, options: "") |> result.map(stop_connection)
+      // Assert
+      result
+      |> should
+      |> be_equal(Ok(Nil))
+      |> or_fail_with("A standalone session never checks out a pool member")
     }),
   ])
 }
@@ -153,12 +219,12 @@ fn start_tests() -> TestSuite {
       // Act
       let started = {
         use #(port, server) <- try(start_watched_silent_server())
-        use config <- try(connection_config(port))
+        let settings = config(port)
         let answers = new_subject()
         let starter =
           spawn_unlinked(fn() {
             trap_exits(True)
-            send(answers, connection.start(config))
+            send(answers, observe_connection(settings, ""))
           })
         use Nil <- try(wait_for_connection(server))
         use Nil <- try(kill_linked_process(starter))
@@ -170,8 +236,8 @@ fn start_tests() -> TestSuite {
       started
       |> should
       |> be_ok
-      |> be_error
-      |> be_equal(SetupExited)
+      |> be_ok
+      |> be_equal(ConnectFailed(SetupProcessExited))
       |> or_fail_with("Expected SetupExited")
     }),
   ])
@@ -182,15 +248,15 @@ fn start_monitor_tests() -> TestSuite {
     unit.it("leaves no monitor after a start that worked", fn() {
       // Act
       let monitors = {
-        use config <- try(connection_config(first_driver_server.port))
+        let settings = config(first_driver_server.port)
         let answers = new_subject()
         spawn_unlinked(fn() {
           let count = {
             use connection <- try(
-              connection.start(config) |> map_error(inspect),
+              start_connection(settings, options: "") |> map_error(inspect),
             )
             let count = monitor_count(self())
-            connection.stop(connection)
+            stop_connection(connection)
             count
           }
           send(answers, count)
@@ -210,11 +276,11 @@ fn start_monitor_tests() -> TestSuite {
       // Act
       let monitors = {
         use port <- try(start_silent_server())
-        use config <- try(connection_config(port))
-        let config = ConnectionConfig(..config, setup_timeout_milliseconds: 100)
+        let settings = config(port)
+        let settings = set_setup_timeout(settings, 100)
         let answers = new_subject()
         spawn_unlinked(fn() {
-          let worked = connection.start(config) |> is_ok
+          let worked = start_connection(settings, options: "") |> is_ok
           send(
             answers,
             guard(
@@ -239,9 +305,10 @@ fn start_monitor_tests() -> TestSuite {
       // Act
       let monitors = {
         use #(port, server) <- try(start_watched_silent_server())
-        use config <- try(connection_config(port))
-        let config = ConnectionConfig(..config, setup_timeout_milliseconds: 300)
-        let starter = spawn_unlinked(fn() { connection.start(config) })
+        let settings = config(port)
+        let settings = set_setup_timeout(settings, 300)
+        let starter =
+          spawn_unlinked(fn() { start_connection(settings, options: "") })
         use Nil <- try(wait_for_connection(server))
         use connection_pid <- try(linked_process(starter))
         let starter_monitor = monitor(starter)
@@ -264,61 +331,40 @@ fn start_monitor_tests() -> TestSuite {
   ])
 }
 
+fn tls_deadline(timeouts) {
+  use port <- try(start_silent_server())
+  let #(connect, setup) = timeouts
+  let settings =
+    config(port)
+    |> tls(TlsRequired(NoCertificateCheck, False))
+    |> set_connect_timeout(connect)
+    |> set_setup_timeout(setup)
+  use reason <- try(observe_connection(settings, ""))
+  case connect < setup {
+    True -> Ok(reason == ConnectFailed(ConnectTimedOut("localhost", port)))
+    False -> Ok(reason == ConnectFailed(error.SetupTimedOut))
+  }
+}
+
 fn transport_tests() -> TestSuite {
   unit.describe("a transport connect", [
-    unit.it("gives SetupTimedOut when the TLS answer outlasts the setup", fn() {
-      // Arrange
-      let tls = RequireTls(NoCertificateCheck, PostgresNegotiation)
-
+    unit.it("reports an expired setup if the TLS answer outlasts setup", fn() {
       // Act
-      let started = {
-        use port <- try(start_silent_server())
-        use config <- try(connection_config(port))
-        let transport =
-          TransportConfig(
-            ..config.transport,
-            tls:,
-            connect_timeout_milliseconds: 60_000,
-          )
-        Ok(connection.start(
-          ConnectionConfig(
-            ..config,
-            transport:,
-            setup_timeout_milliseconds: 100,
-          ),
-        ))
-      }
-
+      let result = tls_deadline(#(60_000, 100))
       // Assert
-      started
+      result
       |> should
-      |> be_ok
-      |> be_error
-      |> be_equal(SetupTimedOut)
-      |> or_fail_with("Expected SetupTimedOut at the end of the setup")
+      |> be_equal(Ok(True))
+      |> or_fail_with("Expected the setup deadline to end the TLS wait")
     }),
-    unit.it("ends the wait for the TLS answer at the deadline", fn() {
-      // Arrange
-      let tls = RequireTls(NoCertificateCheck, PostgresNegotiation)
-
+    unit.it("preserves the TLS connect timeout before the setup deadline", fn() {
       // Act
-      let connected = {
-        use port <- try(start_silent_server())
-        use config <- try(connection_config(port))
-        let transport_config =
-          TransportConfig(
-            ..config.transport,
-            tls:,
-            connect_timeout_milliseconds: 60_000,
-          )
-        Ok(transport.connect(transport_config, create_deadline(100)))
-      }
-
+      let result = tls_deadline(#(150, 5000))
       // Assert
-      connected
+      result
       |> should
-      |> be_equal(Ok(Error(ConnectTimedOut)))
-      |> or_fail_with("Expected ConnectTimedOut at the deadline")
+      |> be_equal(Ok(True))
+      |> or_fail_with("Expected the earlier transport timeout")
     }),
   ])
 }
@@ -335,8 +381,8 @@ fn reconnect_tests(name: String, second: SecondConnection) {
         actual_value
         |> should
         |> be_equal([
-          Disconnected(ConnectionLost(SocketFailed(SocketClosed))),
-          ReconnectFailed(SetupTimedOut),
+          ConnectionLost(ClosedByServer),
+          ConnectFailed(error.SetupTimedOut),
         ])
         |> or_fail_with("Expected the loss, then SetupTimedOut")
       },
@@ -351,12 +397,10 @@ fn reconnect_tests(name: String, second: SecondConnection) {
         actual_value
         |> should
         |> be_error
-        |> be_equal(
-          SimpleQueryRequestFailed(
-            ConnectionEnded(ConnectionLost(SocketFailed(SocketClosed))),
-          ),
+        |> be_equal(ConnectFailed(error.SetupTimedOut))
+        |> or_fail_with(
+          "Expected the failed checkout to retain the setup reason",
         )
-        |> or_fail_with("Expected the loss as the answer, after the reconnect")
       },
     ),
   ])

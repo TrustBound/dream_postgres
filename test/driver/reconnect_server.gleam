@@ -3,26 +3,19 @@
 //// `driver_reconnect_server_ffi.erl`), for the tests of the setup
 //// deadline on a reconnect.
 
-import dream_postgres/internal/driver/connection
-import dream_postgres/internal/driver/connection/backoff.{Backoff}
-import dream_postgres/internal/driver/connection/call.{type Connection}
-import dream_postgres/internal/driver/connection/event.{type ConnectionEvent}
-import dream_postgres/internal/driver/connection/request_failure.{
-  type SimpleQueryError,
+import dream_errors.{get_cause}
+import dream_postgres/config.{
+  type PoolEvent, ConnectFailed, Disconnected, set_pool_events, set_pool_size,
+  set_reconnect_delays, set_setup_timeout,
 }
-import dream_postgres/internal/driver/connection/settings.{ConnectionConfig}
-import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
-import dream_postgres/internal/driver/connection/statement.{statement}
-import dream_postgres/internal/driver/deadline.{Within}
+import dream_postgres/error.{type Reason}
+import dream_postgres/pool.{type Connection, start_pool, stop_pool}
+import dream_postgres/query.{run_sql}
 import dream_test/context.{type Context, setup}
-import driver/server_connection.{
-  connection_config, next_event, start_watched, stop_connection,
-}
-import fixtures/backoff_strategies.{capped_delay}
-import fixtures/identity_sink.{identity_sink}
-import gleam/erlang/process.{type Pid, type Subject, new_subject}
-import gleam/option.{Some}
-import gleam/result.{map_error, replace, try}
+import fixtures/server_pools.{config}
+import gleam/erlang/process.{type Pid, type Subject, new_subject, receive}
+import gleam/result.{map_error, try}
+import gleam/string.{inspect}
 
 /// What the fake server does on the second connection.
 pub type SecondConnection {
@@ -42,12 +35,11 @@ pub type SilentServer
 /// What a reconnect against the fake server gave.
 pub type BadReconnect {
   BadReconnect(
-    connection: Connection(String),
-    /// The first two events: the loss of the first session, and the end
-    /// of the reconnect.
-    events: List(ConnectionEvent(String)),
-    /// The answer of a request that came while the reconnect ran.
-    waiting_answer: Result(Nil, SimpleQueryError(String)),
+    connection: Connection,
+    /// The session loss and the subsequent failure to reconnect.
+    events: List(Reason),
+    /// The result of attempting a checkout while reconnection was pending.
+    waiting_answer: Result(Nil, Reason),
   )
 }
 
@@ -108,42 +100,50 @@ fn reconnect_badly(
   setup_timeout: Int,
 ) -> Result(BadReconnect, String) {
   use #(port, server) <- try(start_ffi(second))
-  use config <- try(connection_config(port))
   let events = new_subject()
-  use connection <- try(start_watched(
-    ConnectionConfig(
-      ..config,
-      setup_timeout_milliseconds: setup_timeout,
-      reconnect: Backoff(10, 60_000, capped_delay),
-      events: Some(identity_sink(events)),
-    ),
-    events,
-  ))
+  use connection <- try(
+    config(port)
+    |> set_pool_size(1)
+    |> set_setup_timeout(setup_timeout)
+    |> set_reconnect_delays(
+      first_delay_milliseconds: 25,
+      longest_delay_milliseconds: 250,
+    )
+    |> set_pool_events(events)
+    |> start_pool
+    |> map_error(inspect),
+  )
   watch_reconnect(server, events, connection)
   |> map_error(fn(error) {
-    connection.stop(connection)
+    stop_pool(connection)
     error
   })
 }
 
 fn watch_reconnect(
   server: ReconnectServer,
-  events: Subject(ConnectionEvent(String)),
-  connection: Connection(String),
+  events: Subject(PoolEvent),
+  connection: Connection,
 ) -> Result(BadReconnect, String) {
   use Nil <- try(wait_for_second_connection(server))
   let waiting_answer =
-    run_simple_query(statement("SELECT 1"), Within(5000), connection)
-    |> replace(Nil)
-  use lost <- try(next_event(events) |> map_error(no_event))
-  use reconnect_end <- try(next_event(events) |> map_error(no_event))
+    run_sql("SELECT 1", connection)
+    |> map_error(fn(failure) { get_cause(failure).reason })
+  use lost <- try(next_failure(events, 12))
+  use reconnect_end <- try(next_failure(events, 12))
   Ok(BadReconnect(connection:, events: [lost, reconnect_end], waiting_answer:))
 }
 
-fn no_event(_nothing: Nil) -> String {
-  "no event within 5 seconds"
+fn next_failure(events, remaining) {
+  case receive(events, 2000) {
+    Ok(Disconnected(0, failure)) | Ok(ConnectFailed(0, failure)) ->
+      Ok(get_cause(failure).reason)
+    Ok(_) if remaining > 0 -> next_failure(events, remaining - 1)
+    other -> Error("Missing pool event: " <> inspect(other))
+  }
 }
 
 fn stop_bad_reconnect(outcome: BadReconnect) -> Result(Nil, String) {
-  stop_connection(outcome.connection)
+  stop_pool(outcome.connection)
+  Ok(Nil)
 }
