@@ -3,9 +3,11 @@
 //// documentation ("Message Formats"); every cut of each message; and each
 //// way that bytes can fail to be a message.
 
-import dream_postgres/internal/driver/decode.{
-  deserialize_backend, deserialize_gss_encryption_answer, deserialize_ssl_answer,
+import dream_postgres/error.{
+  BytesBeforeTlsHandshake, ConnectFailed, ConnectTimedOut, ServerHasNoTls,
+  TlsAlert, TlsFailed, TlsRequestAnsweredWithError, UnexpectedTlsAnswer,
 }
+import dream_postgres/internal/driver/decode.{deserialize_backend}
 import dream_postgres/internal/driver/message.{
   type BackendMessage, type ProtocolError, type ServerReport,
   AuthenticationCleartextPassword, AuthenticationGss, AuthenticationGssContinue,
@@ -14,15 +16,13 @@ import dream_postgres/internal/driver/message.{
   AuthenticationSspi, BackendKeyData, BinaryFormat, BindComplete,
   ClientEncodingChanged, CloseComplete, CommandComplete, CopyBothResponse,
   CopyDataFromServer, CopyDoneFromServer, CopyInResponse, CopyOutResponse,
-  DataRow, Decoded, EmptyQueryResponse, EncryptionAccepted,
-  EncryptionErrorResponse, EncryptionRefused, ErrorResponse,
-  FunctionCallResponse, Idle, InFailedTransaction, InTransaction,
-  InvalidMessageBody, InvalidMessageLength, InvalidReportNumber,
-  InvalidSecretKeyLength, InvalidUtf8, MissingReportField, NeedMoreBytes,
-  NegotiateProtocolVersion, NoData, NoticeResponse, NotificationResponse,
-  ParameterDescriptions, ParameterStatus, ParseComplete, PortalSuspended,
-  ReadyForQuery, ResultColumn, RowDescription, ServerReport, TextFormat,
-  UnknownAnswer, UnknownAuthenticationRequest, UnknownFormatCode,
+  DataRow, Decoded, EmptyQueryResponse, ErrorResponse, FunctionCallResponse,
+  Idle, InFailedTransaction, InTransaction, InvalidMessageBody,
+  InvalidMessageLength, InvalidReportNumber, InvalidSecretKeyLength, InvalidUtf8,
+  MissingReportField, NegotiateProtocolVersion, NoData, NoticeResponse,
+  NotificationResponse, ParameterDescriptions, ParameterStatus, ParseComplete,
+  PortalSuspended, ReadyForQuery, ResultColumn, RowDescription, ServerReport,
+  TextFormat, UnknownAuthenticationRequest, UnknownFormatCode,
   UnknownMessageType, UnknownTransactionStatus,
 }
 import dream_postgres/internal/driver/session_text.{utf8_text}
@@ -30,9 +30,12 @@ import dream_postgres/raw.{ColumnDescription, ParameterDescription}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
+import driver/fake_server.{NotTls, SslReply, start_fake_server}
+import fixtures/protocol_peer.{tls_failure, tls_refusal}
 import gleam/bit_array.{byte_size, concat}
 import gleam/list.{flatten, map}
 import gleam/option.{None, Some}
+import matchers/be_equal_parts.{be_equal_parts}
 import matchers/extract_wrong_cut_answers.{extract_wrong_cut_answers}
 
 type MessageCase {
@@ -705,85 +708,65 @@ fn report_error_cases() -> List(ErrorCase) {
 
 fn answer_tests() {
   [
-    it("reads S to an SSLRequest as accepted", fn() {
+    check_answer(
+      "starts a handshake after S and rejects a non-TLS record",
+      NotTls,
+      TlsAlert("unexpected_message"),
+    ),
+    check_answer(
+      "refuses bytes after an S",
+      SslReply(<<"S", 1, 2>>),
+      BytesBeforeTlsHandshake,
+    ),
+    check_answer("reads N as refused", SslReply(<<"N">>), ServerHasNoTls),
+    check_answer(
+      "keeps no text from an unauthenticated ErrorResponse",
+      SslReply(<<"E", 0, 0, 0, 9, "private">>),
+      TlsRequestAnsweredWithError,
+    ),
+    it("waits until the connection deadline when no answer arrives", fn() {
       // Act
-      let step = deserialize_ssl_answer(<<"S">>)
+      let result =
+        tls_refusal(start_fake_server(SslReply(<<>>)), ConnectTimedOut(
+          "localhost",
+          _,
+        ))
 
       // Assert
-      step
+      result
       |> should
-      |> be_equal(Decoded(EncryptionAccepted, <<>>))
-      |> or_fail_with("Expected EncryptionAccepted")
+      |> be_ok
+      |> be_equal_parts
+      |> or_fail_with("Expected the connection deadline")
     }),
-    it("keeps the bytes after an S, which a client must refuse", fn() {
-      // Act
-      let step = deserialize_ssl_answer(<<"S", 1, 2>>)
-
-      // Assert
-      step
-      |> should
-      |> be_equal(Decoded(EncryptionAccepted, <<1, 2>>))
-      |> or_fail_with("Expected EncryptionAccepted and the bytes 1 and 2")
-    }),
-    it("reads N as refused", fn() {
-      // Act
-      let step = deserialize_ssl_answer(<<"N">>)
-
-      // Assert
-      step
-      |> should
-      |> be_equal(Decoded(EncryptionRefused, <<>>))
-      |> or_fail_with("Expected EncryptionRefused")
-    }),
-    it("reads E as an ErrorResponse and keeps no text", fn() {
-      // Act
-      let step = deserialize_ssl_answer(<<"E", 0, 0, 0, 9>>)
-
-      // Assert
-      step
-      |> should
-      |> be_equal(Decoded(EncryptionErrorResponse, <<0, 0, 0, 9>>))
-      |> or_fail_with("Expected EncryptionErrorResponse")
-    }),
-    it("needs more bytes when no byte came yet", fn() {
-      // Act
-      let step = deserialize_ssl_answer(<<>>)
-
-      // Assert
-      step
-      |> should
-      |> be_equal(NeedMoreBytes)
-      |> or_fail_with("Expected NeedMoreBytes")
-    }),
-    it("reads G to an SSLRequest as an unknown answer", fn() {
-      // Act
-      let step = deserialize_ssl_answer(<<"G">>)
-
-      // Assert
-      step
-      |> should
-      |> be_equal(Decoded(UnknownAnswer(71), <<>>))
-      |> or_fail_with("Expected UnknownAnswer(71)")
-    }),
-    it("reads G to a GSSENCRequest as accepted", fn() {
-      // Act
-      let step = deserialize_gss_encryption_answer(<<"G">>)
-
-      // Assert
-      step
-      |> should
-      |> be_equal(Decoded(EncryptionAccepted, <<>>))
-      |> or_fail_with("Expected EncryptionAccepted")
-    }),
-    it("reads S to a GSSENCRequest as an unknown answer", fn() {
-      // Act
-      let step = deserialize_gss_encryption_answer(<<"S">>)
-
-      // Assert
-      step
-      |> should
-      |> be_equal(Decoded(UnknownAnswer(83), <<>>))
-      |> or_fail_with("Expected UnknownAnswer(83)")
-    }),
+    check_answer(
+      "rejects a GSS encryption answer to an SSLRequest",
+      SslReply(<<"G">>),
+      UnexpectedTlsAnswer(71),
+    ),
+    check_answer(
+      "never treats a G with trailing bytes as TLS",
+      SslReply(<<"G", 1, 2>>),
+      UnexpectedTlsAnswer(71),
+    ),
+    check_answer(
+      "rejects a second S before the handshake",
+      SslReply(<<"S", "S">>),
+      BytesBeforeTlsHandshake,
+    ),
   ]
+}
+
+fn check_answer(name, peer, expected) {
+  it(name, fn() {
+    // Act
+    let actual = tls_failure(peer)
+
+    // Assert
+    actual
+    |> should
+    |> be_ok
+    |> be_equal(ConnectFailed(TlsFailed(expected)))
+    |> or_fail_with("Expected the typed negotiation failure")
+  })
 }

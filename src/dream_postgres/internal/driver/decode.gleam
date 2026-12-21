@@ -160,43 +160,12 @@ pub fn deserialize_backend(
 /// - `Decoded(answer, rest)`: the answer, and the bytes after it
 /// - `NeedMoreBytes`: no byte yet
 pub fn deserialize_ssl_answer(bytes: BitArray) -> DecodeStep(EncryptionAnswer) {
-  parse_encryption_answer(bytes, "S")
-}
-
-/// Reads the answer to a GssEncryptionRequest: `G`, `N`, `E` or another
-/// byte.
-///
-/// ## Parameters
-///
-/// - `bytes`: the bytes read so far after the GssEncryptionRequest
-///
-/// ## Returns
-///
-/// - `Decoded(answer, rest)`: the answer, and the bytes after it
-/// - `NeedMoreBytes`: no byte yet
-pub fn deserialize_gss_encryption_answer(
-  bytes: BitArray,
-) -> DecodeStep(EncryptionAnswer) {
-  parse_encryption_answer(bytes, "G")
-}
-
-fn parse_encryption_answer(
-  bytes: BitArray,
-  accept_byte: String,
-) -> DecodeStep(EncryptionAnswer) {
   case bytes {
+    <<"S", rest:bytes>> -> Decoded(EncryptionAccepted, rest)
     <<"N", rest:bytes>> -> Decoded(EncryptionRefused, rest)
     <<"E", rest:bytes>> -> Decoded(EncryptionErrorResponse, rest)
-    <<answer, rest:bytes>> ->
-      Decoded(accepted_answer(answer, accept_byte), rest)
+    <<answer, rest:bytes>> -> Decoded(UnknownAnswer(answer), rest)
     _ -> NeedMoreBytes
-  }
-}
-
-fn accepted_answer(answer: Int, accept_byte: String) -> EncryptionAnswer {
-  case <<answer>> == <<accept_byte:utf8>> {
-    True -> EncryptionAccepted
-    False -> UnknownAnswer(answer)
   }
 }
 

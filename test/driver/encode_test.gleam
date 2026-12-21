@@ -3,19 +3,23 @@
 //// documentation ("Message Formats"), and each value that a layout cannot
 //// hold.
 
+import dream_postgres/error.{
+  ConnectFailed, TlsFailed, UnexpectedTlsAnswer, UnsupportedLoginMethod,
+}
 import dream_postgres/internal/driver/encode.{encode, serialize_length_field}
 import dream_postgres/internal/driver/message.{
   type EncodeError, type FrontendMessage, BinaryFormat, Bind, CancelRequest,
   Close, CopyData, CopyDone, CopyFail, Describe, Execute, Flush, FunctionCall,
-  GssEncryptionRequest, GssResponse, NumberOutOfRange, Parse, Portal, Query,
-  SecretKeyLengthOutOfRange, SslRequest, Statement, Sync, Terminate, TextFormat,
-  TooManyItems, ZeroByteInString,
+  NumberOutOfRange, Parse, Portal, Query, SecretKeyLengthOutOfRange, Statement,
+  Sync, Terminate, TextFormat, TooManyItems, ZeroByteInString,
 }
 import dream_postgres/internal/driver/session_text.{utf8_text}
 import dream_postgres/raw.{Binary, Null, Text}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
+import driver/fake_server.{SslReply}
+import fixtures/protocol_peer.{login_failure, tls_failure}
 import gleam/list.{flatten, map, repeat}
 
 type MessageCase {
@@ -33,6 +37,44 @@ pub fn tests() -> TestSuite {
       "the bytes of each frontend message",
       map(message_cases(), bytes_test),
     ),
+    group("startup negotiation", [
+      it("sends exactly the eight bytes of SSLRequest before startup", fn() {
+        // Act
+        let actual = tls_failure(SslReply(<<"X">>))
+
+        // Assert
+        actual
+        |> should
+        |> be_ok
+        |> be_equal(ConnectFailed(TlsFailed(UnexpectedTlsAnswer(88))))
+        |> or_fail_with("Expected X after the exact SSLRequest")
+      }),
+      it(
+        "rejects GSSAPI authentication instead of sending a GSS response",
+        fn() {
+          // Act
+          let actual = login_failure(<<"R", 8:32, 7:32>>)
+
+          // Assert
+          actual
+          |> should
+          |> be_ok
+          |> be_equal(ConnectFailed(UnsupportedLoginMethod("GSSAPI")))
+          |> or_fail_with("Expected a refusal of GSSAPI")
+        },
+      ),
+      it("rejects SSPI authentication before sending a password", fn() {
+        // Act
+        let actual = login_failure(<<"R", 8:32, 9:32>>)
+
+        // Assert
+        actual
+        |> should
+        |> be_ok
+        |> be_equal(ConnectFailed(UnsupportedLoginMethod("SSPI")))
+        |> or_fail_with("Expected a refusal of SSPI")
+      }),
+    ]),
     group("values that a layout cannot hold", map(error_cases(), error_test)),
     group("the 32-bit length field", length_field_tests()),
   ])
@@ -67,17 +109,11 @@ fn error_test(test_case: ErrorCase) {
 }
 
 fn message_cases() -> List(MessageCase) {
-  flatten([startup_cases(), login_cases(), query_cases(), copy_cases()])
+  flatten([startup_cases(), query_cases(), copy_cases()])
 }
 
 fn startup_cases() -> List(MessageCase) {
   [
-    MessageCase("an SSLRequest", SslRequest, <<8:32, 1234:16, 5679:16>>),
-    MessageCase("a GSSENCRequest", GssEncryptionRequest, <<
-      8:32,
-      1234:16,
-      5680:16,
-    >>),
     MessageCase(
       "a CancelRequest with a 4-byte key",
       CancelRequest(4321, <<1, 2, 3, 4>>),
@@ -89,18 +125,6 @@ fn startup_cases() -> List(MessageCase) {
       <<44:32, 1234:16, 5678:16, 4321:32, 7:256>>,
     ),
     MessageCase("a Terminate", Terminate, <<"X", 4:32>>),
-  ]
-}
-
-fn login_cases() -> List(MessageCase) {
-  [
-    MessageCase("a GSSResponse", GssResponse(<<1, 2, 3>>), <<
-      "p",
-      7:32,
-      1,
-      2,
-      3,
-    >>),
   ]
 }
 

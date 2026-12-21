@@ -49,16 +49,10 @@ pub type Format {
 /// A message that the client sends to the server. The SQL of a Parse or a
 /// Query is a `text` of the session: a `String` for `utf8_text`.
 pub type FrontendMessage(text) {
-  /// Asks the server for TLS before the StartupMessage.
-  SslRequest
-  /// Asks the server for GSSAPI encryption before the StartupMessage.
-  GssEncryptionRequest
   /// Asks the server, on a new connection, to cancel the query of another
   /// one. The secret key has 4 bytes in protocol 3.0, and 4 to 256 bytes
   /// in protocol 3.2.
   CancelRequest(process_id: Int, secret_key: BitArray)
-  /// A GSSAPI or SSPI message.
-  GssResponse(data: BitArray)
   /// Prepares a statement: its name, its SQL, and the type OIDs of the
   /// first parameters (0 leaves a type for the server to choose).
   Parse(statement: String, query: text, parameter_type_ids: List(Int))
@@ -254,9 +248,9 @@ pub type BackendMessage(text) {
   RowDescription(columns: List(ResultColumn(text)))
 }
 
-/// The answer to an SslRequest or a GssEncryptionRequest.
+/// The answer to an SslRequest.
 pub type EncryptionAnswer {
-  /// `S` to an SslRequest, `G` to a GssEncryptionRequest: the server starts
+  /// `S` to an SslRequest: the server starts
   /// the encryption. Bytes after this answer came before the encryption,
   /// so a client must close the connection when there are any.
   EncryptionAccepted

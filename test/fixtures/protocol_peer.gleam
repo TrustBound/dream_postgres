@@ -9,7 +9,9 @@ import dream_postgres/config.{
   set_connect_timeout, set_setup_timeout, tls,
 }
 import dream_postgres/copy.{run_copy_from}
-import dream_postgres/error.{type PostgresError, type Reason}
+import dream_postgres/error.{
+  type PostgresError, type Reason, ConnectFailed, ConnectionRefused,
+}
 import dream_postgres/pool.{start_pool, stop_pool}
 import dream_postgres/query.{affected, query, run_sql}
 import dream_postgres/raw.{StatementDescription}
@@ -279,14 +281,14 @@ pub fn read_notice() {
 pub fn tls_refusal(peer, expected) {
   use #(port, _server) <- try(peer)
   use reason <- try(observe_connection(secure_settings(port), ""))
-  Ok(#(reason, error.ConnectFailed(expected(port))))
+  Ok(#(reason, ConnectFailed(expected(port))))
 }
 
 /// Refuse a plain socket by connecting to a free loopback port.
 pub fn refused_connection() {
   let port = free_port()
   use reason <- try(observe_connection(config(port), ""))
-  Ok(#(reason, error.ConnectFailed(error.ConnectionRefused("localhost", port))))
+  Ok(#(reason, ConnectFailed(ConnectionRefused("localhost", port))))
 }
 
 /// Read a TLS answer or certificate before attempting authentication.
@@ -333,6 +335,17 @@ pub fn mismatched_host() {
   )
 }
 
+/// Keep the typed error from a failed public connection attempt.
+pub fn observe_connection(settings, options) {
+  case start_connection(settings, options: options) {
+    Error(failure) -> Ok(get_cause(failure).reason)
+    Ok(session) -> {
+      stop_connection(session)
+      Error("Expected a failed startup")
+    }
+  }
+}
+
 fn secure_settings(port) {
   let verify = CheckAuthorityAndHost(AuthorityFile("test/fixtures/ssl/ca.crt"))
   config(port) |> tls(TlsRequired(verify, False)) |> set_connect_timeout(1000)
@@ -361,15 +374,4 @@ fn read_failure(
 fn open_session(behavior, secret) {
   use #(port, _peer) <- try(start_fake_server(behavior))
   observe_connection(config(port) |> password(secret), "")
-}
-
-/// Keep the typed error from a failed public connection attempt.
-pub fn observe_connection(settings, options) {
-  case start_connection(settings, options: options) {
-    Error(failure) -> Ok(get_cause(failure).reason)
-    Ok(session) -> {
-      stop_connection(session)
-      Error("Expected a failed startup")
-    }
-  }
 }

@@ -204,6 +204,11 @@ handle_socket(Socket, {deaf_reset, Bytes}) ->
         gen_tcp:send(Socket, Bytes),
         {ok, reset_after(wait_for_password_send(), Socket)}
     end;
+handle_socket(Socket, {ssl_reply, Answer}) ->
+    case gen_tcp:recv(Socket, 8, ?WAIT) of
+        {ok, <<8:32, 1234:16, 5679:16>>} -> behave(Socket, {answer, Answer});
+        _ -> {error, unexpected_ssl_request}
+    end;
 handle_socket(Socket, Behavior) ->
     maybe
         {ok, _Request} ?= gen_tcp:recv(Socket, 8, ?WAIT),

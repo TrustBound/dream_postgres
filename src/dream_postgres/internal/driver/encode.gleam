@@ -13,9 +13,9 @@
 import dream_postgres/internal/driver/message.{
   type EncodeError, type Format, type FrontendMessage, type Target, BinaryFormat,
   Bind, CancelRequest, Close, CopyData, CopyDone, CopyFail, Describe, Execute,
-  Flush, FunctionCall, GssEncryptionRequest, GssResponse, MessageTooLong,
-  NumberOutOfRange, Parse, Portal, Query, SecretKeyLengthOutOfRange, SslRequest,
-  Statement, Sync, Terminate, TextFormat, TooManyItems, ZeroByteInString,
+  Flush, FunctionCall, MessageTooLong, NumberOutOfRange, Parse, Portal, Query,
+  SecretKeyLengthOutOfRange, Statement, Sync, Terminate, TextFormat,
+  TooManyItems, ZeroByteInString,
 }
 import dream_postgres/internal/driver/session_text.{type SessionText, write}
 import dream_postgres/raw.{type Cell, Binary, Null, Text}
@@ -37,9 +37,6 @@ const largest_unsigned_32 = 4_294_967_295
 /// The request code of an SslRequest: 1234 and 5679 in two 16-bit halves.
 const ssl_request_code = 80_877_103
 
-/// The request code of a GssEncryptionRequest: 1234 and 5680.
-const gss_encryption_request_code = 80_877_104
-
 /// The request code of a CancelRequest: 1234 and 5678.
 const cancel_request_code = 80_877_102
 
@@ -60,11 +57,8 @@ pub fn encode(
   session_text: SessionText(text),
 ) -> Result(BitArray, EncodeError) {
   case message {
-    SslRequest -> Ok(ssl_request())
-    GssEncryptionRequest -> Ok(<<8:32, gss_encryption_request_code:32>>)
     CancelRequest(process_id:, secret_key:) ->
       serialize_cancel_request(process_id, secret_key)
-    GssResponse(data:) -> framed(data, "p")
     Parse(statement:, query:, parameter_type_ids:) ->
       parse(statement, query, parameter_type_ids, session_text)
     Bind(portal:, statement:, parameters:, result_formats:) ->

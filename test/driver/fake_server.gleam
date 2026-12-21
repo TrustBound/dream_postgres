@@ -8,6 +8,8 @@ pub type FakeServer
 /// What the fake server does after the first 8 bytes of the client (the
 /// SSLRequest or the start of the StartupMessage).
 pub type FakeBehavior {
+  /// Verify an SSLRequest byte for byte before sending the response.
+  SslReply(BitArray)
   /// Sends these bytes.
   Answer(BitArray)
   /// Complete the opening SCRAM exchange before replying with the test bytes.

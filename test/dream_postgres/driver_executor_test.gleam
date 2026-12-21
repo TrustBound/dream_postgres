@@ -10,35 +10,38 @@ import dream_postgres/error.{
   AuthenticationCleartextPassword, AuthenticationGss, AuthenticationGssContinue,
   AuthenticationKerberosV5, AuthenticationMd5Password, AuthenticationOk,
   AuthenticationSasl, AuthenticationSaslContinue, AuthenticationSaslFinal,
-  AuthenticationSspi, AwaitingBindComplete, AwaitingCloseComplete,
-  AwaitingCopyComplete, AwaitingParameterDescription, AwaitingParseComplete,
-  AwaitingPortalColumns, AwaitingReadyForQuery, AwaitingReadyForQueryAfterError,
+  AuthenticationSspi, AuthorityFileEmpty, AuthorityFileUnreadable,
+  AwaitingBindComplete, AwaitingCloseComplete, AwaitingCopyComplete,
+  AwaitingParameterDescription, AwaitingParseComplete, AwaitingPortalColumns,
+  AwaitingReadyForQuery, AwaitingReadyForQueryAfterError,
   AwaitingStatementColumns, AwaitingStatementResult, BackendKeyData,
-  BytesBeforeTlsHandshake, CertificateHostMismatch,
+  BytesBeforeTlsHandshake, CertificateExpired, CertificateHostMismatch,
   ChannelBindingOfferedWithoutTls, ChannelBindingRequiresTls, CloseComplete,
   ClosedByServer, ColumnCountMismatch, ColumnTypeMismatch, CommandComplete,
-  ConnectionBroke, ConnectionRefused, CopyBothResponse, CopyData, CopyDone,
-  CopyInResponse, CopyNotRunning, CopyNotStarted, CopyOutResponse,
-  CopyQueryHasParameters, CopyStatementRefused, CopyingIn, DataRow,
-  EmptyQueryResponse, EmptyUser, ErrorResponse, ErrorSeverity,
-  FunctionCallResponse, HostNotFound, InvalidConfig, InvalidHealthCheckInterval,
-  InvalidHost, InvalidIterationCount, InvalidMessageBody, InvalidMessageLength,
-  InvalidPoolSize, InvalidPort, InvalidReportNumber, InvalidSalt,
-  InvalidSecretKeyLength, InvalidServerFinalMessage, InvalidServerFirstMessage,
-  InvalidUtf8, MandatoryExtension, MissingReportField, NegotiateProtocolVersion,
-  NoConnection, NoData, NotificationResponse, OsError, OsRefused,
-  ParameterDescription, ParameterStatus, ParameterTypeMismatch, ParseComplete,
-  PasswordRequired, PasswordTooLong, PoolHasNoDatabase, PoolInitFailed,
-  PoolProcessExited, PoolStartFailed, PoolStartTimedOut, PortalSuspended,
-  PostgresError, QueryTimeout, ReadingCopyOut, ReadingExecuteRows,
-  ReadingSqlRows, ReadyForQuery, RequestNotWritable, Reset, RowDescription,
-  ScramFailed, Server, ServerHasNoTls, ServerNonceMismatch, ServerNonceTooLong,
-  ServerReportedError, ServerSignatureMismatch, SetupProcessExited,
-  SqlStatementFailed, StatementChangedDuringRun, TlsAlert, TooManyRows,
+  ConnectClosed, ConnectReset, ConnectTimedOut, ConnectionBroke,
+  ConnectionRefused, CopyBothResponse, CopyData, CopyDone, CopyInResponse,
+  CopyNotRunning, CopyNotStarted, CopyOutResponse, CopyQueryHasParameters,
+  CopyStatementRefused, CopyingIn, DataRow, EmptyQueryResponse, EmptyUser,
+  ErrorResponse, ErrorSeverity, FunctionCallResponse, HostNotFound,
+  InvalidConfig, InvalidHealthCheckInterval, InvalidHost, InvalidIterationCount,
+  InvalidMessageBody, InvalidMessageLength, InvalidPoolSize, InvalidPort,
+  InvalidReportNumber, InvalidSalt, InvalidSecretKeyLength,
+  InvalidServerFinalMessage, InvalidServerFirstMessage, InvalidUtf8,
+  MandatoryExtension, MissingReportField, NegotiateProtocolVersion, NoConnection,
+  NoData, NotificationResponse, OsError, OsRefused, ParameterDescription,
+  ParameterStatus, ParameterTypeMismatch, ParseComplete, PasswordRequired,
+  PasswordTooLong, PoolHasNoDatabase, PoolInitFailed, PoolProcessExited,
+  PoolStartFailed, PoolStartTimedOut, PortalSuspended, PostgresError,
+  QueryTimeout, ReadingCopyOut, ReadingExecuteRows, ReadingSqlRows,
+  ReadyForQuery, RequestNotWritable, Reset, RowDescription, ScramFailed, Server,
+  ServerHasNoTls, ServerNonceMismatch, ServerNonceTooLong, ServerReportedError,
+  ServerSignatureMismatch, SetupProcessExited, SqlStatementFailed,
+  StatementChangedDuringRun, TlsAlert, TlsRequestAnsweredWithError, TooManyRows,
   UndecodableLoginMessage, UndecodableServerMessage, UnexpectedCatalogAnswer,
   UnexpectedLoginMessage, UnexpectedNull, UnexpectedServerMessage,
-  UnknownAuthenticationRequest, UnknownFormatCode, UnknownMessageType,
-  UnknownTransactionStatus, UnsupportedProtocolVersion, ZeroByteInPassword,
+  UnexpectedTlsAnswer, UnknownAuthenticationRequest, UnknownAuthority,
+  UnknownFormatCode, UnknownMessageType, UnknownTransactionStatus,
+  UnsupportedProtocolVersion, ZeroByteInParameter, ZeroByteInPassword,
 }
 import dream_postgres/internal/driver/catalog.{LoadFailed}
 import dream_postgres/internal/driver/catalog_table
@@ -2604,7 +2607,7 @@ pub fn mapping_tests() -> TestSuite {
         observed
         |> should
         |> be_ok()
-        |> be_equal(InvalidConfig(error.ZeroByteInParameter("options")))
+        |> be_equal(InvalidConfig(ZeroByteInParameter("options")))
         |> or_fail_with("Expected a zero byte in a parameter")
       }),
       unit.it("an empty parameter name", fn() {
@@ -2671,7 +2674,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("a connect timeout", fn() {
         // Act
         let observed =
-          tls_refusal(start_fake_server(Answer(<<"S">>)), error.ConnectTimedOut(
+          tls_refusal(start_fake_server(Answer(<<"S">>)), ConnectTimedOut(
             "localhost",
             _,
           ))
@@ -2703,9 +2706,7 @@ pub fn mapping_tests() -> TestSuite {
         observed
         |> should
         |> be_ok()
-        |> be_equal(
-          error.ConnectFailed(error.TlsFailed(error.UnknownAuthority)),
-        )
+        |> be_equal(error.ConnectFailed(error.TlsFailed(UnknownAuthority)))
         |> or_fail_with("Expected a failed TLS handshake")
       }),
       unit.it("a server with no TLS", fn() {
@@ -2728,7 +2729,7 @@ pub fn mapping_tests() -> TestSuite {
         |> should
         |> be_ok()
         |> be_equal(
-          error.ConnectFailed(error.TlsFailed(error.TlsRequestAnsweredWithError)),
+          error.ConnectFailed(error.TlsFailed(TlsRequestAnsweredWithError)),
         )
         |> or_fail_with("Expected a TLS request answered with an error")
       }),
@@ -2741,7 +2742,7 @@ pub fn mapping_tests() -> TestSuite {
         |> should
         |> be_ok()
         |> be_equal(
-          error.ConnectFailed(error.TlsFailed(error.UnexpectedTlsAnswer(88))),
+          error.ConnectFailed(error.TlsFailed(UnexpectedTlsAnswer(88))),
         )
         |> or_fail_with("Expected an unexpected TLS answer")
       }),
@@ -2761,10 +2762,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("a server that closed the connect", fn() {
         // Act
         let observed =
-          tls_refusal(start_closing_server(), error.ConnectClosed(
-            "localhost",
-            _,
-          ))
+          tls_refusal(start_closing_server(), ConnectClosed("localhost", _))
 
         // Assert
         observed
@@ -2776,10 +2774,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("a reset of the connect", fn() {
         // Act
         let observed =
-          tls_refusal(start_fake_server(ResetPeer), error.ConnectReset(
-            "localhost",
-            _,
-          ))
+          tls_refusal(start_fake_server(ResetPeer), ConnectReset("localhost", _))
 
         // Assert
         observed
@@ -2872,9 +2867,7 @@ pub fn mapping_tests() -> TestSuite {
         observed
         |> should
         |> be_ok()
-        |> be_equal(
-          error.ConnectFailed(error.TlsFailed(error.CertificateExpired)),
-        )
+        |> be_equal(error.ConnectFailed(error.TlsFailed(CertificateExpired)))
         |> or_fail_with("Expected an expired certificate")
       }),
       unit.it("an unreadable authority file", fn() {
@@ -2887,7 +2880,7 @@ pub fn mapping_tests() -> TestSuite {
         |> be_ok()
         |> be_equal(
           error.ConnectFailed(
-            error.TlsFailed(error.AuthorityFileUnreadable(
+            error.TlsFailed(AuthorityFileUnreadable(
               "test/fixtures/ssl/missing.crt",
               "enoent",
             )),
@@ -2905,7 +2898,7 @@ pub fn mapping_tests() -> TestSuite {
         |> be_ok()
         |> be_equal(
           error.ConnectFailed(
-            error.TlsFailed(error.AuthorityFileEmpty(
+            error.TlsFailed(AuthorityFileEmpty(
               "test/fixtures/ssl/no_certificate.pem",
             )),
           ),
