@@ -15,15 +15,16 @@ import dream_postgres/error.{
   AwaitingParameterDescription, AwaitingParseComplete, AwaitingPortalColumns,
   AwaitingReadyForQuery, AwaitingReadyForQueryAfterError,
   AwaitingStatementColumns, AwaitingStatementResult, BackendKeyData,
-  BytesBeforeTlsHandshake, CertificateExpired, CertificateHostMismatch,
-  ChannelBindingOfferedWithoutTls, ChannelBindingRequiresTls, CircularDomain,
-  CloseComplete, ClosedByServer, ColumnCountMismatch, ColumnTypeMismatch,
-  CommandComplete, ConnectClosed, ConnectFailed, ConnectReset, ConnectTimedOut,
-  ConnectionBroke, CopyBothResponse, CopyData, CopyDone, CopyInResponse,
-  CopyNotRunning, CopyNotStarted, CopyOutResponse, CopyQueryHasParameters,
-  CopyStatementRefused, CopyingIn, DataRow, EmptyQueryResponse, EmptyUser,
-  ErrorResponse, ErrorSeverity, FunctionCallResponse, HostNotFound,
-  InvalidConfig, InvalidHealthCheckInterval, InvalidHost, InvalidIterationCount,
+  BytesBeforeTlsHandshake, CatalogProcessDown, CertificateExpired,
+  CertificateHostMismatch, ChannelBindingOfferedWithoutTls,
+  ChannelBindingRequiresTls, CircularDomain, CloseComplete, ClosedByServer,
+  ColumnCountMismatch, ColumnTypeMismatch, CommandComplete, ConnectClosed,
+  ConnectFailed, ConnectReset, ConnectTimedOut, ConnectionBroke,
+  CopyBothResponse, CopyData, CopyDone, CopyInResponse, CopyNotRunning,
+  CopyNotStarted, CopyOutResponse, CopyQueryHasParameters, CopyStatementRefused,
+  CopyingIn, DataRow, EmptyQueryResponse, EmptyUser, ErrorResponse,
+  ErrorSeverity, FunctionCallResponse, HostNotFound, InvalidConfig,
+  InvalidHealthCheckInterval, InvalidHost, InvalidIterationCount,
   InvalidMessageBody, InvalidMessageLength, InvalidPoolSize, InvalidPort,
   InvalidReportNumber, InvalidSalt, InvalidSecretKeyLength,
   InvalidServerFinalMessage, InvalidServerFirstMessage, InvalidUtf8,
@@ -2314,7 +2315,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(#(error.CatalogProcessDown, 42))
+        |> be_equal(#(CatalogProcessDown, 42))
         |> or_fail_with("Expected CatalogProcessDown")
       }),
       unit.it("UnreadableCatalog(UnreadableRow([Text(\"x\")])) maps", fn() {

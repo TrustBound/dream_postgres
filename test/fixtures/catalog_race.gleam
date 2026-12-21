@@ -87,13 +87,6 @@ pub fn read_after(first, second) {
   with_gate(1, fn(gate, pool) { two_reads(gate, pool, first, second) })
 }
 
-fn two_reads(gate, pool, first, second) {
-  use initial <- try(lookup(first, pool))
-  use answer <- try(lookup(second, pool))
-  use observed <- try(loads(gate))
-  Ok(#(initial, answer, observed))
-}
-
 /// Replay the exact OID from a rolled-back type on another pool.
 /// Its stale description must never be visible there.
 pub fn read_in_new_pool() {
@@ -102,6 +95,24 @@ pub fn read_in_new_pool() {
     Found(item) -> check_fresh_pool(item.id)
     Missing(id) -> Error("No initial type for OID " <> to_string(id))
   }
+}
+
+/// PostgreSQL refuses a division, then the catalog read in the same transaction.
+pub fn read_failures() {
+  with_oid_gate(1, 23, read_in_transaction)
+}
+
+/// Hold a real catalog query until its deadline and cancellation have
+/// elapsed. No CancelRequest is forwarded to the database by the gate.
+pub fn expire_lookup() {
+  with_limit(1, absent_id, 500, time_out_lookup)
+}
+
+fn two_reads(gate, pool, first, second) {
+  use initial <- try(lookup(first, pool))
+  use answer <- try(lookup(second, pool))
+  use observed <- try(loads(gate))
+  Ok(#(initial, answer, observed))
 }
 
 fn first_type(_gate, pool) {
@@ -115,11 +126,6 @@ fn check_fresh_pool(id) {
 
 fn read_new_type(_gate, pool) {
   lookup(Absent, pool)
-}
-
-/// PostgreSQL refuses a division, then the catalog read in the same transaction.
-pub fn read_failures() {
-  with_oid_gate(1, 23, read_in_transaction)
 }
 
 fn read_in_transaction(gate, pool) {
@@ -156,12 +162,6 @@ fn refused(result) {
 
 fn with_gate(size, run) {
   with_oid_gate(size, absent_id, run)
-}
-
-/// Hold a real catalog query until its deadline and cancellation have
-/// elapsed. No CancelRequest is forwarded to the database by the gate.
-pub fn expire_lookup() {
-  with_limit(1, absent_id, 500, time_out_lookup)
 }
 
 fn time_out_lookup(gate, pool) {

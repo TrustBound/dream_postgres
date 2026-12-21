@@ -4,7 +4,7 @@
 import dream_postgres/raw.{Base, Composite, Enum, TypeDescription}
 import dream_test/context.{setup}
 import dream_test/matchers.{be_equal, or_fail_with, should}
-import dream_test/suite.{type TestSuite}
+import dream_test/suite.{type TestSuite, group}
 import dream_test/unit
 import dream_test/unit_context.{describe, it}
 import fixtures/catalog_race.{
@@ -18,7 +18,7 @@ const text_type = Found(TypeDescription(25, "pg_catalog", "text", Base))
 
 /// Require concurrent replies and exact load order.
 pub fn tests() -> TestSuite {
-  suite.group("the shared catalog on two sessions", [
+  group("the shared catalog on two sessions", [
     simultaneous_builtins(),
     private_types(),
     during_load(),

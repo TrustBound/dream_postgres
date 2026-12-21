@@ -5,7 +5,7 @@ import dream_postgres/error.{CatalogProcessDown}
 import dream_postgres/raw.{Base, Enum, TypeDescription}
 import dream_postgres/sql_state.{DivisionByZero, InFailedSqlTransaction}
 import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
-import dream_test/suite.{type TestSuite}
+import dream_test/suite.{type TestSuite, group}
 import dream_test/unit.{describe, it}
 import driver/live_catalog_test
 import driver/live_race_test
@@ -14,7 +14,7 @@ import fixtures/catalog_race.{
   absent_id, read_after, read_failures, read_in_new_pool, read_loads,
 }
 import fixtures/catalog_restart.{restart_catalog}
-import gleam/int
+import gleam/int.{to_string}
 import gleam/option.{Some}
 import gleam/result
 import matchers/be_equal_parts.{be_equal_parts}
@@ -23,7 +23,7 @@ const number = Found(TypeDescription(23, "pg_catalog", "int4", Base))
 
 /// Check shared types, private types, transaction failures and supervision.
 pub fn tests() -> TestSuite {
-  suite.group("dream_postgres/internal/driver/catalog", [
+  group("dream_postgres/internal/driver/catalog", [
     live_catalog_test.tests(),
     load_tests(),
     live_race_test.tests(),
@@ -110,7 +110,7 @@ fn load_tests() {
 fn read_enum(first) {
   case read_after(first, Weather) {
     Ok(#(_, Found(item), loads)) -> Ok(#(item.kind, loads))
-    Ok(#(_, Missing(id), _)) -> Error("No enum for " <> int.to_string(id))
+    Ok(#(_, Missing(id), _)) -> Error("No enum for " <> to_string(id))
     Error(message) -> Error(message)
   }
 }

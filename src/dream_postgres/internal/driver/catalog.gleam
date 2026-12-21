@@ -59,10 +59,10 @@ import gleam/erlang/process.{
 import gleam/option.{type Option, None, Some, to_result}
 import gleam/otp/actor.{
   type Initialised, type Next, type StartError, type Started, Started, continue,
-  initialised, new_with_initialiser, on_message, returning, selecting,
+  initialised, new_with_initialiser, on_message, returning, selecting, start,
 }
 import gleam/otp/supervision.{type ChildSpecification, worker}
-import gleam/result.{map_error, try, unwrap}
+import gleam/result.{map, map_error, try, unwrap}
 
 // Types -----------------------------------------------------------------------
 
@@ -206,8 +206,8 @@ pub fn describe(
 fn start_process() -> Result(Started(Catalog), StartError) {
   new_with_initialiser(start_timeout_milliseconds, initialise)
   |> on_message(handle_message)
-  |> actor.start
-  |> result.map(with_catalog)
+  |> start
+  |> map(with_catalog)
 }
 
 fn initialise(
@@ -400,7 +400,7 @@ fn forget(state: State, monitor: Monitor) -> State {
   let connection = get(state.watches, monitor)
   State(
     ..state,
-    user_types: result.map(connection, delete(state.user_types, _))
+    user_types: map(connection, delete(state.user_types, _))
       |> unwrap(state.user_types),
     watches: delete(state.watches, monitor),
   )
