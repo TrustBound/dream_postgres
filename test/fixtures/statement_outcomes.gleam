@@ -12,7 +12,7 @@ import dream_postgres/pool.{run_with_connection}
 import dream_postgres/query.{affected, all, one, parameter, query}
 import dream_postgres/raw.{Binary, ParameterDescription, StatementDescription}
 import dream_postgres/row.{single}
-import driver/proxy.{Execute}
+import driver/proxy.{Execute, Prepare}
 import fixtures/column_description.{new}
 import fixtures/posts.{reader, statement}
 import fixtures/query_peer.{
@@ -71,6 +71,15 @@ pub fn read_new_binding() {
     ]),
   ]
   run_script(steps, all(posts.query(), single(int), _))
+}
+
+/// Force a fresh Parse during a run and return the server's refusal.
+pub fn read_failed_reprepare(response) {
+  read_result([
+    describe_statement(statement()),
+    reject_stale_binding(<<1:16, 1:16, 1:16, 4:32, 7:32, 2:16, 1:16, 1:16>>),
+    Prepare(response),
+  ])
 }
 
 /// A second change must stop the operation instead of replaying it forever.

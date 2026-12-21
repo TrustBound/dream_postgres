@@ -455,6 +455,14 @@ pub fn observe_sql(sql_text, pool) {
   }
 }
 
+/// Observe a successful extended query through the public interceptor.
+pub fn observe_statement(run, pool) {
+  let events = new_subject()
+  use value <- try(run(watch(events, pool)) |> map_error(inspect))
+  use result <- try(read_answer(events))
+  Ok(#(result, value))
+}
+
 fn map_inner(response) {
   use result <- try(response)
   map_error(result, inspect)
@@ -553,13 +561,6 @@ fn record(events, result) {
 
 fn read_response(steps, run) {
   run_script(steps, observe_statement(run, _)) |> flatten
-}
-
-fn observe_statement(run, pool) {
-  let events = new_subject()
-  use value <- try(run(watch(events, pool)) |> map_error(inspect))
-  use result <- try(read_answer(events))
-  Ok(#(result, value))
 }
 
 fn read_raw_result(run, pool) {

@@ -36,6 +36,7 @@ import fixtures/query_frames.{
   read_unnamed_command, unique_failure,
 }
 import fixtures/reported_errors.{division_error, shutdown_error}
+import fixtures/statement_outcomes.{read_failed_reprepare}
 import gleam/list.{map}
 import gleam/option.{None, Some}
 
@@ -500,6 +501,18 @@ fn simple_query_tests() {
 
 fn server_error_tests() {
   [
+    it("reports a failed re-prepare after the cached plan changes", fn() {
+      // Act
+      let actual =
+        read_failed_reprepare(<<{ syntax_failure() }:bits, ready:bits>>)
+      // Assert
+      actual
+      |> should
+      |> be_equal(Ok(Server(syntax_error())))
+      |> or_fail_with(
+        "Expected the second Parse failure after stale-plan recovery",
+      )
+    }),
     it("reads through ReadyForQuery after a Parse error", fn() {
       // Act
       let actual =

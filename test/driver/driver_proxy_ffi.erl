@@ -1,6 +1,6 @@
 -module(driver_proxy_ffi).
 %% Process entry points for this test server.
--export([listen/3, watch_bind/1, read_bind/1, script/2, finish_script/1]).
+-export([listen/3, replace_bind/2, watch_bind/1, read_bind/1, script/2, finish_script/1]).
 -export([start/1, inject/2, close_client/1, reset_client/1, stop_reading/1,
          stop_listening/1, answer_next_request/2, freeze/1, next_kept/1,
          watch_client_end/1, client_end/1, stop/1]).
@@ -123,6 +123,7 @@ connect_server(Listen, ServerPort, Watch, Client) ->
         {ok, Server} ->
             put(listen_socket, Listen),
             erase(frozen),
+            erase(replace_bind),
             NextWatch = read_client(Client, Server, <<>>, Watch),
             accept(Listen, ServerPort, NextWatch);
         {error, _Reason} ->
@@ -158,7 +159,7 @@ loop(Client, Server, Last, Watch) ->
 %% from the client. A failed send ends the session as a close of the
 %% other side does.
 client_bytes(undefined, Client, Server, Bytes, Watch) ->
-    case pass_or_keep(get(frozen), Server, Bytes) of
+    case pass_or_keep(get(frozen), Server, transform(get(replace_bind), Bytes)) of
         ok -> read_client(Client, Server, Bytes, Watch);
         {error, _Reason} -> server_closed(Client, Watch)
     end;
@@ -216,6 +217,9 @@ report_end(none, _Last) -> ok.
 run({script, _, _, _} = Script, Client) ->
     inet:setopts(Client, [{active, false}]),
     Script;
+run({replace_bind, Fields}, _Client) ->
+    put(replace_bind, {Fields, <<>>}),
+    continue;
 run({bind_watch, Observer, Reference}, _Client) ->
     put(bind_watch, {Observer, Reference, <<>>}),
     continue;
@@ -244,6 +248,31 @@ run(stop_reading, Client) ->
 
 %% Begin between queries on an established plain connection. Accumulate
 %% complete frames across TCP reads. Ignore statement and portal names.
+%% Arm between runs of the same prepared statement. Preserve its name
+%% and any following messages even across fragmented TCP packets.
+replace_bind(Proxy, Fields) ->
+    command(Proxy, {replace_bind, Fields}).
+
+transform(undefined, Bytes) -> Bytes;
+transform({Fields, Prefix}, Bytes) ->
+    next_frame(Fields, <<Prefix/binary, Bytes/binary>>).
+
+next_frame(Fields, <<Tag, Size:32, Payload:(Size - 4)/binary, More/binary>>) ->
+    replace_fields(Tag, Size, Fields, Payload, More);
+next_frame(Fields, Partial) ->
+    put(replace_bind, {Fields, Partial}),
+    <<>>.
+
+replace_fields($B, _Size, Fields, Payload, More) ->
+    erase(replace_bind),
+    [Portal, Statement] = binary:split(Payload, <<0>>),
+    [Name, _Values] = binary:split(Statement, <<0>>),
+    Body = <<Portal/binary, 0, Name/binary, 0, Fields/binary>>,
+    <<$B, (byte_size(Body) + 4):32, Body/binary, More/binary>>;
+replace_fields(Tag, Size, Fields, Payload, More) ->
+    Rest = next_frame(Fields, More),
+    <<Tag, Size:32, Payload/binary, Rest/binary>>.
+
 watch_bind(Proxy) ->
     Reference = make_ref(),
     command(Proxy, {bind_watch, self(), Reference}),
