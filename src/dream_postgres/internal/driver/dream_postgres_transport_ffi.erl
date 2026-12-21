@@ -1,7 +1,7 @@
 -module(dream_postgres_transport_ffi).
 -export([tcp_connect/4, tcp_send/2, tcp_receive/2, tcp_close/1,
          tls_connect/5, tls_send/2, tls_receive/2, tls_close/1,
-         peer_certificate/1, read_authority_file/1, reason_name/1, failure/1,
+         peer_certificate/1, read_authority_file/1, failure/1,
          tcp_receive_next/1, tls_receive_next/1, socket_event/2,
          tcp_received_bytes/1, tls_received_bytes/1]).
 

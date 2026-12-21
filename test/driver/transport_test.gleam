@@ -33,14 +33,14 @@ import driver/servers.{
   type Server, driver_servers, first_driver_server, server_without_tls,
 }
 import driver/test_files.{read_pem_certificate}
-import driver/transport_reason.{reason_name, socket_failure}
+import driver/transport_reason.{socket_failure}
 import fixtures/driver_tls.{certificate_authority}
 import fixtures/login_probe.{
   type LoginProbe, Direct, Negotiated, Plain, check_login, der_settings,
 }
 import fixtures/server_pools
 import gleam/dynamic.{array}
-import gleam/erlang/atom.{create, to_dynamic}
+import gleam/erlang/atom.{create}
 import gleam/int.{to_string}
 import gleam/list.{map}
 import gleam/result.{map_error, try}
@@ -716,39 +716,27 @@ fn stopped_test(name, tls) {
 
 fn reason_tests() {
   [
-    it("names a reason tuple by its first element", fn() {
-      // Arrange
-      let reason = #(create("revoked"), create("keyCompromise"))
-
-      // Act
-      let name = reason_name(reason)
-
-      // Assert
-      name
-      |> should
-      |> be_equal(create("revoked"))
-      |> or_fail_with("Expected the name revoked")
-    }),
-    it("reads a TLS alert of the ssl application by its name", fn() {
-      // Arrange
-      let reason =
-        array([
-          to_dynamic(create("tls_alert")),
-          array([
-            to_dynamic(create("bad_record_mac")),
-            dynamic.string("TLS client: Bad Record MAC"),
-          ]),
-        ])
-
-      // Act
-      let failure = socket_failure(reason)
-
-      // Assert
-      failure
-      |> should
-      |> be_equal(TlsAlert(create("bad_record_mac")))
-      |> or_fail_with("Expected the alert's name")
-    }),
+    fake_error_test(
+      "accepts no server certificate restricted to client authentication",
+      Tls("test/fixtures/ssl/client.crt", "test/fixtures/ssl/server.key"),
+      verified_tls(),
+      fn(_port) { error.TlsFailed(error.TlsAlert("invalid_ext_keyusage")) },
+    ),
+    fake_error_test(
+      "rejects a certificate without a trusted authority",
+      Tls("test/fixtures/ssl/server.crt", "test/fixtures/ssl/server.key"),
+      TlsRequired(CheckAuthority(config.AuthorityCertificates([])), False),
+      fn(_port) { error.TlsFailed(error.UnknownAuthority) },
+    ),
+    fake_error_test(
+      "rejects a malformed certificate authority",
+      Tls("test/fixtures/ssl/server.crt", "test/fixtures/ssl/server.key"),
+      TlsRequired(
+        CheckAuthority(config.AuthorityCertificates([<<1, 2>>])),
+        False,
+      ),
+      fn(_port) { error.TlsFailed(error.UnknownAuthority) },
+    ),
     it("keeps the printed form of a reason of another shape", fn() {
       // Arrange
       let reason = array([dynamic.int(1), dynamic.int(2)])

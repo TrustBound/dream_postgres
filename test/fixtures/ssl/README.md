@@ -38,3 +38,13 @@ The driver tests (`test/driver`) also use:
   openssl x509 -req -in ue.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out unknown_extension.crt -days 36500 -extfile ue.ext
   rm ue.csr ue.ext ca.srl
   ```
+
+## Certificate purpose
+
+The client.crt fixture shares the public test server key. Its only extended key usage is client authentication. A server presenting it must fail the TLS handshake even with a trusted issuer and matching DNS name. This checks the reason OTP reports for a certificate with the wrong purpose.
+
+```sh
+openssl req -new -key server.key -subj /CN=localhost -out fixture.csr
+printf 'basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=clientAuth\nsubjectAltName=DNS:localhost\n' > client.ext
+openssl x509 -req -in fixture.csr -CA ca.crt -CAkey ca.key -set_serial 801302 -out client.crt -not_before 20261124000000Z -not_after 21261030000000Z -extfile client.ext
+```
