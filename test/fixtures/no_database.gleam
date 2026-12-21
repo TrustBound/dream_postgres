@@ -47,6 +47,19 @@ pub fn start_matched_playback(
   recording: Recording,
   key: fn(Request) -> String,
 ) -> Result(Connection, String) {
+  use test_recorder <- try(start_for_recording(recording, key))
+  default_config()
+  |> record(test_recorder)
+  |> start_pool
+  |> map_error(inspect)
+}
+
+/// Start a real playback recorder for a supervisor-owned child.
+pub fn start_empty_recorder() {
+  start_for_recording(Recording(entries: []), create_sql_and_parameters_key)
+}
+
+fn start_for_recording(recording, key) {
   let path = unique(in: directory, name: "recording")
   {
     use Nil <- try(
@@ -57,15 +70,9 @@ pub fn start_matched_playback(
       write(path, format_recording(recording))
       |> map_error(inspect),
     )
-    use test_recorder <- try(
-      recorder.recorder(file: path)
-      |> match_on(key)
-      |> start_recorder
-      |> map_error(inspect),
-    )
-    default_config()
-    |> record(test_recorder)
-    |> start_pool
+    recorder.recorder(file: path)
+    |> match_on(key)
+    |> start_recorder
     |> map_error(inspect)
   }
 }

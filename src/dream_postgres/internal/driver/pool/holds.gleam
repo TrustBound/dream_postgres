@@ -8,9 +8,8 @@ import dream_postgres/internal/driver/pool/pool_failure.{
 }
 import dream_postgres/internal/driver/pool/pool_message.{
   type Lease, type Pool, type PoolMessage, AttachmentRequest, CatalogRequest,
-  CheckIn, CheckOut, StatusRequest, deliver,
+  CheckIn, CheckOut, deliver,
 }
-import dream_postgres/internal/driver/pool/pool_status.{type PoolStatus}
 import gleam/erlang/process.{
   type Down, type Pid, type Subject, demonitor_process, new_selector,
   new_subject, select_map, select_specific_monitor, selector_receive_forever,
@@ -86,22 +85,6 @@ pub fn attachment(
   pool: Pool(attachment),
 ) -> Result(attachment, PoolNotRunning) {
   ask(pool, AttachmentRequest)
-}
-
-/// The state of the pool now: its connections, its holds, its queue and
-/// its last connect error.
-///
-/// ## Parameters
-///
-/// - `pool`: the pool
-///
-/// ## Returns
-///
-/// - `Ok(PoolStatus)`: the counts and the last connect error
-/// - `Error(PoolNotRunning)`: the pool is gone, or no pool runs under the
-///   name now
-pub fn status(pool: Pool(attachment)) -> Result(PoolStatus, PoolNotRunning) {
-  ask(pool, StatusRequest)
 }
 
 /// Sends a request to the manager and waits for its answer. The manager

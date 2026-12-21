@@ -3,9 +3,7 @@
 import dream_postgres/internal/driver/pool/check_ins.{
   handle_check_in, handle_down,
 }
-import dream_postgres/internal/driver/pool/checkouts.{
-  expire, get_status_of, handle_checkout,
-}
+import dream_postgres/internal/driver/pool/checkouts.{expire, handle_checkout}
 import dream_postgres/internal/driver/pool/closing.{
   drain, exit_received, next, shut_down,
 }
@@ -15,7 +13,7 @@ import dream_postgres/internal/driver/pool/members.{
 import dream_postgres/internal/driver/pool/pool_message.{
   type PoolMessage, AttachmentRequest, CatalogRequest, CheckIn, CheckOut,
   DrainDeadlinePassed, ExitReceived, HealthCheckDue, MemberReported,
-  MonitorFired, StatusRequest, StopRequest, WaiterExpired,
+  MonitorFired, StopRequest, WaiterExpired,
 }
 import dream_postgres/internal/driver/pool/pool_state.{type State}
 import gleam/erlang/process.{type Subject, send}
@@ -30,7 +28,6 @@ pub fn handle_message(
       handle_checkout(state, caller, deadline_milliseconds, reply) |> next
     CheckIn(lease_id:) -> handle_check_in(state, lease_id) |> next
     WaiterExpired(waiter_id:) -> expire(state, waiter_id) |> next
-    StatusRequest(reply:) -> send_status(reply, state)
     CatalogRequest(reply:) -> send_catalog(reply, state)
     AttachmentRequest(reply:) -> send_attachment(reply, state)
     StopRequest(deadline_milliseconds:, reply:) ->
@@ -41,11 +38,6 @@ pub fn handle_message(
     MonitorFired(monitor:) -> handle_down(state, monitor) |> next
     ExitReceived(exit:) -> exit_received(state, exit)
   }
-}
-
-fn send_status(reply, state: State(attachment)) {
-  send(reply, get_status_of(state))
-  continue(state)
 }
 
 fn send_catalog(reply, state: State(attachment)) {

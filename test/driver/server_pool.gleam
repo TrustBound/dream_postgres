@@ -16,7 +16,7 @@ import dream_postgres/internal/driver/connection.{stop}
 import dream_postgres/internal/driver/connection/backoff.{Backoff}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/connection/event.{
-  type ConnectionEvent, Connected, Disconnected, ReconnectFailed,
+  type ConnectionEvent, Connected, Disconnected,
 }
 import dream_postgres/internal/driver/connection/outcome.{type Outcome}
 import dream_postgres/internal/driver/connection/request_failure.{
@@ -29,7 +29,7 @@ import dream_postgres/internal/driver/connection/status.{get_transaction_status}
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/message.{type TransactionStatus}
 import dream_postgres/internal/driver/pool
-import dream_postgres/internal/driver/pool/holds.{hold} as pool_holds
+import dream_postgres/internal/driver/pool/holds.{hold}
 import dream_postgres/internal/driver/pool/pool_event.{
   type PoolEvent, MemberFree,
 }
@@ -40,7 +40,6 @@ import dream_postgres/internal/driver/pool/pool_message.{
 import dream_postgres/internal/driver/pool/pool_settings.{
   type PoolConfig, PoolConfig,
 }
-import dream_postgres/internal/driver/pool/pool_status.{type PoolStatus}
 import dream_test/context.{type Context, setup}
 import driver/proxy.{type Proxy, start_proxy, stop_proxy}
 import driver/server_connection.{
@@ -267,13 +266,13 @@ pub fn stop_pool_session(session: PoolSession) -> Result(Nil, String) {
 ///
 /// ```gleam
 /// describe("pool", pool_session_setup(first_driver_server), [
-///   before_each(start_test_pool(first_driver_server, 1)),
+///   before_each(start_test_pool(1, first_driver_server)),
 ///   after_each(stop_pool_session),
-///   it("gives its status", fn(session: PoolSession) {
-///     pool_holds.status(session.pool)
+///   it("holds a backend", fn(session: PoolSession) {
+///     held_backend_pid(session.pool)
 ///     |> should
 ///     |> be_ok
-///     |> or_fail_with("Expected the status")
+///     |> or_fail_with("Expected a backend")
 ///   }),
 /// ])
 /// ```
@@ -434,12 +433,6 @@ pub fn held_backend_pid(pool: Pool(attachment)) -> Result(String, String) {
   hold_connection(pool, backend_pid)
 }
 
-/// The status of the pool.
-pub fn pool_status(pool: Pool(attachment)) -> Result(PoolStatus, String) {
-  pool_holds.status(pool)
-  |> map_error(fn(error) { "could not ask for the status: " <> inspect(error) })
-}
-
 /// The transaction status of a connection that the pool hands out.
 pub fn held_transaction_status(
   pool: Pool(attachment),
@@ -482,16 +475,6 @@ pub fn stop_on_backend(
   Ok(pid)
 }
 
-/// Holds `count` connections of the pool at the same time, and gives what
-/// `act` gives with them.
-pub fn while_holding(
-  pool: Pool(attachment),
-  count: Int,
-  act: fn(List(Connection(String))) -> value,
-) -> Result(value, String) {
-  hold_more(pool, count, [], act)
-}
-
 /// Gives the backend process ID, and the server's time after a query on
 /// the connection.
 pub fn backend_pid_and_time(
@@ -516,15 +499,6 @@ pub fn kill_and_hold_again(
   }
 }
 
-/// The call that holds a connection of the pool and gives the one text
-/// cell that `sql` gives on it, for `start_caller`.
-pub fn query_in_hold(
-  pool: Pool(attachment),
-  sql: String,
-) -> fn() -> Result(String, String) {
-  fn() { hold_connection(pool, query_text(sql, _)) }
-}
-
 /// The call that holds a connection of the pool and runs the simple query `sql`
 /// on it, for `start_caller`.
 pub fn simple_query_in_hold(
@@ -533,17 +507,6 @@ pub fn simple_query_in_hold(
 ) -> fn() ->
   Result(Result(List(Outcome(String)), SimpleQueryError(String)), HoldError) {
   fn() { hold(pool, 5000, run_simple_query(statement(sql), Within(5000), _)) }
-}
-
-/// The callback of a hold that stops the pool of `handle` with a deadline
-/// of 20 milliseconds, and gives `"stopped"`.
-pub fn stop_pool_inside(
-  handle: Pool(attachment),
-) -> fn(Connection(String)) -> String {
-  fn(_connection) {
-    pool.stop(handle, 20)
-    "stopped"
-  }
 }
 
 /// Starts a holder of a connection of the pool, runs `prepare` on the
@@ -811,13 +774,6 @@ pub fn wait_for_disconnect(
   wait_for_event(events, is_disconnect, "Disconnected")
 }
 
-/// Waits for the next `ReconnectFailed` event, and drops the others.
-pub fn wait_for_failed_reconnect(
-  events: Subject(ConnectionEvent(String)),
-) -> Result(Nil, String) {
-  wait_for_event(events, is_failed_reconnect, "ReconnectFailed")
-}
-
 /// Waits for the next `MemberFree` of `slot`, and drops the other events.
 pub fn wait_for_member_free(
   pool_events: Subject(PoolEvent),
@@ -876,21 +832,6 @@ pub fn wait_for_last_query(
   wait_for_last_query_until(pid, wanted, now_milliseconds() + 5000, control)
 }
 
-/// Starts a pool with no database on `port`, where nothing listens, asks
-/// for its status, and takes any pool event that came by then, with no
-/// wait. Stops the pool.
-pub fn event_after_status_without_database(
-  port: Int,
-) -> Result(Result(PoolEvent, Nil), String) {
-  use named <- try(start_pool_without_database(port))
-  let event = {
-    use _status <- try(pool_holds.status(named.handle) |> map_error(inspect))
-    Ok(receive(named.pool_events, 0))
-  }
-  use Nil <- try(stop_named_pool(named))
-  event
-}
-
 fn watched_pool_config(
   config: PoolConfig(attachment),
   events: Subject(ConnectionEvent(String)),
@@ -905,21 +846,6 @@ fn watched_pool_config(
 
 @external(erlang, "driver_connection_test_ffi", "unique_lock_key")
 fn unique_lock_key() -> Int
-
-fn hold_more(
-  pool: Pool(attachment),
-  count: Int,
-  held: List(Connection(String)),
-  act: fn(List(Connection(String))) -> value,
-) -> Result(value, String) {
-  case count {
-    0 -> Ok(act(held))
-    _ ->
-      hold_connection(pool, fn(connection) {
-        hold_more(pool, count - 1, [connection, ..held], act)
-      })
-  }
-}
 
 fn keep_held(
   prepare: fn(Connection(String)) -> prepared,
@@ -1059,13 +985,6 @@ fn collect_until_disconnected(
 fn is_disconnect(event: ConnectionEvent(String)) -> Bool {
   case event {
     Disconnected(..) -> True
-    _other -> False
-  }
-}
-
-fn is_failed_reconnect(event: ConnectionEvent(String)) -> Bool {
-  case event {
-    ReconnectFailed(..) -> True
     _other -> False
   }
 }

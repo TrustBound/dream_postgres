@@ -4,7 +4,6 @@
 import dream_postgres/internal/driver/catalog.{type Catalog}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/pool/pool_failure.{type HoldError}
-import dream_postgres/internal/driver/pool/pool_status.{type PoolStatus}
 import dream_postgres/internal/driver/pool_member.{type MemberReport}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{
@@ -34,7 +33,6 @@ pub type PoolMessage(attachment) {
   )
   CheckIn(lease_id: Int)
   WaiterExpired(waiter_id: Int)
-  StatusRequest(reply: Subject(PoolStatus))
   CatalogRequest(reply: Subject(Catalog))
   AttachmentRequest(reply: Subject(attachment))
   StopRequest(deadline_milliseconds: Int, reply: Subject(Nil))

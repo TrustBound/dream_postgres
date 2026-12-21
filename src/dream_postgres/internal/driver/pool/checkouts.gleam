@@ -15,10 +15,7 @@ import dream_postgres/internal/driver/pool/pool_state.{
   type Slot, type State, type Waiter, Draining, Free, HeldBy, Holder, Serving,
   Slot, State, Waiter, tell,
 }
-import dream_postgres/internal/driver/pool/pool_status.{
-  type PoolStatus, PoolStatus,
-}
-import gleam/dict.{insert, size, to_list, values}
+import gleam/dict.{insert, to_list, values}
 import gleam/erlang/process.{
   type Pid, type Subject, cancel_timer, monitor, self, send, send_after,
 }
@@ -80,18 +77,6 @@ pub fn get_free_connection(slot: Slot) -> Result(Connection(String), Nil) {
 
 pub fn is_free(slot: Slot) -> Bool {
   get_free_connection(slot) |> is_ok
-}
-
-pub fn get_status_of(state: State(attachment)) -> PoolStatus {
-  let slots = values(state.slots)
-  PoolStatus(
-    size: state.settings.size,
-    connected: count(slots, is_connected),
-    available: count(slots, is_free),
-    held: size(state.holders),
-    waiting: length(state.waiters),
-    last_connect_error: create_unreachable_error(state),
-  )
 }
 
 /// A pool with no database refuses each hold at once.

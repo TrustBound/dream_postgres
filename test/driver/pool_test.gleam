@@ -13,8 +13,8 @@
 import dream_postgres/internal/driver/catalog.{CatalogProcessDown}
 import dream_postgres/internal/driver/connection/event.{
   type ConnectionEvent, Connected, ConnectionLost, Disconnected, SocketFailed,
-  TransportRefused,
 }
+
 import dream_postgres/internal/driver/connection/outcome.{type Outcome}
 import dream_postgres/internal/driver/connection/request_failure.{
   type SimpleQueryError, ConnectionProcessDown, SimpleQueryRequestFailed,
@@ -30,24 +30,21 @@ import dream_postgres/internal/driver/pool/pool_event.{
   MemberFree, MemberHeld, MemberReplacing, MemberReturned, PoolStopping,
 }
 import dream_postgres/internal/driver/pool/pool_failure.{
-  type HoldError, type PoolNotRunning, ConnectFailed, HoldDeadlinePassed,
+  type HoldError, type PoolNotRunning, HoldDeadlinePassed,
   InvalidHealthCheckInterval, InvalidSize, PoolNotRunning, PoolStopped,
 }
 import dream_postgres/internal/driver/pool/pool_message.{type Pool}
 import dream_postgres/internal/driver/pool/pool_settings.{type PoolConfig}
-import dream_postgres/internal/driver/pool/pool_status.{
-  type PoolStatus, PoolStatus,
-}
-import dream_postgres/internal/driver/transport.{ConnectRefused, SocketClosed}
+import dream_postgres/internal/driver/transport.{SocketClosed}
 import dream_test/context.{setup}
 import dream_test/matchers.{
-  be_equal, be_error, be_ok, be_some, have_length, or_fail_with, should,
+  be_equal, be_error, be_ok, have_length, or_fail_with, should,
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit_context.{
   type ContextNode, after_each, before_each, describe, group, it,
 }
-import driver/fake_server.{free_port}
+import driver/pool_capacity_test
 import driver/proxy.{
   type Proxy, client_end, close_client, freeze, next_kept, start_proxy,
   stop_proxy, watch_client_end,
@@ -64,17 +61,16 @@ import driver/server_pool.{
   held_backend_pid, held_transaction_status, hold_connection, hold_pool_lock,
   kill_and_hold_again, kill_holder, kill_member, kill_named_manager,
   leave_transaction_open, named_pool_setup, next_pool_event, pool_act_setup,
-  pool_events_until_free, pool_session_setup, pool_status,
-  proxied_pool_act_setup, proxied_pool_setup, query_in_hold, release_holder,
-  release_pool_lock, rollback_deadline_config, simple_query_in_hold,
-  slow_reconnect_config, start_holder, start_idle_holder, start_named_pool,
-  start_owned_pool, start_pool, start_supervised_pool, start_test_named_pool,
-  start_test_pool, start_test_pool_configured, start_test_proxied_pool,
+  pool_events_until_free, pool_session_setup, proxied_pool_act_setup,
+  proxied_pool_setup, release_holder, release_pool_lock,
+  rollback_deadline_config, simple_query_in_hold, slow_reconnect_config,
+  start_holder, start_idle_holder, start_named_pool, start_owned_pool,
+  start_pool, start_supervised_pool, start_test_named_pool, start_test_pool,
+  start_test_pool_configured, start_test_proxied_pool,
   start_test_proxied_pool_configured, stop_named_pool,
   stop_named_pool_after_error, stop_on_backend, stop_pool_after_error,
-  stop_pool_inside, stop_pool_session, stop_proxied_pool, unchanged_config,
-  user_pool_config, wait_for_disconnect, wait_for_failed_reconnect,
-  wait_for_last_query, wait_for_pool_event, while_holding,
+  stop_pool_session, stop_proxied_pool, user_pool_config, wait_for_disconnect,
+  wait_for_last_query, wait_for_pool_event,
 }
 import driver/servers.{
   type Server, driver_servers, first_driver_server, password,
@@ -82,15 +78,11 @@ import driver/servers.{
 import gleam/dynamic
 import gleam/erlang/process.{Abnormal, kill, new_name}
 import gleam/int.{to_string}
-import gleam/list.{append, map, try_map}
-import gleam/option.{None}
+import gleam/list.{append, map}
 import gleam/result.{flatten, map_error, try}
 import gleam/string.{inspect}
 import matchers/be_different_parts.{be_different_parts}
 import matchers/be_equal_parts.{be_equal_parts}
-import matchers/extract_connect_failure.{extract_connect_failure}
-import matchers/extract_distinct_items.{extract_distinct_items}
-import matchers/extract_login_refusal_code.{extract_login_refusal_code}
 import matchers/extract_type_name.{extract_type_name}
 
 // Starting --------------------------------------------------------------------
@@ -122,15 +114,6 @@ type RestartedPool {
     named: NamedPool,
     backends: Result(#(String, String), String),
     attachment: Result(String, PoolNotRunning),
-  )
-}
-
-// A lost server: one act for two tests ----------------------------------------
-
-type LostServer {
-  LostServer(
-    hold: Result(Result(String, String), HoldError),
-    status: PoolStatus,
   )
 }
 
@@ -191,12 +174,12 @@ type HoldsAndStop {
 /// tests of one describe run at the same time.
 pub fn tests() -> TestSuite {
   suite.group("dream_postgres/internal/driver/pool", [
+    pool_capacity_test.tests(),
     pool_tests(),
     proxied_tests(),
     start_tests(),
     two_pool_tests(),
     named_tests(),
-    lost_server_tests(),
     late_rollback_tests(),
     drain_tests(),
     replacement_tests(),
@@ -211,9 +194,6 @@ fn pool_tests() -> TestSuite {
   describe("with a pool of its own", pool_session_setup(first_driver_server), [
     after_each(stop_pool_session),
     group("on each driver server", map(driver_servers(), server_tests)),
-    status_tests(),
-    checkout_tests(),
-    connect_error_tests(),
     replace_tests(),
     health_check_tests(),
     stop_tests(),
@@ -222,37 +202,6 @@ fn pool_tests() -> TestSuite {
 
 fn server_tests(server: Server) -> ContextNode(PoolSession) {
   group("PostgreSQL " <> to_string(server.version), [
-    group("with three connections", [
-      before_each(start_test_pool(3, server)),
-      it("starts the set number of connections", fn(session: PoolSession) {
-        // Act
-        let backends = while_holding(session.pool, 3, try_map(_, backend_pid))
-
-        // Assert
-        backends
-        |> should
-        |> be_ok
-        |> be_ok
-        |> extract_distinct_items
-        |> have_length(3)
-        |> or_fail_with("Expected three backends for three nested holds")
-      }),
-      it("finds no free connection for a fourth hold", fn(session: PoolSession) {
-        // Act
-        let fourth =
-          while_holding(session.pool, 3, fn(_held) {
-            pool_holds.hold(session.pool, 0, backend_pid)
-          })
-
-        // Assert
-        fourth
-        |> should
-        |> be_ok
-        |> be_error
-        |> be_equal(HoldDeadlinePassed)
-        |> or_fail_with("Expected a timed out fourth hold")
-      }),
-    ]),
     group("with one connection", [
       before_each(start_test_pool(1, server)),
       group("after a hold that leaves a transaction open", [
@@ -420,147 +369,6 @@ fn server_tests(server: Server) -> ContextNode(PoolSession) {
         |> be_equal(PoolNotRunning)
         |> or_fail_with("Expected PoolNotRunning for the catalog")
       }),
-    ]),
-  ])
-}
-
-fn status_tests() -> ContextNode(PoolSession) {
-  group("status", [
-    before_each(start_test_pool(2, first_driver_server)),
-    it("gives the attachment of its settings", fn(session: PoolSession) {
-      // Act
-      let actual_value = pool_holds.attachment(session.pool)
-
-      // Assert
-      actual_value
-      |> should
-      |> be_ok
-      |> be_equal(Nil)
-      |> or_fail_with("Expected the attachment Nil")
-    }),
-    it("gives its status", fn(session: PoolSession) {
-      // Act
-      let status =
-        while_holding(session.pool, 2, fn(_held) {
-          pool_holds.status(session.pool)
-        })
-
-      // Assert
-      status
-      |> should
-      |> be_ok
-      |> be_ok
-      |> be_equal(PoolStatus(
-        size: 2,
-        connected: 2,
-        available: 0,
-        held: 2,
-        waiting: 0,
-        last_connect_error: None,
-      ))
-      |> or_fail_with("Expected two connected and held connections")
-    }),
-  ])
-}
-
-fn checkout_tests() -> ContextNode(PoolSession) {
-  group("checkouts", [
-    before_each(start_test_pool(1, first_driver_server)),
-    it(
-      "gives HoldDeadlinePassed when no connection is free in time",
-      fn(session: PoolSession) {
-        // Act
-        let answer = {
-          use holder <- try(start_idle_holder(session.pool))
-          let late = pool_holds.hold(session.pool, 20, backend_pid)
-          use _released <- try(release_holder(holder))
-          Ok(late)
-        }
-
-        // Assert
-        answer
-        |> should
-        |> be_ok
-        |> be_error
-        |> be_equal(HoldDeadlinePassed)
-        |> or_fail_with("Expected HoldDeadlinePassed")
-      },
-    ),
-    it(
-      "gives a waiting checkout the connection that comes back",
-      fn(session: PoolSession) {
-        // Act
-        let answer = {
-          use holder <- try(start_idle_holder(session.pool))
-          let waiter =
-            start_caller(query_in_hold(session.pool, "SELECT 'served'"))
-          use Nil <- try(wait_for_pool_event(
-            session.pool_events,
-            HoldWaiting(1),
-          ))
-          use _released <- try(release_holder(holder))
-          caller_answer(waiter)
-        }
-
-        // Assert
-        answer
-        |> should
-        |> be_ok
-        |> be_ok
-        |> be_equal("served")
-        |> or_fail_with("Expected the waiting checkout to run")
-      },
-    ),
-  ])
-}
-
-fn connect_error_tests() -> ContextNode(PoolSession) {
-  group("connect errors", [
-    group("with a wrong password", [
-      before_each(start_test_pool_configured(
-        user_pool_config(first_driver_server.port, "dream", "wrong"),
-        1,
-        first_driver_server,
-      )),
-      it(
-        "gives the connect error of a wrong password",
-        fn(session: PoolSession) {
-          // Act
-          let actual_value = pool_holds.hold(session.pool, 5000, backend_pid)
-
-          // Assert
-          actual_value
-          |> should
-          |> be_error
-          |> extract_connect_failure
-          |> extract_login_refusal_code
-          |> be_equal("28P01")
-          |> or_fail_with("Expected the login refusal 28P01")
-        },
-      ),
-    ]),
-    group("with a server that is down", [
-      before_each(start_test_pool_configured(
-        dream_pool_config(free_port()),
-        2,
-        first_driver_server,
-      )),
-      it(
-        "gives the connect error of a server that is down",
-        fn(session: PoolSession) {
-          // Act
-          let actual_value = pool_holds.hold(session.pool, 5000, backend_pid)
-
-          // Assert
-          actual_value
-          |> should
-          |> be_error
-          |> be_equal(ConnectFailed(TransportRefused(ConnectRefused)))
-          |> or_fail_with(
-            "Expected ConnectFailed(TransportRefused(ConnectRefused))",
-          )
-        },
-      ),
     ]),
   ])
 }
@@ -767,33 +575,6 @@ fn stop_tests() -> ContextNode(PoolSession) {
         |> or_fail_with("Expected the hold's command to end with the pool")
       }),
     ]),
-    it("gives PoolStopped after it stopped", fn(session: PoolSession) {
-      // Act
-      stop(session.pool, 1000)
-      let answer = pool_holds.hold(session.pool, 5000, backend_pid)
-
-      // Assert
-      answer
-      |> should
-      |> be_error
-      |> be_equal(PoolStopped)
-      |> or_fail_with("Expected PoolStopped for a hold")
-    }),
-    it(
-      "gives PoolStopped for the status after it stopped",
-      fn(session: PoolSession) {
-        // Act
-        stop(session.pool, 1000)
-        let status = pool_holds.status(session.pool)
-
-        // Assert
-        status
-        |> should
-        |> be_error
-        |> be_equal(PoolNotRunning)
-        |> or_fail_with("Expected PoolNotRunning for the status")
-      },
-    ),
   ])
 }
 
@@ -1127,42 +908,6 @@ fn named_tests() -> TestSuite {
       |> be_error
       |> or_fail_with("Expected the second supervisor not to start")
     }),
-    it(
-      "ends a hold quietly when its pool stopped during it",
-      fn(named: NamedPool) {
-        // Act
-        let actual_value =
-          pool_holds.hold(named.handle, 5000, stop_pool_inside(named.handle))
-
-        // Assert
-        actual_value
-        |> should
-        |> be_ok
-        |> be_equal("stopped")
-        |> or_fail_with("Expected the callback's value")
-      },
-    ),
-    it(
-      "gives PoolNotRunning after its pool stopped during a hold",
-      fn(named: NamedPool) {
-        // Act
-        let status = {
-          use _stopped <- try(
-            pool_holds.hold(named.handle, 5000, stop_pool_inside(named.handle))
-            |> map_error(fn(error) { "the hold failed: " <> inspect(error) }),
-          )
-          Ok(pool_holds.status(named.handle))
-        }
-
-        // Assert
-        status
-        |> should
-        |> be_ok
-        |> be_error
-        |> be_equal(PoolNotRunning)
-        |> or_fail_with("Expected no pool after the hold")
-      },
-    ),
   ])
 }
 
@@ -1253,57 +998,6 @@ fn restarted_tests() -> TestSuite {
           |> extract_type_name
           |> be_equal("int4")
           |> or_fail_with("Expected int4 through the handle after the restart")
-        },
-      ),
-    ],
-  )
-}
-
-/// The proxy ends: the connection is lost, and its reconnect is refused.
-fn lose_server(proxied: ProxiedPool) -> Result(LostServer, String) {
-  use _backend <- try(held_backend_pid(proxied.pool))
-  stop_proxy(proxied.proxy)
-  use _refused <- try(wait_for_failed_reconnect(proxied.events))
-  let hold = pool_holds.hold(proxied.pool, 5000, backend_pid)
-  use status <- try(pool_status(proxied.pool))
-  Ok(LostServer(hold:, status:))
-}
-
-fn lost_server_tests() -> TestSuite {
-  describe(
-    "a lost server",
-    proxied_pool_act_setup(
-      unchanged_config,
-      first_driver_server,
-      run: lose_server,
-    ),
-    [
-      it(
-        "gives the last connect error when every connection is lost",
-        fn(shared: ActOutcome(ProxiedPool, LostServer)) {
-          // Act
-          let actual_value = shared.outcome.hold
-
-          // Assert
-          actual_value
-          |> should
-          |> be_error
-          |> be_equal(ConnectFailed(TransportRefused(ConnectRefused)))
-          |> or_fail_with("Expected the refused reconnect for the hold")
-        },
-      ),
-      it(
-        "gives the last connect error in its status",
-        fn(shared: ActOutcome(ProxiedPool, LostServer)) {
-          // Act
-          let actual_value = shared.outcome.status.last_connect_error
-
-          // Assert
-          actual_value
-          |> should
-          |> be_some
-          |> be_equal(TransportRefused(ConnectRefused))
-          |> or_fail_with("Expected the refused reconnect in the status")
         },
       ),
     ],

@@ -21,7 +21,6 @@ import dream_postgres/internal/driver/connection/statement.{statement}
 import dream_postgres/internal/driver/connection/status.{get_server_parameter}
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
-import dream_postgres/internal/driver/pool/pool_status.{PoolStatus}
 import dream_postgres/internal/driver/transport.{
   AuthorityFile, AuthorityFileUnreadable, CheckAuthorityAndHost, ConnectClosed,
   ConnectionReset, DnsLookupFailed, InvalidPort, NoCertificateCheck,
@@ -45,18 +44,15 @@ import driver/server_connection.{
   type ProxiedConnection, backend_pid, caching_config, connection_config,
   connection_setup, database_config, host_config, next_event,
   on_proxied_connection, parameter_config, parameters_config,
-  password_function_config, pid_of, proxied_setup, query_text,
-  run_failing_statement, run_failing_statement_with_parameters,
-  run_setup_simple_query, run_setup_statement, start_test_configured,
-  start_test_proxied, stop_connection, stop_proxied, supervised_connection_setup,
-  terminate_backend, tls_config, user_config, wait_for_proxied_reconnect,
-  wait_for_reconnect,
+  password_function_config, pid_of, proxied_setup, run_failing_statement,
+  run_failing_statement_with_parameters, run_setup_simple_query,
+  run_setup_statement, start_test_configured, start_test_proxied,
+  stop_connection, stop_proxied, supervised_connection_setup, terminate_backend,
+  tls_config, user_config, wait_for_proxied_reconnect, wait_for_reconnect,
 }
 import driver/server_pool.{
-  type PoolSession, type ProxiedPool, held_backend_pid, hold_connection,
-  pool_session_setup, pool_status, proxied_pool_setup, start_test_pool,
-  start_test_proxied_pool, stop_pool_session, stop_proxied_pool,
-  wait_for_member_free, wait_for_member_free_count, while_holding,
+  type ProxiedPool, held_backend_pid, proxied_pool_setup,
+  start_test_proxied_pool, stop_proxied_pool, wait_for_member_free,
 }
 import driver/servers.{
   type Server, driver_servers, first_driver_server, password, server_without_tls,
@@ -66,8 +62,7 @@ import fixtures/transport_connect.{connect_with_minute_deadline}
 import gleam/bit_array.{from_string}
 import gleam/int.{to_string}
 import gleam/list.{append, map, try_map}
-import gleam/option.{None}
-import gleam/result.{flatten, map_error, try}
+import gleam/result.{map_error, try}
 import gleam/string.{inspect, join}
 import matchers/be_different_parts.{be_different_parts}
 import matchers/extract_changed_column_names.{extract_changed_column_names}
@@ -206,7 +201,6 @@ pub fn tests() -> TestSuite {
   suite.group("dream_postgres/driver parity with the pgo fork", [
     connection_tests(),
     proxied_tests(),
-    pool_tests(),
     proxied_pool_tests(),
     unstarted_tests(),
     supervisor_tests(),
@@ -1351,70 +1345,6 @@ fn reconnected_tests() -> ContextNode(ProxiedConnection) {
         |> or_fail_with("Expected one statement, prepared on the new session")
       },
     ),
-  ])
-}
-
-// With a pool of its own ----------------------------------------------------------
-
-fn pool_tests() -> TestSuite {
-  describe("with a pool of its own", pool_session_setup(first_driver_server), [
-    after_each(stop_pool_session),
-    group("on each driver server", map(driver_servers(), pool_server_tests)),
-  ])
-}
-
-fn pool_server_tests(server: Server) -> ContextNode(PoolSession) {
-  group("PostgreSQL " <> to_string(server.version), [
-    group("the pool", [
-      group("with one connection", [
-        before_each(start_test_pool(1, server)),
-        it("runs a query on a held connection", fn(session: PoolSession) {
-          // Act
-          let answer = hold_connection(session.pool, query_text("SELECT 1", _))
-
-          // Assert
-          answer
-          |> should
-          |> be_ok
-          |> be_equal("1")
-          |> or_fail_with("Expected the query to run on the held connection")
-        }),
-      ]),
-      group("with two connections", [
-        before_each(start_test_pool(2, server)),
-        it(
-          "gives each connection back when its hold ends",
-          fn(session: PoolSession) {
-            // Act
-            let status = {
-              use Nil <- try(wait_for_member_free_count(session.pool_events, 2))
-              use _answers <- try(
-                while_holding(session.pool, 2, fn(held) {
-                  try_map(held, query_text("SELECT 1", _))
-                })
-                |> flatten,
-              )
-              use Nil <- try(wait_for_member_free_count(session.pool_events, 2))
-              pool_status(session.pool)
-            }
-
-            // Assert
-            status
-            |> should
-            |> be_ok
-            |> be_equal(PoolStatus(
-              size: 2,
-              connected: 2,
-              available: 2,
-              held: 0,
-              waiting: 0,
-              last_connect_error: None,
-            ))
-            |> or_fail_with("Expected both connections back and free")
-          },
-        ),
-      ]),
-    ]),
   ])
 }
 
