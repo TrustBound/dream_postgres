@@ -4,7 +4,11 @@
 //// error.
 
 import dream_errors.{get_cause}
-import dream_postgres/config
+import dream_postgres/config.{
+  AuthorityFile, CheckAuthority, CheckAuthorityAndHost, NoCertificateCheck,
+  SystemAuthorities, TlsOff, TlsPreferred, TlsRequired, get_connection_settings,
+  set_connect_timeout, set_setup_timeout,
+}
 import dream_postgres/error
 import dream_postgres/internal/driver/transport.{
   type SocketError, type SocketFailure, type TransportError, ConnectClosed,
@@ -67,7 +71,7 @@ pub fn tests() -> TestSuite {
       fn() {
         Ok(
           server_pools.config(server_without_tls)
-          |> config.tls(config.TlsPreferred),
+          |> config.tls(TlsPreferred),
         )
       },
       Plain,
@@ -113,7 +117,7 @@ fn address_tests() {
       let checked =
         server_pools.config(6543)
         |> config.host("db.example.com")
-        |> config.get_connection_settings
+        |> get_connection_settings
 
       // Assert
       #(checked.host, checked.port)
@@ -165,8 +169,8 @@ fn server_tests(server: Server) {
       // Arrange
       let settings =
         server_pools.config(server.port)
-        |> config.tls(config.TlsRequired(
-          config.CheckAuthorityAndHost(config.SystemAuthorities),
+        |> config.tls(TlsRequired(
+          CheckAuthorityAndHost(SystemAuthorities),
           False,
         ))
 
@@ -209,10 +213,8 @@ fn direct_tls_refusal_tests(server: Server) {
         // Arrange
         let settings =
           server_pools.config(server.port)
-          |> config.tls(config.TlsRequired(
-            config.CheckAuthorityAndHost(config.AuthorityFile(
-              certificate_authority,
-            )),
+          |> config.tls(TlsRequired(
+            CheckAuthorityAndHost(AuthorityFile(certificate_authority)),
             True,
           ))
 
@@ -249,7 +251,7 @@ fn login_tests(server: Server) -> TestSuite {
     ),
     login_test(
       "a login over TLS with PreferTls",
-      fn() { Ok(config.tls(settings, config.TlsPreferred)) },
+      fn() { Ok(config.tls(settings, TlsPreferred)) },
       Negotiated,
       <<0:32>>,
       "dream_trust",
@@ -257,12 +259,7 @@ fn login_tests(server: Server) -> TestSuite {
     ),
     login_test(
       "a login over TLS with no certificate check",
-      fn() {
-        Ok(config.tls(
-          settings,
-          config.TlsRequired(config.NoCertificateCheck, False),
-        ))
-      },
+      fn() { Ok(config.tls(settings, TlsRequired(NoCertificateCheck, False))) },
       Negotiated,
       <<0:32>>,
       "dream_trust",
@@ -274,8 +271,8 @@ fn login_tests(server: Server) -> TestSuite {
         Ok(
           settings
           |> config.host("127.0.0.1")
-          |> config.tls(config.TlsRequired(
-            config.CheckAuthority(config.AuthorityFile(certificate_authority)),
+          |> config.tls(TlsRequired(
+            CheckAuthority(AuthorityFile(certificate_authority)),
             False,
           )),
         )
@@ -314,10 +311,8 @@ fn direct_tls_login_tests(server: Server) -> List(TestSuite) {
         fn() {
           Ok(
             server_pools.config(server.port)
-            |> config.tls(config.TlsRequired(
-              config.CheckAuthorityAndHost(config.AuthorityFile(
-                certificate_authority,
-              )),
+            |> config.tls(TlsRequired(
+              CheckAuthorityAndHost(AuthorityFile(certificate_authority)),
               True,
             )),
           )
@@ -431,7 +426,7 @@ fn refusal_tests() {
     fake_error_test(
       "gives the typed error for an unknown answer byte with PreferTls",
       Answer(<<"X">>),
-      config.TlsPreferred,
+      TlsPreferred,
       fn(_port) { error.TlsFailed(error.UnexpectedTlsAnswer(88)) },
     ),
     fake_error_test(
@@ -453,8 +448,8 @@ fn refusal_tests() {
 }
 
 fn verified_tls() {
-  config.TlsRequired(
-    config.CheckAuthorityAndHost(config.AuthorityFile(certificate_authority)),
+  TlsRequired(
+    CheckAuthorityAndHost(AuthorityFile(certificate_authority)),
     False,
   )
 }
@@ -514,7 +509,7 @@ fn prefer_reconnects_test(name: String, behavior: FakeBehavior) {
     let connected = {
       use #(port, _server) <- result.map(start_fake_server(behavior))
       server_pools.config(port)
-      |> config.tls(config.TlsPreferred)
+      |> config.tls(TlsPreferred)
       |> open_session
     }
 
@@ -554,8 +549,8 @@ fn connect_failure_tests() {
         use #(port, _server) <- result.map(start_fake_server(Answer(<<"S">>)))
         let actual =
           server_pools.config(port)
-          |> config.tls(config.TlsRequired(config.NoCertificateCheck, False))
-          |> config.set_connect_timeout(100)
+          |> config.tls(TlsRequired(NoCertificateCheck, False))
+          |> set_connect_timeout(100)
           |> open_session
         #(
           actual,
@@ -601,11 +596,7 @@ fn connect_failure_tests() {
 fn authority_test(path, expected) {
   it("reports the authority failure for " <> path, fn() {
     // Arrange
-    let tls =
-      config.TlsRequired(
-        config.CheckAuthority(config.AuthorityFile(path)),
-        False,
-      )
+    let tls = TlsRequired(CheckAuthority(AuthorityFile(path)), False)
 
     // Act
     let connected =
@@ -631,7 +622,7 @@ fn socket_tests() {
       let actual_value = {
         use port <- result.map(start_silent_server())
         server_pools.config(port)
-        |> config.set_setup_timeout(100)
+        |> set_setup_timeout(100)
         |> open_session
       }
 
@@ -643,7 +634,7 @@ fn socket_tests() {
       |> be_equal(error.ConnectFailed(error.SetupTimedOut))
       |> or_fail_with("Expected the login receive to time out")
     }),
-    stopped_test("a request after closing a plain connection", config.TlsOff),
+    stopped_test("a request after closing a plain connection", TlsOff),
     stopped_test("a request after closing a TLS connection", verified_tls()),
     it("gives the TLS alert of a record that is not valid TLS", fn() {
       // Arrange
@@ -666,7 +657,7 @@ fn socket_tests() {
     }),
     it("gives a reset when the server resets during a request", fn() {
       // Act
-      let outcome = run_interrupted_query(ResetAfterQuery, config.TlsOff)
+      let outcome = run_interrupted_query(ResetAfterQuery, TlsOff)
 
       // Assert
       outcome
