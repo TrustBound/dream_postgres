@@ -4,7 +4,8 @@
 
 import dream_errors.{get_cause}
 import dream_postgres/config.{
-  NoCertificateCheck, TlsRequired, database, host, password, tls, user,
+  NoCertificateCheck, TlsOff, TlsRequired, database, default_config, host,
+  password, tls, user,
 }
 import dream_postgres/error.{
   ConnectFailed, ScramFailed, ServerNonceMismatch, TlsAlert, TlsFailed,
@@ -127,12 +128,12 @@ pub fn read_missing() {
 pub fn read_unconfigured() {
   use #(port, _reference) <- try(start_fixture(Plain, ""))
   let settings =
-    config.default_config()
+    default_config()
     |> host("127.0.0.1")
     |> config.port(port)
     |> user("fixture,=user")
     |> database("shop")
-    |> tls(config.TlsOff)
+    |> tls(TlsOff)
   observe_connection(settings, "")
 }
 

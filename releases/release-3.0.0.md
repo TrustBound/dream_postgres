@@ -81,9 +81,9 @@ The URL reader keeps the 2.0.0 behavior. The user and password come from the URL
 
 ## Testing
 
-- 5849 tests run, 0 failed, 100.0% line coverage (7980 of 7980 lines), in 52.5 seconds over one run (Apple M1 Max, 10 cores, 64 GB, macOS 27.2.1, OTP 29, Gleam 1.19.2)
-- The tests run against PostgreSQL 16, 17, 18 and 19, each with TLS off and with TLS on and a certificate from a test CA
-- Each code block in the docs comes from a file in `test/snippets/` that the tests run: 185 blocks in 169 files, with 0 problems
+- The suite requires 100% line coverage of every source module, including the driver. It checks both directions of binary COPY with one million rows and tests cancellation while the application holds a result.
+- PostgreSQL 16, 17, 18 and 19 run on disposable databases. The connection tests cover plain TCP and TLS with a local test authority.
+- The documentation check compares examples with the files in `test/snippets/` and verifies file and command references. The upgrade guide also checks examples against the 2.0.0 tag.
 
 ## Upgrading
 
