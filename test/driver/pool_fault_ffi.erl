@@ -1,5 +1,5 @@
 -module(pool_fault_ffi).
--export([interrupt/2]).
+-export([interrupt/2, swap/3]).
 
 %% Use only the OTP tree owned by this test process. Do not inspect a
 %% connection, driver record, process dictionary or private protocol.
@@ -67,4 +67,74 @@ supervisor_process(Pid) ->
     case proc_lib:initial_call(Pid) of
         {supervisor, _, _} -> true;
         _ -> false
+    end.
+
+%% Pause the test caller with a response waiting in its mailbox. Switch
+%% the application child behind the public name before the caller resumes.
+%% Synchronise only on queue lengths, without inspecting or fabricating
+%% messages. The callback owns its own supervisor and all replacement work.
+swap(Root, Call, Replace) ->
+    maybe
+        true ?= child_of(Root, self()),
+        [Manager] ?= workers(Root),
+        {ok, Caller, Ref} ?= start_paused(Manager, Call),
+        resume_after_replacement(Caller, Ref, Replace)
+    else
+        {error, _} = Error -> Error;
+        _ -> {error, <<"No uniquely owned pool for the scheduling test">>}
+    end.
+
+start_paused(Manager, Call) ->
+    Parent = self(),
+    erlang:suspend_process(Manager),
+    try
+        {Caller, Ref} = spawn_monitor(fun() -> Parent ! {self(), Call()} end),
+        case pending(Manager) of
+            ok ->
+                erlang:suspend_process(Caller),
+                {ok, Caller, Ref};
+            Error ->
+                exit(Caller, kill),
+                demonitor(Ref, [flush]),
+                Error
+        end
+    after
+        erlang:resume_process(Manager)
+    end.
+
+resume_after_replacement(Caller, Ref, Replace) ->
+    Replacement =
+        try
+            case pending(Caller) of
+                ok -> Replace();
+                Error -> Error
+            end
+        after
+            erlang:resume_process(Caller)
+        end,
+    {ok, {await_result(Caller, Ref), Replacement}}.
+
+await_result(Caller, Ref) ->
+    receive
+        {Caller, Result} ->
+            demonitor(Ref, [flush]),
+            {ok, Result};
+        {'DOWN', Ref, process, Caller, _} ->
+            {error, <<"Checkout process stopped before returning">>}
+    after 2000 ->
+        exit(Caller, kill),
+        demonitor(Ref, [flush]),
+        {error, <<"Checkout did not resume after replacement">>}
+    end.
+
+pending(Pid) ->
+    wait_for_mail(Pid, erlang:monotonic_time(millisecond) + 1000).
+
+wait_for_mail(Pid, Deadline) ->
+    Expired = erlang:monotonic_time(millisecond) >= Deadline,
+    case {process_info(Pid, message_queue_len), Expired} of
+        {{message_queue_len, N}, _} when N > 0 -> ok;
+        {{message_queue_len, 0}, false} ->
+            receive after 1 -> wait_for_mail(Pid, Deadline) end;
+        _ -> {error, <<"No pending application request or reply">>}
     end.

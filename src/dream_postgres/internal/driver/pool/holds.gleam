@@ -1,14 +1,13 @@
 //// A hold from the caller's side: the check out, the check in, and the reads
 //// that need no connection.
 
-import dream_postgres/internal/driver/catalog.{type Catalog}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/pool/pool_failure.{
   type HoldError, type PoolNotRunning, PoolNotRunning, PoolStopped,
 }
 import dream_postgres/internal/driver/pool/pool_message.{
-  type Lease, type Pool, type PoolMessage, AttachmentRequest, CatalogRequest,
-  CheckIn, CheckOut, deliver,
+  type Lease, type Pool, type PoolMessage, type Selection, AttachmentRequest,
+  CheckIn, CheckOut, SelectionRequest, deliver,
 }
 import gleam/erlang/process.{
   type Down, type Pid, type Subject, demonitor_process, new_selector,
@@ -26,6 +25,7 @@ import gleam/result.{flatten, map, map_error, replace_error, try}
 /// ## Parameters
 ///
 /// - `pool`: the pool
+/// - `selected`: the manager that supplied the checkout settings
 /// - `deadline_milliseconds`: the longest time to wait in the queue for a
 ///   free connection
 /// - `callback`: what to do with the connection
@@ -40,31 +40,22 @@ import gleam/result.{flatten, map, map_error, replace_error, try}
 /// - `Error(NoDatabase)`: the pool has no database
 pub fn hold(
   pool: Pool(attachment),
+  selected: Pid,
   deadline_milliseconds: Int,
   callback: fn(Connection(String)) -> value,
 ) -> Result(value, HoldError) {
-  use lease <- map(run_check_out(pool, deadline_milliseconds))
+  use lease <- map(run_check_out(pool, selected, deadline_milliseconds))
   let value = callback(lease.connection)
   run_check_in(lease)
   value
 }
 
-/// The type catalog of the pool. Each pool has its own catalog, which
-/// starts empty and stops with the pool. The handle asks the manager for
-/// it, because a pool that starts again under its name has a new catalog.
-///
-/// ## Parameters
-///
-/// - `pool`: the pool
-///
-/// ## Returns
-///
-/// - `Ok(Catalog)`: the catalog of the manager that runs now, for the
-///   lookups of the codecs
-/// - `Error(PoolNotRunning)`: the pool is gone, or no pool runs under the
-///   name now
-pub fn catalog(pool: Pool(attachment)) -> Result(Catalog, PoolNotRunning) {
-  ask(pool, CatalogRequest)
+/// Read the settings and catalog in a single request and retain their
+/// owner. A checkout cannot combine them with a different live session.
+pub fn get_selection(
+  pool: Pool(attachment),
+) -> Result(Selection(attachment), PoolNotRunning) {
+  ask(pool, SelectionRequest)
 }
 
 /// The value that the pool's user attached to the pool in its settings.
@@ -117,9 +108,10 @@ fn run_check_in(lease: Lease) -> Nil {
 
 fn run_check_out(
   pool: Pool(attachment),
+  selected: Pid,
   deadline_milliseconds: Int,
 ) -> Result(Lease, HoldError) {
-  ask(pool, CheckOut(self(), deadline_milliseconds, _))
+  ask(pool, CheckOut(selected, self(), deadline_milliseconds, _))
   |> map_error(get_stopped_hold)
   |> flatten
 }

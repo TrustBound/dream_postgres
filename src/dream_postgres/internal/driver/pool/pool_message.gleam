@@ -16,6 +16,13 @@ pub type Lease {
   Lease(id: Int, connection: Connection(String), manager: Pid)
 }
 
+/// The settings and catalog selected together for one checkout. A name
+/// can be registered again between this read and the request for a lease.
+pub type Selection(attachment) {
+  /// The manager that supplied both values must also supply the session.
+  Selection(manager: Pid, settings: attachment, catalog: Catalog)
+}
+
 /// A pool: the subject of its manager process. For a pool that started
 /// under a name, the subject is the name's, so a handle stays valid when a
 /// supervisor starts the pool again under the same name.
@@ -27,13 +34,14 @@ pub type Pool(attachment) {
 /// is a name for these messages.
 pub type PoolMessage(attachment) {
   CheckOut(
+    selected: Pid,
     caller: Pid,
     deadline_milliseconds: Int,
     reply: Subject(Result(Lease, HoldError)),
   )
   CheckIn(lease_id: Int)
   WaiterExpired(waiter_id: Int)
-  CatalogRequest(reply: Subject(Catalog))
+  SelectionRequest(reply: Subject(Selection(attachment)))
   AttachmentRequest(reply: Subject(attachment))
   StopRequest(deadline_milliseconds: Int, reply: Subject(Nil))
   DrainDeadlinePassed

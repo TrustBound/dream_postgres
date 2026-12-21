@@ -174,6 +174,9 @@ pub fn create_pool_child(
 /// The connection of the pool that runs under the name. It holds only the
 /// name, so it stays valid when the supervisor restarts the pool. While
 /// no pool runs under the name, each call fails with `PoolStopped`.
+/// A checkout already using the old settings cannot borrow a session
+/// from a replacement pool. It fails with `PoolStopped` for a live replacement
+/// or `PoolHasNoDatabase` for playback. A fresh call uses the new settings.
 ///
 /// ### Allocate service names once at startup and build the handles clients keep <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/service_handles.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///

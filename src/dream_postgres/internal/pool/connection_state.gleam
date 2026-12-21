@@ -26,11 +26,13 @@ import dream_postgres/internal/driver/connection/statement.{
 import dream_postgres/internal/driver/connection/status.{get_abort_reason}
 import dream_postgres/internal/driver/deadline.{type RequestDeadline}
 import dream_postgres/internal/driver/pool as driver_pool
-import dream_postgres/internal/driver/pool/holds.{attachment} as pool_holds
+import dream_postgres/internal/driver/pool/holds.{attachment, get_selection} as pool_holds
 import dream_postgres/internal/driver/pool/pool_failure.{
   type PoolNotRunning, PoolNotRunning,
 }
-import dream_postgres/internal/driver/pool/pool_message.{type Pool}
+import dream_postgres/internal/driver/pool/pool_message.{
+  type Pool, type Selection,
+}
 import dream_postgres/internal/error/failure.{failure}
 import dream_postgres/internal/error/report.{report_to_server_error}
 import dream_postgres/internal/query/driver_executor.{
@@ -416,7 +418,8 @@ fn run_pooled_hold(
   added_interceptors: List(Interceptor),
   callback: fn(HeldConnection) -> a,
 ) -> Result(a, Reason) {
-  use settings <- try(attachment(pool) |> replace_error(PoolStopped))
+  use selected <- try(get_selection(pool) |> replace_error(PoolStopped))
+  let settings = selected.settings
   let interceptors = append(settings.interceptors, added_interceptors)
   case settings.replay {
     Some(replay) ->
@@ -426,26 +429,27 @@ fn run_pooled_hold(
           interceptors:,
         )),
       )
-    None -> run_database_hold(pool, settings, interceptors, callback)
+    None -> run_database_hold(pool, selected, interceptors, callback)
   }
 }
 
 // Holds a connection of a pool that has a database.
 fn run_database_hold(
   pool: Pool(Settings),
-  settings: Settings,
+  selected: Selection(Settings),
   interceptors: List(Interceptor),
   callback: fn(HeldConnection) -> a,
 ) -> Result(a, Reason) {
-  use catalog <- try(pool_holds.catalog(pool) |> replace_error(PoolStopped))
+  let settings = selected.settings
   pool_holds.hold(
     pool,
+    selected.manager,
     settings.checkout_timeout_milliseconds,
     fn(held_connection) {
       callback(HeldConnection(
         session: DatabaseSession(
           connection: held_connection,
-          catalog:,
+          catalog: selected.catalog,
           settings:,
         ),
         interceptors:,

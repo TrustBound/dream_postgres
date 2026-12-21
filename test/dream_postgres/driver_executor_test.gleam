@@ -65,9 +65,7 @@ import dream_postgres/internal/driver/login.{
 
 import dream_postgres/internal/driver/login/login_config
 import dream_postgres/internal/driver/message
-import dream_postgres/internal/driver/pool/pool_failure.{
-  NoDatabase, PoolProcessStartFailed,
-}
+import dream_postgres/internal/driver/pool/pool_failure.{PoolProcessStartFailed}
 import dream_postgres/internal/driver/transport.{
   ConnectUnlisted, ConnectionReset, OtherTlsFailure, SendFailed, SocketClosed,
 }
@@ -119,6 +117,7 @@ import fixtures/refused_endpoint.{
 import fixtures/reported_errors.{duplicate_error, shutdown_error}
 import fixtures/server_pools.{choose_version, config, start, stop}
 import fixtures/server_versions.{group_name}
+import fixtures/switch_pools.{read_switch}
 import gleam/dynamic.{string}
 import gleam/erlang/process.{Abnormal, Killed, Normal}
 import gleam/list.{map}
@@ -131,7 +130,6 @@ import matchers/have_cause.{have_cause}
 import matchers/have_kind_and_sql_state.{have_kind_and_sql_state}
 import matchers/have_reason.{have_reason}
 import matchers/have_sql_state_message_position.{have_sql_state_message_position}
-import matchers/map_checkout_error.{map_checkout_error}
 import matchers/map_chunk_error.{map_chunk_error}
 import matchers/map_connect_failure.{map_connect_failure}
 import matchers/map_connection_state_error.{map_connection_state_error}
@@ -2408,9 +2406,10 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("a pool with no database", fn() {
         // Act
         let actual_value =
-          NoDatabase
+          read_switch()
+          |> result.map(fn(answer) { answer.0 })
           |> should
-          |> map_checkout_error("db", 5432)
+          |> be_ok()
 
         // Assert
         actual_value
