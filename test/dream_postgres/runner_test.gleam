@@ -2,14 +2,17 @@
 //// and the read of the rows.
 
 import dream_errors.{NotFound}
-import dream_postgres/codec.{codec_to_hidden}
+import dream_postgres/codec.{codec_to_hidden, int}
 import dream_postgres/error.{
   ColumnCountMismatch, DecodeFailed, NoRows, ParameterCountMismatch,
   PostgresError, QueryTimeout, StatementChangedDuringRun, TooManyRows,
+  postgres_error_to_dream_error,
 }
 import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
-import dream_postgres/internal/query/definition
-import dream_postgres/internal/query/runner.{RunFailed, StatementChanged}
+import dream_postgres/internal/query/definition.{named, parameter}
+import dream_postgres/internal/query/runner.{
+  DatabaseLayer, RunFailed, StatementChanged, affected, all, maybe_one, one,
+}
 import dream_postgres/raw.{Binary, ParameterDescription, StatementDescription}
 import dream_postgres/row.{row_to_hidden, single}
 import dream_test/matchers.{
@@ -17,9 +20,12 @@ import dream_test/matchers.{
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import fixtures/column_description
-import fixtures/fake_executor
-import fixtures/posts
+import fixtures/column_description.{new}
+import fixtures/fake_executor.{
+  failing_for_parameters, failing_prepare, failing_run, returning, returning_for,
+  returning_for_name,
+}
+import fixtures/posts.{cells, reader, statement}
 import gleam/option.{None, Some}
 
 pub fn tests() -> TestSuite {
@@ -27,19 +33,14 @@ pub fn tests() -> TestSuite {
     it("reads every row", fn() {
       // Arrange
       let executor =
-        fake_executor.returning(posts.statement(), [
-          posts.cells(1, "First"),
-          posts.cells(2, "Second"),
+        returning(statement(), [
+          cells(1, "First"),
+          cells(2, "Second"),
         ])
 
       // Act
       let found =
-        runner.all(
-          posts.query(),
-          row_to_hidden(posts.reader()),
-          runner.DatabaseLayer(executor),
-          [],
-        )
+        all(posts.query(), row_to_hidden(reader()), DatabaseLayer(executor), [])
 
       // Assert
       found
@@ -51,21 +52,16 @@ pub fn tests() -> TestSuite {
     it("sends the written parameters and the formats of the reader", fn() {
       // Arrange
       let executor =
-        fake_executor.returning_for(
-          posts.statement(),
+        returning_for(
+          statement(),
           [Binary(<<7:size(32)>>)],
           [BinaryFormat, BinaryFormat],
-          [posts.cells(1, "First")],
+          [cells(1, "First")],
         )
 
       // Act
       let found =
-        runner.all(
-          posts.query(),
-          row_to_hidden(posts.reader()),
-          runner.DatabaseLayer(executor),
-          [],
-        )
+        all(posts.query(), row_to_hidden(reader()), DatabaseLayer(executor), [])
 
       // Assert
       found
@@ -79,16 +75,16 @@ pub fn tests() -> TestSuite {
     it("gives the name of the query to the prepare and the run", fn() {
       // Arrange
       let executor =
-        fake_executor.returning_for_name(posts.statement(), Some("post.find"), [
-          posts.cells(1, "First"),
+        returning_for_name(statement(), Some("post.find"), [
+          cells(1, "First"),
         ])
 
       // Act
       let found =
-        runner.all(
-          posts.query() |> definition.named("post.find"),
-          row_to_hidden(posts.reader()),
-          runner.DatabaseLayer(executor),
+        all(
+          posts.query() |> named("post.find"),
+          row_to_hidden(reader()),
+          DatabaseLayer(executor),
           [],
         )
 
@@ -101,17 +97,11 @@ pub fn tests() -> TestSuite {
     }),
     it("reads the one row", fn() {
       // Arrange
-      let executor =
-        fake_executor.returning(posts.statement(), [posts.cells(1, "First")])
+      let executor = returning(statement(), [cells(1, "First")])
 
       // Act
       let found =
-        runner.one(
-          posts.query(),
-          row_to_hidden(posts.reader()),
-          runner.DatabaseLayer(executor),
-          [],
-        )
+        one(posts.query(), row_to_hidden(reader()), DatabaseLayer(executor), [])
 
       // Assert
       found
@@ -122,17 +112,12 @@ pub fn tests() -> TestSuite {
     }),
     it("gives NotFound with the query's name when one finds no row", fn() {
       // Arrange
-      let subject = posts.query() |> definition.named("post.find")
-      let executor = fake_executor.returning(posts.statement(), [])
+      let subject = posts.query() |> named("post.find")
+      let executor = returning(statement(), [])
 
       // Act
       let found =
-        runner.one(
-          subject,
-          row_to_hidden(posts.reader()),
-          runner.DatabaseLayer(executor),
-          [],
-        )
+        one(subject, row_to_hidden(reader()), DatabaseLayer(executor), [])
 
       // Assert
       found
@@ -150,14 +135,14 @@ pub fn tests() -> TestSuite {
     }),
     it("gives None when maybe_one finds no row", fn() {
       // Arrange
-      let executor = fake_executor.returning(posts.statement(), [])
+      let executor = returning(statement(), [])
 
       // Act
       let found =
-        runner.maybe_one(
+        maybe_one(
           posts.query(),
-          row_to_hidden(posts.reader()),
-          runner.DatabaseLayer(executor),
+          row_to_hidden(reader()),
+          DatabaseLayer(executor),
           [],
         )
 
@@ -170,15 +155,14 @@ pub fn tests() -> TestSuite {
     }),
     it("gives the row when maybe_one finds one", fn() {
       // Arrange
-      let executor =
-        fake_executor.returning(posts.statement(), [posts.cells(1, "First")])
+      let executor = returning(statement(), [cells(1, "First")])
 
       // Act
       let found =
-        runner.maybe_one(
+        maybe_one(
           posts.query(),
-          row_to_hidden(posts.reader()),
-          runner.DatabaseLayer(executor),
+          row_to_hidden(reader()),
+          DatabaseLayer(executor),
           [],
         )
 
@@ -193,17 +177,17 @@ pub fn tests() -> TestSuite {
     it("refuses more than one row for maybe_one", fn() {
       // Arrange
       let executor =
-        fake_executor.returning(posts.statement(), [
-          posts.cells(1, "First"),
-          posts.cells(2, "Second"),
+        returning(statement(), [
+          cells(1, "First"),
+          cells(2, "Second"),
         ])
 
       // Act
       let found =
-        runner.maybe_one(
+        maybe_one(
           posts.query(),
-          row_to_hidden(posts.reader()),
-          runner.DatabaseLayer(executor),
+          row_to_hidden(reader()),
+          DatabaseLayer(executor),
           [],
         )
 
@@ -212,7 +196,7 @@ pub fn tests() -> TestSuite {
       |> should
       |> be_error()
       |> be_equal(
-        error.postgres_error_to_dream_error(PostgresError(
+        postgres_error_to_dream_error(PostgresError(
           query_name: None,
           sql: Some(posts.sql()),
           reason: TooManyRows(2),
@@ -224,9 +208,9 @@ pub fn tests() -> TestSuite {
       // Arrange
       let subject =
         definition.query("UPDATE posts SET title = title WHERE user_id = $1")
-        |> definition.parameter(codec_to_hidden(codec.int), 7)
+        |> parameter(codec_to_hidden(int), 7)
       let executor =
-        fake_executor.returning(
+        returning(
           StatementDescription(
             parameters: [ParameterDescription(23)],
             columns: [],
@@ -235,7 +219,7 @@ pub fn tests() -> TestSuite {
         )
 
       // Act
-      let found = runner.affected(subject, runner.DatabaseLayer(executor), [])
+      let found = affected(subject, DatabaseLayer(executor), [])
 
       // Assert
       found
@@ -250,13 +234,13 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject = definition.query("SELECT ...")
         let executor =
-          fake_executor.returning_for(
+          returning_for(
             StatementDescription(parameters: [], columns: [
-              column_description.new("numbers", 1007),
-              column_description.new("amount", 90_005),
-              column_description.new("span", 4451),
-              column_description.new("pair", 90_301),
-              column_description.new("id", 23),
+              new("numbers", 1007),
+              new("amount", 90_005),
+              new("span", 4451),
+              new("pair", 90_301),
+              new("id", 23),
             ]),
             [],
             [TextFormat, TextFormat, TextFormat, TextFormat, TextFormat],
@@ -264,7 +248,7 @@ pub fn tests() -> TestSuite {
           )
 
         // Act
-        let found = runner.affected(subject, runner.DatabaseLayer(executor), [])
+        let found = affected(subject, DatabaseLayer(executor), [])
 
         // Assert
         found
@@ -278,24 +262,18 @@ pub fn tests() -> TestSuite {
     ),
     it("gives the failure of the prepare", fn() {
       // Arrange
-      let executor =
-        fake_executor.failing_prepare(QueryTimeout(stopped_on_server: True))
+      let executor = failing_prepare(QueryTimeout(stopped_on_server: True))
 
       // Act
       let found =
-        runner.all(
-          posts.query(),
-          row_to_hidden(posts.reader()),
-          runner.DatabaseLayer(executor),
-          [],
-        )
+        all(posts.query(), row_to_hidden(reader()), DatabaseLayer(executor), [])
 
       // Assert
       found
       |> should
       |> be_error()
       |> be_equal(
-        error.postgres_error_to_dream_error(PostgresError(
+        postgres_error_to_dream_error(PostgresError(
           query_name: None,
           sql: Some(posts.sql()),
           reason: QueryTimeout(stopped_on_server: True),
@@ -309,28 +287,23 @@ pub fn tests() -> TestSuite {
       // Arrange
       let subject = definition.query("SELECT 1")
       let executor =
-        fake_executor.returning(
+        returning(
           StatementDescription(parameters: [], columns: [
-            column_description.new("x", 999),
+            new("x", 999),
           ]),
           [],
         )
 
       // Act
       let found =
-        runner.all(
-          subject,
-          row_to_hidden(single(codec.int)),
-          runner.DatabaseLayer(executor),
-          [],
-        )
+        all(subject, row_to_hidden(single(int)), DatabaseLayer(executor), [])
 
       // Assert
       found
       |> should
       |> be_error()
       |> be_equal(
-        error.postgres_error_to_dream_error(PostgresError(
+        postgres_error_to_dream_error(PostgresError(
           query_name: None,
           sql: Some("SELECT 1"),
           reason: QueryTimeout(stopped_on_server: True),
@@ -343,24 +316,18 @@ pub fn tests() -> TestSuite {
     it("refuses parameters that do not fit the statement, before the run", fn() {
       // Arrange
       let subject = definition.query(posts.sql())
-      let executor =
-        fake_executor.returning(posts.statement(), [posts.cells(1, "First")])
+      let executor = returning(statement(), [cells(1, "First")])
 
       // Act
       let found =
-        runner.all(
-          subject,
-          row_to_hidden(posts.reader()),
-          runner.DatabaseLayer(executor),
-          [],
-        )
+        all(subject, row_to_hidden(reader()), DatabaseLayer(executor), [])
 
       // Assert
       found
       |> should
       |> be_error()
       |> be_equal(
-        error.postgres_error_to_dream_error(PostgresError(
+        postgres_error_to_dream_error(PostgresError(
           query_name: None,
           sql: Some(posts.sql()),
           reason: ParameterCountMismatch(expected: 1, got: 0),
@@ -370,15 +337,14 @@ pub fn tests() -> TestSuite {
     }),
     it("refuses a reader that does not fit the statement, before the run", fn() {
       // Arrange
-      let executor =
-        fake_executor.returning(posts.statement(), [posts.cells(1, "First")])
+      let executor = returning(statement(), [cells(1, "First")])
 
       // Act
       let found =
-        runner.all(
+        all(
           posts.query(),
-          row_to_hidden(single(codec.int)),
-          runner.DatabaseLayer(executor),
+          row_to_hidden(single(int)),
+          DatabaseLayer(executor),
           [],
         )
 
@@ -387,7 +353,7 @@ pub fn tests() -> TestSuite {
       |> should
       |> be_error()
       |> be_equal(
-        error.postgres_error_to_dream_error(PostgresError(
+        postgres_error_to_dream_error(PostgresError(
           query_name: None,
           sql: Some(posts.sql()),
           reason: ColumnCountMismatch(expected: 1, got: 2),
@@ -398,26 +364,21 @@ pub fn tests() -> TestSuite {
     it("gives the failure of the run", fn() {
       // Arrange
       let executor =
-        fake_executor.failing_run(
-          posts.statement(),
+        failing_run(
+          statement(),
           RunFailed(QueryTimeout(stopped_on_server: True)),
         )
 
       // Act
       let found =
-        runner.all(
-          posts.query(),
-          row_to_hidden(posts.reader()),
-          runner.DatabaseLayer(executor),
-          [],
-        )
+        all(posts.query(), row_to_hidden(reader()), DatabaseLayer(executor), [])
 
       // Assert
       found
       |> should
       |> be_error()
       |> be_equal(
-        error.postgres_error_to_dream_error(PostgresError(
+        postgres_error_to_dream_error(PostgresError(
           query_name: None,
           sql: Some(posts.sql()),
           reason: QueryTimeout(stopped_on_server: True),
@@ -431,12 +392,12 @@ pub fn tests() -> TestSuite {
       // Arrange
       let changed_statement =
         StatementDescription(parameters: [ParameterDescription(20)], columns: [
-          column_description.new("id", 23),
+          new("id", 23),
         ])
       let executor =
-        fake_executor.failing_for_parameters(
+        failing_for_parameters(
           StatementDescription(parameters: [ParameterDescription(23)], columns: [
-            column_description.new("id", 23),
+            new("id", 23),
           ]),
           [Binary(<<7:size(32)>>)],
           StatementChanged(changed_statement),
@@ -445,10 +406,10 @@ pub fn tests() -> TestSuite {
 
       // Act
       let found =
-        runner.all(
+        all(
           posts.query(),
-          row_to_hidden(single(codec.int)),
-          runner.DatabaseLayer(executor),
+          row_to_hidden(single(int)),
+          DatabaseLayer(executor),
           [],
         )
 
@@ -461,27 +422,18 @@ pub fn tests() -> TestSuite {
     }),
     it("asks for a retry when the statement changes two times", fn() {
       // Arrange
-      let executor =
-        fake_executor.failing_run(
-          posts.statement(),
-          StatementChanged(posts.statement()),
-        )
+      let executor = failing_run(statement(), StatementChanged(statement()))
 
       // Act
       let found =
-        runner.all(
-          posts.query(),
-          row_to_hidden(posts.reader()),
-          runner.DatabaseLayer(executor),
-          [],
-        )
+        all(posts.query(), row_to_hidden(reader()), DatabaseLayer(executor), [])
 
       // Assert
       found
       |> should
       |> be_error()
       |> be_equal(
-        error.postgres_error_to_dream_error(PostgresError(
+        postgres_error_to_dream_error(PostgresError(
           query_name: None,
           sql: Some(posts.sql()),
           reason: StatementChangedDuringRun,
@@ -492,25 +444,20 @@ pub fn tests() -> TestSuite {
     it("gives the failure of a row read", fn() {
       // Arrange
       let executor =
-        fake_executor.returning(posts.statement(), [
+        returning(statement(), [
           [Binary(<<1>>), Binary(<<"x":utf8>>)],
         ])
 
       // Act
       let found =
-        runner.all(
-          posts.query(),
-          row_to_hidden(posts.reader()),
-          runner.DatabaseLayer(executor),
-          [],
-        )
+        all(posts.query(), row_to_hidden(reader()), DatabaseLayer(executor), [])
 
       // Assert
       found
       |> should
       |> be_error()
       |> be_equal(
-        error.postgres_error_to_dream_error(PostgresError(
+        postgres_error_to_dream_error(PostgresError(
           query_name: None,
           sql: Some(posts.sql()),
           reason: DecodeFailed(

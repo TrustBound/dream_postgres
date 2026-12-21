@@ -22,8 +22,12 @@ import dream_postgres/internal/driver/connection/socket_messages.{receive_next}
 import dream_postgres/internal/driver/connection/state.{
   type State, Open, RunningCopy,
 }
-import dream_postgres/internal/driver/query/copy_step.{type CopyState} as query_copy_step
-import dream_postgres/internal/driver/transport.{type SendError}
+import dream_postgres/internal/driver/query/copy_step.{
+  type CopyState, accepts_copy_data, copy_data,
+}
+import dream_postgres/internal/driver/transport.{
+  type Connection, type SendError, send,
+}
 import gleam/erlang/reference.{type Reference}
 import gleam/option.{Some}
 
@@ -76,7 +80,7 @@ pub fn chunk_received(
 /// the end of the COPY, which is its answer.
 fn send_copy_chunk(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   copy_state: CopyState(text),
   session: CopySession(text),
   chunk: BitArray,
@@ -91,11 +95,9 @@ fn send_copy_chunk(
         ..session.waiting_chunks
       ]),
     )
-  case
-    query_copy_step.accepts_copy_data(copy_state) && !deadline_passed(state)
-  {
+  case accepts_copy_data(copy_state) && !deadline_passed(state) {
     True ->
-      transport.send(socket, query_copy_step.copy_data(chunk))
+      send(socket, copy_data(chunk))
       |> chunk_sent(state, waiting, socket, reply_to, _)
     False -> waiting
   }
@@ -106,7 +108,7 @@ fn send_copy_chunk(
 fn chunk_sent(
   state: State(text),
   waiting: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   reply_to: ReplyTo(Result(Nil, ChunkError(text))),
   sent: Result(Nil, SendError),
 ) -> State(text) {

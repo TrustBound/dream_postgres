@@ -4,7 +4,7 @@
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/query/runner.{type Executor}
 import dream_test/types.{type MatchResult}
-import fixtures/executor_sessions.{type ExecutorSessions}
+import fixtures/executor_sessions.{type ExecutorSessions, deadline_milliseconds}
 import matchers/run_on_executor_with_deadline.{run_on_executor_with_deadline}
 
 /// Run `work` on the executor of the session of the chosen version, with
@@ -27,9 +27,5 @@ pub fn run_on_executor(
   result: MatchResult(ExecutorSessions),
   work: fn(Executor) -> a,
 ) -> MatchResult(a) {
-  run_on_executor_with_deadline(
-    result,
-    Within(executor_sessions.deadline_milliseconds),
-    work,
-  )
+  run_on_executor_with_deadline(result, Within(deadline_milliseconds), work)
 }

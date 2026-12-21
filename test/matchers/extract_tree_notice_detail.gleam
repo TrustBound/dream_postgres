@@ -4,9 +4,9 @@ import dream_postgres/config.{type ServerNotice}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import gleam/list
+import gleam/list.{filter_map, last, map}
 import gleam/option.{Some}
-import gleam/string
+import gleam/string.{inspect, starts_with}
 
 /// Give the detail of the last notice whose message is PostgreSQL's
 /// `rewritten parse tree:`, which holds the query tree. The chain fails
@@ -34,14 +34,14 @@ pub fn extract_tree_notice_detail(
 }
 
 fn tree_detail(notices: List(ServerNotice(String))) -> MatchResult(String) {
-  case list.filter_map(notices, detail_of_tree) |> list.last {
+  case filter_map(notices, detail_of_tree) |> last {
     Ok(detail) -> MatchOk(detail)
     Error(Nil) ->
       MatchFailed(AssertionFailure(
         operator: "extract_tree_notice_detail",
         message: "",
         payload: Some(CustomMatcherFailure(
-          actual: string.inspect(list.map(notices, message_of)),
+          actual: inspect(map(notices, message_of)),
           description: "expected a notice with the query tree",
         )),
       ))
@@ -49,10 +49,7 @@ fn tree_detail(notices: List(ServerNotice(String))) -> MatchResult(String) {
 }
 
 fn detail_of_tree(notice: ServerNotice(String)) -> Result(String, Nil) {
-  case
-    string.starts_with(notice.message, "rewritten parse tree"),
-    notice.detail
-  {
+  case starts_with(notice.message, "rewritten parse tree"), notice.detail {
     True, Some(detail) -> Ok(detail)
     _, _ -> Error(Nil)
   }

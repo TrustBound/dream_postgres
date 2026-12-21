@@ -17,7 +17,7 @@ import gleam/bool.{guard}
 import gleam/int.{parse}
 import gleam/list.{contains, last, map, strict_zip}
 import gleam/option.{type Option, None, Some}
-import gleam/result
+import gleam/result.{try}
 import gleam/string.{split, split_once}
 
 /// The commands whose tag ends with a row count (docs, "CommandComplete").
@@ -36,14 +36,6 @@ pub fn with_columns(
   )
 }
 
-fn column_description(column: ResultColumn(text)) -> ColumnDescription(text) {
-  column.column
-}
-
-fn column_format(column: ResultColumn(text)) -> Format {
-  column.format
-}
-
 pub fn add_row(
   machine: Machine(text),
   values: List(Option(BitArray)),
@@ -51,33 +43,6 @@ pub fn add_row(
   case row_cells(values, machine.cell_formats) {
     Ok(row) -> Ok(wait_with(Machine(..machine, rows: [row, ..machine.rows])))
     Error(Nil) -> unexpected(machine, DataRow(values:))
-  }
-}
-
-/// Tags each value of a row with the format of its column. A row with
-/// another number of values than the formats give is an error.
-fn row_cells(
-  values: List(Option(BitArray)),
-  cell_formats: CellFormats,
-) -> Result(List(Cell), Nil) {
-  case cell_formats {
-    BoundFormats([]) -> Ok(map(values, to_cell(_, TextFormat)))
-    BoundFormats([format]) -> Ok(map(values, to_cell(_, format)))
-    BoundFormats(formats) | ColumnFormats(formats) ->
-      strict_zip(values, formats)
-      |> result.map(map(_, paired_cell))
-  }
-}
-
-fn paired_cell(value_and_format: #(Option(BitArray), Format)) -> Cell {
-  to_cell(value_and_format.0, value_and_format.1)
-}
-
-fn to_cell(value: Option(BitArray), format: Format) -> Cell {
-  case value, format {
-    None, _ -> Null
-    Some(bytes), BinaryFormat -> Binary(bytes)
-    Some(bytes), TextFormat -> Text(bytes)
   }
 }
 
@@ -116,6 +81,41 @@ pub fn finish_statement(
   |> wait_with
 }
 
+fn column_description(column: ResultColumn(text)) -> ColumnDescription(text) {
+  column.column
+}
+
+fn column_format(column: ResultColumn(text)) -> Format {
+  column.format
+}
+
+/// Tags each value of a row with the format of its column. A row with
+/// another number of values than the formats give is an error.
+fn row_cells(
+  values: List(Option(BitArray)),
+  cell_formats: CellFormats,
+) -> Result(List(Cell), Nil) {
+  case cell_formats {
+    BoundFormats([]) -> Ok(map(values, to_cell(_, TextFormat)))
+    BoundFormats([format]) -> Ok(map(values, to_cell(_, format)))
+    BoundFormats(formats) | ColumnFormats(formats) ->
+      strict_zip(values, formats)
+      |> result.map(map(_, paired_cell))
+  }
+}
+
+fn paired_cell(value_and_format: #(Option(BitArray), Format)) -> Cell {
+  to_cell(value_and_format.0, value_and_format.1)
+}
+
+fn to_cell(value: Option(BitArray), format: Format) -> Cell {
+  case value, format {
+    None, _ -> Null
+    Some(bytes), BinaryFormat -> Binary(bytes)
+    Some(bytes), TextFormat -> Text(bytes)
+  }
+}
+
 /// The row count of a command tag: its last number for the commands that
 /// the docs list under "CommandComplete", else 0.
 fn row_count(tag: String) -> Result(Int, Nil) {
@@ -130,5 +130,5 @@ fn counted_rows(command: String, numbers: String) -> Result(Int, Nil) {
   numbers
   |> split(" ")
   |> last
-  |> result.try(parse)
+  |> try(parse)
 }

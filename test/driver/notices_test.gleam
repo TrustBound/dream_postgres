@@ -21,8 +21,8 @@ import driver/servers.{first_driver_server}
 import fixtures/copy_callbacks.{collect_row}
 import fixtures/expected_failure.{expect_failure}
 import fixtures/notice_bytes.{warning_notice_bytes}
-import gleam/bit_array
-import gleam/erlang/process
+import gleam/bit_array.{concat}
+import gleam/erlang/process.{new_subject}
 import gleam/result.{map_error, try}
 import gleam/string.{inspect}
 import matchers/extract_notice_codes.{extract_notice_codes}
@@ -57,9 +57,9 @@ fn subscriber_tests() {
     it("a notice of the login", fn() {
       // Act
       let notice = {
-        let notices = process.new_subject()
+        let notices = new_subject()
         let login_answer =
-          bit_array.concat([
+          concat([
             <<"R":utf8, 8:32, 0:32>>,
             warning_notice_bytes("01000", "at login"),
             <<"Z":utf8, 5:32, "I":utf8>>,
@@ -84,9 +84,9 @@ fn subscriber_tests() {
     it("a notice that arrives while the connection is idle", fn() {
       // Act
       let notice = {
-        let notices = process.new_subject()
+        let notices = new_subject()
         let login_answer =
-          bit_array.concat([
+          concat([
             <<"R":utf8, 8:32, 0:32, "Z":utf8, 5:32, "I":utf8>>,
             warning_notice_bytes("01004", "while idle"),
           ])
@@ -110,7 +110,7 @@ fn subscriber_tests() {
     it("the warning of a failed statement", fn() {
       // Act
       let notice = {
-        let notices = process.new_subject()
+        let notices = new_subject()
         use connection <- try(start_noticed_connection(
           first_driver_server.port,
           notices,
@@ -140,7 +140,7 @@ fn subscriber_tests() {
     it("the notice of a prepare", fn() {
       // Act
       let notice = {
-        let notices = process.new_subject()
+        let notices = new_subject()
         use connection <- try(start_noticed_connection(
           first_driver_server.port,
           notices,
@@ -169,7 +169,7 @@ fn subscriber_tests() {
     it("the warning of a COPY", fn() {
       // Act
       let notice = {
-        let notices = process.new_subject()
+        let notices = new_subject()
         use connection <- try(start_noticed_connection(
           first_driver_server.port,
           notices,

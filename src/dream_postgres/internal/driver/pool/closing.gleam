@@ -12,29 +12,24 @@ import dream_postgres/internal/driver/pool/pool_state.{
   type State, Draining, Serving, State, tell,
 }
 import gleam/bool.{guard}
-import gleam/dict
-import gleam/erlang/atom
-import gleam/erlang/process.{type Down, type ExitMessage, type Subject}
+import gleam/dict.{is_empty}
+import gleam/erlang/atom.{create}
+import gleam/erlang/process.{
+  type Down, type ExitMessage, type Subject, new_selector,
+  select_specific_monitor, selector_receive_forever, send, send_abnormal_exit,
+  send_after, trap_exits,
+}
 import gleam/list.{append, each}
-import gleam/otp/actor
+import gleam/otp/actor.{type Next, continue, stop_abnormal}
 
 /// While the pool serves, it hands each free connection to the oldest
 /// waiter. While it drains, it closes when the last hold ended.
 pub fn next(
   state: State(attachment),
-) -> actor.Next(State(attachment), PoolMessage(attachment)) {
+) -> Next(State(attachment), PoolMessage(attachment)) {
   case state.phase {
-    Serving -> actor.continue(settle(state))
+    Serving -> continue(settle(state))
     Draining -> drained(state)
-  }
-}
-
-fn drained(
-  state: State(attachment),
-) -> actor.Next(State(attachment), PoolMessage(attachment)) {
-  case dict.is_empty(state.holders) {
-    True -> shut_down(state)
-    False -> actor.continue(state)
   }
 }
 
@@ -46,7 +41,7 @@ pub fn drain(
   deadline_milliseconds: Int,
   replies: List(Subject(Nil)),
 ) -> State(attachment) {
-  process.send_after(state.subject, deadline_milliseconds, DrainDeadlinePassed)
+  send_after(state.subject, deadline_milliseconds, DrainDeadlinePassed)
   let first_stop = state.phase == Serving
   let state =
     guard(when: !first_stop, return: state, otherwise: fn() {
@@ -66,11 +61,36 @@ pub fn drain(
 pub fn exit_received(
   state: State(attachment),
   exit: ExitMessage,
-) -> actor.Next(State(attachment), PoolMessage(attachment)) {
+) -> Next(State(attachment), PoolMessage(attachment)) {
   case exit.pid == state.supervisor || exit.pid == state.catalog_pid {
     True -> stop_with_error("a process of the pool stopped")
     False ->
       drain(state, state.settings.shutdown_deadline_milliseconds, []) |> next
+  }
+}
+
+/// Shuts the members' supervisor down, which makes each member send
+/// Terminate on its connection, and waits until it is down. Then the
+/// catalog stops, and each caller of `stop` gets its answer.
+pub fn shut_down(
+  state: State(attachment),
+) -> Next(State(attachment), PoolMessage(attachment)) {
+  let monitor = process.monitor(state.supervisor)
+  send_abnormal_exit(state.supervisor, create("shutdown"))
+  new_selector()
+  |> select_specific_monitor(monitor, ignore_down)
+  |> selector_receive_forever
+  catalog.stop(state.catalog)
+  each(state.stop_replies, send(_, Nil))
+  actor.stop()
+}
+
+fn drained(
+  state: State(attachment),
+) -> Next(State(attachment), PoolMessage(attachment)) {
+  case is_empty(state.holders) {
+    True -> shut_down(state)
+    False -> continue(state)
   }
 }
 
@@ -79,25 +99,9 @@ pub fn exit_received(
 /// process would only be a message: the manager stops trapping first.
 fn stop_with_error(
   reason: String,
-) -> actor.Next(State(attachment), PoolMessage(attachment)) {
-  process.trap_exits(False)
-  actor.stop_abnormal(reason)
-}
-
-/// Shuts the members' supervisor down, which makes each member send
-/// Terminate on its connection, and waits until it is down. Then the
-/// catalog stops, and each caller of `stop` gets its answer.
-pub fn shut_down(
-  state: State(attachment),
-) -> actor.Next(State(attachment), PoolMessage(attachment)) {
-  let monitor = process.monitor(state.supervisor)
-  process.send_abnormal_exit(state.supervisor, atom.create("shutdown"))
-  process.new_selector()
-  |> process.select_specific_monitor(monitor, ignore_down)
-  |> process.selector_receive_forever
-  catalog.stop(state.catalog)
-  each(state.stop_replies, process.send(_, Nil))
-  actor.stop()
+) -> Next(State(attachment), PoolMessage(attachment)) {
+  trap_exits(False)
+  stop_abnormal(reason)
 }
 
 fn ignore_down(_down: Down) -> Nil {

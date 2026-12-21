@@ -1,7 +1,7 @@
 //// A matcher that gives the elements of the pgvector `sparsevec` of the
 //// chain.
 
-import dream_postgres/vector.{type SparseVector}
+import dream_postgres/vector.{type SparseVector, sparse_vector_to_dict}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/dict.{type Dict}
 
@@ -23,6 +23,6 @@ pub fn have_sparse_vector_elements(
 ) -> MatchResult(Dict(Int, Float)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(value) -> MatchOk(vector.sparse_vector_to_dict(value))
+    MatchOk(value) -> MatchOk(sparse_vector_to_dict(value))
   }
 }

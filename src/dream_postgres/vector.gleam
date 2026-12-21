@@ -3,12 +3,12 @@
 //// what pgvector takes: from 1 to 16000 dimensions of finite floats.
 
 import dream_postgres/internal/text_form/float_text.{float4_text}
-import gleam/bit_array
-import gleam/dict.{type Dict}
-import gleam/int
-import gleam/list
-import gleam/result
-import gleam/string
+import gleam/bit_array.{byte_size}
+import gleam/dict.{type Dict, from_list, to_list}
+import gleam/int.{compare, to_string}
+import gleam/list.{index_fold, length, reverse, sort, try_fold, zip}
+import gleam/result.{replace, try}
+import gleam/string.{join}
 
 /// A `vector`: floats of 4 bytes.
 pub opaque type Vector {
@@ -76,7 +76,7 @@ pub fn vector_to_list(vector: Vector) -> List(Float) {
 /// }
 /// ```
 pub fn get_vector_dimensions(vector: Vector) -> Int {
-  bit_array.byte_size(vector.floats) / 4
+  byte_size(vector.floats) / 4
 }
 
 /// A half vector of the floats, each rounded to the nearest float of 2
@@ -108,7 +108,7 @@ pub fn half_vector_to_list(vector: HalfVector) -> List(Float) {
 /// }
 /// ```
 pub fn get_half_vector_dimensions(vector: HalfVector) -> Int {
-  bit_array.byte_size(vector.floats) / 2
+  byte_size(vector.floats) / 2
 }
 
 /// A sparse vector of `dimensions`, with the elements of the dict at their
@@ -127,10 +127,10 @@ fn pack_sparse(
   dimensions: Int,
   elements: Dict(Int, Float),
 ) -> Result(SparseVector, SparseVectorError) {
-  use #(count, indices, floats) <- result.try(
-    dict.to_list(elements)
-    |> list.sort(fn(left, right) { int.compare(left.0, right.0) })
-    |> list.try_fold(#(0, <<>>, <<>>), fn(packed, element) {
+  use #(count, indices, floats) <- try(
+    to_list(elements)
+    |> sort(fn(left, right) { compare(left.0, right.0) })
+    |> try_fold(#(0, <<>>, <<>>), fn(packed, element) {
       let #(count, indices, floats) = packed
       let #(index, value) = element
       case index < 0 || index >= dimensions, float_bits(value, FourBytes) {
@@ -153,11 +153,11 @@ fn pack_sparse(
 
 /// The elements of a sparse vector that are not zero, by 0-based index.
 pub fn sparse_vector_to_dict(vector: SparseVector) -> Dict(Int, Float) {
-  list.zip(
+  zip(
     unpack_indices(vector.indices, []),
     unpack_floats(vector.floats, FourBytes, []),
   )
-  |> dict.from_list
+  |> from_list
 }
 
 /// Gets the number of dimensions of a sparse vector.
@@ -197,22 +197,22 @@ pub fn half_vector_to_string(vector: HalfVector) -> String {
 /// as in `{1:1.5,3:2}/5`.
 pub fn sparse_vector_to_string(vector: SparseVector) -> String {
   let elements =
-    list.zip(
+    zip(
       unpack_indices(vector.indices, []),
       unpack_floats(vector.floats, FourBytes, []),
     )
     |> list.map(sparse_element_text)
-    |> string.join(",")
-  "{" <> elements <> "}/" <> int.to_string(vector.dimensions)
+    |> join(",")
+  "{" <> elements <> "}/" <> to_string(vector.dimensions)
 }
 
 fn floats_text(floats: List(Float)) -> String {
-  "[" <> string.join(list.map(floats, float4_text), ",") <> "]"
+  "[" <> join(list.map(floats, float4_text), ",") <> "]"
 }
 
 fn sparse_element_text(element: #(Int, Float)) -> String {
   let #(index, value) = element
-  int.to_string(index + 1) <> ":" <> float4_text(value)
+  to_string(index + 1) <> ":" <> float4_text(value)
 }
 
 // --- The binary forms, for the codecs ---------------------------------------
@@ -226,7 +226,7 @@ pub fn vector_bytes(vector: Vector) -> BitArray {
 /// The vector of packed floats of 4 bytes, if each is finite.
 @internal
 pub fn vector_of_bytes(floats: BitArray) -> Result(Vector, Nil) {
-  check_floats(floats, FourBytes) |> result.replace(Vector(floats))
+  check_floats(floats, FourBytes) |> replace(Vector(floats))
 }
 
 /// The floats of a half vector, 2 bytes each.
@@ -238,7 +238,7 @@ pub fn half_vector_bytes(vector: HalfVector) -> BitArray {
 /// The half vector of packed floats of 2 bytes, if each is finite.
 @internal
 pub fn half_vector_of_bytes(floats: BitArray) -> Result(HalfVector, Nil) {
-  check_floats(floats, TwoBytes) |> result.replace(HalfVector(floats))
+  check_floats(floats, TwoBytes) |> replace(HalfVector(floats))
 }
 
 /// The dimensions, the indices (4 bytes each) and the floats (4 bytes
@@ -256,9 +256,9 @@ pub fn sparse_vector_of_parts(
   indices: BitArray,
   floats: BitArray,
 ) -> Result(SparseVector, Nil) {
-  use Nil <- result.try(check_indices(indices, -1, dimensions))
+  use Nil <- try(check_indices(indices, -1, dimensions))
   check_floats(floats, FourBytes)
-  |> result.replace(SparseVector(dimensions, indices, floats))
+  |> replace(SparseVector(dimensions, indices, floats))
 }
 
 fn check_indices(
@@ -286,14 +286,14 @@ fn pack_floats(
   size: FloatSize,
   maximum: Float,
 ) -> Result(BitArray, VectorError) {
-  let dimensions = list.length(floats)
+  let dimensions = length(floats)
   case dimensions {
     0 -> Error(NoDimensions)
     _ if dimensions > max_vector_dimensions ->
       Error(TooManyDimensions(dimensions, max_vector_dimensions))
     _ ->
-      list.index_fold(floats, Ok(<<>>), fn(packed, value, position) {
-        use packed <- result.try(packed)
+      index_fold(floats, Ok(<<>>), fn(packed, value, position) {
+        use packed <- try(packed)
         append_float(packed, value, position, size, maximum)
       })
   }
@@ -348,14 +348,14 @@ fn unpack_floats(
     TwoBytes, <<value:float-size(16), rest:bits>>
     | FourBytes, <<value:float-size(32), rest:bits>>
     -> unpack_floats(rest, size, [value, ..floats])
-    TwoBytes, _ | FourBytes, _ -> list.reverse(floats)
+    TwoBytes, _ | FourBytes, _ -> reverse(floats)
   }
 }
 
 fn unpack_indices(bits: BitArray, indices: List(Int)) -> List(Int) {
   case bits {
     <<index:32, rest:bits>> -> unpack_indices(rest, [index, ..indices])
-    _ -> list.reverse(indices)
+    _ -> reverse(indices)
   }
 }
 

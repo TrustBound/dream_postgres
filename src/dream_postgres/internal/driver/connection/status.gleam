@@ -14,9 +14,9 @@ import dream_postgres/internal/driver/deadline.{type RequestDeadline}
 import dream_postgres/internal/driver/message.{
   type ServerReport, type TransactionStatus,
 }
-import gleam/dict
-import gleam/option.{type Option}
-import gleam/result
+import gleam/dict.{get}
+import gleam/option.{type Option, from_result}
+import gleam/result.{map}
 
 /// The transaction status after the last request.
 ///
@@ -38,7 +38,7 @@ import gleam/result
 pub fn transaction_status(
   connection: Connection(text),
 ) -> Result(TransactionStatus, ConnectionStateError) {
-  snapshot(connection) |> result.map(snapshot_status)
+  snapshot(connection) |> map(snapshot_status)
 }
 
 /// The transaction status after the running request and every request
@@ -66,10 +66,6 @@ pub fn settled_transaction_status(
   request(connection, SettledStatusRequest, deadline, SettleFailed)
 }
 
-fn snapshot_status(snapshot: Snapshot(text)) -> TransactionStatus {
-  snapshot.transaction_status
-}
-
 /// The report of the statement that failed the transaction.
 ///
 /// The caller waits at most the reply margin of the connection: its cancel
@@ -93,11 +89,7 @@ fn snapshot_status(snapshot: Snapshot(text)) -> TransactionStatus {
 pub fn aborted_by(
   connection: Connection(text),
 ) -> Result(Option(ServerReport(text)), ConnectionStateError) {
-  snapshot(connection) |> result.map(snapshot_aborted_by)
-}
-
-fn snapshot_aborted_by(snapshot: Snapshot(text)) -> Option(ServerReport(text)) {
-  snapshot.aborted_by
+  snapshot(connection) |> map(snapshot_aborted_by)
 }
 
 /// A run-time parameter that the server reported, for example
@@ -124,9 +116,17 @@ pub fn server_parameter(
   connection: Connection(text),
   name: String,
 ) -> Result(Option(text), ConnectionStateError) {
-  snapshot(connection) |> result.map(parameter_of(_, name))
+  snapshot(connection) |> map(parameter_of(_, name))
+}
+
+fn snapshot_status(snapshot: Snapshot(text)) -> TransactionStatus {
+  snapshot.transaction_status
+}
+
+fn snapshot_aborted_by(snapshot: Snapshot(text)) -> Option(ServerReport(text)) {
+  snapshot.aborted_by
 }
 
 fn parameter_of(snapshot: Snapshot(text), name: String) -> Option(text) {
-  dict.get(snapshot.parameters, name) |> option.from_result
+  get(snapshot.parameters, name) |> from_result
 }

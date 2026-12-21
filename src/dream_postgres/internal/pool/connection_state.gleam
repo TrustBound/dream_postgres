@@ -4,34 +4,44 @@
 //// modules `pool`, `query`, `copy`, `transaction` and `boot_check` all
 //// work on this state.
 
-import dream_errors.{type Error}
+import dream_errors.{type Error, map_cause}
 import dream_postgres/error.{
   type PostgresError, type Reason, type ServerError, InterceptorFailed,
+  PoolStopped, postgres_error_to_dream_error, report_to_server_error,
 }
 import dream_postgres/interceptor.{
   type Answer, type Interceptor, type Outcome, type Request, CopyFromAnswer,
   CopyToAnswer, Request, Sql, SqlAnswer, StatementAnswer,
 }
-import dream_postgres/internal/copy/executor
+import dream_postgres/internal/copy/executor.{
+  copy_from_database, copy_to_database,
+}
 import dream_postgres/internal/driver/catalog.{type Catalog}
 import dream_postgres/internal/driver/connection/call as connection_call
-import dream_postgres/internal/driver/connection/simple_query as connection_simple_query
-import dream_postgres/internal/driver/connection/status as connection_status
+import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
+import dream_postgres/internal/driver/connection/status.{aborted_by}
 import dream_postgres/internal/driver/deadline.{type RequestDeadline}
 import dream_postgres/internal/driver/pool as driver_pool
-import dream_postgres/internal/driver/pool/holds as pool_holds
-import dream_postgres/internal/driver/pool/pool_failure
+import dream_postgres/internal/driver/pool/holds.{attachment} as pool_holds
+import dream_postgres/internal/driver/pool/pool_failure.{
+  type PoolNotRunning, PoolNotRunning,
+}
 import dream_postgres/internal/driver/pool/pool_message.{type Pool}
 import dream_postgres/internal/error/failure.{failure}
-import dream_postgres/internal/query/driver_executor
-import dream_postgres/internal/query/runner.{type LowestLayer}
+import dream_postgres/internal/query/driver_executor.{
+  type Endpoint, Endpoint, checkout_error_reason, connection_state_error_reason,
+  simple_query_error_reason, statement,
+}
+import dream_postgres/internal/query/runner.{
+  type LowestLayer, AnsweringLayer, DatabaseLayer, intercept,
+}
 import dream_postgres/internal/recorder/replay.{type Replay}
 import dream_postgres/internal/secrets.{type Secrets}
 import dream_postgres/raw.{type CommandResult}
 import dream_postgres/recorder.{type Recorder}
-import gleam/list
-import gleam/option.{type Option, None, Some}
-import gleam/result
+import gleam/list.{append}
+import gleam/option.{type Option, None, Some, from_result, then}
+import gleam/result.{map_error, replace_error, try}
 
 /// A connection to PostgreSQL: a pool, or the one connection that a
 /// transaction or `with_connection` holds. Every query function takes it.
@@ -101,6 +111,16 @@ pub opaque type TransactionLevel {
   InTransaction(savepoints: Int)
 }
 
+/// Where a connection is, for a transaction that starts on it.
+pub type Placement {
+  /// Not held yet: a pool, or a connection with no database.
+  NotHeld
+  /// Held, with no transaction open.
+  HeldOutsideTransaction(held: HeldConnection)
+  /// Held, with a transaction open inside `savepoints` savepoints.
+  HeldInsideTransaction(held: HeldConnection, savepoints: Int)
+}
+
 // The error with the text secrets of the connection replaced in its SQL.
 // When no pool runs under the name of a connection, its secrets are not
 // known, so the error keeps no SQL.
@@ -110,37 +130,18 @@ pub fn secret_free_error(
 ) -> Error(PostgresError) {
   let secret_free_sql = case connection_secrets(connection) {
     Ok(known) -> option.map(_, secrets.replace_text(known, _))
-    Error(pool_failure.PoolNotRunning) -> fn(_sql) { None }
+    Error(PoolNotRunning) -> fn(_sql) { None }
   }
-  dream_errors.map_cause(failed, fn(cause) {
+  map_cause(failed, fn(cause) {
     error.PostgresError(..cause, sql: secret_free_sql(cause.sql))
   })
-}
-
-fn connection_secrets(
-  connection: Connection,
-) -> Result(Secrets, pool_failure.PoolNotRunning) {
-  case connection {
-    Pooled(pool:, ..) ->
-      pool_holds.attachment(pool)
-      |> result.map(fn(settings) { settings.secrets })
-    OneConnection(held:, ..) -> Ok(session_secrets(held.session))
-    Replayed(secrets: replay_secrets, ..) -> Ok(replay_secrets)
-  }
-}
-
-fn session_secrets(session: Session) -> Secrets {
-  case session {
-    DatabaseSession(settings:, ..) -> settings.secrets
-    ReplaySession(secrets: replay_secrets, ..) -> replay_secrets
-  }
 }
 
 // The interceptors of a held connection, then its lowest interceptors.
 pub fn chain_of(held: HeldConnection) -> List(Interceptor) {
   case held.session {
     DatabaseSession(settings:, ..) ->
-      list.append(held.interceptors, settings.lowest_interceptors)
+      append(held.interceptors, settings.lowest_interceptors)
     ReplaySession(..) -> held.interceptors
   }
 }
@@ -148,21 +149,21 @@ pub fn chain_of(held: HeldConnection) -> List(Interceptor) {
 pub fn lowest_layer(held: HeldConnection) -> LowestLayer {
   case held.session {
     DatabaseSession(connection:, catalog:, settings:) ->
-      runner.DatabaseLayer(driver_executor.executor(
+      DatabaseLayer(driver_executor.executor(
         connection,
         catalog,
         endpoint_of(settings),
         settings.secrets,
         settings.query_deadline,
       ))
-    ReplaySession(replay:, ..) -> runner.AnsweringLayer(replay.answer)
+    ReplaySession(replay:, ..) -> AnsweringLayer(replay.answer)
   }
 }
 
 pub fn copy_from_end(held: HeldConnection) -> fn(Request) -> Outcome {
   case held.session {
     DatabaseSession(connection:, catalog:, settings:) ->
-      executor.copy_from_database(
+      copy_from_database(
         connection,
         catalog,
         endpoint_of(settings),
@@ -176,7 +177,7 @@ pub fn copy_from_end(held: HeldConnection) -> fn(Request) -> Outcome {
 pub fn copy_to_end(held: HeldConnection) -> fn(Request) -> Outcome {
   case held.session {
     DatabaseSession(connection:, catalog:, settings:) ->
-      executor.copy_to_database(
+      copy_to_database(
         connection,
         catalog,
         endpoint_of(settings),
@@ -185,10 +186,6 @@ pub fn copy_to_end(held: HeldConnection) -> fn(Request) -> Outcome {
       )
     ReplaySession(replay:, ..) -> replay.answer
   }
-}
-
-fn endpoint_of(settings: Settings) -> driver_executor.Endpoint {
-  driver_executor.Endpoint(host: settings.host, port: settings.port)
 }
 
 /// Holds one connection for the callback: a connection of the pool, or
@@ -212,61 +209,6 @@ pub fn hold(
   }
 }
 
-// The settings and the catalog are read from the pool one time for each
-// call. Both fail only when no pool runs. The interceptors that were added
-// to the connection run after the interceptors of the config.
-fn hold_pooled(
-  pool: Pool(Settings),
-  added_interceptors: List(Interceptor),
-  callback: fn(HeldConnection) -> a,
-) -> Result(a, Reason) {
-  use settings <- result.try(
-    pool_holds.attachment(pool) |> result.replace_error(error.PoolStopped),
-  )
-  let interceptors = list.append(settings.interceptors, added_interceptors)
-  case settings.replay {
-    Some(replay) ->
-      Ok(
-        callback(HeldConnection(
-          session: ReplaySession(replay:, secrets: settings.secrets),
-          interceptors:,
-        )),
-      )
-    None -> hold_database(pool, settings, interceptors, callback)
-  }
-}
-
-// Holds a connection of a pool that has a database.
-fn hold_database(
-  pool: Pool(Settings),
-  settings: Settings,
-  interceptors: List(Interceptor),
-  callback: fn(HeldConnection) -> a,
-) -> Result(a, Reason) {
-  use catalog <- result.try(
-    pool_holds.catalog(pool) |> result.replace_error(error.PoolStopped),
-  )
-  pool_holds.hold(
-    pool,
-    settings.checkout_timeout_milliseconds,
-    fn(held_connection) {
-      callback(HeldConnection(
-        session: DatabaseSession(
-          connection: held_connection,
-          catalog:,
-          settings:,
-        ),
-        interceptors:,
-      ))
-    },
-  )
-  |> result.map_error(driver_executor.checkout_error_reason(
-    _,
-    settings.host,
-    settings.port,
-  ))
-}
-
 // Runs a `run_sql` call through the interceptors, and gives the result of each
 // of its statements.
 pub fn run_held_sql(
@@ -274,7 +216,7 @@ pub fn run_held_sql(
   sql: String,
 ) -> Result(List(CommandResult), Error(PostgresError)) {
   run_held_sql_with_postgres_error(held, sql)
-  |> result.map_error(error.postgres_error_to_dream_error)
+  |> map_error(postgres_error_to_dream_error)
 }
 
 // Runs a `run_sql` call, and gives its failure as the PostgresError itself, for a
@@ -283,46 +225,15 @@ pub fn run_held_sql_with_postgres_error(
   held: HeldConnection,
   sql: String,
 ) -> Result(List(CommandResult), PostgresError) {
-  runner.intercept(
+  intercept(
     chain_of(held),
     Request(sql:, name: None, parameters: [], kind: Sql),
     sql_answer_from_session(held.session, _),
   )
-  |> result.try(sql_answer)
-  |> result.map_error(fn(reason) {
+  |> try(sql_answer)
+  |> map_error(fn(reason) {
     error.PostgresError(query_name: None, sql: Some(sql), reason:)
   })
-}
-
-// The end of the chain of a `run_sql` call: runs its SQL on the connection, or
-// gives the answer of the replay.
-fn sql_answer_from_session(session: Session, request: Request) -> Outcome {
-  case session {
-    DatabaseSession(connection:, catalog: _, settings:) ->
-      connection_simple_query.run_simple_query(
-        connection,
-        driver_executor.statement(request.sql, None, settings.secrets),
-        settings.query_deadline,
-      )
-      |> result.map(fn(outcomes) {
-        SqlAnswer(results: list.map(outcomes, fn(outcome) { outcome.result }))
-      })
-      |> result.map_error(driver_executor.simple_query_error_reason(
-        _,
-        endpoint_of(settings),
-      ))
-    ReplaySession(replay:, ..) -> replay.answer(request)
-  }
-}
-
-fn sql_answer(answer: Answer) -> Result(List(CommandResult), Reason) {
-  case answer {
-    SqlAnswer(results:) -> Ok(results)
-    StatementAnswer(..) | CopyFromAnswer(..) | CopyToAnswer(..) ->
-      Error(InterceptorFailed(
-        reason: "an interceptor answered a `run_sql` call with the answer of another kind of request",
-      ))
-  }
 }
 
 /// The settings of a pool, with the interceptors that run after all others
@@ -395,16 +306,6 @@ pub fn in_open_transaction(
   OneConnection(held, InTransaction(savepoints:))
 }
 
-/// Where a connection is, for a transaction that starts on it.
-pub type Placement {
-  /// Not held yet: a pool, or a connection with no database.
-  NotHeld
-  /// Held, with no transaction open.
-  HeldOutsideTransaction(held: HeldConnection)
-  /// Held, with a transaction open inside `savepoints` savepoints.
-  HeldInsideTransaction(held: HeldConnection, savepoints: Int)
-}
-
 /// Where the connection is.
 pub fn placement(connection: Connection) -> Placement {
   case connection {
@@ -423,9 +324,9 @@ pub fn failed_statement(
 ) -> Result(Option(ServerError), Reason) {
   case held.session {
     DatabaseSession(connection:, ..) ->
-      connection_status.aborted_by(connection)
-      |> result.map(option.map(_, error.report_to_server_error))
-      |> result.map_error(driver_executor.connection_state_error_reason)
+      aborted_by(connection)
+      |> result.map(option.map(_, report_to_server_error))
+      |> map_error(connection_state_error_reason)
     ReplaySession(replay:, ..) -> replay.aborted_by()
   }
 }
@@ -437,21 +338,14 @@ pub fn stop(connection: Connection) -> Nil {
   case connection {
     Pooled(pool:, added_interceptors: _) -> {
       let pool_recorder =
-        pool_holds.attachment(pool)
-        |> option.from_result
-        |> option.then(fn(settings) { settings.recorder })
+        attachment(pool)
+        |> from_result
+        |> then(fn(settings) { settings.recorder })
       driver_pool.stop(pool, 5000)
       stop_recorder(pool_recorder)
     }
     OneConnection(..) -> Nil
     Replayed(recorder: test_recorder, ..) -> recorder.stop(test_recorder)
-  }
-}
-
-fn stop_recorder(pool_recorder: Option(Recorder)) -> Nil {
-  case pool_recorder {
-    Some(test_recorder) -> recorder.stop(test_recorder)
-    None -> Nil
   }
 }
 
@@ -465,20 +359,20 @@ pub fn add_interceptor(
     Pooled(pool:, added_interceptors:) ->
       Pooled(
         pool:,
-        added_interceptors: list.append(added_interceptors, [added_interceptor]),
+        added_interceptors: append(added_interceptors, [added_interceptor]),
       )
     OneConnection(held:, transaction_level:) ->
       OneConnection(
         held: HeldConnection(
           ..held,
-          interceptors: list.append(held.interceptors, [added_interceptor]),
+          interceptors: append(held.interceptors, [added_interceptor]),
         ),
         transaction_level:,
       )
     Replayed(interceptors:, ..) ->
       Replayed(
         ..connection,
-        interceptors: list.append(interceptors, [added_interceptor]),
+        interceptors: append(interceptors, [added_interceptor]),
       )
   }
 }
@@ -493,7 +387,112 @@ pub fn hold_for_callback(
   case connection {
     Pooled(..) | Replayed(..) ->
       hold(connection, fn(held) { callback(OneConnection(held, NoTransaction)) })
-      |> result.map_error(failure(None, None, _))
+      |> map_error(failure(None, None, _))
     OneConnection(..) -> Ok(callback(connection))
+  }
+}
+
+fn connection_secrets(
+  connection: Connection,
+) -> Result(Secrets, PoolNotRunning) {
+  case connection {
+    Pooled(pool:, ..) ->
+      attachment(pool)
+      |> result.map(fn(settings) { settings.secrets })
+    OneConnection(held:, ..) -> Ok(session_secrets(held.session))
+    Replayed(secrets: replay_secrets, ..) -> Ok(replay_secrets)
+  }
+}
+
+fn session_secrets(session: Session) -> Secrets {
+  case session {
+    DatabaseSession(settings:, ..) -> settings.secrets
+    ReplaySession(secrets: replay_secrets, ..) -> replay_secrets
+  }
+}
+
+fn endpoint_of(settings: Settings) -> Endpoint {
+  Endpoint(host: settings.host, port: settings.port)
+}
+
+// The settings and the catalog are read from the pool one time for each
+// call. Both fail only when no pool runs. The interceptors that were added
+// to the connection run after the interceptors of the config.
+fn hold_pooled(
+  pool: Pool(Settings),
+  added_interceptors: List(Interceptor),
+  callback: fn(HeldConnection) -> a,
+) -> Result(a, Reason) {
+  use settings <- try(attachment(pool) |> replace_error(PoolStopped))
+  let interceptors = append(settings.interceptors, added_interceptors)
+  case settings.replay {
+    Some(replay) ->
+      Ok(
+        callback(HeldConnection(
+          session: ReplaySession(replay:, secrets: settings.secrets),
+          interceptors:,
+        )),
+      )
+    None -> hold_database(pool, settings, interceptors, callback)
+  }
+}
+
+// Holds a connection of a pool that has a database.
+fn hold_database(
+  pool: Pool(Settings),
+  settings: Settings,
+  interceptors: List(Interceptor),
+  callback: fn(HeldConnection) -> a,
+) -> Result(a, Reason) {
+  use catalog <- try(pool_holds.catalog(pool) |> replace_error(PoolStopped))
+  pool_holds.hold(
+    pool,
+    settings.checkout_timeout_milliseconds,
+    fn(held_connection) {
+      callback(HeldConnection(
+        session: DatabaseSession(
+          connection: held_connection,
+          catalog:,
+          settings:,
+        ),
+        interceptors:,
+      ))
+    },
+  )
+  |> map_error(checkout_error_reason(_, settings.host, settings.port))
+}
+
+// The end of the chain of a `run_sql` call: runs its SQL on the connection, or
+// gives the answer of the replay.
+fn sql_answer_from_session(session: Session, request: Request) -> Outcome {
+  case session {
+    DatabaseSession(connection:, catalog: _, settings:) ->
+      run_simple_query(
+        connection,
+        statement(request.sql, None, settings.secrets),
+        settings.query_deadline,
+      )
+      |> result.map(fn(outcomes) {
+        SqlAnswer(results: list.map(outcomes, fn(outcome) { outcome.result }))
+      })
+      |> map_error(simple_query_error_reason(_, endpoint_of(settings)))
+    ReplaySession(replay:, ..) -> replay.answer(request)
+  }
+}
+
+fn sql_answer(answer: Answer) -> Result(List(CommandResult), Reason) {
+  case answer {
+    SqlAnswer(results:) -> Ok(results)
+    StatementAnswer(..) | CopyFromAnswer(..) | CopyToAnswer(..) ->
+      Error(InterceptorFailed(
+        reason: "an interceptor answered a `run_sql` call with the answer of another kind of request",
+      ))
+  }
+}
+
+fn stop_recorder(pool_recorder: Option(Recorder)) -> Nil {
+  case pool_recorder {
+    Some(test_recorder) -> recorder.stop(test_recorder)
+    None -> Nil
   }
 }

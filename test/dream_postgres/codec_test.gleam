@@ -2,13 +2,16 @@
 //// tests need no server; the tests against PostgreSQL 16 to 19 come with
 //// the driver.
 
-import dream_postgres/codec
+import dream_postgres/codec.{
+  array, bool, bytea, codec_to_hidden, float, get_codec_name,
+  get_codec_placeholder, jsonb, nullable, uuid,
+}
 import dream_postgres/internal/codec/codec_type
 import dream_postgres/internal/codec/value_reading.{
   Malformed, NullValue, OutOfRange,
 }
 import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
-import dream_postgres/json
+import dream_postgres/json.{gleam_json_to_json, null}
 import dream_postgres/raw.{
   Array, Base, Binary, Composite, Domain, Enum, Multirange, Null, Pseudo, Range,
   Text, TypeDescription,
@@ -19,12 +22,15 @@ import dream_test/matchers.{
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import dream_uuid
-import fixtures/int4_array_bytes
+import dream_uuid.{max, nil, to_bit_array}
+import fixtures/int4_array_bytes.{empty, one_and_null, one_and_two}
 import fixtures/ltree_codec.{ltree_codec}
 import fixtures/mood_codec.{Angry, Happy, Sad, mood_codec}
-import fixtures/type_catalog
-import gleam/json as gleam_json
+import fixtures/type_catalog.{
+  base_with_id, float4, float8, int2, int2_vector, int4, int4_array, int8,
+  lost_array, lost_domain, ltree, ltree_array, mood, oid, positive_int,
+}
+import gleam/json.{object} as gleam_json
 import gleam/option.{None, Some}
 import matchers/accept_type.{accept_type}
 import matchers/decode_as.{decode_as}
@@ -35,10 +41,10 @@ pub fn tests() -> TestSuite {
     group("accessors", [
       it("names a codec", fn() {
         // Arrange
-        let subject = codec.array(codec.int)
+        let subject = array(codec.int)
 
         // Act
-        let name = codec.get_codec_name(subject)
+        let name = get_codec_name(subject)
 
         // Assert
         name
@@ -48,10 +54,10 @@ pub fn tests() -> TestSuite {
       }),
       it("names a nullable codec the way errors name it", fn() {
         // Arrange
-        let subject = codec.nullable(codec.text)
+        let subject = nullable(codec.text)
 
         // Act
-        let name = codec.get_codec_name(subject)
+        let name = get_codec_name(subject)
 
         // Assert
         name
@@ -61,10 +67,10 @@ pub fn tests() -> TestSuite {
       }),
       it("gives the Gleam type", fn() {
         // Arrange
-        let subject = codec.nullable(codec.text)
+        let subject = nullable(codec.text)
 
         // Act
-        let gleam_type = codec_type.gleam_type(codec.codec_to_hidden(subject))
+        let gleam_type = codec_type.gleam_type(codec_to_hidden(subject))
 
         // Assert
         gleam_type
@@ -77,7 +83,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.int
 
         // Act
-        let format = codec_type.format(codec.codec_to_hidden(subject))
+        let format = codec_type.format(codec_to_hidden(subject))
 
         // Assert
         format
@@ -90,7 +96,7 @@ pub fn tests() -> TestSuite {
         let subject = ltree_codec()
 
         // Act
-        let format = codec_type.format(codec.codec_to_hidden(subject))
+        let format = codec_type.format(codec_to_hidden(subject))
 
         // Assert
         format
@@ -100,10 +106,10 @@ pub fn tests() -> TestSuite {
       }),
       it("gives the placeholder", fn() {
         // Arrange
-        let subject = codec.bool
+        let subject = bool
 
         // Act
-        let placeholder = codec.get_codec_placeholder(subject)
+        let placeholder = get_codec_placeholder(subject)
 
         // Assert
         placeholder
@@ -120,7 +126,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.positive_int())
+        |> accept_type(positive_int())
         |> be_true()
         |> or_fail_with("Expected int to take a domain over int4")
       }),
@@ -131,7 +137,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.lost_domain())
+        |> accept_type(lost_domain())
         |> be_false()
         |> or_fail_with("Expected int to refuse a domain over an unknown type")
       }),
@@ -142,7 +148,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.int, type_catalog.positive_int())
+        |> encode_as(codec.int, positive_int())
         |> be_ok()
         |> be_equal(Binary(<<7:size(32)>>))
         |> or_fail_with("Expected 7 as the four bytes of int4")
@@ -154,7 +160,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.int, type_catalog.positive_int())
+        |> decode_as(codec.int, positive_int())
         |> be_ok()
         |> be_equal(7)
         |> or_fail_with("Expected 7 from the four bytes of int4")
@@ -168,7 +174,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.int2())
+        |> accept_type(int2())
         |> be_true()
         |> or_fail_with("Expected int to take int2")
       }),
@@ -179,7 +185,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.oid())
+        |> accept_type(oid())
         |> be_true()
         |> or_fail_with("Expected int to take oid")
       }),
@@ -201,7 +207,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.int, type_catalog.int2())
+        |> encode_as(codec.int, int2())
         |> be_ok()
         |> be_equal(Binary(<<-2:size(16)>>))
         |> or_fail_with("Expected -2 as two bytes")
@@ -213,7 +219,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.int, type_catalog.int4())
+        |> encode_as(codec.int, int4())
         |> be_ok()
         |> be_equal(Binary(<<7:size(32)>>))
         |> or_fail_with("Expected 7 as four bytes")
@@ -225,7 +231,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.int, type_catalog.int8())
+        |> encode_as(codec.int, int8())
         |> be_ok()
         |> be_equal(Binary(<<9_223_372_036_854_775_807:size(64)>>))
         |> or_fail_with("Expected the largest int8 as eight bytes")
@@ -237,7 +243,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.int, type_catalog.oid())
+        |> encode_as(codec.int, oid())
         |> be_ok()
         |> be_equal(Binary(<<4_294_967_295:size(32)>>))
         |> or_fail_with("Expected the largest oid as four bytes")
@@ -249,7 +255,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.int, type_catalog.int2())
+        |> encode_as(codec.int, int2())
         |> be_error()
         |> be_equal("32768 is out of range for int2")
         |> or_fail_with("Expected 32768 to be out of range for int2")
@@ -261,7 +267,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.int, type_catalog.int4())
+        |> encode_as(codec.int, int4())
         |> be_error()
         |> be_equal("-2147483649 is out of range for int4")
         |> or_fail_with("Expected -2147483649 to be out of range for int4")
@@ -273,7 +279,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.int, type_catalog.oid())
+        |> encode_as(codec.int, oid())
         |> be_error()
         |> be_equal("-1 is out of range for oid")
         |> or_fail_with("Expected -1 to be out of range for oid")
@@ -285,7 +291,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.int, type_catalog.int8())
+        |> encode_as(codec.int, int8())
         |> be_error()
         |> be_equal("9223372036854775808 is out of range for int8")
         |> or_fail_with("Expected 2 to the 63 to be out of range for int8")
@@ -297,7 +303,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.int, type_catalog.int2())
+        |> decode_as(codec.int, int2())
         |> be_ok()
         |> be_equal(-2)
         |> or_fail_with("Expected -2 from two bytes")
@@ -309,7 +315,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.int, type_catalog.int4())
+        |> decode_as(codec.int, int4())
         |> be_ok()
         |> be_equal(-7)
         |> or_fail_with("Expected -7 from four bytes")
@@ -321,7 +327,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.int, type_catalog.int8())
+        |> decode_as(codec.int, int8())
         |> be_ok()
         |> be_equal(-9)
         |> or_fail_with("Expected -9 from eight bytes")
@@ -333,7 +339,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.int, type_catalog.oid())
+        |> decode_as(codec.int, oid())
         |> be_ok()
         |> be_equal(4_294_967_295)
         |> or_fail_with("Expected the largest oid, not -1")
@@ -345,7 +351,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.int, type_catalog.int4())
+        |> decode_as(codec.int, int4())
         |> be_error()
         |> be_equal(Malformed("3 bytes are not a int4 value"))
         |> or_fail_with("Expected three bytes to be no int4 value")
@@ -357,7 +363,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.int, type_catalog.int4())
+        |> decode_as(codec.int, int4())
         |> be_error()
         |> be_equal(NullValue)
         |> or_fail_with("Expected int to give NullValue for NULL")
@@ -366,12 +372,12 @@ pub fn tests() -> TestSuite {
     group("float", [
       it("takes float4", fn() {
         // Arrange
-        let subject = codec.float
+        let subject = float
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.float4())
+        |> accept_type(float4())
         |> be_true()
         |> or_fail_with("Expected float to take float4")
       }),
@@ -382,7 +388,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.float, type_catalog.float4())
+        |> encode_as(float, float4())
         |> be_ok()
         |> be_equal(Binary(<<1.5:float-size(32)>>))
         |> or_fail_with("Expected 1.5 as four bytes")
@@ -394,7 +400,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.float, type_catalog.float8())
+        |> encode_as(float, float8())
         |> be_ok()
         |> be_equal(Binary(<<1.5:float-size(64)>>))
         |> or_fail_with("Expected 1.5 as eight bytes")
@@ -406,7 +412,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.float, type_catalog.float4())
+        |> encode_as(float, float4())
         |> be_error()
         |> be_equal("1.0e39 is out of range for float4")
         |> or_fail_with("Expected 1.0e39 to be out of range for float4")
@@ -418,7 +424,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.float, type_catalog.float4())
+        |> encode_as(float, float4())
         |> be_error()
         |> be_equal("-1.0e39 is out of range for float4")
         |> or_fail_with("Expected -1.0e39 to be out of range for float4")
@@ -430,7 +436,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.float, type_catalog.float4())
+        |> decode_as(float, float4())
         |> be_ok()
         |> be_equal(1.5)
         |> or_fail_with("Expected 1.5 from four bytes")
@@ -442,7 +448,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.float, type_catalog.float8())
+        |> decode_as(float, float8())
         |> be_ok()
         |> be_equal(1.5)
         |> or_fail_with("Expected 1.5 from eight bytes")
@@ -454,7 +460,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.float, type_catalog.float4())
+        |> decode_as(float, float4())
         |> be_error()
         |> be_equal(OutOfRange("NaN"))
         |> or_fail_with("Expected OutOfRange for the float4 NaN")
@@ -466,7 +472,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.float, type_catalog.float8())
+        |> decode_as(float, float8())
         |> be_error()
         |> be_equal(OutOfRange("Infinity"))
         |> or_fail_with("Expected OutOfRange for the float8 Infinity")
@@ -478,7 +484,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.float, type_catalog.float8())
+        |> decode_as(float, float8())
         |> be_error()
         |> be_equal(OutOfRange("-Infinity"))
         |> or_fail_with("Expected OutOfRange for the float8 -Infinity")
@@ -490,7 +496,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.float, type_catalog.float8())
+        |> decode_as(float, float8())
         |> be_error()
         |> be_equal(Malformed("2 bytes are not a float8 value"))
         |> or_fail_with("Expected two bytes to be no float8 value")
@@ -504,7 +510,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.bool, type_catalog.base_with_id(16, "bool"))
+        |> encode_as(bool, base_with_id(16, "bool"))
         |> be_ok()
         |> be_equal(Binary(<<1>>))
         |> or_fail_with("Expected True as the byte 1")
@@ -516,7 +522,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.bool, type_catalog.base_with_id(16, "bool"))
+        |> encode_as(bool, base_with_id(16, "bool"))
         |> be_ok()
         |> be_equal(Binary(<<0>>))
         |> or_fail_with("Expected False as the byte 0")
@@ -528,7 +534,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.bool, type_catalog.base_with_id(16, "bool"))
+        |> decode_as(bool, base_with_id(16, "bool"))
         |> be_ok()
         |> be_true()
         |> or_fail_with("Expected True from the byte 1")
@@ -540,7 +546,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.bool, type_catalog.base_with_id(16, "bool"))
+        |> decode_as(bool, base_with_id(16, "bool"))
         |> be_ok()
         |> be_false()
         |> or_fail_with("Expected False from the byte 0")
@@ -552,19 +558,19 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.bool, type_catalog.base_with_id(16, "bool"))
+        |> decode_as(bool, base_with_id(16, "bool"))
         |> be_error()
         |> be_equal(Malformed("1 bytes are not a bool value"))
         |> or_fail_with("Expected the byte 2 to be no bool value")
       }),
       it("takes bool", fn() {
         // Arrange
-        let subject = codec.bool
+        let subject = bool
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base_with_id(16, "bool"))
+        |> accept_type(base_with_id(16, "bool"))
         |> be_true()
         |> or_fail_with("Expected bool to take bool")
       }),
@@ -577,7 +583,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base_with_id(90_010, "citext"))
+        |> accept_type(base_with_id(90_010, "citext"))
         |> be_true()
         |> or_fail_with("Expected text to take citext")
       }),
@@ -633,12 +639,12 @@ pub fn tests() -> TestSuite {
     group("bytea", [
       it("takes bytea", fn() {
         // Arrange
-        let subject = codec.bytea
+        let subject = bytea
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base_with_id(17, "bytea"))
+        |> accept_type(base_with_id(17, "bytea"))
         |> be_true()
         |> or_fail_with("Expected bytea to take bytea")
       }),
@@ -649,7 +655,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.bytea, type_catalog.base_with_id(17, "bytea"))
+        |> encode_as(bytea, base_with_id(17, "bytea"))
         |> be_ok()
         |> be_equal(Binary(<<1, 2>>))
         |> or_fail_with("Expected the bytes as they are")
@@ -661,7 +667,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.bytea, type_catalog.base_with_id(17, "bytea"))
+        |> decode_as(bytea, base_with_id(17, "bytea"))
         |> be_ok()
         |> be_equal(<<1, 2>>)
         |> or_fail_with("Expected the bytes as they are")
@@ -670,37 +676,37 @@ pub fn tests() -> TestSuite {
     group("uuid", [
       it("takes uuid", fn() {
         // Arrange
-        let subject = codec.uuid
+        let subject = uuid
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base_with_id(2950, "uuid"))
+        |> accept_type(base_with_id(2950, "uuid"))
         |> be_true()
         |> or_fail_with("Expected uuid to take uuid")
       }),
       it("writes 16 bytes", fn() {
         // Arrange
-        let value = dream_uuid.max
+        let value = max
 
         // Act and assert
         value
         |> should
-        |> encode_as(codec.uuid, type_catalog.base_with_id(2950, "uuid"))
+        |> encode_as(uuid, base_with_id(2950, "uuid"))
         |> be_ok()
-        |> be_equal(Binary(dream_uuid.to_bit_array(dream_uuid.max)))
+        |> be_equal(Binary(to_bit_array(max)))
         |> or_fail_with("Expected the 16 bytes of the max UUID")
       }),
       it("reads 16 bytes", fn() {
         // Arrange
-        let cell = Binary(dream_uuid.to_bit_array(dream_uuid.max))
+        let cell = Binary(to_bit_array(max))
 
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.uuid, type_catalog.base_with_id(2950, "uuid"))
+        |> decode_as(uuid, base_with_id(2950, "uuid"))
         |> be_ok()
-        |> be_equal(dream_uuid.max)
+        |> be_equal(max)
         |> or_fail_with("Expected the max UUID from its 16 bytes")
       }),
       it("refuses 15 bytes", fn() {
@@ -710,22 +716,22 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.uuid, type_catalog.base_with_id(2950, "uuid"))
+        |> decode_as(uuid, base_with_id(2950, "uuid"))
         |> be_error()
         |> be_equal(Malformed("15 bytes are not a uuid value"))
         |> or_fail_with("Expected 15 bytes to be no uuid value")
       }),
       it("has the nil placeholder", fn() {
         // Arrange
-        let subject = codec.uuid
+        let subject = uuid
 
         // Act
-        let placeholder = codec.get_codec_placeholder(subject)
+        let placeholder = get_codec_placeholder(subject)
 
         // Assert
         placeholder
         |> should
-        |> be_equal(dream_uuid.nil)
+        |> be_equal(nil)
         |> or_fail_with("Expected the nil UUID as the placeholder")
       }),
     ]),
@@ -737,32 +743,29 @@ pub fn tests() -> TestSuite {
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base_with_id(114, "json"))
+        |> accept_type(base_with_id(114, "json"))
         |> be_true()
         |> or_fail_with("Expected json to take json")
       }),
       it("takes jsonb", fn() {
         // Arrange
-        let subject = codec.jsonb
+        let subject = jsonb
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base_with_id(3802, "jsonb"))
+        |> accept_type(base_with_id(3802, "jsonb"))
         |> be_true()
         |> or_fail_with("Expected jsonb to take jsonb")
       }),
       it("writes json as its text", fn() {
         // Arrange
-        let document =
-          json.gleam_json_to_json(
-            gleam_json.object([#("a", gleam_json.int(1))]),
-          )
+        let document = gleam_json_to_json(object([#("a", gleam_json.int(1))]))
 
         // Act and assert
         document
         |> should
-        |> encode_as(codec.json, type_catalog.base_with_id(114, "json"))
+        |> encode_as(codec.json, base_with_id(114, "json"))
         |> be_ok()
         |> be_equal(Binary(<<"{\"a\":1}":utf8>>))
         |> or_fail_with("Expected the text {\"a\":1}")
@@ -774,13 +777,9 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.json, type_catalog.base_with_id(114, "json"))
+        |> decode_as(codec.json, base_with_id(114, "json"))
         |> be_ok()
-        |> be_equal(
-          json.gleam_json_to_json(
-            gleam_json.object([#("a", gleam_json.int(1))]),
-          ),
-        )
+        |> be_equal(gleam_json_to_json(object([#("a", gleam_json.int(1))])))
         |> or_fail_with("Expected the document {\"a\":1}")
       }),
       it("refuses text that is not JSON", fn() {
@@ -790,22 +789,19 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.json, type_catalog.base_with_id(114, "json"))
+        |> decode_as(codec.json, base_with_id(114, "json"))
         |> be_error()
         |> be_equal(Malformed("the server sent text that is not JSON"))
         |> or_fail_with("Expected the text { to be no JSON")
       }),
       it("writes jsonb with its version byte", fn() {
         // Arrange
-        let document =
-          json.gleam_json_to_json(
-            gleam_json.object([#("a", gleam_json.int(1))]),
-          )
+        let document = gleam_json_to_json(object([#("a", gleam_json.int(1))]))
 
         // Act and assert
         document
         |> should
-        |> encode_as(codec.jsonb, type_catalog.base_with_id(3802, "jsonb"))
+        |> encode_as(jsonb, base_with_id(3802, "jsonb"))
         |> be_ok()
         |> be_equal(Binary(<<1, "{\"a\":1}":utf8>>))
         |> or_fail_with("Expected the version byte 1 and the text {\"a\":1}")
@@ -817,13 +813,9 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.jsonb, type_catalog.base_with_id(3802, "jsonb"))
+        |> decode_as(jsonb, base_with_id(3802, "jsonb"))
         |> be_ok()
-        |> be_equal(
-          json.gleam_json_to_json(
-            gleam_json.object([#("a", gleam_json.int(1))]),
-          ),
-        )
+        |> be_equal(gleam_json_to_json(object([#("a", gleam_json.int(1))])))
         |> or_fail_with(
           "Expected the document {\"a\":1} after the version byte",
         )
@@ -835,7 +827,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.jsonb, type_catalog.base_with_id(3802, "jsonb"))
+        |> decode_as(jsonb, base_with_id(3802, "jsonb"))
         |> be_error()
         |> be_equal(Malformed("3 bytes are not a jsonb value"))
         |> or_fail_with("Expected the version byte 2 to be refused")
@@ -847,7 +839,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.jsonb, type_catalog.base_with_id(3802, "jsonb"))
+        |> decode_as(jsonb, base_with_id(3802, "jsonb"))
         |> be_error()
         |> be_equal(Malformed("the text is not UTF-8"))
         |> or_fail_with("Expected the byte 255 to be no UTF-8 text")
@@ -857,12 +849,12 @@ pub fn tests() -> TestSuite {
         let subject = codec.json
 
         // Act
-        let placeholder = codec.get_codec_placeholder(subject)
+        let placeholder = get_codec_placeholder(subject)
 
         // Assert
         placeholder
         |> should
-        |> be_equal(json.null)
+        |> be_equal(null)
         |> or_fail_with("Expected the JSON null as the placeholder")
       }),
     ]),
@@ -874,7 +866,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.nullable(codec.int), type_catalog.int4())
+        |> encode_as(nullable(codec.int), int4())
         |> be_ok()
         |> be_equal(Binary(<<7:size(32)>>))
         |> or_fail_with("Expected Some(7) as the four bytes of 7")
@@ -886,7 +878,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.nullable(codec.int), type_catalog.int4())
+        |> encode_as(nullable(codec.int), int4())
         |> be_ok()
         |> be_equal(Null)
         |> or_fail_with("Expected None as NULL")
@@ -898,7 +890,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.nullable(codec.int), type_catalog.int4())
+        |> decode_as(nullable(codec.int), int4())
         |> be_ok()
         |> be_none()
         |> or_fail_with("Expected None from NULL")
@@ -910,7 +902,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.nullable(codec.int), type_catalog.int4())
+        |> decode_as(nullable(codec.int), int4())
         |> be_ok()
         |> be_some()
         |> be_equal(7)
@@ -918,21 +910,21 @@ pub fn tests() -> TestSuite {
       }),
       it("takes what its inner codec takes", fn() {
         // Arrange
-        let subject = codec.nullable(codec.int)
+        let subject = nullable(codec.int)
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.int4())
+        |> accept_type(int4())
         |> be_true()
         |> or_fail_with("Expected nullable int to take int4")
       }),
       it("has the placeholder None", fn() {
         // Arrange
-        let subject = codec.nullable(codec.int)
+        let subject = nullable(codec.int)
 
         // Act
-        let placeholder = codec.get_codec_placeholder(subject)
+        let placeholder = get_codec_placeholder(subject)
 
         // Assert
         placeholder
@@ -949,7 +941,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.array(codec.int), type_catalog.int2_vector())
+        |> encode_as(array(codec.int), int2_vector())
         |> be_ok()
         |> be_equal(
           Binary(<<
@@ -973,7 +965,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.array(codec.int), type_catalog.int2_vector())
+        |> encode_as(array(codec.int), int2_vector())
         |> be_error()
         |> be_equal("int2vector cannot be empty in the binary format")
         |> or_fail_with("Expected an empty int2vector to be refused")
@@ -985,44 +977,41 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(
-          codec.array(codec.nullable(codec.int)),
-          type_catalog.int2_vector(),
-        )
+        |> encode_as(array(nullable(codec.int)), int2_vector())
         |> be_error()
         |> be_equal("int2vector cannot hold a NULL element")
         |> or_fail_with("Expected a NULL in an int2vector to be refused")
       }),
       it("takes int4[]", fn() {
         // Arrange
-        let subject = codec.array(codec.int)
+        let subject = array(codec.int)
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.int4_array())
+        |> accept_type(int4_array())
         |> be_true()
         |> or_fail_with("Expected an array of int to take int4[]")
       }),
       it("refuses an array of an unknown type", fn() {
         // Arrange
-        let subject = codec.array(codec.int)
+        let subject = array(codec.int)
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.lost_array())
+        |> accept_type(lost_array())
         |> be_false()
         |> or_fail_with("Expected an array of int to refuse an unknown element")
       }),
       it("refuses a type that is not an array", fn() {
         // Arrange
-        let subject = codec.array(codec.int)
+        let subject = array(codec.int)
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.int4())
+        |> accept_type(int4())
         |> be_false()
         |> or_fail_with("Expected an array of int to refuse int4")
       }),
@@ -1033,9 +1022,9 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.array(codec.int), type_catalog.int4_array())
+        |> encode_as(array(codec.int), int4_array())
         |> be_ok()
-        |> be_equal(Binary(int4_array_bytes.one_and_two()))
+        |> be_equal(Binary(one_and_two()))
         |> or_fail_with("Expected the int4[] {1,2}")
       }),
       it("writes an empty array", fn() {
@@ -1045,9 +1034,9 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.array(codec.int), type_catalog.int4_array())
+        |> encode_as(array(codec.int), int4_array())
         |> be_ok()
-        |> be_equal(Binary(int4_array_bytes.empty()))
+        |> be_equal(Binary(empty()))
         |> or_fail_with("Expected the empty int4[] with no dimensions")
       }),
       it("writes a NULL element", fn() {
@@ -1057,12 +1046,9 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(
-          codec.array(codec.nullable(codec.int)),
-          type_catalog.int4_array(),
-        )
+        |> encode_as(array(nullable(codec.int)), int4_array())
         |> be_ok()
-        |> be_equal(Binary(int4_array_bytes.one_and_null()))
+        |> be_equal(Binary(one_and_null()))
         |> or_fail_with("Expected the int4[] {1,NULL}")
       }),
       it("refuses an element out of range", fn() {
@@ -1072,7 +1058,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.array(codec.int), type_catalog.int4_array())
+        |> encode_as(array(codec.int), int4_array())
         |> be_error()
         |> be_equal("9999999999 is out of range for int4")
         |> or_fail_with("Expected the element 9999999999 to be refused")
@@ -1084,7 +1070,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.array(codec.int), type_catalog.int4())
+        |> encode_as(array(codec.int), int4())
         |> be_error()
         |> be_equal("int4 is not an array type")
         |> or_fail_with("Expected int4 to be refused as an array type")
@@ -1096,58 +1082,55 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.array(codec.int), type_catalog.lost_array())
+        |> encode_as(array(codec.int), lost_array())
         |> be_error()
         |> be_equal("the element type 99999 is unknown")
         |> or_fail_with("Expected the element type 99999 to be unknown")
       }),
       it("reads two elements", fn() {
         // Arrange
-        let cell = Binary(int4_array_bytes.one_and_two())
+        let cell = Binary(one_and_two())
 
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.array(codec.int), type_catalog.int4_array())
+        |> decode_as(array(codec.int), int4_array())
         |> be_ok()
         |> be_equal([1, 2])
         |> or_fail_with("Expected [1, 2] from the int4[] {1,2}")
       }),
       it("reads an empty array", fn() {
         // Arrange
-        let cell = Binary(int4_array_bytes.empty())
+        let cell = Binary(empty())
 
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.array(codec.int), type_catalog.int4_array())
+        |> decode_as(array(codec.int), int4_array())
         |> be_ok()
         |> be_empty()
         |> or_fail_with("Expected [] from the empty int4[]")
       }),
       it("reads a NULL element", fn() {
         // Arrange
-        let cell = Binary(int4_array_bytes.one_and_null())
+        let cell = Binary(one_and_null())
 
         // Act and assert
         cell
         |> should
-        |> decode_as(
-          codec.array(codec.nullable(codec.int)),
-          type_catalog.int4_array(),
-        )
+        |> decode_as(array(nullable(codec.int)), int4_array())
         |> be_ok()
         |> be_equal([Some(1), None])
         |> or_fail_with("Expected [Some(1), None] from the int4[] {1,NULL}")
       }),
       it("refuses a NULL element for a codec that takes no NULL", fn() {
         // Arrange
-        let cell = Binary(int4_array_bytes.one_and_null())
+        let cell = Binary(one_and_null())
 
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.array(codec.int), type_catalog.int4_array())
+        |> decode_as(array(codec.int), int4_array())
         |> be_error()
         |> be_equal(NullValue)
         |> or_fail_with("Expected NullValue for the NULL element")
@@ -1159,7 +1142,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.array(codec.int), type_catalog.int4_array())
+        |> decode_as(array(codec.int), int4_array())
         |> be_error()
         |> be_equal(NullValue)
         |> or_fail_with("Expected NullValue for a NULL array")
@@ -1171,7 +1154,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.array(codec.int), type_catalog.int4_array())
+        |> decode_as(array(codec.int), int4_array())
         |> be_error()
         |> be_equal(Malformed(
           "the array has 2 dimensions, and a List holds one",
@@ -1185,19 +1168,19 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.array(codec.int), type_catalog.int4_array())
+        |> decode_as(array(codec.int), int4_array())
         |> be_error()
         |> be_equal(Malformed("the array's header is cut short"))
         |> or_fail_with("Expected a header of one byte to be cut short")
       }),
       it("refuses bytes after the last element", fn() {
         // Arrange
-        let cell = Binary(<<int4_array_bytes.one_and_two():bits, 9>>)
+        let cell = Binary(<<one_and_two():bits, 9>>)
 
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.array(codec.int), type_catalog.int4_array())
+        |> decode_as(array(codec.int), int4_array())
         |> be_error()
         |> be_equal(Malformed("the array has bytes after its last element"))
         |> or_fail_with("Expected a byte after the last element to be refused")
@@ -1213,29 +1196,29 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.array(codec.int), type_catalog.int4_array())
+        |> decode_as(array(codec.int), int4_array())
         |> be_error()
         |> be_equal(Malformed("the array's elements are cut short"))
         |> or_fail_with("Expected one element of two to be cut short")
       }),
       it("refuses an unknown element type when reading", fn() {
         // Arrange
-        let cell = Binary(int4_array_bytes.one_and_two())
+        let cell = Binary(one_and_two())
 
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.array(codec.int), type_catalog.lost_array())
+        |> decode_as(array(codec.int), lost_array())
         |> be_error()
         |> be_equal(Malformed("the element type 99999 is unknown"))
         |> or_fail_with("Expected the element type 99999 to be unknown")
       }),
       it("has the placeholder []", fn() {
         // Arrange
-        let subject = codec.array(codec.int)
+        let subject = array(codec.int)
 
         // Act
-        let placeholder = codec.get_codec_placeholder(subject)
+        let placeholder = get_codec_placeholder(subject)
 
         // Assert
         placeholder
@@ -1247,12 +1230,12 @@ pub fn tests() -> TestSuite {
     group("text arrays", [
       it("takes ltree[]", fn() {
         // Arrange
-        let subject = codec.array(ltree_codec())
+        let subject = array(ltree_codec())
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.ltree_array())
+        |> accept_type(ltree_array())
         |> be_true()
         |> or_fail_with("Expected an array of ltree to take ltree[]")
       }),
@@ -1263,7 +1246,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.array(ltree_codec()), type_catalog.ltree_array())
+        |> encode_as(array(ltree_codec()), ltree_array())
         |> be_ok()
         |> be_equal(Text(<<"{\"a.b\",\"q\\\"x\\\\y\"}":utf8>>))
         |> or_fail_with("Expected each element quoted, with \" and \\ escaped")
@@ -1275,10 +1258,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(
-          codec.array(codec.nullable(ltree_codec())),
-          type_catalog.ltree_array(),
-        )
+        |> encode_as(array(nullable(ltree_codec())), ltree_array())
         |> be_ok()
         |> be_equal(Text(<<"{\"a\",NULL}":utf8>>))
         |> or_fail_with("Expected the text {\"a\",NULL}")
@@ -1290,7 +1270,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.array(ltree_codec()), type_catalog.ltree_array())
+        |> encode_as(array(ltree_codec()), ltree_array())
         |> be_ok()
         |> be_equal(Text(<<"{}":utf8>>))
         |> or_fail_with("Expected the text {}")
@@ -1302,7 +1282,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.array(ltree_codec()), type_catalog.ltree_array())
+        |> decode_as(array(ltree_codec()), ltree_array())
         |> be_ok()
         |> be_empty()
         |> or_fail_with("Expected [] from the text {}")
@@ -1314,7 +1294,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.array(ltree_codec()), type_catalog.ltree_array())
+        |> decode_as(array(ltree_codec()), ltree_array())
         |> be_ok()
         |> be_equal(["a.b", "c \"d\"", "e,f"])
         |> or_fail_with("Expected a.b, c \"d\" and e,f with the escapes read")
@@ -1326,10 +1306,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(
-          codec.array(codec.nullable(ltree_codec())),
-          type_catalog.ltree_array(),
-        )
+        |> decode_as(array(nullable(ltree_codec())), ltree_array())
         |> be_ok()
         |> be_equal([Some("a"), None])
         |> or_fail_with("Expected [Some(\"a\"), None] from the text {a,NULL}")
@@ -1341,7 +1318,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.array(ltree_codec()), type_catalog.ltree_array())
+        |> decode_as(array(ltree_codec()), ltree_array())
         |> be_error()
         |> be_equal(Malformed("not an ltree"))
         |> or_fail_with("Expected the ltree parser's error for bad")
@@ -1353,7 +1330,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.array(ltree_codec()), type_catalog.ltree_array())
+        |> decode_as(array(ltree_codec()), ltree_array())
         |> be_error()
         |> be_equal(Malformed(
           "the array has more than one dimension, and a List holds one",
@@ -1367,7 +1344,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.array(ltree_codec()), type_catalog.ltree_array())
+        |> decode_as(array(ltree_codec()), ltree_array())
         |> be_error()
         |> be_equal(Malformed("the array text has no closing brace"))
         |> or_fail_with("Expected the text {a to be refused")
@@ -1379,7 +1356,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.array(ltree_codec()), type_catalog.ltree_array())
+        |> decode_as(array(ltree_codec()), ltree_array())
         |> be_error()
         |> be_equal(Malformed("the array text does not start with a brace"))
         |> or_fail_with("Expected the text a} to be refused")
@@ -1391,7 +1368,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.array(ltree_codec()), type_catalog.ltree_array())
+        |> decode_as(array(ltree_codec()), ltree_array())
         |> be_error()
         |> be_equal(Malformed(
           "the array text has a character after a quoted element",
@@ -1405,7 +1382,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.array(ltree_codec()), type_catalog.ltree_array())
+        |> decode_as(array(ltree_codec()), ltree_array())
         |> be_error()
         |> be_equal(Malformed("the array text has a quote that does not close"))
         |> or_fail_with("Expected the text {\"a} to be refused")
@@ -1417,7 +1394,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.array(ltree_codec()), type_catalog.ltree_array())
+        |> decode_as(array(ltree_codec()), ltree_array())
         |> be_error()
         |> be_equal(Malformed("the text is not UTF-8"))
         |> or_fail_with("Expected the byte 255 to be no UTF-8 text")
@@ -1431,17 +1408,14 @@ pub fn tests() -> TestSuite {
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.mood())
+        |> accept_type(mood())
         |> be_true()
         |> or_fail_with("Expected the mood codec to take mood")
       }),
       it("refuses the enum with another label", fn() {
         // Arrange
         let other_labels =
-          TypeDescription(
-            ..type_catalog.mood(),
-            kind: Enum(["happy", "sad", "ok"]),
-          )
+          TypeDescription(..mood(), kind: Enum(["happy", "sad", "ok"]))
 
         // Act and assert
         mood_codec()
@@ -1452,7 +1426,7 @@ pub fn tests() -> TestSuite {
       }),
       it("refuses an enum of another name", fn() {
         // Arrange
-        let feeling = TypeDescription(..type_catalog.mood(), name: "feeling")
+        let feeling = TypeDescription(..mood(), name: "feeling")
 
         // Act and assert
         mood_codec()
@@ -1479,7 +1453,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(mood_codec(), type_catalog.mood())
+        |> encode_as(mood_codec(), mood())
         |> be_ok()
         |> be_equal(Binary(<<"sad":utf8>>))
         |> or_fail_with("Expected Sad as the label sad")
@@ -1491,7 +1465,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(mood_codec(), type_catalog.mood())
+        |> encode_as(mood_codec(), mood())
         |> be_error()
         |> be_equal("the value is not one of the labels of mood")
         |> or_fail_with("Expected Angry to have no label")
@@ -1503,7 +1477,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(mood_codec(), type_catalog.mood())
+        |> decode_as(mood_codec(), mood())
         |> be_ok()
         |> be_equal(Happy)
         |> or_fail_with("Expected Happy from the label happy")
@@ -1515,7 +1489,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(mood_codec(), type_catalog.mood())
+        |> decode_as(mood_codec(), mood())
         |> be_error()
         |> be_equal(Malformed("the label ok is not a label of the codec"))
         |> or_fail_with("Expected the label ok to be refused")
@@ -1525,7 +1499,7 @@ pub fn tests() -> TestSuite {
         let subject = mood_codec()
 
         // Act
-        let placeholder = codec.get_codec_placeholder(subject)
+        let placeholder = get_codec_placeholder(subject)
 
         // Assert
         placeholder
@@ -1538,7 +1512,7 @@ pub fn tests() -> TestSuite {
         let subject = mood_codec()
 
         // Act
-        let name = codec_type.name(codec.codec_to_hidden(subject))
+        let name = codec_type.name(codec_to_hidden(subject))
 
         // Assert
         name
@@ -1555,7 +1529,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.ltree())
+        |> accept_type(ltree())
         |> be_true()
         |> or_fail_with("Expected the ltree codec to take ltree")
       }),
@@ -1577,7 +1551,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(ltree_codec(), type_catalog.ltree())
+        |> encode_as(ltree_codec(), ltree())
         |> be_ok()
         |> be_equal(Text(<<"a.b":utf8>>))
         |> or_fail_with("Expected the text a.b")
@@ -1589,7 +1563,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(ltree_codec(), type_catalog.ltree())
+        |> decode_as(ltree_codec(), ltree())
         |> be_ok()
         |> be_equal("a.b")
         |> or_fail_with("Expected a.b from its text")
@@ -1601,7 +1575,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(ltree_codec(), type_catalog.ltree())
+        |> decode_as(ltree_codec(), ltree())
         |> be_error()
         |> be_equal(Malformed("not an ltree"))
         |> or_fail_with("Expected the ltree parser's error for bad")
@@ -1613,7 +1587,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(ltree_codec(), type_catalog.ltree())
+        |> decode_as(ltree_codec(), ltree())
         |> be_error()
         |> be_equal(NullValue)
         |> or_fail_with("Expected the ltree codec to give NullValue for NULL")
@@ -1693,7 +1667,7 @@ pub fn tests() -> TestSuite {
         let description = TypeDescription(1, "public", "x", Base)
 
         // Act and assert
-        codec.array(codec.int)
+        array(codec.int)
         |> should
         |> accept_type(description)
         |> be_false()
@@ -1704,7 +1678,7 @@ pub fn tests() -> TestSuite {
         let description = TypeDescription(1, "public", "x", Enum(["a"]))
 
         // Act and assert
-        codec.array(codec.int)
+        array(codec.int)
         |> should
         |> accept_type(description)
         |> be_false()
@@ -1715,7 +1689,7 @@ pub fn tests() -> TestSuite {
         let description = TypeDescription(1, "public", "x", Composite([]))
 
         // Act and assert
-        codec.array(codec.int)
+        array(codec.int)
         |> should
         |> accept_type(description)
         |> be_false()
@@ -1726,7 +1700,7 @@ pub fn tests() -> TestSuite {
         let description = TypeDescription(1, "public", "x", Domain(99_999))
 
         // Act and assert
-        codec.array(codec.int)
+        array(codec.int)
         |> should
         |> accept_type(description)
         |> be_false()
@@ -1737,7 +1711,7 @@ pub fn tests() -> TestSuite {
         let description = TypeDescription(1, "public", "x", Range(23))
 
         // Act and assert
-        codec.array(codec.int)
+        array(codec.int)
         |> should
         |> accept_type(description)
         |> be_false()
@@ -1748,7 +1722,7 @@ pub fn tests() -> TestSuite {
         let description = TypeDescription(1, "public", "x", Multirange(3904))
 
         // Act and assert
-        codec.array(codec.int)
+        array(codec.int)
         |> should
         |> accept_type(description)
         |> be_false()
@@ -1759,7 +1733,7 @@ pub fn tests() -> TestSuite {
         let description = TypeDescription(1, "public", "x", Pseudo)
 
         // Act and assert
-        codec.array(codec.int)
+        array(codec.int)
         |> should
         |> accept_type(description)
         |> be_false()
@@ -1827,7 +1801,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.mood())
+        |> accept_type(mood())
         |> be_false()
         |> or_fail_with("Expected text to refuse the enum mood")
       }),
@@ -1873,7 +1847,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.int4_array())
+        |> accept_type(int4_array())
         |> be_false()
         |> or_fail_with("Expected text to refuse the array int4[]")
       }),

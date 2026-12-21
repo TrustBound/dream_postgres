@@ -7,28 +7,10 @@
 //// Ryū code gives them. The search uses exact integer arithmetic, so no
 //// step rounds.
 
-import gleam/bit_array
-import gleam/int
-import gleam/result
-import gleam/string
-
-/// The text of a float of 8 bytes: `1.5`, `0.0001`, `1e-05`, `1e+15`.
-pub fn float8_text(value: Float) -> String {
-  float_text(
-    float_parts(<<value:float-size(64)>>, fraction_bits: 52, bias: 1023),
-    largest_fixed_exponent: 14,
-  )
-}
-
-/// The text of a float of 4 bytes, such as an element of a `vector`:
-/// `0.1`, `123456`, `1e+06`. `value` must be a float of 4 bytes, as the
-/// floats of a vector are.
-pub fn float4_text(value: Float) -> String {
-  float_text(
-    float_parts(<<value:float-size(32)>>, fraction_bits: 23, bias: 127),
-    largest_fixed_exponent: 5,
-  )
-}
+import gleam/bit_array.{base16_encode, byte_size}
+import gleam/int.{absolute_value, base_parse, clamp, to_string}
+import gleam/result.{unwrap}
+import gleam/string.{drop_end, drop_start, ends_with, pad_start, repeat, slice}
 
 // The bits of an IEEE 754 float.
 type FloatParts {
@@ -54,6 +36,24 @@ type Neighbourhood {
   )
 }
 
+/// The text of a float of 8 bytes: `1.5`, `0.0001`, `1e-05`, `1e+15`.
+pub fn float8_text(value: Float) -> String {
+  float_text(
+    float_parts(<<value:float-size(64)>>, fraction_bits: 52, bias: 1023),
+    largest_fixed_exponent: 14,
+  )
+}
+
+/// The text of a float of 4 bytes, such as an element of a `vector`:
+/// `0.1`, `123456`, `1e+06`. `value` must be a float of 4 bytes, as the
+/// floats of a vector are.
+pub fn float4_text(value: Float) -> String {
+  float_text(
+    float_parts(<<value:float-size(32)>>, fraction_bits: 23, bias: 127),
+    largest_fixed_exponent: 5,
+  )
+}
+
 // The sign, the exponent and the fraction of the bits of a float. The bits
 // are read as one unsigned integer through their hex text, which every
 // bit array has, and then split.
@@ -63,9 +63,9 @@ fn float_parts(
   bias bias: Int,
 ) -> FloatParts {
   let whole =
-    int.base_parse(bit_array.base16_encode(bits), 16)
-    |> result.unwrap(0)
-  let size = 8 * bit_array.byte_size(bits)
+    base_parse(base16_encode(bits), 16)
+    |> unwrap(0)
+  let size = 8 * byte_size(bits)
   let fraction_size = power_of(2, fraction_bits)
   FloatParts(
     sign: whole / power_of(2, size - 1),
@@ -150,7 +150,7 @@ fn digits_of_length(
     True -> {
       let digits =
         nearest_half_to_even(scaled(around.value, around.denominator, unit))
-        |> int.clamp(min: first, max: last)
+        |> clamp(min: first, max: last)
       digits_and_exponent(digits, exponent, length)
     }
     False -> digits_of_length(around, exponent, length + 1)
@@ -164,7 +164,7 @@ fn digits_and_exponent(
   exponent: Int,
   length: Int,
 ) -> #(String, Int) {
-  let text = without_trailing_zeros(int.to_string(digits))
+  let text = without_trailing_zeros(to_string(digits))
   case digits == power_of(10, length) {
     True -> #(text, exponent + 1)
     False -> #(text, exponent)
@@ -172,8 +172,8 @@ fn digits_and_exponent(
 }
 
 fn without_trailing_zeros(digits: String) -> String {
-  case string.ends_with(digits, "0") {
-    True -> without_trailing_zeros(string.drop_end(digits, 1))
+  case ends_with(digits, "0") {
+    True -> without_trailing_zeros(drop_end(digits, 1))
     False -> digits
   }
 }
@@ -183,8 +183,8 @@ fn without_trailing_zeros(digits: String) -> String {
 // is from `10^(n-d-1)` up to `10^(n-d+1)`, so `k` is `n-d` or one less.
 fn decimal_exponent(around: Neighbourhood) -> Int {
   let estimate =
-    string.length(int.to_string(around.value))
-    - string.length(int.to_string(around.denominator))
+    string.length(to_string(around.value))
+    - string.length(to_string(around.denominator))
   let #(numerator, denominator) =
     scaled(around.value, around.denominator, estimate)
   case numerator < denominator {
@@ -251,9 +251,9 @@ fn placed_digits(
 }
 
 fn scientific_text(digits: String, exponent: Int) -> String {
-  let mantissa = case string.drop_start(digits, 1) {
+  let mantissa = case drop_start(digits, 1) {
     "" -> digits
-    rest -> string.slice(digits, 0, 1) <> "." <> rest
+    rest -> slice(digits, 0, 1) <> "." <> rest
   }
   let exponent_sign = case exponent < 0 {
     True -> "-"
@@ -262,21 +262,15 @@ fn scientific_text(digits: String, exponent: Int) -> String {
   mantissa
   <> "e"
   <> exponent_sign
-  <> string.pad_start(
-    int.to_string(int.absolute_value(exponent)),
-    to: 2,
-    with: "0",
-  )
+  <> pad_start(to_string(absolute_value(exponent)), to: 2, with: "0")
 }
 
 fn fixed_text(digits: String, exponent: Int) -> String {
   let length = string.length(digits)
   case exponent < 0, exponent + 1 >= length {
-    True, _ -> "0." <> string.repeat("0", -1 - exponent) <> digits
-    False, True -> digits <> string.repeat("0", exponent + 1 - length)
+    True, _ -> "0." <> repeat("0", -1 - exponent) <> digits
+    False, True -> digits <> repeat("0", exponent + 1 - length)
     False, False ->
-      string.slice(digits, 0, exponent + 1)
-      <> "."
-      <> string.drop_start(digits, exponent + 1)
+      slice(digits, 0, exponent + 1) <> "." <> drop_start(digits, exponent + 1)
   }
 }

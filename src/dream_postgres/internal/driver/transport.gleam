@@ -40,8 +40,8 @@ import gleam/bool.{guard}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
 import gleam/list.{all}
-import gleam/option.{type Option, None}
-import gleam/pair
+import gleam/option.{type Option, None, from_result}
+import gleam/pair.{new}
 import gleam/result.{map, map_error, try}
 import gleam/string.{to_utf_codepoints, utf_codepoint_to_int}
 
@@ -260,6 +260,295 @@ type AuthorityList {
   Certificates(List(BitArray))
 }
 
+/// The settings of one `connect`, and the deadline that each of its
+/// blocking steps waits for at most.
+type Opening {
+  Opening(config: TransportConfig, deadline: Deadline)
+}
+
+/// Checks a host and a port before any connect.
+///
+/// ## Parameters
+///
+/// - `host`: a host name or an IP address, for example `db.example.com`
+/// - `port`: the TCP port, 1 to 65535
+///
+/// ## Returns
+///
+/// - `Ok(Address)`: the host and port, ready for `connect`
+/// - `Error(AddressError)`: the first of the two that cannot be used
+pub fn address(host: String, port: Int) -> Result(Address, AddressError) {
+  use <- guard(!valid_host(host), Error(InvalidHost(host)))
+  use <- guard(port < 1 || port > 65_535, Error(InvalidPort(port)))
+  Ok(Address(host:, port:))
+}
+
+/// The host of an address.
+///
+/// ## Parameters
+///
+/// - `address`: the address
+///
+/// ## Returns
+///
+/// The host as `address` got it.
+pub fn host(address: Address) -> String {
+  address.host
+}
+
+/// The port of an address.
+///
+/// ## Parameters
+///
+/// - `address`: the address
+///
+/// ## Returns
+///
+/// The port as `address` got it.
+pub fn port(address: Address) -> Int {
+  address.port
+}
+
+/// Opens a connection: TCP, then TLS as the settings say.
+///
+/// ## Parameters
+///
+/// - `config`: the address, the TLS settings and the timeouts
+/// - `deadline`: the end of the setup that this connect is part of. Each
+///   blocking step (the TCP connect, the answer to the SSLRequest, the TLS
+///   handshake, and the plain connects of `PreferTls`) waits for the
+///   connect timeout, or for the time left until the deadline when that is
+///   shorter.
+///
+/// ## Returns
+///
+/// - `Ok(Connection)`: an open connection, ready for the StartupMessage
+/// - `Error(TransportError)`: the step that failed. No socket stays open.
+pub fn connect(
+  config: TransportConfig,
+  deadline: Deadline,
+) -> Result(Connection, TransportError) {
+  let opening = Opening(config:, deadline:)
+  use socket <- try(open_tcp(opening))
+  case config.tls {
+    NoTls -> Ok(PlainConnection(socket))
+    PreferTls -> prefer_tls(socket, opening)
+    RequireTls(check:, negotiation: PostgresNegotiation) ->
+      require_tls(socket, check, opening)
+    RequireTls(check:, negotiation: DirectNegotiation) ->
+      start_tls(socket, check, opening)
+  }
+}
+
+/// Sends bytes.
+///
+/// ## Parameters
+///
+/// - `connection`: an open connection
+/// - `bytes`: the bytes to send, for example from `encode`
+///
+/// ## Returns
+///
+/// - `Ok(Nil)`: the bytes went to the socket
+/// - `Error(SendTimedOut)`: the server read nothing for the send timeout
+/// - `Error(SendFailed(error))`: the socket failed
+pub fn send(connection: Connection, bytes: BitArray) -> Result(Nil, SendError) {
+  case connection {
+    PlainConnection(socket:) -> tcp_send(socket, bytes)
+    TlsConnection(socket:) -> tls_send(socket, bytes)
+  }
+  |> map_error(send_error)
+}
+
+/// Waits for bytes, and gives all the bytes that have come.
+///
+/// ## Parameters
+///
+/// - `connection`: an open connection
+/// - `timeout_milliseconds`: the longest time to wait
+///
+/// ## Returns
+///
+/// - `Ok(bytes)`: one or more bytes
+/// - `Error(ReceiveTimedOut)`: no byte came in time
+/// - `Error(ReceiveFailed(error))`: the socket failed or closed
+pub fn receive(
+  connection: Connection,
+  timeout_milliseconds: Int,
+) -> Result(BitArray, ReceiveError) {
+  case connection {
+    PlainConnection(socket:) -> tcp_receive(socket, timeout_milliseconds)
+    TlsConnection(socket:) -> tls_receive(socket, timeout_milliseconds)
+  }
+  |> map_error(receive_error)
+}
+
+/// Closes the connection. Closing a closed connection does nothing.
+///
+/// ## Parameters
+///
+/// - `connection`: the connection to close
+///
+/// ## Returns
+///
+/// `Nil`.
+pub fn close(connection: Connection) -> Nil {
+  case connection {
+    PlainConnection(socket:) -> tcp_close(socket)
+    TlsConnection(socket:) -> tls_close(socket)
+  }
+}
+
+/// The DER bytes of the server's certificate, for SCRAM channel binding.
+///
+/// ## Parameters
+///
+/// - `connection`: an open connection
+///
+/// ## Returns
+///
+/// - `Some(bytes)`: the certificate of a TLS connection
+/// - `None`: a plain connection, which has no certificate
+pub fn server_certificate(connection: Connection) -> Option(BitArray) {
+  case connection {
+    PlainConnection(_) -> None
+    TlsConnection(socket:) -> tls_peer_certificate(socket) |> from_result
+  }
+}
+
+/// Turns the reason of a failed step of the connect into a typed error:
+/// the TCP connect, the send of the SSLRequest, or the wait for its
+/// answer.
+///
+/// ## Parameters
+///
+/// - `reason`: the failure of `gen_tcp`
+/// - `host`: the host of the connect, for a failed DNS lookup
+///
+/// ## Returns
+///
+/// The typed error. A timeout is `ConnectTimedOut`, because the connect
+/// timeout bounds each of these steps.
+///
+/// It is public so that its tests can give it each reason directly. No
+/// portable real path gives these fallback cases: `enotconn` and `einval`
+/// (the spellings of `closed` on some systems only), a reason atom with
+/// no case of its own such as `ehostunreach`, a TLS alert (no step of the
+/// connect uses TLS), and a reason of another shape. Each of them is
+/// `ConnectClosed` or `ConnectUnlisted`.
+pub fn connect_error(reason: SocketFailure, host: String) -> TransportError {
+  case reason_name(reason) {
+    "nxdomain" -> DnsLookupFailed(host)
+    "timeout" -> ConnectTimedOut
+    "econnrefused" -> ConnectRefused
+    // A call on a socket that is closed already gives einval or enotconn
+    // on some systems, and closed on others.
+    "closed" | "enotconn" | "einval" -> ConnectClosed
+    "econnreset" -> ConnectReset
+    name -> ConnectUnlisted(name)
+  }
+}
+
+/// Turns the reason of a failed call on an open socket into a typed
+/// error.
+///
+/// ## Parameters
+///
+/// - `reason`: the failure of `gen_tcp`, `inet` or `ssl`
+///
+/// ## Returns
+///
+/// The typed error. A TLS alert is `TlsAlertRaised` with the alert's
+/// name, and a reason with no variant of its own is `Unlisted`.
+///
+/// It is public so that its tests can give it each reason directly. No
+/// portable real path gives these fallback cases: `enotconn` and `einval`
+/// (the spellings of `closed` on some systems only, `SocketClosed`), a
+/// reason atom with no case of its own such as `ehostunreach` (a route
+/// that goes away), and a reason of another shape (`Unlisted`).
+pub fn socket_error(reason: SocketFailure) -> SocketError {
+  case reason {
+    ReasonAtom(atom) -> socket_error_of_name(atom.to_string(atom))
+    TlsAlert(alert) -> TlsAlertRaised(atom.to_string(alert))
+    OtherReason(text) -> Unlisted(text)
+  }
+}
+
+/// Asks the socket to send its next bytes to the process that owns the
+/// connection, as one message, which `socket_event` reads. After that one
+/// message the socket waits for the next call. The owner gets a message
+/// at once when the server closes the connection, even while it is idle.
+///
+/// ## Parameters
+///
+/// - `connection`: a connection that the calling process owns
+///
+/// ## Returns
+///
+/// - `Ok(Nil)`: the next bytes, the close or the error comes as a message
+/// - `Error(SocketError)`: the socket failed, for example `SocketClosed`
+///   when it is closed already
+///
+/// A reset by the peer is never an error of this call, also when it came
+/// before the call: the socket gives it as a message, which `socket_event`
+/// reads as `SocketFailed(ConnectionReset)`. The call only sets the option
+/// `{active, once}`. On a socket that is closed already it fails with
+/// `einval` for TCP (`prim_inet:ctl_cmd`, which gives `einval` when the
+/// port is gone) and `closed` for TLS (`ssl_gen_statem:call`), both
+/// `SocketClosed`. The type stays `SocketError` because another reply of
+/// the inet driver to the option, which `prim_inet` passes on as an
+/// atom, has no proof that it cannot come.
+pub fn receive_next(connection: Connection) -> Result(Nil, SocketError) {
+  case connection {
+    PlainConnection(socket:) -> tcp_receive_next(socket)
+    TlsConnection(socket:) -> tls_receive_next(socket)
+  }
+  |> map_error(socket_error)
+}
+
+/// The bytes that the server sent before a write failed: those that came
+/// as messages to the owner and wait in its mailbox, in order. A server
+/// that ends a session sends its error and then closes, so a write can
+/// fail on the close while the error waits unread in the mailbox. It
+/// never waits.
+///
+/// ## Parameters
+///
+/// - `connection`: a connection that the calling process owns
+///
+/// ## Returns
+///
+/// The bytes, or no bytes when nothing came.
+pub fn received_bytes(connection: Connection) -> BitArray {
+  case connection {
+    PlainConnection(socket:) -> tcp_received_bytes(socket)
+    TlsConnection(socket:) -> tls_received_bytes(socket)
+  }
+}
+
+/// Reads a message that the owner process got, after `receive_next`.
+///
+/// ## Parameters
+///
+/// - `connection`: the connection that the message may be about
+/// - `message`: any message of the owner's mailbox
+///
+/// ## Returns
+///
+/// The event, or `NotThisSocket` for any other message.
+pub fn socket_event(connection: Connection, message: Dynamic) -> SocketEvent {
+  let event = case connection {
+    PlainConnection(socket:) -> socket_event_of(message, socket)
+    TlsConnection(socket:) -> socket_event_of(message, socket)
+  }
+  case event {
+    Received(bytes) -> BytesReceived(bytes)
+    Ended -> SocketEnded
+    Failed(reason) -> SocketFailed(socket_error(reason))
+    Other -> NotThisSocket
+  }
+}
+
 @external(erlang, "dream_postgres_transport_ffi", "tcp_connect")
 fn tcp_connect(
   host: String,
@@ -322,23 +611,6 @@ fn socket_event_of(message: Dynamic, socket: socket) -> FfiSocketEvent
 @external(erlang, "dream_postgres_transport_ffi", "read_authority_file")
 fn read_authority_file(path: String) -> Result(List(BitArray), Atom)
 
-/// Checks a host and a port before any connect.
-///
-/// ## Parameters
-///
-/// - `host`: a host name or an IP address, for example `db.example.com`
-/// - `port`: the TCP port, 1 to 65535
-///
-/// ## Returns
-///
-/// - `Ok(Address)`: the host and port, ready for `connect`
-/// - `Error(AddressError)`: the first of the two that cannot be used
-pub fn address(host: String, port: Int) -> Result(Address, AddressError) {
-  use <- guard(!valid_host(host), Error(InvalidHost(host)))
-  use <- guard(port < 1 || port > 65_535, Error(InvalidPort(port)))
-  Ok(Address(host:, port:))
-}
-
 fn valid_host(host: String) -> Bool {
   host != "" && all(to_utf_codepoints(host), printable_ascii)
 }
@@ -348,69 +620,6 @@ fn valid_host(host: String) -> Bool {
 fn printable_ascii(character: UtfCodepoint) -> Bool {
   let code = utf_codepoint_to_int(character)
   code > 32 && code < 127
-}
-
-/// The host of an address.
-///
-/// ## Parameters
-///
-/// - `address`: the address
-///
-/// ## Returns
-///
-/// The host as `address` got it.
-pub fn host(address: Address) -> String {
-  address.host
-}
-
-/// The port of an address.
-///
-/// ## Parameters
-///
-/// - `address`: the address
-///
-/// ## Returns
-///
-/// The port as `address` got it.
-pub fn port(address: Address) -> Int {
-  address.port
-}
-
-/// Opens a connection: TCP, then TLS as the settings say.
-///
-/// ## Parameters
-///
-/// - `config`: the address, the TLS settings and the timeouts
-/// - `deadline`: the end of the setup that this connect is part of. Each
-///   blocking step (the TCP connect, the answer to the SSLRequest, the TLS
-///   handshake, and the plain connects of `PreferTls`) waits for the
-///   connect timeout, or for the time left until the deadline when that is
-///   shorter.
-///
-/// ## Returns
-///
-/// - `Ok(Connection)`: an open connection, ready for the StartupMessage
-/// - `Error(TransportError)`: the step that failed. No socket stays open.
-pub fn connect(
-  config: TransportConfig,
-  deadline: Deadline,
-) -> Result(Connection, TransportError) {
-  let opening = Opening(config:, deadline:)
-  use socket <- try(open_tcp(opening))
-  case config.tls {
-    NoTls -> Ok(PlainConnection(socket))
-    PreferTls -> prefer_tls(socket, opening)
-    RequireTls(check:, negotiation: PostgresNegotiation) ->
-      require_tls(socket, check, opening)
-    RequireTls(check:, negotiation: DirectNegotiation) ->
-      start_tls(socket, check, opening)
-  }
-}
-
-/// The settings of one `connect`, and the deadline that each of its
-/// blocking steps waits for at most.
-type Opening {
-  Opening(config: TransportConfig, deadline: Deadline)
 }
 
 /// How long one blocking step of the connect may wait: the connect
@@ -555,9 +764,9 @@ fn tls_settings(
   case check {
     NoCertificateCheck -> Ok(#(SkipCheck, Certificates([])))
     CheckAuthority(authorities:) ->
-      authority_list(authorities) |> map(pair.new(Authority, _))
+      authority_list(authorities) |> map(new(Authority, _))
     CheckAuthorityAndHost(authorities:) ->
-      authority_list(authorities) |> map(pair.new(AuthorityAndHost, _))
+      authority_list(authorities) |> map(new(AuthorityAndHost, _))
   }
 }
 
@@ -588,146 +797,12 @@ fn close_with_error(
   Error(error)
 }
 
-/// Sends bytes.
-///
-/// ## Parameters
-///
-/// - `connection`: an open connection
-/// - `bytes`: the bytes to send, for example from `encode`
-///
-/// ## Returns
-///
-/// - `Ok(Nil)`: the bytes went to the socket
-/// - `Error(SendTimedOut)`: the server read nothing for the send timeout
-/// - `Error(SendFailed(error))`: the socket failed
-pub fn send(connection: Connection, bytes: BitArray) -> Result(Nil, SendError) {
-  case connection {
-    PlainConnection(socket:) -> tcp_send(socket, bytes)
-    TlsConnection(socket:) -> tls_send(socket, bytes)
-  }
-  |> map_error(send_error)
-}
-
-/// Waits for bytes, and gives all the bytes that have come.
-///
-/// ## Parameters
-///
-/// - `connection`: an open connection
-/// - `timeout_milliseconds`: the longest time to wait
-///
-/// ## Returns
-///
-/// - `Ok(bytes)`: one or more bytes
-/// - `Error(ReceiveTimedOut)`: no byte came in time
-/// - `Error(ReceiveFailed(error))`: the socket failed or closed
-pub fn receive(
-  connection: Connection,
-  timeout_milliseconds: Int,
-) -> Result(BitArray, ReceiveError) {
-  case connection {
-    PlainConnection(socket:) -> tcp_receive(socket, timeout_milliseconds)
-    TlsConnection(socket:) -> tls_receive(socket, timeout_milliseconds)
-  }
-  |> map_error(receive_error)
-}
-
-/// Closes the connection. Closing a closed connection does nothing.
-///
-/// ## Parameters
-///
-/// - `connection`: the connection to close
-///
-/// ## Returns
-///
-/// `Nil`.
-pub fn close(connection: Connection) -> Nil {
-  case connection {
-    PlainConnection(socket:) -> tcp_close(socket)
-    TlsConnection(socket:) -> tls_close(socket)
-  }
-}
-
-/// The DER bytes of the server's certificate, for SCRAM channel binding.
-///
-/// ## Parameters
-///
-/// - `connection`: an open connection
-///
-/// ## Returns
-///
-/// - `Some(bytes)`: the certificate of a TLS connection
-/// - `None`: a plain connection, which has no certificate
-pub fn server_certificate(connection: Connection) -> Option(BitArray) {
-  case connection {
-    PlainConnection(_) -> None
-    TlsConnection(socket:) -> tls_peer_certificate(socket) |> option.from_result
-  }
-}
-
-/// Turns the reason of a failed step of the connect into a typed error:
-/// the TCP connect, the send of the SSLRequest, or the wait for its
-/// answer.
-///
-/// ## Parameters
-///
-/// - `reason`: the failure of `gen_tcp`
-/// - `host`: the host of the connect, for a failed DNS lookup
-///
-/// ## Returns
-///
-/// The typed error. A timeout is `ConnectTimedOut`, because the connect
-/// timeout bounds each of these steps.
-///
-/// It is public so that its tests can give it each reason directly. No
-/// portable real path gives these fallback cases: `enotconn` and `einval`
-/// (the spellings of `closed` on some systems only), a reason atom with
-/// no case of its own such as `ehostunreach`, a TLS alert (no step of the
-/// connect uses TLS), and a reason of another shape. Each of them is
-/// `ConnectClosed` or `ConnectUnlisted`.
-pub fn connect_error(reason: SocketFailure, host: String) -> TransportError {
-  case reason_name(reason) {
-    "nxdomain" -> DnsLookupFailed(host)
-    "timeout" -> ConnectTimedOut
-    "econnrefused" -> ConnectRefused
-    // A call on a socket that is closed already gives einval or enotconn
-    // on some systems, and closed on others.
-    "closed" | "enotconn" | "einval" -> ConnectClosed
-    "econnreset" -> ConnectReset
-    name -> ConnectUnlisted(name)
-  }
-}
-
 /// The name of a reason: the atom, the TLS alert, or the printed form of
 /// a reason of another shape.
 fn reason_name(reason: SocketFailure) -> String {
   case reason {
     ReasonAtom(name) | TlsAlert(name) -> atom.to_string(name)
     OtherReason(text) -> text
-  }
-}
-
-/// Turns the reason of a failed call on an open socket into a typed
-/// error.
-///
-/// ## Parameters
-///
-/// - `reason`: the failure of `gen_tcp`, `inet` or `ssl`
-///
-/// ## Returns
-///
-/// The typed error. A TLS alert is `TlsAlertRaised` with the alert's
-/// name, and a reason with no variant of its own is `Unlisted`.
-///
-/// It is public so that its tests can give it each reason directly. No
-/// portable real path gives these fallback cases: `enotconn` and `einval`
-/// (the spellings of `closed` on some systems only, `SocketClosed`), a
-/// reason atom with no case of its own such as `ehostunreach` (a route
-/// that goes away), and a reason of another shape (`Unlisted`).
-pub fn socket_error(reason: SocketFailure) -> SocketError {
-  case reason {
-    ReasonAtom(atom) -> socket_error_of_name(atom.to_string(atom))
-    TlsAlert(alert) -> TlsAlertRaised(atom.to_string(alert))
-    OtherReason(text) -> Unlisted(text)
   }
 }
 
@@ -785,80 +860,5 @@ fn tls_error(reason: SocketFailure) -> TransportError {
     "closed" -> ConnectClosed
     "timeout" -> ConnectTimedOut
     name -> TlsFailed(OtherTlsFailure(name))
-  }
-}
-
-/// Asks the socket to send its next bytes to the process that owns the
-/// connection, as one message, which `socket_event` reads. After that one
-/// message the socket waits for the next call. The owner gets a message
-/// at once when the server closes the connection, even while it is idle.
-///
-/// ## Parameters
-///
-/// - `connection`: a connection that the calling process owns
-///
-/// ## Returns
-///
-/// - `Ok(Nil)`: the next bytes, the close or the error comes as a message
-/// - `Error(SocketError)`: the socket failed, for example `SocketClosed`
-///   when it is closed already
-///
-/// A reset by the peer is never an error of this call, also when it came
-/// before the call: the socket gives it as a message, which `socket_event`
-/// reads as `SocketFailed(ConnectionReset)`. The call only sets the option
-/// `{active, once}`. On a socket that is closed already it fails with
-/// `einval` for TCP (`prim_inet:ctl_cmd`, which gives `einval` when the
-/// port is gone) and `closed` for TLS (`ssl_gen_statem:call`), both
-/// `SocketClosed`. The type stays `SocketError` because another reply of
-/// the inet driver to the option, which `prim_inet` passes on as an
-/// atom, has no proof that it cannot come.
-pub fn receive_next(connection: Connection) -> Result(Nil, SocketError) {
-  case connection {
-    PlainConnection(socket:) -> tcp_receive_next(socket)
-    TlsConnection(socket:) -> tls_receive_next(socket)
-  }
-  |> map_error(socket_error)
-}
-
-/// The bytes that the server sent before a write failed: those that came
-/// as messages to the owner and wait in its mailbox, in order. A server
-/// that ends a session sends its error and then closes, so a write can
-/// fail on the close while the error waits unread in the mailbox. It
-/// never waits.
-///
-/// ## Parameters
-///
-/// - `connection`: a connection that the calling process owns
-///
-/// ## Returns
-///
-/// The bytes, or no bytes when nothing came.
-pub fn received_bytes(connection: Connection) -> BitArray {
-  case connection {
-    PlainConnection(socket:) -> tcp_received_bytes(socket)
-    TlsConnection(socket:) -> tls_received_bytes(socket)
-  }
-}
-
-/// Reads a message that the owner process got, after `receive_next`.
-///
-/// ## Parameters
-///
-/// - `connection`: the connection that the message may be about
-/// - `message`: any message of the owner's mailbox
-///
-/// ## Returns
-///
-/// The event, or `NotThisSocket` for any other message.
-pub fn socket_event(connection: Connection, message: Dynamic) -> SocketEvent {
-  let event = case connection {
-    PlainConnection(socket:) -> socket_event_of(message, socket)
-    TlsConnection(socket:) -> socket_event_of(message, socket)
-  }
-  case event {
-    Received(bytes) -> BytesReceived(bytes)
-    Ended -> SocketEnded
-    Failed(reason) -> SocketFailed(socket_error(reason))
-    Other -> NotThisSocket
   }
 }

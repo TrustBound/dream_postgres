@@ -10,9 +10,9 @@ import dream_postgres/raw.{type Cell}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import gleam/list
+import gleam/list.{flat_map}
 import gleam/option.{Some}
-import gleam/string
+import gleam/string.{inspect}
 
 /// Give the cells of each row of the answer: the rows of a statement, of
 /// each statement of a `run_sql` call in order, or of a recorded COPY TO. An
@@ -40,7 +40,7 @@ fn rows_of(outcome: Outcome) -> MatchResult(List(List(Cell))) {
   case outcome {
     Ok(StatementAnswer(result:, ..)) -> MatchOk(result.rows)
     Ok(SqlAnswer(results:)) ->
-      MatchOk(list.flat_map(results, fn(sql_result) { sql_result.rows }))
+      MatchOk(flat_map(results, fn(sql_result) { sql_result.rows }))
     Ok(CopyToAnswer(rows:, ..)) ->
       recorded_rows_of(outcome, copy_rows_to_hidden(rows))
     Ok(CopyFromAnswer(..)) | Error(_) -> no_rows(outcome)
@@ -63,7 +63,7 @@ fn no_rows(outcome: Outcome) -> MatchResult(List(List(Cell))) {
     operator: "extract_answer_rows",
     message: "",
     payload: Some(CustomMatcherFailure(
-      actual: string.inspect(outcome),
+      actual: inspect(outcome),
       description: "expected an answer with rows",
     )),
   ))

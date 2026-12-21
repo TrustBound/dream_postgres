@@ -3,15 +3,15 @@
 //// of a subject while the listener runs, and stops it.
 
 import dream_errors.{type Error}
-import dream_postgres/error.{type PostgresError}
+import dream_postgres/error.{type PostgresError, describe_error}
 import dream_postgres/listener.{type Listener}
 import dream_postgres/pool.{type Connection}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import fixtures/server_pools.{type ServerPools}
-import gleam/erlang/process.{type Subject}
-import gleam/list
+import fixtures/server_pools.{type ServerPools, chosen, config}
+import gleam/erlang/process.{type Subject, receive}
+import gleam/list.{reverse}
 import gleam/option.{Some}
 import gleam/result
 
@@ -53,14 +53,14 @@ fn collect_on_chosen(
   work: fn(Listener, Connection) -> Result(a, Error(PostgresError)),
 ) -> MatchResult(List(message)) {
   let collected = {
-    use pool <- result.try(server_pools.chosen(pools))
+    use pool <- result.try(chosen(pools))
     use listener <- result.try(
-      server_pools.config(pool.port)
+      config(pool.port)
       |> listener.start_listener
-      |> result.map_error(error.describe_error),
+      |> result.map_error(describe_error),
     )
     let worked =
-      work(listener, pool.connection) |> result.map_error(error.describe_error)
+      work(listener, pool.connection) |> result.map_error(describe_error)
     let messages = collect(subject, milliseconds, [])
     listener.stop_listener(listener)
     result.replace(worked, messages)
@@ -84,8 +84,8 @@ fn collect(
   milliseconds: Int,
   collected: List(message),
 ) -> List(message) {
-  case process.receive(subject, milliseconds) {
+  case receive(subject, milliseconds) {
     Ok(message) -> collect(subject, milliseconds, [message, ..collected])
-    Error(Nil) -> list.reverse(collected)
+    Error(Nil) -> reverse(collected)
   }
 }

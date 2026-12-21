@@ -5,7 +5,9 @@ import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
 import gleam/option.{Some}
-import gleam/string
+import gleam/string.{
+  drop_end, drop_start, ends_with, inspect, length, replace, starts_with,
+}
 
 /// Gives the text when it starts with the prefix, then holds the character
 /// the given number of times, then ends with the suffix. It checks the
@@ -40,13 +42,11 @@ fn check_text(
 ) -> MatchResult(String) {
   let middle =
     text
-    |> string.drop_start(string.length(prefix))
-    |> string.drop_end(string.length(suffix))
-  let has_edges =
-    string.starts_with(text, prefix) && string.ends_with(text, suffix)
+    |> drop_start(length(prefix))
+    |> drop_end(length(suffix))
+  let has_edges = starts_with(text, prefix) && ends_with(text, suffix)
   let is_repeated =
-    string.length(middle) == count
-    && string.replace(middle, character, "") == ""
+    length(middle) == count && replace(middle, character, "") == ""
   case has_edges && is_repeated {
     True -> MatchOk(text)
     False -> repeated_text_failure(text)
@@ -58,9 +58,7 @@ fn repeated_text_failure(text: String) -> MatchResult(String) {
     operator: "be_repeated_text",
     message: "",
     payload: Some(CustomMatcherFailure(
-      actual: "a text of "
-        <> string.inspect(string.length(text))
-        <> " characters",
+      actual: "a text of " <> inspect(length(text)) <> " characters",
       description: "Expected the prefix, the repeated character and the suffix",
     )),
   ))

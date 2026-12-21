@@ -1,8 +1,8 @@
 //// A matcher that gives the floats of each vector of a list in the chain.
 
-import dream_postgres/vector.{type Vector}
+import dream_postgres/vector.{type Vector, vector_to_list}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
-import gleam/list
+import gleam/list.{map}
 
 /// Give the floats of each vector, in order. The chain goes on with the
 /// lists of floats.
@@ -23,6 +23,6 @@ pub fn have_each_vector_floats(
 ) -> MatchResult(List(List(Float))) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(values) -> MatchOk(list.map(values, vector.vector_to_list))
+    MatchOk(values) -> MatchOk(map(values, vector_to_list))
   }
 }

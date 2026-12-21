@@ -5,10 +5,10 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import fixtures/document_links.{
   type DocumentLinks, type RelativeLink, heading_anchor,
 }
-import gleam/list
+import gleam/list.{contains, filter, map, reverse}
 import gleam/option.{None, Some}
-import gleam/string
-import simplifile
+import gleam/string.{concat, split, starts_with}
+import simplifile.{read}
 
 /// Find the relative links whose target document cannot be read, or whose
 /// anchor is not the anchor of a heading of that document. The chain goes
@@ -30,16 +30,16 @@ pub fn relative_links_to_missing_targets(
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(links) ->
-      MatchOk(list.filter(links.relative_links, fn(link) { !reaches(link) }))
+      MatchOk(filter(links.relative_links, fn(link) { !reaches(link) }))
   }
 }
 
 fn reaches(link: RelativeLink) -> Bool {
   let path = target_path(link)
-  case simplifile.read(from: path), link.anchor {
+  case read(from: path), link.anchor {
     Error(_), _ -> False
     Ok(_), None -> True
-    Ok(content), Some(anchor) -> list.contains(anchors_of(content), anchor)
+    Ok(content), Some(anchor) -> contains(anchors_of(content), anchor)
   }
 }
 
@@ -51,18 +51,18 @@ fn target_path(link: RelativeLink) -> String {
 }
 
 fn folder_of(file: String) -> String {
-  case string.split(file, "/") |> list.reverse {
+  case split(file, "/") |> reverse {
     [_document, ..folders] ->
-      list.reverse(folders)
-      |> list.map(fn(folder) { folder <> "/" })
-      |> string.concat
+      reverse(folders)
+      |> map(fn(folder) { folder <> "/" })
+      |> concat
     [] -> ""
   }
 }
 
 fn anchors_of(content: String) -> List(String) {
   content
-  |> string.split("\n")
-  |> list.filter(string.starts_with(_, "#"))
-  |> list.map(heading_anchor)
+  |> split("\n")
+  |> filter(starts_with(_, "#"))
+  |> map(heading_anchor)
 }

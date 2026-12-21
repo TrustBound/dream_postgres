@@ -9,11 +9,11 @@ import dream_postgres/internal/codec/value_reading.{
   special_float, utf8_text, wrong_size,
 }
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
-import dream_uuid.{type Uuid}
-import gleam/bit_array
+import dream_uuid.{type Uuid, from_bit_array, to_bit_array}
+import gleam/bit_array.{from_string}
 import gleam/float
 import gleam/int
-import gleam/result
+import gleam/result.{replace, replace_error, try}
 
 // --- int -----------------------------------------------------------------------
 
@@ -29,13 +29,13 @@ pub fn encode_int(
   case description.name {
     "int2" ->
       in_range(value, -32_768, 32_767, "int2")
-      |> result.replace(Binary(<<value:size(16)>>))
+      |> replace(Binary(<<value:size(16)>>))
     "int4" ->
       in_range(value, -2_147_483_648, 2_147_483_647, "int4")
-      |> result.replace(Binary(<<value:size(32)>>))
+      |> replace(Binary(<<value:size(32)>>))
     "oid" ->
       in_range(value, 0, 4_294_967_295, "oid")
-      |> result.replace(Binary(<<value:size(32)>>))
+      |> replace(Binary(<<value:size(32)>>))
     _ ->
       in_range(
         value,
@@ -43,7 +43,7 @@ pub fn encode_int(
         9_223_372_036_854_775_807,
         "int8",
       )
-      |> result.replace(Binary(<<value:size(64)>>))
+      |> replace(Binary(<<value:size(64)>>))
   }
 }
 
@@ -64,7 +64,7 @@ pub fn decode_int(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Int, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case description.name, bytes {
     "oid", <<number:unsigned-size(32)>> -> Ok(number)
     _, <<number:signed-size(16)>> -> Ok(number)
@@ -94,7 +94,7 @@ pub fn encode_money(
     9_223_372_036_854_775_807,
     "money",
   )
-  |> result.replace(Binary(<<value:size(64)>>))
+  |> replace(Binary(<<value:size(64)>>))
 }
 
 pub fn decode_money(
@@ -102,7 +102,7 @@ pub fn decode_money(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Int, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case bytes {
     <<number:signed-size(64)>> -> Ok(number)
     _ -> Error(wrong_size(description, bytes))
@@ -132,7 +132,7 @@ pub fn encode_unsigned_int8(
   _lookup: TypeLookup,
 ) -> Result(Cell, String) {
   in_range(value, 0, 18_446_744_073_709_551_615, description.name)
-  |> result.replace(Binary(<<value:size(64)>>))
+  |> replace(Binary(<<value:size(64)>>))
 }
 
 /// Reads a `pg_lsn` or an `xid8`: 64 bits with no sign.
@@ -141,7 +141,7 @@ pub fn decode_unsigned_int8(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Int, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case bytes {
     <<number:unsigned-size(64)>> -> Ok(number)
     _ -> Error(wrong_size(description, bytes))
@@ -180,7 +180,7 @@ pub fn decode_float(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Float, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case bytes {
     <<number:float-size(32)>> -> Ok(number)
     <<number:float-size(64)>> -> Ok(number)
@@ -217,7 +217,7 @@ pub fn decode_bool(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Bool, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case bytes {
     <<1>> -> Ok(True)
     <<0>> -> Ok(False)
@@ -236,7 +236,7 @@ pub fn encode_text(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Cell, String) {
-  Ok(Binary(bit_array.from_string(value)))
+  Ok(Binary(from_string(value)))
 }
 
 pub fn decode_text(
@@ -291,7 +291,7 @@ pub fn encode_uuid(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Cell, String) {
-  Ok(Binary(dream_uuid.to_bit_array(value)))
+  Ok(Binary(to_bit_array(value)))
 }
 
 pub fn decode_uuid(
@@ -299,7 +299,7 @@ pub fn decode_uuid(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Uuid, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
-  dream_uuid.from_bit_array(bytes)
-  |> result.replace_error(wrong_size(description, bytes))
+  use bytes <- try(binary_bytes(value))
+  from_bit_array(bytes)
+  |> replace_error(wrong_size(description, bytes))
 }

@@ -7,7 +7,7 @@ import dream_postgres/internal/query/definition.{
 }
 import dream_postgres/raw.{type TypeDescription}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
-import fixtures/type_catalog
+import fixtures/type_catalog.{lookup}
 
 /// Check the parameters of the query against `parameter_types`, the types
 /// that the server gives for the statement, and write them. The chain goes
@@ -30,10 +30,6 @@ pub fn write_parameters(
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(subject) ->
-      MatchOk(definition.write_parameters(
-        subject,
-        parameter_types,
-        type_catalog.lookup,
-      ))
+      MatchOk(definition.write_parameters(subject, parameter_types, lookup))
   }
 }

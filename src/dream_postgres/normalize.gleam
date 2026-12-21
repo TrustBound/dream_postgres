@@ -36,9 +36,9 @@
 
 import dream_postgres/codec.{type Field, field_to_hidden, hidden_to_field}
 import dream_postgres/interceptor.{
-  type Answer, type Interceptor, type Request, CopyFrom, CopyFromAnswer, CopyTo,
-  CopyToAnswer, Request, Sql, SqlAnswer, Statement, StatementAnswer,
-  copy_rows_to_hidden, hidden_to_copy_rows, hidden_to_row_feed,
+  type Answer, type Interceptor, type Request, type RequestKind, CopyFrom,
+  CopyFromAnswer, CopyTo, CopyToAnswer, Request, Sql, SqlAnswer, Statement,
+  StatementAnswer, copy_rows_to_hidden, hidden_to_copy_rows, hidden_to_row_feed,
   row_feed_to_hidden,
 }
 import dream_postgres/internal/copy/request
@@ -48,15 +48,17 @@ import dream_postgres/raw.{
   Binary, CommandResult, Null, Text,
 }
 import dream_uuid
-import gleam/bit_array
-import gleam/dict.{type Dict}
+import gleam/bit_array.{base16_encode}
+import gleam/dict.{type Dict, get, insert}
 import gleam/erlang/reference.{type Reference}
-import gleam/int
-import gleam/list
-import gleam/option.{type Option, Some}
+import gleam/int.{absolute_value, max, parse}
+import gleam/list.{contains, drop, find, index_map, reverse}
+import gleam/option.{type Option, Some, flatten, from_result, unwrap}
 import gleam/result
-import gleam/string
-import gleam/time/timestamp
+import gleam/string.{
+  concat, drop_start, lowercase, pad_start, pop_grapheme, slice, starts_with,
+}
+import gleam/time/timestamp.{system_time, to_unix_seconds_and_nanoseconds}
 
 /// The first 28 characters of each UUID placeholder.
 const placeholder_prefix = "deadbeef-dead-4eef-8ead-beef"
@@ -108,7 +110,7 @@ const text_types = ["text", "varchar", "bpchar", "name", "json", "xml"]
 /// ```
 pub fn generated_uuids(keep keep: List(String)) -> Interceptor {
   let map_key = reference.new()
-  let kept = list.map(keep, string.lowercase)
+  let kept = list.map(keep, lowercase)
   let change_uuid = uuid_change(map_key, kept, _)
   let change_text = replace_uuid_texts(_, change_uuid)
   changing_cells(change_text, fn(type_description, cell) {
@@ -180,7 +182,7 @@ fn changing_cells(
 fn changed_kind(
   request: Request,
   change: fn(TypeDescription, Cell) -> Cell,
-) -> interceptor.RequestKind {
+) -> RequestKind {
   case request.kind {
     CopyFrom(table:, columns:, rows:) ->
       CopyFrom(
@@ -245,10 +247,10 @@ fn column_types(
   types: List(TypeDescription),
 ) -> List(Option(TypeDescription)) {
   list.map(description.columns, fn(answer_column) {
-    list.find(types, fn(type_description) {
+    find(types, fn(type_description) {
       type_description.id == answer_column.type_id
     })
-    |> option.from_result
+    |> from_result
   })
 }
 
@@ -258,7 +260,7 @@ fn changed_rows(
   change: fn(Option(TypeDescription), Cell) -> Cell,
 ) -> List(List(Cell)) {
   list.map(rows, fn(row) {
-    list.index_map(row, fn(row_cell, position) {
+    index_map(row, fn(row_cell, position) {
       change(type_at(types, position), row_cell)
     })
   })
@@ -269,10 +271,10 @@ fn type_at(
   position: Int,
 ) -> Option(TypeDescription) {
   types
-  |> list.drop(position)
+  |> drop(position)
   |> list.first
-  |> option.from_result
-  |> option.flatten
+  |> from_result
+  |> flatten
 }
 
 // --- UUIDs --------------------------------------------------------------------------
@@ -315,7 +317,7 @@ fn text_type_cell(
   bytes: BitArray,
   change_text: fn(String) -> String,
 ) -> Cell {
-  case list.contains(text_types, name) {
+  case contains(text_types, name) {
     True -> Binary(changed_text_bytes(bytes, change_text))
     False -> Binary(bytes)
   }
@@ -324,7 +326,7 @@ fn text_type_cell(
 fn type_name(type_description: Option(TypeDescription)) -> String {
   type_description
   |> option.map(fn(described) { described.name })
-  |> option.unwrap("")
+  |> unwrap("")
 }
 
 // Bytes that are not UTF-8 hold no text, so they do not change.
@@ -350,16 +352,16 @@ fn replace_uuid_texts_from(
   change_uuid: fn(String) -> UuidChange,
   done: List(String),
 ) -> String {
-  let candidate = string.slice(text, 0, 36)
-  case dream_uuid.from_string(candidate), string.pop_grapheme(text) {
+  let candidate = slice(text, 0, 36)
+  case dream_uuid.from_string(candidate), pop_grapheme(text) {
     Ok(_uuid), _ ->
-      replace_uuid_texts_from(string.drop_start(text, 36), change_uuid, [
+      replace_uuid_texts_from(drop_start(text, 36), change_uuid, [
         changed_uuid_text(candidate, change_uuid(candidate)),
         ..done
       ])
     Error(_not_uuid), Ok(#(first, rest)) ->
       replace_uuid_texts_from(rest, change_uuid, [first, ..done])
-    Error(_not_uuid), Error(Nil) -> string.concat(list.reverse(done))
+    Error(_not_uuid), Error(Nil) -> concat(reverse(done))
   }
 }
 
@@ -367,7 +369,7 @@ fn changed_uuid_text(uuid_text: String, change: UuidChange) -> String {
   case change {
     Kept -> uuid_text
     Placeholder(number:) ->
-      placeholder_prefix <> string.pad_start(int.to_string(number), 8, "0")
+      placeholder_prefix <> pad_start(int.to_string(number), 8, "0")
   }
 }
 
@@ -403,8 +405,8 @@ fn uuid_change(
   kept: List(String),
   uuid_text: String,
 ) -> UuidChange {
-  let canonical = string.lowercase(uuid_text)
-  case list.contains(kept, canonical) {
+  let canonical = lowercase(uuid_text)
+  case contains(kept, canonical) {
     True -> Kept
     False -> {
       let #(number, uuid_map) =
@@ -416,25 +418,25 @@ fn uuid_change(
 }
 
 fn stored_map(map_key: Reference) -> UuidMap {
-  stored(map_key) |> option.unwrap(UuidMap(numbers: dict.new(), next_number: 1))
+  stored(map_key) |> unwrap(UuidMap(numbers: dict.new(), next_number: 1))
 }
 
 // The number of the placeholder of the UUID. A placeholder keeps its own
 // number, and the next new UUID gets a number after it.
 fn placeholder_number(uuid_map: UuidMap, canonical: String) -> #(Int, UuidMap) {
-  case dict.get(uuid_map.numbers, canonical), own_number(canonical) {
+  case get(uuid_map.numbers, canonical), own_number(canonical) {
     Ok(number), _ -> #(number, uuid_map)
     Error(Nil), Ok(number) -> #(
       number,
       UuidMap(
-        numbers: dict.insert(uuid_map.numbers, canonical, number),
-        next_number: int.max(uuid_map.next_number, number + 1),
+        numbers: insert(uuid_map.numbers, canonical, number),
+        next_number: max(uuid_map.next_number, number + 1),
       ),
     )
     Error(Nil), Error(Nil) -> #(
       uuid_map.next_number,
       UuidMap(
-        numbers: dict.insert(uuid_map.numbers, canonical, uuid_map.next_number),
+        numbers: insert(uuid_map.numbers, canonical, uuid_map.next_number),
         next_number: uuid_map.next_number + 1,
       ),
     )
@@ -443,24 +445,24 @@ fn placeholder_number(uuid_map: UuidMap, canonical: String) -> #(Int, UuidMap) {
 
 // The number of a placeholder, or an error for any other UUID.
 fn own_number(canonical: String) -> Result(Int, Nil) {
-  case string.starts_with(canonical, placeholder_prefix) {
-    True -> int.parse(string.drop_start(canonical, 28))
+  case starts_with(canonical, placeholder_prefix) {
+    True -> parse(drop_start(canonical, 28))
     False -> Error(Nil)
   }
 }
 
 // The canonical text of the 16 bytes of a UUID.
 fn uuid_text_of(bytes: BitArray) -> String {
-  let hex = string.lowercase(bit_array.base16_encode(bytes))
-  string.slice(hex, 0, 8)
+  let hex = lowercase(base16_encode(bytes))
+  slice(hex, 0, 8)
   <> "-"
-  <> string.slice(hex, 8, 4)
+  <> slice(hex, 8, 4)
   <> "-"
-  <> string.slice(hex, 12, 4)
+  <> slice(hex, 12, 4)
   <> "-"
-  <> string.slice(hex, 16, 4)
+  <> slice(hex, 16, 4)
   <> "-"
-  <> string.slice(hex, 20, 12)
+  <> slice(hex, 20, 12)
 }
 
 @external(erlang, "dream_postgres_normalize_ffi", "stored")
@@ -485,7 +487,7 @@ fn timestamp_cell(
 }
 
 fn near_now_cell(microseconds: Int, window: Int) -> Cell {
-  case int.absolute_value(microseconds - now_microseconds()) <= window {
+  case absolute_value(microseconds - now_microseconds()) <= window {
     True -> Binary(<<fixed_timestamp_microseconds:size(64)>>)
     False -> Binary(<<microseconds:size(64)>>)
   }
@@ -493,8 +495,7 @@ fn near_now_cell(microseconds: Int, window: Int) -> Cell {
 
 // Now, in microseconds from 2000-01-01.
 fn now_microseconds() -> Int {
-  let #(seconds, nanoseconds) =
-    timestamp.to_unix_seconds_and_nanoseconds(timestamp.system_time())
+  let #(seconds, nanoseconds) = to_unix_seconds_and_nanoseconds(system_time())
   seconds * 1_000_000 + nanoseconds / 1000 - postgres_epoch_microseconds
 }
 

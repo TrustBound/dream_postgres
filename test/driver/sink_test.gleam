@@ -7,13 +7,13 @@
 import dream_postgres/internal/driver/connection.{stop}
 import dream_postgres/internal/driver/connection/event.{Connected}
 import dream_postgres/internal/driver/pool
-import dream_postgres/internal/driver/pool/holds as pool_holds
+import dream_postgres/internal/driver/pool/holds.{status}
 import dream_postgres/internal/driver/pool/pool_event.{
   type PoolEvent, MemberConnected,
 }
-import dream_postgres/internal/driver/sink
+import dream_postgres/internal/driver/sink.{to}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
-import dream_test/suite.{type TestSuite}
+import dream_test/suite.{type TestSuite, group}
 import dream_test/unit
 import dream_test/unit_context.{after_each, before_each, describe, it}
 import driver/server_connection.{
@@ -33,7 +33,7 @@ import fixtures/sink_maps.{
   type Wrapped, Wrapped, crash, crash_after_telling, listener_message_text,
   notification_payload, report_code,
 }
-import gleam/erlang/process.{type Subject}
+import gleam/erlang/process.{type Subject, new_subject, receive}
 import gleam/option.{None, Some}
 import gleam/result.{flatten, map_error, try}
 import gleam/string.{inspect}
@@ -42,7 +42,7 @@ import matchers/extract_replaced_answers.{extract_replaced_answers}
 
 /// The tests of the sinks.
 pub fn tests() -> TestSuite {
-  suite.group("dream_postgres/internal/driver/sink", [
+  group("dream_postgres/internal/driver/sink", [
     connection_tests(),
     pool_tests(),
     listener_tests(),
@@ -58,8 +58,8 @@ fn connection_tests() -> TestSuite {
   unit.describe("the sinks of a connection", [
     unit.it("send each event, mapped", fn() {
       // Arrange
-      let events = process.new_subject()
-      let sinks = ConnectionSinks(Some(sink.to(events, Wrapped)), None, None)
+      let events = new_subject()
+      let sinks = ConnectionSinks(Some(to(events, Wrapped)), None, None)
 
       // Act
       let first_event = {
@@ -81,8 +81,8 @@ fn connection_tests() -> TestSuite {
     }),
     unit.it("send each notice, mapped", fn() {
       // Arrange
-      let codes = process.new_subject()
-      let sinks = ConnectionSinks(None, Some(sink.to(codes, report_code)), None)
+      let codes = new_subject()
+      let sinks = ConnectionSinks(None, Some(to(codes, report_code)), None)
 
       // Act
       let code = {
@@ -107,13 +107,9 @@ fn connection_tests() -> TestSuite {
     }),
     unit.it("send each notification, mapped", fn() {
       // Arrange
-      let payloads = process.new_subject()
+      let payloads = new_subject()
       let sinks =
-        ConnectionSinks(
-          None,
-          None,
-          Some(sink.to(payloads, notification_payload)),
-        )
+        ConnectionSinks(None, None, Some(to(payloads, notification_payload)))
 
       // Act
       let payload = {
@@ -138,11 +134,11 @@ fn connection_tests() -> TestSuite {
     }),
     unit.it("still send notices after the events map crashed", fn() {
       // Arrange
-      let codes = process.new_subject()
+      let codes = new_subject()
       let sinks =
         ConnectionSinks(
-          Some(sink.to(process.new_subject(), crash)),
-          Some(sink.to(codes, report_code)),
+          Some(to(new_subject(), crash)),
+          Some(to(codes, report_code)),
           None,
         )
 
@@ -169,8 +165,7 @@ fn connection_tests() -> TestSuite {
     }),
     unit.it("still answer after the notices map crashed", fn() {
       // Arrange
-      let sinks =
-        ConnectionSinks(None, Some(sink.to(process.new_subject(), crash)), None)
+      let sinks = ConnectionSinks(None, Some(to(new_subject(), crash)), None)
 
       // Act
       let answer = {
@@ -195,12 +190,12 @@ fn connection_tests() -> TestSuite {
     }),
     unit.it("still send notices after the notifications map crashed", fn() {
       // Arrange
-      let codes = process.new_subject()
+      let codes = new_subject()
       let sinks =
         ConnectionSinks(
           None,
-          Some(sink.to(codes, report_code)),
-          Some(sink.to(process.new_subject(), crash)),
+          Some(to(codes, report_code)),
+          Some(to(new_subject(), crash)),
         )
 
       // Act
@@ -234,13 +229,13 @@ fn pool_tests() -> TestSuite {
   unit.describe("the sinks of a pool", [
     unit.it("send each pool event, mapped", fn() {
       // Arrange
-      let pool_events = process.new_subject()
+      let pool_events = new_subject()
 
       // Act
       let first_event = {
         use started <- try(start_sunk_pool(
           first_driver_server.port,
-          Some(sink.to(pool_events, Wrapped)),
+          Some(to(pool_events, Wrapped)),
           None,
         ))
         let event = receive_sent(pool_events)
@@ -257,9 +252,9 @@ fn pool_tests() -> TestSuite {
     }),
     unit.it("still serve a hold after the pool events map crashed", fn() {
       // Arrange
-      let witness = process.new_subject()
-      let receiver: Subject(Wrapped(PoolEvent)) = process.new_subject()
-      let pool_events = sink.to(receiver, crash_after_telling(witness))
+      let witness = new_subject()
+      let receiver: Subject(Wrapped(PoolEvent)) = new_subject()
+      let pool_events = to(receiver, crash_after_telling(witness))
 
       // Act
       let answer = {
@@ -285,9 +280,9 @@ fn pool_tests() -> TestSuite {
     }),
     unit.it("call a crashed pool events map no more", fn() {
       // Arrange
-      let witness = process.new_subject()
-      let receiver: Subject(Wrapped(PoolEvent)) = process.new_subject()
-      let pool_events = sink.to(receiver, crash_after_telling(witness))
+      let witness = new_subject()
+      let receiver: Subject(Wrapped(PoolEvent)) = new_subject()
+      let pool_events = to(receiver, crash_after_telling(witness))
 
       // Act
       let later_event = {
@@ -300,10 +295,10 @@ fn pool_tests() -> TestSuite {
           use _first_event <- try(receive_sent(witness))
           use _held <- try(hold_text(started, "SELECT 'held'"))
           use _status <- try(
-            pool_holds.status(started)
+            status(started)
             |> map_error(fn(error) { inspect(error) }),
           )
-          Ok(process.receive(witness, 0))
+          Ok(receive(witness, 0))
         }
         pool.stop(started, 1000)
         later_event
@@ -318,7 +313,7 @@ fn pool_tests() -> TestSuite {
     }),
     unit.it("still serve a hold after the connection events map crashed", fn() {
       // Arrange
-      let connection_events = sink.to(process.new_subject(), crash)
+      let connection_events = to(new_subject(), crash)
 
       // Act
       let answer = {
@@ -343,14 +338,14 @@ fn pool_tests() -> TestSuite {
       "still send pool events after the connection events map crashed",
       fn() {
         // Arrange
-        let pool_events = process.new_subject()
-        let connection_events = sink.to(process.new_subject(), crash)
+        let pool_events = new_subject()
+        let connection_events = to(new_subject(), crash)
 
         // Act
         let first_event = {
           use started <- try(start_sunk_pool(
             first_driver_server.port,
-            Some(sink.to(pool_events, Wrapped)),
+            Some(to(pool_events, Wrapped)),
             Some(connection_events),
           ))
           let event = receive_sent(pool_events)
@@ -370,9 +365,9 @@ fn pool_tests() -> TestSuite {
       "call a crashed connection events map no more, also after a connection is replaced",
       fn() {
         // Arrange
-        let witness = process.new_subject()
-        let receiver: Subject(Wrapped(String)) = process.new_subject()
-        let events = sink.to(receiver, crash_after_telling(witness))
+        let witness = new_subject()
+        let receiver: Subject(Wrapped(String)) = new_subject()
+        let events = to(receiver, crash_after_telling(witness))
 
         // Act
         let later_call =
@@ -390,9 +385,9 @@ fn pool_tests() -> TestSuite {
       "call a crashed notices map no more, also after a connection is replaced",
       fn() {
         // Arrange
-        let witness = process.new_subject()
-        let receiver: Subject(Wrapped(String)) = process.new_subject()
-        let notices = sink.to(receiver, crash_after_telling(witness))
+        let witness = new_subject()
+        let receiver: Subject(Wrapped(String)) = new_subject()
+        let notices = to(receiver, crash_after_telling(witness))
         let sinks = ConnectionSinks(None, Some(notices), None)
 
         // Act
@@ -415,9 +410,9 @@ fn pool_tests() -> TestSuite {
     ),
     unit.it("still serve each connection after the notices map crashed", fn() {
       // Arrange
-      let witness = process.new_subject()
-      let receiver: Subject(Wrapped(String)) = process.new_subject()
-      let notices = sink.to(receiver, crash_after_telling(witness))
+      let witness = new_subject()
+      let receiver: Subject(Wrapped(String)) = new_subject()
+      let notices = to(receiver, crash_after_telling(witness))
       let sinks = ConnectionSinks(None, Some(notices), None)
 
       // Act
@@ -441,9 +436,9 @@ fn pool_tests() -> TestSuite {
       "call a crashed notifications map no more, also after a connection is replaced",
       fn() {
         // Arrange
-        let witness = process.new_subject()
-        let receiver: Subject(Wrapped(String)) = process.new_subject()
-        let notifications = sink.to(receiver, crash_after_telling(witness))
+        let witness = new_subject()
+        let receiver: Subject(Wrapped(String)) = new_subject()
+        let notifications = to(receiver, crash_after_telling(witness))
         let sinks = ConnectionSinks(None, None, Some(notifications))
 
         // Act
@@ -470,9 +465,9 @@ fn pool_tests() -> TestSuite {
       "still serve each connection after the notifications map crashed",
       fn() {
         // Arrange
-        let witness = process.new_subject()
-        let receiver: Subject(Wrapped(String)) = process.new_subject()
-        let notifications = sink.to(receiver, crash_after_telling(witness))
+        let witness = new_subject()
+        let receiver: Subject(Wrapped(String)) = new_subject()
+        let notifications = to(receiver, crash_after_telling(witness))
         let sinks = ConnectionSinks(None, None, Some(notifications))
 
         // Act
@@ -507,14 +502,14 @@ fn listener_tests() -> TestSuite {
       before_each(start_test_listener(first_driver_server, 10)),
       it("send each notification, mapped", fn(session: ListenerSession) {
         // Arrange
-        let texts = process.new_subject()
+        let texts = new_subject()
 
         // Act
         let text = {
           use _subscription <- try(subscribe_sink(
             session.listener,
             session.channel,
-            sink.to(texts, listener_message_text),
+            to(texts, listener_message_text),
           ))
           use Nil <- try(send_notification(
             session.control,
@@ -535,19 +530,19 @@ fn listener_tests() -> TestSuite {
         "still give the notification to the other subscriber after a map crashed",
         fn(session: ListenerSession) {
           // Arrange
-          let texts = process.new_subject()
+          let texts = new_subject()
 
           // Act
           let text = {
             use _crashing <- try(subscribe_sink(
               session.listener,
               session.channel,
-              sink.to(process.new_subject(), crash),
+              to(new_subject(), crash),
             ))
             use _kept <- try(subscribe_sink(
               session.listener,
               session.channel,
-              sink.to(texts, listener_message_text),
+              to(texts, listener_message_text),
             ))
             use Nil <- try(send_notification(
               session.control,
@@ -569,19 +564,19 @@ fn listener_tests() -> TestSuite {
         "still answer a subscribe after a map crashed",
         fn(session: ListenerSession) {
           // Arrange
-          let texts = process.new_subject()
+          let texts = new_subject()
 
           // Act
           let answer = {
             use _crashing <- try(subscribe_sink(
               session.listener,
               session.channel,
-              sink.to(process.new_subject(), crash),
+              to(new_subject(), crash),
             ))
             use _kept <- try(subscribe_sink(
               session.listener,
               session.channel,
-              sink.to(texts, listener_message_text),
+              to(texts, listener_message_text),
             ))
             use Nil <- try(send_notification(
               session.control,
@@ -592,7 +587,7 @@ fn listener_tests() -> TestSuite {
             subscribe_sink(
               session.listener,
               session.other_channel,
-              sink.to(process.new_subject(), listener_message_text),
+              to(new_subject(), listener_message_text),
             )
           }
 
@@ -614,7 +609,7 @@ fn listener_tests() -> TestSuite {
             use _crashing <- try(subscribe_sink(
               session.listener,
               session.channel,
-              sink.to(process.new_subject(), crash),
+              to(new_subject(), crash),
             ))
             use Nil <- try(send_notification(
               session.control,
@@ -649,7 +644,7 @@ fn listener_tests() -> TestSuite {
                 subscribe_sink(
                   session.listener,
                   session.channel,
-                  sink.to(process.new_subject(), listener_message_text),
+                  to(new_subject(), listener_message_text),
                 )
               })
             use _subscription <- try(caller_answer(caller) |> flatten)

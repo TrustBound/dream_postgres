@@ -3,8 +3,8 @@ import dream_postgres/copy.{copy_to}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{query}
-import gleam/list
-import gleam/result
+import gleam/list.{prepend, reverse}
+import gleam/result.{map}
 import snippets/copy_users.{type User, user_row}
 
 pub fn export_users(
@@ -15,7 +15,7 @@ pub fn export_users(
     query("SELECT id, email FROM users ORDER BY id"),
     read: user_row(),
     from: [],
-    with: list.prepend,
+    with: prepend,
   )
-  |> result.map(list.reverse)
+  |> map(reverse)
 }

@@ -2,7 +2,9 @@
 //// the query that failed, if there is one.
 
 import dream_errors.{type Error}
-import dream_postgres/error.{type PostgresError, type Reason}
+import dream_postgres/error.{
+  type PostgresError, type Reason, postgres_error_to_dream_error,
+}
 import gleam/option.{type Option, None}
 
 pub fn failure(
@@ -11,7 +13,7 @@ pub fn failure(
   reason: Reason,
 ) -> Error(PostgresError) {
   error.PostgresError(query_name:, sql:, reason:)
-  |> error.postgres_error_to_dream_error
+  |> postgres_error_to_dream_error
 }
 
 /// The failure of a call that has no query, such as a bad config.

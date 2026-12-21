@@ -3,8 +3,8 @@
 //// store, gives `OutOfRange` when it is read.
 
 import dream_postgres/internal/text_form/float_text.{float8_text}
-import gleam/list
-import gleam/string
+import gleam/list.{map}
+import gleam/string.{join}
 
 /// A `point`.
 pub type Point {
@@ -95,6 +95,6 @@ pub fn circle_to_string(circle: Circle) -> String {
 
 fn points_text(points: List(Point)) -> String {
   points
-  |> list.map(point_to_string)
-  |> string.join(",")
+  |> map(point_to_string)
+  |> join(",")
 }

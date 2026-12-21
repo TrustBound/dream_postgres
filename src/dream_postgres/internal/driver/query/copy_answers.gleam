@@ -19,7 +19,7 @@ import dream_postgres/internal/driver/query/step.{
   AwaitingReadyForQuery, AwaitingStatementResult, CopyFrom, CopyTo, CopyingIn,
   ReadingCopyOut,
 }
-import gleam/result
+import gleam/result.{map}
 
 /// Takes the COPY of the copy step's direction, and refuses any other. To
 /// refuse a `COPY ... FROM STDIN` the step sends CopyFail; for a copy in
@@ -34,6 +34,36 @@ pub fn copy_answer(
     CopyOutResponse(..) -> Ok(copy_out_started(machine))
     CopyBothResponse(..) ->
       Ok(refuse_copy(machine, copy_done(), ReadingCopyOut))
+    _ -> unexpected(machine, message)
+  }
+}
+
+pub fn copy_out_answer(
+  machine: Machine(text),
+  message: BackendMessage(text),
+) -> Result(Transition(text), UnexpectedMessage(text)) {
+  case message {
+    CopyDataFromServer(data:) -> Ok(wait_with(copied_row(machine, data)))
+    CopyDoneFromServer ->
+      Ok(wait_with(Machine(..machine, phase: AwaitingCopyComplete)))
+    _ -> unexpected(machine, message)
+  }
+}
+
+/// The CommandComplete that ends a COPY, with the row count of its tag.
+pub fn copy_end_answer(
+  machine: Machine(text),
+  message: BackendMessage(text),
+) -> Result(Transition(text), UnexpectedMessage(text)) {
+  let phase = case machine.protocol {
+    ExtendedProtocol -> AwaitingReadyForQuery
+    SimpleProtocol -> AwaitingStatementResult
+  }
+  case message {
+    CommandComplete(tag:) ->
+      complete_command(machine, tag)
+      |> map(with_phase(_, phase))
+      |> map(wait_with)
     _ -> unexpected(machine, message)
   }
 }
@@ -92,18 +122,6 @@ fn refuse_copy_out(machine: Machine(text)) -> Transition(text) {
   wait_with(Machine(..machine, phase: ReadingCopyOut, copy_refused: True))
 }
 
-pub fn copy_out_answer(
-  machine: Machine(text),
-  message: BackendMessage(text),
-) -> Result(Transition(text), UnexpectedMessage(text)) {
-  case message {
-    CopyDataFromServer(data:) -> Ok(wait_with(copied_row(machine, data)))
-    CopyDoneFromServer ->
-      Ok(wait_with(Machine(..machine, phase: AwaitingCopyComplete)))
-    _ -> unexpected(machine, message)
-  }
-}
-
 /// A row of the copy step's own `COPY ... TO STDOUT` goes to the app,
 /// unless the app abandoned the COPY. The rows of a refused COPY are
 /// dropped.
@@ -111,23 +129,5 @@ fn copied_row(machine: Machine(text), row: BitArray) -> Machine(text) {
   case machine.copy_began && !machine.copy_abandoned {
     True -> Machine(..machine, copy_signal: CopyRowSignal(row))
     False -> machine
-  }
-}
-
-/// The CommandComplete that ends a COPY, with the row count of its tag.
-pub fn copy_end_answer(
-  machine: Machine(text),
-  message: BackendMessage(text),
-) -> Result(Transition(text), UnexpectedMessage(text)) {
-  let phase = case machine.protocol {
-    ExtendedProtocol -> AwaitingReadyForQuery
-    SimpleProtocol -> AwaitingStatementResult
-  }
-  case message {
-    CommandComplete(tag:) ->
-      complete_command(machine, tag)
-      |> result.map(with_phase(_, phase))
-      |> result.map(wait_with)
-    _ -> unexpected(machine, message)
   }
 }

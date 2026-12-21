@@ -20,10 +20,16 @@ import dream_postgres/time.{
   type Interval, type MaybeInfinite, type TimeWithOffset, Finite, Interval,
   NegativeInfinity, PositiveInfinity, TimeWithOffset,
 }
-import gleam/int
-import gleam/result
-import gleam/time/calendar.{type Date, type TimeOfDay, TimeOfDay}
-import gleam/time/timestamp.{type Timestamp}
+import gleam/int.{to_string}
+import gleam/result.{try}
+import gleam/time/calendar.{
+  type Date, type TimeOfDay, TimeOfDay, is_valid_date, month_to_int, utc_offset,
+}
+import gleam/time/timestamp.{
+  type Timestamp, from_calendar, from_unix_seconds,
+  from_unix_seconds_and_nanoseconds, to_calendar,
+  to_unix_seconds_and_nanoseconds,
+}
 
 // Seconds from 1970-01-01 to 2000-01-01, the epoch of PostgreSQL.
 const postgres_epoch_unix_seconds = 946_684_800
@@ -53,7 +59,7 @@ pub fn encode_date(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Cell, String) {
-  use days <- result.try(days_of_date(value))
+  use days <- try(days_of_date(value))
   Ok(Binary(<<days:size(32)>>))
 }
 
@@ -70,7 +76,7 @@ pub fn encode_infinite_date(
 }
 
 fn days_of_date(value: Date) -> Result(Int, String) {
-  case calendar.is_valid_date(value) {
+  case is_valid_date(value) {
     False -> Error(date_text(value) <> " is not a valid date")
     True -> days_in_range(value)
   }
@@ -78,12 +84,8 @@ fn days_of_date(value: Date) -> Result(Int, String) {
 
 fn days_in_range(value: Date) -> Result(Int, String) {
   let #(seconds, _) =
-    timestamp.from_calendar(
-      date: value,
-      time: TimeOfDay(0, 0, 0, 0),
-      offset: calendar.utc_offset,
-    )
-    |> timestamp.to_unix_seconds_and_nanoseconds
+    from_calendar(date: value, time: TimeOfDay(0, 0, 0, 0), offset: utc_offset)
+    |> to_unix_seconds_and_nanoseconds
   let days = { seconds - postgres_epoch_unix_seconds } / seconds_per_day
   case days > int32_smallest && days < int32_largest {
     True -> Ok(days)
@@ -96,7 +98,7 @@ pub fn decode_date(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Date, DecodeIssue) {
-  use days <- result.try(int32_cell(value, description))
+  use days <- try(int32_cell(value, description))
   case days {
     2_147_483_647 -> Error(OutOfRange("infinity"))
     -2_147_483_648 -> Error(OutOfRange("-infinity"))
@@ -109,7 +111,7 @@ pub fn decode_infinite_date(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(MaybeInfinite(Date), DecodeIssue) {
-  use days <- result.try(int32_cell(value, description))
+  use days <- try(int32_cell(value, description))
   case days {
     2_147_483_647 -> Ok(PositiveInfinity)
     -2_147_483_648 -> Ok(NegativeInfinity)
@@ -119,19 +121,17 @@ pub fn decode_infinite_date(
 
 fn date_of_days(days: Int) -> Date {
   let #(found, _) =
-    timestamp.from_unix_seconds(
-      postgres_epoch_unix_seconds + days * seconds_per_day,
-    )
-    |> timestamp.to_calendar(calendar.utc_offset)
+    from_unix_seconds(postgres_epoch_unix_seconds + days * seconds_per_day)
+    |> to_calendar(utc_offset)
   found
 }
 
 fn date_text(value: Date) -> String {
-  int.to_string(value.year)
+  to_string(value.year)
   <> "-"
-  <> int.to_string(calendar.month_to_int(value.month))
+  <> to_string(month_to_int(value.month))
   <> "-"
-  <> int.to_string(value.day)
+  <> to_string(value.day)
 }
 
 // --- time ---------------------------------------------------------------------
@@ -145,7 +145,7 @@ pub fn encode_time(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Cell, String) {
-  use microseconds <- result.try(microseconds_of_time(value))
+  use microseconds <- try(microseconds_of_time(value))
   Ok(Binary(<<microseconds:size(64)>>))
 }
 
@@ -174,7 +174,7 @@ pub fn decode_time(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(TimeOfDay, DecodeIssue) {
-  use microseconds <- result.try(int64_cell(value, description))
+  use microseconds <- try(int64_cell(value, description))
   Ok(time_of_microseconds(microseconds))
 }
 
@@ -189,13 +189,13 @@ fn time_of_microseconds(microseconds: Int) -> TimeOfDay {
 }
 
 fn time_text(value: TimeOfDay) -> String {
-  int.to_string(value.hours)
+  to_string(value.hours)
   <> ":"
-  <> int.to_string(value.minutes)
+  <> to_string(value.minutes)
   <> ":"
-  <> int.to_string(value.seconds)
+  <> to_string(value.seconds)
   <> "."
-  <> int.to_string(value.nanoseconds)
+  <> to_string(value.nanoseconds)
 }
 
 // --- timetz -------------------------------------------------------------------
@@ -212,7 +212,7 @@ pub fn encode_time_with_offset(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Cell, String) {
-  use microseconds <- result.try(microseconds_of_time(value.time))
+  use microseconds <- try(microseconds_of_time(value.time))
   // PostgreSQL's limit for a time zone offset is 15:59:59.
   case value.offset_seconds > -57_600 && value.offset_seconds < 57_600 {
     True ->
@@ -222,7 +222,7 @@ pub fn encode_time_with_offset(
     False ->
       Error(
         "the offset of "
-        <> int.to_string(value.offset_seconds)
+        <> to_string(value.offset_seconds)
         <> " seconds is out of range for timetz",
       )
   }
@@ -233,7 +233,7 @@ pub fn decode_time_with_offset(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(TimeWithOffset, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case bytes {
     <<microseconds:signed-size(64), seconds_west:signed-size(32)>> ->
       Ok(TimeWithOffset(time_of_microseconds(microseconds), 0 - seconds_west))
@@ -264,7 +264,7 @@ pub fn encode_timestamp(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Cell, String) {
-  let #(seconds, nanoseconds) = timestamp.to_unix_seconds_and_nanoseconds(value)
+  let #(seconds, nanoseconds) = to_unix_seconds_and_nanoseconds(value)
   let microseconds =
     { seconds - postgres_epoch_unix_seconds }
     * microseconds_per_second
@@ -292,7 +292,7 @@ pub fn decode_timestamp(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Timestamp, DecodeIssue) {
-  use microseconds <- result.try(int64_cell(value, description))
+  use microseconds <- try(int64_cell(value, description))
   case microseconds {
     9_223_372_036_854_775_807 -> Error(OutOfRange("infinity"))
     -9_223_372_036_854_775_808 -> Error(OutOfRange("-infinity"))
@@ -305,7 +305,7 @@ pub fn decode_infinite_timestamp(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(MaybeInfinite(Timestamp), DecodeIssue) {
-  use microseconds <- result.try(int64_cell(value, description))
+  use microseconds <- try(int64_cell(value, description))
   case microseconds {
     9_223_372_036_854_775_807 -> Ok(PositiveInfinity)
     -9_223_372_036_854_775_808 -> Ok(NegativeInfinity)
@@ -322,7 +322,7 @@ fn timestamp_of_microseconds(microseconds: Int) -> Timestamp {
     True -> #(whole_seconds - 1, rest + microseconds_per_second)
     False -> #(whole_seconds, rest)
   }
-  timestamp.from_unix_seconds_and_nanoseconds(
+  from_unix_seconds_and_nanoseconds(
     postgres_epoch_unix_seconds + seconds,
     positive_rest * 1000,
   )
@@ -388,10 +388,7 @@ pub fn decode_interval(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Interval, DecodeIssue) {
-  use #(months, days, microseconds) <- result.try(interval_parts(
-    value,
-    description,
-  ))
+  use #(months, days, microseconds) <- try(interval_parts(value, description))
   finite_interval(months, days, microseconds)
 }
 
@@ -399,7 +396,7 @@ fn interval_parts(
   value: Cell,
   description: TypeDescription,
 ) -> Result(#(Int, Int, Int), DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case bytes {
     <<
       microseconds:signed-size(64),
@@ -457,10 +454,7 @@ pub fn decode_infinite_interval(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(MaybeInfinite(Interval), DecodeIssue) {
-  use #(months, days, microseconds) <- result.try(interval_parts(
-    value,
-    description,
-  ))
+  use #(months, days, microseconds) <- try(interval_parts(value, description))
   case months, days, microseconds {
     2_147_483_647, 2_147_483_647, 9_223_372_036_854_775_807 ->
       Ok(PositiveInfinity)
@@ -485,7 +479,7 @@ fn int32_cell(
   value: Cell,
   description: TypeDescription,
 ) -> Result(Int, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case bytes {
     <<number:signed-size(32)>> -> Ok(number)
     _ -> Error(wrong_size(description, bytes))
@@ -496,7 +490,7 @@ fn int64_cell(
   value: Cell,
   description: TypeDescription,
 ) -> Result(Int, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case bytes {
     <<number:signed-size(64)>> -> Ok(number)
     _ -> Error(wrong_size(description, bytes))

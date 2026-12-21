@@ -10,7 +10,8 @@
 //// connection that the setup started.
 
 import dream_postgres/internal/driver/catalog.{
-  type Catalog, type CatalogError, type CatalogEvent, UnknownType,
+  type Catalog, type CatalogError, type CatalogEvent, UnknownType, describe,
+  start,
 }
 import dream_postgres/internal/driver/connection.{stop}
 import dream_postgres/internal/driver/connection/call.{type Connection}
@@ -19,20 +20,20 @@ import dream_postgres/internal/driver/connection/request_failure.{
   type SimpleQueryError,
 }
 import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
-import dream_postgres/internal/driver/connection/statement as connection_statement
+import dream_postgres/internal/driver/connection/statement.{statement}
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/raw.{type TypeDescription}
-import dream_test/context.{type Context}
+import dream_test/context.{type Context, setup}
 import driver/server_connection.{
   type Caller, advisory_lock_sql, caller_answer, query_text,
   run_control_simple_query, start_caller, start_connection, wait_for_lock_waiter,
 }
 import driver/servers.{type Server}
-import gleam/erlang/process.{type Subject}
+import gleam/erlang/process.{type Subject, new_subject, receive}
 import gleam/int.{parse, to_string}
 import gleam/list.{each}
 import gleam/option.{type Option, None, Some}
-import gleam/result.{map_error, replace, try}
+import gleam/result.{map, map_error, replace, try}
 import gleam/string.{inspect, replace as replace_text}
 
 // Catalogs --------------------------------------------------------------------
@@ -41,7 +42,7 @@ import gleam/string.{inspect, replace as replace_text}
 pub fn start_catalog(
   events: Option(Subject(CatalogEvent)),
 ) -> Result(Catalog, String) {
-  catalog.start(events)
+  start(events)
   |> map_error(fn(error) { "could not start a catalog: " <> inspect(error) })
 }
 
@@ -49,14 +50,14 @@ pub fn start_catalog(
 pub fn next_catalog_event(
   events: Subject(CatalogEvent),
 ) -> Result(CatalogEvent, Nil) {
-  process.receive(events, 5000)
+  receive(events, 5000)
 }
 
 /// The events that came, in order, until none is there.
 pub fn received_catalog_events(
   events: Subject(CatalogEvent),
 ) -> List(CatalogEvent) {
-  case process.receive(events, 0) {
+  case receive(events, 0) {
     Ok(event) -> [event, ..received_catalog_events(events)]
     Error(Nil) -> []
   }
@@ -73,8 +74,7 @@ pub fn describe_in_new_catalog(
   use type_catalog <- try(
     start_catalog(None) |> map_error(stop_after_error([connection], _)),
   )
-  let description =
-    catalog.describe(type_catalog, connection, type_id, Within(5000))
+  let description = describe(type_catalog, connection, type_id, Within(5000))
   catalog.stop(type_catalog)
   stop(connection)
   Ok(description)
@@ -151,13 +151,13 @@ pub type CatalogSession {
 
 /// Starts a connection to `server` and a catalog with no subscriber.
 pub fn start_catalog_session(server: Server) -> Result(CatalogSession, String) {
-  session_with(server, process.new_subject(), None)
+  session_with(server, new_subject(), None)
 }
 
 /// Starts a connection to `server` and a catalog that sends its events to
 /// the session's `events`.
 pub fn start_watched_session(server: Server) -> Result(CatalogSession, String) {
-  let events = process.new_subject()
+  let events = new_subject()
   session_with(server, events, Some(events))
 }
 
@@ -206,7 +206,7 @@ pub fn stop_catalog_session(session: CatalogSession) -> Result(Nil, String) {
 /// ])
 /// ```
 pub fn catalog_session_setup(server: Server) -> Context(CatalogSession) {
-  context.setup(
+  setup(
     setup: fn() { start_catalog_session(server) },
     teardown: stop_catalog_session,
   )
@@ -292,7 +292,7 @@ fn describe_in_session(
   session: CatalogSession,
   type_id: Int,
 ) -> Result(CatalogSession, String) {
-  catalog.describe(session.catalog, session.connection, type_id, Within(5000))
+  describe(session.catalog, session.connection, type_id, Within(5000))
   |> replace(session)
   |> map_error(fn(error) {
     "could not describe " <> to_string(type_id) <> ": " <> inspect(error)
@@ -305,7 +305,7 @@ pub fn load_unknown_type(
   type_id: Int,
 ) -> fn(CatalogSession) -> Result(CatalogSession, String) {
   fn(session: CatalogSession) {
-    catalog.describe(session.catalog, session.connection, type_id, Within(5000))
+    describe(session.catalog, session.connection, type_id, Within(5000))
     |> require_unknown(session, type_id)
   }
 }
@@ -360,11 +360,7 @@ pub fn block_connection(
   use _locked <- try(run_control_simple_query(control, lock))
   let blocker =
     start_caller(fn() {
-      run_simple_query(
-        blocked,
-        connection_statement.statement(lock),
-        Within(10_000),
-      )
+      run_simple_query(blocked, statement(lock), Within(10_000))
     })
   use _waited <- try(wait_for_lock_waiter(control, key))
   Ok(BlockedConnection(control:, blocked:, key:, blocker:))
@@ -416,7 +412,7 @@ pub fn start_load_race(server: Server) -> Result(LoadRace, String) {
     start_connection(server.port)
     |> map_error(stop_after_error([control, blocked], _)),
   )
-  let events = process.new_subject()
+  let events = new_subject()
   use type_catalog <- try(
     start_catalog(Some(events))
     |> map_error(stop_after_error([control, blocked, other], _)),
@@ -450,7 +446,7 @@ pub fn race_act_setup(
   server: Server,
   act: fn(LoadRace) -> Result(outcome, String),
 ) -> Context(RaceOutcome(outcome)) {
-  context.setup(
+  setup(
     setup: fn() { start_load_race(server) |> try(run_race_act(_, act)) },
     teardown: fn(shared: RaceOutcome(outcome)) { stop_load_race(shared.race) },
   )
@@ -461,7 +457,7 @@ fn run_race_act(
   act: fn(LoadRace) -> Result(outcome, String),
 ) -> Result(RaceOutcome(outcome), String) {
   act(race)
-  |> result.map(RaceOutcome(race, _))
+  |> map(RaceOutcome(race, _))
   |> map_error(fn(error) { stop_race_after_error(race, error) })
 }
 

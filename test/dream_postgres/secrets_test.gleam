@@ -1,24 +1,26 @@
 //// The secrets of a config, on text and on the rows of answers, with no
 //// database.
 
-import dream_postgres/codec
+import dream_postgres/codec.{int}
 import dream_postgres/error.{SecretColumnNotReplaced}
-import dream_postgres/internal/secrets.{secrets}
+import dream_postgres/internal/secrets.{
+  column, replace_columns, replace_text, secrets,
+}
 import dream_postgres/pool.{create_pool_name, named_connection}
 import dream_postgres/query.{one, query}
 import dream_postgres/raw.{Binary, Null, StatementDescription}
 import dream_postgres/row.{single}
-import dream_test/context
+import dream_test/context.{setup}
 import dream_test/matchers.{be_equal, be_error, contain, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit
 import dream_test/unit_context.{before_all, group}
 import driver/test_tracer.{install_test_tracer, record_spans_here, spans_now}
-import fixtures/column_description
-import fixtures/normalize_inputs
-import fixtures/server_pools
-import fixtures/server_versions
-import gleam/list
+import fixtures/column_description.{new}
+import fixtures/normalize_inputs.{type_named}
+import fixtures/server_pools.{choose_version, start, stop}
+import fixtures/server_versions.{all, group_name}
+import gleam/list.{map}
 import gleam/option.{None, Some}
 import matchers/extract_span_attributes.{extract_span_attributes}
 import matchers/have_cause.{have_cause}
@@ -45,7 +47,7 @@ pub fn unit_tests() -> TestSuite {
       secrets()
       |> secrets.text("sk_live_", with: "sk_test_")
       |> secrets.text("sk_test_1", with: "one")
-      |> secrets.replace_text("SELECT 'sk_live_1', 'sk_live_2'")
+      |> replace_text("SELECT 'sk_live_1', 'sk_live_2'")
       |> should
       |> be_equal("SELECT 'one', 'sk_test_2'")
       |> or_fail_with("Expected both texts replaced in order")
@@ -53,13 +55,13 @@ pub fn unit_tests() -> TestSuite {
     unit.it("replace_columns replaces the value of a secret column", fn() {
       // Act and assert
       secrets()
-      |> secrets.column("token", codec.text, with: "token-redacted")
-      |> secrets.replace_columns(
+      |> column("token", codec.text, with: "token-redacted")
+      |> replace_columns(
         StatementDescription(parameters: [], columns: [
-          column_description.new("id", 1),
-          column_description.new("token", 1),
+          new("id", 1),
+          new("token", 1),
         ]),
-        [normalize_inputs.type_named("text")],
+        [type_named("text")],
         [[Binary(<<"7":utf8>>), Binary(<<"sk_live_abc":utf8>>)]],
       )
       |> should
@@ -71,12 +73,12 @@ pub fn unit_tests() -> TestSuite {
     unit.it("replace_columns leaves a NULL of a secret column", fn() {
       // Act and assert
       secrets()
-      |> secrets.column("token", codec.text, with: "token-redacted")
-      |> secrets.replace_columns(
+      |> column("token", codec.text, with: "token-redacted")
+      |> replace_columns(
         StatementDescription(parameters: [], columns: [
-          column_description.new("token", 1),
+          new("token", 1),
         ]),
-        [normalize_inputs.type_named("text")],
+        [type_named("text")],
         [[Null]],
       )
       |> should
@@ -86,12 +88,12 @@ pub fn unit_tests() -> TestSuite {
     unit.it("replace_columns refuses a codec that does not take the type", fn() {
       // Act and assert
       secrets()
-      |> secrets.column("token", codec.int, with: 1)
-      |> secrets.replace_columns(
+      |> column("token", int, with: 1)
+      |> replace_columns(
         StatementDescription(parameters: [], columns: [
-          column_description.new("token", 1),
+          new("token", 1),
         ]),
-        [normalize_inputs.type_named("text")],
+        [type_named("text")],
         [],
       )
       |> should
@@ -106,12 +108,12 @@ pub fn unit_tests() -> TestSuite {
     unit.it("replace_columns gives the reason a value cannot be written", fn() {
       // Act and assert
       secrets()
-      |> secrets.column("small", codec.int, with: 100_000)
-      |> secrets.replace_columns(
+      |> column("small", int, with: 100_000)
+      |> replace_columns(
         StatementDescription(parameters: [], columns: [
-          column_description.new("small", 1),
+          new("small", 1),
         ]),
-        [normalize_inputs.type_named("int2")],
+        [type_named("int2")],
         [],
       )
       |> should
@@ -128,12 +130,12 @@ pub fn unit_tests() -> TestSuite {
       fn() {
         // Act and assert
         secrets()
-        |> secrets.column("token", codec.text, with: "token-redacted")
-        |> secrets.replace_columns(
+        |> column("token", codec.text, with: "token-redacted")
+        |> replace_columns(
           StatementDescription(parameters: [], columns: [
-            column_description.new("token", 2),
+            new("token", 2),
           ]),
-          [normalize_inputs.type_named("text")],
+          [type_named("text")],
           [],
         )
         |> should
@@ -154,10 +156,10 @@ pub fn unit_tests() -> TestSuite {
 pub fn tests() -> TestSuite {
   unit_context.describe(
     "secrets on PostgreSQL 16 to 19",
-    context.setup(server_pools.start, teardown: server_pools.stop),
-    list.map(server_versions.all(), fn(version) {
-      group(server_versions.group_name(version), [
-        before_all(server_pools.choose_version(version)),
+    setup(start, teardown: stop),
+    map(all(), fn(version) {
+      group(group_name(version), [
+        before_all(choose_version(version)),
         unit_context.it(
           "the SQL of an error has the text secrets replaced",
           fn(pools) {

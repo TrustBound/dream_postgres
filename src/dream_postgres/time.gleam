@@ -1,8 +1,8 @@
 //// The Gleam values of PostgreSQL's time types that `gleam_time` does not
 //// have. Dates, times of day and timestamps use `gleam_time`'s own types.
 
-import gleam/int
-import gleam/string
+import gleam/int.{absolute_value, to_string}
+import gleam/string.{drop_end, ends_with, pad_start}
 import gleam/time/calendar.{type TimeOfDay}
 
 /// An `interval`, as PostgreSQL stores it: months, days and microseconds,
@@ -44,7 +44,7 @@ pub fn interval_to_string(interval: Interval) -> String {
       text
       <> part_space(text)
       <> clock_sign(microseconds, after_negative)
-      <> clock_text(int.absolute_value(microseconds))
+      <> clock_text(absolute_value(microseconds))
   }
 }
 
@@ -62,7 +62,7 @@ fn with_interval_part(
       text
         <> part_space(text)
         <> plus_after_negative(value, after_negative)
-        <> int.to_string(value)
+        <> to_string(value)
         <> " "
         <> unit
         <> plural_ending(value),
@@ -113,7 +113,7 @@ fn clock_text(microseconds: Int) -> String {
 }
 
 fn two_digits(value: Int) -> String {
-  string.pad_start(int.to_string(value), to: 2, with: "0")
+  pad_start(to_string(value), to: 2, with: "0")
 }
 
 // The microseconds of a second, without the zeros at the end.
@@ -122,8 +122,8 @@ fn fraction_text(microseconds: Int) -> String {
     0 -> ""
     _ ->
       "."
-      <> without_trailing_zeros(string.pad_start(
-        int.to_string(microseconds),
+      <> without_trailing_zeros(pad_start(
+        to_string(microseconds),
         to: 6,
         with: "0",
       ))
@@ -131,8 +131,8 @@ fn fraction_text(microseconds: Int) -> String {
 }
 
 fn without_trailing_zeros(digits: String) -> String {
-  case string.ends_with(digits, "0") {
-    True -> without_trailing_zeros(string.drop_end(digits, 1))
+  case ends_with(digits, "0") {
+    True -> without_trailing_zeros(drop_end(digits, 1))
     False -> digits
   }
 }

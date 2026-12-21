@@ -3,9 +3,9 @@
 //// The type is opaque, so a value of it always holds valid JSON: it is made
 //// from a `gleam/json` value, or from a text that parses.
 
-import gleam/dynamic/decode.{type Decoder}
-import gleam/json
-import gleam/result
+import gleam/dynamic/decode.{type Decoder, dynamic}
+import gleam/json.{type DecodeError, parse, to_string}
+import gleam/result.{replace}
 
 /// A valid JSON document.
 pub opaque type Json {
@@ -17,13 +17,13 @@ pub const null = Json("null")
 
 /// The document of a `gleam/json` value.
 pub fn gleam_json_to_json(value: json.Json) -> Json {
-  Json(json.to_string(value))
+  Json(to_string(value))
 }
 
 /// The document of a text, if the text is valid JSON.
-pub fn parse_json(text: String) -> Result(Json, json.DecodeError) {
-  json.parse(text, decode.dynamic)
-  |> result.replace(Json(text))
+pub fn parse_json(text: String) -> Result(Json, DecodeError) {
+  parse(text, dynamic)
+  |> replace(Json(text))
 }
 
 /// The text of a document.
@@ -32,9 +32,6 @@ pub fn json_to_string(value: Json) -> String {
 }
 
 /// Decodes a document with a `gleam/dynamic/decode` decoder.
-pub fn decode_json(
-  value: Json,
-  decoder: Decoder(a),
-) -> Result(a, json.DecodeError) {
-  json.parse(value.text, decoder)
+pub fn decode_json(value: Json, decoder: Decoder(a)) -> Result(a, DecodeError) {
+  parse(value.text, decoder)
 }

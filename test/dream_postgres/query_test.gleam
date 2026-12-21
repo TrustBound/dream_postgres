@@ -1,11 +1,13 @@
 //// Queries: the builder, and the check and write of the parameters.
 
-import dream_postgres/codec.{codec_to_hidden}
+import dream_postgres/codec.{codec_to_hidden, int, nullable}
 import dream_postgres/error.{
   EncodeFailed, ParameterCountMismatch, ParameterTypeMismatch,
 }
 import dream_postgres/internal/driver/message.{BinaryFormat}
-import dream_postgres/internal/query/definition.{WrittenParameters}
+import dream_postgres/internal/query/definition.{
+  WrittenParameters, parameter_count,
+}
 import dream_postgres/query.{
   get_statement_name, get_statement_parameters, get_statement_sql, named,
   parameter, query,
@@ -16,7 +18,7 @@ import dream_test/matchers.{
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/type_catalog
+import fixtures/type_catalog.{int2, int4}
 import gleam/option.{None}
 import matchers/write_parameters.{write_parameters}
 
@@ -67,7 +69,7 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject =
           query("SELECT $1, $2")
-          |> parameter(codec.int, 7)
+          |> parameter(int, 7)
           |> parameter(codec.text, "seven")
 
         // Act
@@ -128,15 +130,12 @@ pub fn tests() -> TestSuite {
           definition.query(
             "INSERT INTO posts (user_id, body, score) VALUES ($1, $2, $3)",
           )
-          |> definition.parameter(codec_to_hidden(codec.int), 7)
-          |> definition.parameter(
-            codec_to_hidden(codec.nullable(codec.text)),
-            None,
-          )
+          |> definition.parameter(codec_to_hidden(int), 7)
+          |> definition.parameter(codec_to_hidden(nullable(codec.text)), None)
           |> definition.parameter(codec_to_hidden(codec.numeric), "9.5")
 
         // Act
-        let count = definition.parameter_count(subject)
+        let count = parameter_count(subject)
 
         // Assert
         count
@@ -154,18 +153,15 @@ pub fn tests() -> TestSuite {
             definition.query(
               "INSERT INTO posts (user_id, body, score) VALUES ($1, $2, $3)",
             )
-            |> definition.parameter(codec_to_hidden(codec.int), 7)
-            |> definition.parameter(
-              codec_to_hidden(codec.nullable(codec.text)),
-              None,
-            )
+            |> definition.parameter(codec_to_hidden(int), 7)
+            |> definition.parameter(codec_to_hidden(nullable(codec.text)), None)
             |> definition.parameter(codec_to_hidden(codec.numeric), "9.5")
 
           // Act and assert
           subject
           |> should
           |> write_parameters([
-            type_catalog.int4(),
+            int4(),
             type_catalog.text(),
             type_catalog.numeric(),
           ])
@@ -190,7 +186,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         subject
         |> should
-        |> write_parameters([type_catalog.int4(), type_catalog.int4()])
+        |> write_parameters([int4(), int4()])
         |> be_error()
         |> be_equal(ParameterCountMismatch(expected: 2, got: 0))
         |> or_fail_with("Expected a count mismatch of 2 expected and 0 given")
@@ -201,17 +197,14 @@ pub fn tests() -> TestSuite {
           definition.query(
             "INSERT INTO posts (user_id, body, score) VALUES ($1, $2, $3)",
           )
-          |> definition.parameter(codec_to_hidden(codec.int), 7)
-          |> definition.parameter(
-            codec_to_hidden(codec.nullable(codec.text)),
-            None,
-          )
+          |> definition.parameter(codec_to_hidden(int), 7)
+          |> definition.parameter(codec_to_hidden(nullable(codec.text)), None)
           |> definition.parameter(codec_to_hidden(codec.numeric), "9.5")
 
         // Act and assert
         subject
         |> should
-        |> write_parameters([type_catalog.int4()])
+        |> write_parameters([int4()])
         |> be_error()
         |> be_equal(ParameterCountMismatch(expected: 1, got: 3))
         |> or_fail_with("Expected a count mismatch of 1 expected and 3 given")
@@ -222,19 +215,16 @@ pub fn tests() -> TestSuite {
           definition.query(
             "INSERT INTO posts (user_id, body, score) VALUES ($1, $2, $3)",
           )
-          |> definition.parameter(codec_to_hidden(codec.int), 7)
-          |> definition.parameter(
-            codec_to_hidden(codec.nullable(codec.text)),
-            None,
-          )
+          |> definition.parameter(codec_to_hidden(int), 7)
+          |> definition.parameter(codec_to_hidden(nullable(codec.text)), None)
           |> definition.parameter(codec_to_hidden(codec.numeric), "9.5")
 
         // Act and assert
         subject
         |> should
         |> write_parameters([
-          type_catalog.int4(),
-          type_catalog.int4(),
+          int4(),
+          int4(),
           type_catalog.numeric(),
         ])
         |> be_error()
@@ -249,12 +239,12 @@ pub fn tests() -> TestSuite {
         // Arrange
         let subject =
           definition.query("SELECT $1")
-          |> definition.parameter(codec_to_hidden(codec.int), 40_000)
+          |> definition.parameter(codec_to_hidden(int), 40_000)
 
         // Act and assert
         subject
         |> should
-        |> write_parameters([type_catalog.int2()])
+        |> write_parameters([int2()])
         |> be_error()
         |> be_equal(EncodeFailed(
           position: 1,

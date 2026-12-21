@@ -53,7 +53,7 @@ import dream_postgres/config.{
   type Config, type ServerNotice, get_connection_settings, request_deadline,
   server_text_connection_config,
 }
-import dream_postgres/error.{type PostgresError}
+import dream_postgres/error.{type PostgresError, ConnectFailed}
 import dream_postgres/internal/driver/connection
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/connection/event.{type ConnectError}
@@ -71,10 +71,10 @@ import dream_postgres/internal/query/driver_executor.{
   type Endpoint, Endpoint, connect_failure_of, prepare_error_reason,
 }
 import dream_postgres/raw.{type StatementDescription}
-import gleam/erlang/process.{type Subject}
-import gleam/list
+import gleam/erlang/process.{type Subject, new_subject, receive}
+import gleam/list.{reverse}
 import gleam/option.{None, Some}
-import gleam/result
+import gleam/result.{map_error, try}
 
 /// A connection whose texts are the server's own bytes. Use it from the
 /// process that started it: its notices come to that process.
@@ -112,17 +112,17 @@ pub fn start_connection(
   config: Config,
   options options: String,
 ) -> Result(ServerTextConnection, Error(PostgresError)) {
-  let notices = process.new_subject()
+  let notices = new_subject()
   let settings = get_connection_settings(config)
   let endpoint = Endpoint(host: settings.host, port: settings.port)
-  use connection_config <- result.try(server_text_connection_config(
+  use connection_config <- try(server_text_connection_config(
     config,
     options,
     notices,
   ))
-  use started <- result.try(
+  use started <- try(
     connection.start(connection_config)
-    |> result.map_error(start_failure(_, endpoint)),
+    |> map_error(start_failure(_, endpoint)),
   )
   Ok(ServerTextConnection(
     connection: started,
@@ -146,9 +146,9 @@ pub fn describe(
   sql: BitArray,
 ) -> Result(Described, Error(PostgresError)) {
   let _earlier_notices = received_notices(connection.notices, [])
-  use description <- result.try(
+  use description <- try(
     describe_current(connection.connection, statement(sql), connection.deadline)
-    |> result.map_error(describe_failure(_, connection.endpoint, sql)),
+    |> map_error(describe_failure(_, connection.endpoint, sql)),
   )
   Ok(Described(description:, notices: received_notices(connection.notices, [])))
 }
@@ -165,9 +165,9 @@ fn received_notices(
   notices: Subject(ServerNotice(BitArray)),
   received: List(ServerNotice(BitArray)),
 ) -> List(ServerNotice(BitArray)) {
-  case process.receive(notices, 0) {
+  case receive(notices, 0) {
     Ok(notice) -> received_notices(notices, [notice, ..received])
-    Error(Nil) -> list.reverse(received)
+    Error(Nil) -> reverse(received)
   }
 }
 
@@ -181,7 +181,7 @@ fn start_failure(
     endpoint.port,
     text_with_replacements,
   )
-  |> error.ConnectFailed
+  |> ConnectFailed
   |> failure_with_no_query
 }
 

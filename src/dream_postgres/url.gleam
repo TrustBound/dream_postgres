@@ -14,9 +14,10 @@ import dream_postgres/error.{
 import dream_postgres/internal/error/failure.{failure_with_no_query}
 import dream_postgres/internal/url/database_url.{
   type DatabaseUrl, type RootCertificate, type SslMode, DefaultRootCertificate,
-  RootCertificateFile, SystemRootCertificate,
+  Disable, Prefer, Require, RootCertificateFile, SystemRootCertificate, VerifyCa,
+  VerifyFull, parse,
 }
-import gleam/result
+import gleam/result.{map_error, try}
 
 /// The config of a `postgres://` or `postgresql://` URL, read as libpq
 /// reads it:
@@ -71,15 +72,15 @@ import gleam/result
 /// }
 /// ```
 pub fn parse_database_url(url: String) -> Result(Config, Error(PostgresError)) {
-  database_url.parse(url)
-  |> result.try(config_of_url)
-  |> result.map_error(fn(fault) {
+  parse(url)
+  |> try(config_of_url)
+  |> map_error(fn(fault) {
     failure_with_no_query(InvalidConfig(InvalidDatabaseUrl(fault:)))
   })
 }
 
 fn config_of_url(url: DatabaseUrl) -> Result(Config, UrlFault) {
-  use url_tls <- result.try(tls_of_url(url))
+  use url_tls <- try(tls_of_url(url))
   Ok(config_with_url_parts(
     host: url.host,
     port: url.port,
@@ -91,10 +92,7 @@ fn config_of_url(url: DatabaseUrl) -> Result(Config, UrlFault) {
 }
 
 fn tls_of_url(url: DatabaseUrl) -> Result(Tls, UrlFault) {
-  use checked_tls <- result.try(certificate_tls(
-    url.ssl_mode,
-    url.root_certificate,
-  ))
+  use checked_tls <- try(certificate_tls(url.ssl_mode, url.root_certificate))
   negotiated_tls(checked_tls, url.direct_negotiation)
 }
 
@@ -104,31 +102,29 @@ fn certificate_tls(
   root_certificate: RootCertificate,
 ) -> Result(Tls, UrlFault) {
   case mode, root_certificate {
-    database_url.Disable, DefaultRootCertificate -> Ok(TlsOff)
-    database_url.Prefer, DefaultRootCertificate -> Ok(TlsPreferred)
-    database_url.Require, DefaultRootCertificate ->
-      Ok(required_tls(NoCertificateCheck))
-    database_url.VerifyCa, DefaultRootCertificate ->
+    Disable, DefaultRootCertificate -> Ok(TlsOff)
+    Prefer, DefaultRootCertificate -> Ok(TlsPreferred)
+    Require, DefaultRootCertificate -> Ok(required_tls(NoCertificateCheck))
+    VerifyCa, DefaultRootCertificate ->
       Ok(required_tls(CheckAuthority(SystemAuthorities)))
-    database_url.Require, RootCertificateFile(path:)
-    | database_url.VerifyCa, RootCertificateFile(path:)
+    Require, RootCertificateFile(path:)
+    | VerifyCa, RootCertificateFile(path:)
     -> Ok(required_tls(CheckAuthority(AuthorityFile(path))))
-    database_url.VerifyFull, DefaultRootCertificate
-    | database_url.VerifyFull, SystemRootCertificate
-    -> Ok(required_tls(CheckAuthorityAndHost(SystemAuthorities)))
-    database_url.VerifyFull, RootCertificateFile(path:) ->
+    VerifyFull, DefaultRootCertificate | VerifyFull, SystemRootCertificate ->
+      Ok(required_tls(CheckAuthorityAndHost(SystemAuthorities)))
+    VerifyFull, RootCertificateFile(path:) ->
       Ok(required_tls(CheckAuthorityAndHost(AuthorityFile(path))))
-    database_url.Disable, RootCertificateFile(..) ->
+    Disable, RootCertificateFile(..) ->
       Error(RootCertificateNeedsCertificateCheck(mode: "disable"))
-    database_url.Prefer, RootCertificateFile(..) ->
+    Prefer, RootCertificateFile(..) ->
       Error(RootCertificateNeedsCertificateCheck(mode: "prefer"))
-    database_url.Disable, SystemRootCertificate ->
+    Disable, SystemRootCertificate ->
       Error(SystemRootCertificateNeedsVerifyFull(mode: "disable"))
-    database_url.Prefer, SystemRootCertificate ->
+    Prefer, SystemRootCertificate ->
       Error(SystemRootCertificateNeedsVerifyFull(mode: "prefer"))
-    database_url.Require, SystemRootCertificate ->
+    Require, SystemRootCertificate ->
       Error(SystemRootCertificateNeedsVerifyFull(mode: "require"))
-    database_url.VerifyCa, SystemRootCertificate ->
+    VerifyCa, SystemRootCertificate ->
       Error(SystemRootCertificateNeedsVerifyFull(mode: "verify-ca"))
   }
 }

@@ -13,15 +13,17 @@ import dream_postgres/internal/driver/connection/settings.{type ConnectionConfig
 import dream_postgres/internal/driver/connection/state.{
   type Current, type State, Current, Open, State,
 }
-import dream_postgres/internal/driver/deadline
+import dream_postgres/internal/driver/deadline.{from_now, time_left}
 import dream_postgres/internal/driver/encode.{encode}
 import dream_postgres/internal/driver/login.{type CancelKey}
 import dream_postgres/internal/driver/message.{
   type BackendMessage, CancelRequest, ErrorResponse,
 }
 import dream_postgres/internal/driver/session_text.{utf8_text}
-import dream_postgres/internal/driver/transport.{ReceiveFailed, SocketClosed}
-import gleam/erlang/process.{type Subject}
+import dream_postgres/internal/driver/transport.{
+  type Connection, ReceiveFailed, SocketClosed, close, connect, receive,
+}
+import gleam/erlang/process.{type Subject, send_after, spawn_unlinked}
 import gleam/option.{None, Some}
 import gleam/result.{map_error, try}
 
@@ -30,7 +32,7 @@ import gleam/result.{map_error, try}
 pub fn for_current(
   state: State(text),
   id: Int,
-  action: fn(State(text), transport.Connection, Current) -> State(text),
+  action: fn(State(text), Connection, Current) -> State(text),
 ) -> State(text) {
   case state.current, state.link {
     Some(current), Open(socket:, ..) if current.id == id ->
@@ -43,7 +45,7 @@ pub fn for_current(
 /// others fail because the process closed the connection after it.
 pub fn lose_at_deadline(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   _current: Current,
 ) -> State(text) {
   end_link(
@@ -52,6 +54,43 @@ pub fn lose_at_deadline(
     running_error: DeadlinePassed(cancelled: False),
     end: ConnectionLost(ClosedAfterDeadline),
   )
+}
+
+pub fn start_cancel(
+  state: State(text),
+  socket: Connection,
+  current: Current,
+) -> State(text) {
+  let state =
+    State(..state, current: Some(Current(..current, deadline_passed: True)))
+  case state.cancel_key {
+    Some(key) -> {
+      spawn_unlinked(fn() {
+        cancel(state.config, key, state.subject, current.id)
+      })
+      let delay = state.config.cancel_timeout_milliseconds
+      send_after(state.subject, delay, CancelOver(current.id))
+      state
+    }
+    None -> lose_at_deadline(state, socket, current)
+  }
+}
+
+/// The server confirms a cancel with the error 57014.
+pub fn confirm_cancel(
+  state: State(text),
+  message: BackendMessage(text),
+) -> State(text) {
+  case message, state.current {
+    ErrorResponse(report), Some(current) if current.deadline_passed ->
+      State(
+        ..state,
+        current: Some(
+          Current(..current, cancel_confirmed: report.code == "57014"),
+        ),
+      )
+    _, _ -> state
+  }
 }
 
 /// Opens a new connection with the same settings, sends the CancelRequest,
@@ -79,55 +118,17 @@ fn send_cancel(
   // server does once it took the cancel, share that one deadline. So a
   // cancel that never gets an answer fails before the timeout of the
   // request.
-  let cancel_deadline =
-    deadline.from_now(config.cancel_timeout_milliseconds / 2)
+  let cancel_deadline = from_now(config.cancel_timeout_milliseconds / 2)
   use socket <- try(
-    transport.connect(config.transport, cancel_deadline)
+    connect(config.transport, cancel_deadline)
     |> map_error(CancelUnreachable),
   )
   let sent = transport.send(socket, request)
-  let closed = transport.receive(socket, deadline.time_left(cancel_deadline))
-  transport.close(socket)
+  let closed = receive(socket, time_left(cancel_deadline))
+  close(socket)
   use Nil <- try(sent |> map_error(CancelNotSent))
   case closed {
     Ok(_bytes) | Error(ReceiveFailed(SocketClosed)) -> Ok(Nil)
     Error(error) -> Error(CancelNotAnswered(error))
-  }
-}
-
-pub fn start_cancel(
-  state: State(text),
-  socket: transport.Connection,
-  current: Current,
-) -> State(text) {
-  let state =
-    State(..state, current: Some(Current(..current, deadline_passed: True)))
-  case state.cancel_key {
-    Some(key) -> {
-      process.spawn_unlinked(fn() {
-        cancel(state.config, key, state.subject, current.id)
-      })
-      let delay = state.config.cancel_timeout_milliseconds
-      process.send_after(state.subject, delay, CancelOver(current.id))
-      state
-    }
-    None -> lose_at_deadline(state, socket, current)
-  }
-}
-
-/// The server confirms a cancel with the error 57014.
-pub fn confirm_cancel(
-  state: State(text),
-  message: BackendMessage(text),
-) -> State(text) {
-  case message, state.current {
-    ErrorResponse(report), Some(current) if current.deadline_passed ->
-      State(
-        ..state,
-        current: Some(
-          Current(..current, cancel_confirmed: report.code == "57014"),
-        ),
-      )
-    _, _ -> state
   }
 }

@@ -8,8 +8,8 @@ import dream_postgres/internal/driver/pool/pool_failure.{
 import dream_postgres/internal/driver/sink.{type Sink}
 import gleam/bool.{guard}
 import gleam/option.{type Option}
-import gleam/otp/actor
-import gleam/string
+import gleam/otp/actor.{InitFailed}
+import gleam/string.{inspect}
 
 /// Everything a pool needs.
 pub type PoolConfig(attachment) {
@@ -77,5 +77,5 @@ pub fn check_health_check_interval(
 }
 
 pub fn setting_refused(error: StartError) -> actor.StartError {
-  actor.InitFailed(string.inspect(error))
+  InitFailed(inspect(error))
 }

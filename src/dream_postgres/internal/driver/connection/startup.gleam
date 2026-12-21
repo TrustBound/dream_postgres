@@ -5,29 +5,28 @@ import dream_postgres/internal/driver/connection/event.{
   LoginSocketFailed, LoginUndecodable, SetupTimedOut, TransportRefused,
 }
 import dream_postgres/internal/driver/connection/settings.{type ConnectionConfig}
-import dream_postgres/internal/driver/deadline.{type Deadline}
+import dream_postgres/internal/driver/deadline.{
+  type Deadline, from_now, has_passed, time_left,
+}
 import dream_postgres/internal/driver/decode.{decode_backend}
 import dream_postgres/internal/driver/login.{
   type LoginMessage, type LoginOutcome, type LoginStartError, type LoginState,
-  ChannelBindingRequiresTls, Continue, LoggedIn, encode_login_message,
-  login_session_text,
+  type LoginStep, ChannelBindingRequiresTls, Continue, LoggedIn,
+  encode_login_message, login_session_text, random_client_nonce, start,
 }
 import dream_postgres/internal/driver/message.{Decoded, NeedMoreBytes}
 import dream_postgres/internal/driver/transport.{
-  type ReceiveError, type TransportError, ConnectTimedOut, ReceiveFailed,
-  ReceiveTimedOut,
+  type Connection, type ReceiveError, type TransportError, ConnectTimedOut,
+  ReceiveFailed, ReceiveTimedOut, close, connect, receive, receive_next, send,
+  server_certificate,
 }
 import gleam/option.{None, Some}
-import gleam/result.{map_error, try}
+import gleam/result.{map_error, replace, try}
 
 /// A connection after the login: the socket, the bytes after the login's
 /// ReadyForQuery, and what the login gave.
 pub type Session(text) {
-  Session(
-    socket: transport.Connection,
-    bytes: BitArray,
-    outcome: LoginOutcome(text),
-  )
+  Session(socket: Connection, bytes: BitArray, outcome: LoginOutcome(text))
 }
 
 /// Connects and logs in, with the socket in passive mode. After it, the
@@ -35,15 +34,15 @@ pub type Session(text) {
 pub fn open_session(
   config: ConnectionConfig(text),
 ) -> Result(Session(text), ConnectError(text)) {
-  let setup_deadline = deadline.from_now(config.setup_timeout_milliseconds)
+  let setup_deadline = from_now(config.setup_timeout_milliseconds)
   use socket <- try(
-    transport.connect(config.transport, setup_deadline)
+    connect(config.transport, setup_deadline)
     |> map_error(setup_transport_error(_, setup_deadline)),
   )
   case log_in(socket, config, setup_deadline) {
     Ok(session) -> Ok(session)
     Error(error) -> {
-      transport.close(socket)
+      close(socket)
       Error(error)
     }
   }
@@ -56,30 +55,26 @@ fn setup_transport_error(
   error: TransportError,
   setup_deadline: Deadline,
 ) -> ConnectError(text) {
-  case error, deadline.has_passed(setup_deadline) {
+  case error, has_passed(setup_deadline) {
     ConnectTimedOut, True -> SetupTimedOut
     _, _ -> TransportRefused(error)
   }
 }
 
 fn log_in(
-  socket: transport.Connection,
+  socket: Connection,
   config: ConnectionConfig(text),
   setup_deadline: Deadline,
 ) -> Result(Session(text), ConnectError(text)) {
   use #(state, first) <- try(
-    login.start(
-      config.login,
-      login.random_client_nonce(),
-      transport.server_certificate(socket),
-    )
+    start(config.login, random_client_nonce(), server_certificate(socket))
     |> map_error(login_start_error),
   )
   use Nil <- try(send_login_message(socket, first))
   use session <- try(login_messages(socket, state, <<>>, setup_deadline))
-  transport.receive_next(socket)
+  receive_next(socket)
   |> map_error(LoginSocketFailed)
-  |> result.replace(session)
+  |> replace(session)
 }
 
 fn login_start_error(error: LoginStartError) -> ConnectError(text) {
@@ -89,7 +84,7 @@ fn login_start_error(error: LoginStartError) -> ConnectError(text) {
 }
 
 fn login_messages(
-  socket: transport.Connection,
+  socket: Connection,
   state: LoginState(text),
   bytes: BitArray,
   setup_deadline: Deadline,
@@ -105,8 +100,8 @@ fn login_messages(
 }
 
 fn login_step(
-  socket: transport.Connection,
-  step: login.LoginStep(text),
+  socket: Connection,
+  step: LoginStep(text),
   rest: BitArray,
   setup_deadline: Deadline,
 ) -> Result(Session(text), ConnectError(text)) {
@@ -122,13 +117,13 @@ fn login_step(
 }
 
 fn more_login_bytes(
-  socket: transport.Connection,
+  socket: Connection,
   state: LoginState(text),
   bytes: BitArray,
   setup_deadline: Deadline,
 ) -> Result(Session(text), ConnectError(text)) {
   use more <- try(
-    transport.receive(socket, deadline.time_left(setup_deadline))
+    receive(socket, time_left(setup_deadline))
     |> map_error(login_receive_error),
   )
   login_messages(socket, state, <<bytes:bits, more:bits>>, setup_deadline)
@@ -137,10 +132,10 @@ fn more_login_bytes(
 /// A login message cannot fail to encode: the login checks each value
 /// that it holds (see `login.encode_login_message`).
 fn send_login_message(
-  socket: transport.Connection,
+  socket: Connection,
   message: LoginMessage(text),
 ) -> Result(Nil, ConnectError(text)) {
-  transport.send(socket, encode_login_message(message))
+  send(socket, encode_login_message(message))
   |> map_error(LoginSendFailed)
 }
 

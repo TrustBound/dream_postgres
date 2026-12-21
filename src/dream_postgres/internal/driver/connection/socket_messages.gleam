@@ -13,7 +13,8 @@ import dream_postgres/internal/driver/connection/state.{
   type State, Lost, Open, State,
 }
 import dream_postgres/internal/driver/transport.{
-  BytesReceived, NotThisSocket, SocketClosed, SocketEnded,
+  type Connection, type SocketEvent, BytesReceived, NotThisSocket, SocketClosed,
+  SocketEnded,
 }
 import gleam/bool.{guard}
 import gleam/dynamic.{type Dynamic}
@@ -35,11 +36,22 @@ pub fn socket_message_received(
   }
 }
 
+pub fn receive_next(state: State(text)) -> State(text) {
+  use <- guard(paused(state), state)
+  case state.link {
+    Open(socket:, ..) ->
+      transport.receive_next(socket)
+      |> map_error(SocketFailed)
+      |> lose_on_error(state, socket, _)
+    Lost(..) -> state
+  }
+}
+
 fn socket_event(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   bytes: BitArray,
-  event: transport.SocketEvent,
+  event: SocketEvent,
 ) -> State(text) {
   case event {
     BytesReceived(more) ->
@@ -51,16 +63,5 @@ fn socket_event(
     transport.SocketFailed(error) ->
       lose(state, socket, ConnectionLost(SocketFailed(error)))
     NotThisSocket -> state
-  }
-}
-
-pub fn receive_next(state: State(text)) -> State(text) {
-  use <- guard(paused(state), state)
-  case state.link {
-    Open(socket:, ..) ->
-      transport.receive_next(socket)
-      |> map_error(SocketFailed)
-      |> lose_on_error(state, socket, _)
-    Lost(..) -> state
   }
 }

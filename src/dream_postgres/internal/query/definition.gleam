@@ -13,11 +13,11 @@ import dream_postgres/internal/codec/value_reading.{type TypeLookup}
 import dream_postgres/internal/driver/message.{
   type Format, BinaryFormat, TextFormat,
 }
-import dream_postgres/raw.{type Cell, type TypeDescription}
+import dream_postgres/raw.{type Cell, type TypeDescription, Binary, Null, Text}
 import gleam/dynamic.{type Dynamic}
-import gleam/list
+import gleam/list.{index_map, length, reverse, try_each, try_map, zip}
 import gleam/option.{type Option, None, Some}
-import gleam/result
+import gleam/result.{map_error, try}
 
 /// A query: the SQL, the parameters, and an optional name for errors and
 /// logs.
@@ -64,6 +64,25 @@ pub type Sensitivity {
   Secret
 }
 
+/// What a watched value did while it was checked and written.
+pub type WriteEvent {
+  /// The value was checked against the type of its parameter or column.
+  TypeChecked(type_description: TypeDescription)
+  /// The codec looked up a part type, such as the element type of an
+  /// array.
+  TypeLookedUp(type_description: TypeDescription)
+  /// The value was written to the cell.
+  Written(cell: Cell)
+  /// A secret value was written. The cell is not given, so a watcher
+  /// cannot keep it.
+  SecretWritten(codec_name: String)
+}
+
+/// The parameters of a query, written for the Bind message.
+pub type WrittenParameters {
+  WrittenParameters(formats: List(Format), values: List(Cell))
+}
+
 /// A query of the SQL, with no parameters yet.
 pub fn query(sql: String) -> Query {
   Query(sql:, name: None, parameters: [])
@@ -101,12 +120,12 @@ pub fn name(query: Query) -> Option(String) {
 
 /// The parameters of the query, `$1` first.
 pub fn values(query: Query) -> List(Value) {
-  list.reverse(query.parameters)
+  reverse(query.parameters)
 }
 
 /// The number of parameters of the query.
 pub fn parameter_count(query: Query) -> Int {
-  list.length(query.parameters)
+  length(query.parameters)
 }
 
 /// A value with its codec.
@@ -168,20 +187,6 @@ pub fn change_cell(
   }
 }
 
-/// What a watched value did while it was checked and written.
-pub type WriteEvent {
-  /// The value was checked against the type of its parameter or column.
-  TypeChecked(type_description: TypeDescription)
-  /// The codec looked up a part type, such as the element type of an
-  /// array.
-  TypeLookedUp(type_description: TypeDescription)
-  /// The value was written to the cell.
-  Written(cell: Cell)
-  /// A secret value was written. The cell is not given, so a watcher
-  /// cannot keep it.
-  SecretWritten(codec_name: String)
-}
-
 /// The value, with a watcher that gets each check, type lookup and write
 /// of it. The value checks and writes as before. The write of a secret
 /// value gives `SecretWritten`, with no cell.
@@ -211,13 +216,6 @@ pub fn watch(value: Value, watcher: fn(WriteEvent) -> Nil) -> Value {
   )
 }
 
-fn write_event(value: Value, cell: Cell) -> WriteEvent {
-  case value.sensitivity {
-    NotSecret -> Written(cell:)
-    Secret -> SecretWritten(codec_name: value.codec_name)
-  }
-}
-
 /// The name of the codec of a value.
 pub fn codec_name(value: Value) -> String {
   value.codec_name
@@ -238,11 +236,6 @@ pub fn read(value: Value, codec: Codec(a)) -> Result(a, ReadIssue) {
   }
 }
 
-/// The parameters of a query, written for the Bind message.
-pub type WrittenParameters {
-  WrittenParameters(formats: List(Format), values: List(Cell))
-}
-
 /// Checks each parameter's codec against the type the server gave it, in
 /// order, then writes each value.
 pub fn write_parameters(
@@ -261,13 +254,13 @@ pub fn check_values(
   types: List(TypeDescription),
   lookup: TypeLookup,
 ) -> Result(Nil, Reason) {
-  let expected = list.length(types)
-  let got = list.length(values)
-  use Nil <- result.try(case expected == got {
+  let expected = length(types)
+  let got = length(values)
+  use Nil <- try(case expected == got {
     True -> Ok(Nil)
     False -> Error(ParameterCountMismatch(expected:, got:))
   })
-  list.try_each(numbered_values(values, types), check_type(_, lookup))
+  try_each(numbered_values(values, types), check_type(_, lookup))
 }
 
 /// Checks and writes values against their types, in order. A composite
@@ -277,14 +270,21 @@ pub fn write_values(
   types: List(TypeDescription),
   lookup: TypeLookup,
 ) -> Result(WrittenParameters, Reason) {
-  use Nil <- result.try(check_values(values, types, lookup))
-  use cells <- result.try(
-    list.try_map(numbered_values(values, types), write_value(_, lookup)),
+  use Nil <- try(check_values(values, types, lookup))
+  use cells <- try(
+    try_map(numbered_values(values, types), write_value(_, lookup)),
   )
   let formats =
-    list.zip(values, cells)
+    zip(values, cells)
     |> list.map(fn(pair) { cell_format(pair.1, { pair.0 }.format) })
   Ok(WrittenParameters(formats:, values: cells))
+}
+
+fn write_event(value: Value, cell: Cell) -> WriteEvent {
+  case value.sensitivity {
+    NotSecret -> Written(cell:)
+    Secret -> SecretWritten(codec_name: value.codec_name)
+  }
 }
 
 // Each value with its type and its position, which counts from 1 like `$1`.
@@ -292,17 +292,17 @@ fn numbered_values(
   values: List(Value),
   types: List(TypeDescription),
 ) -> List(#(Int, Value, TypeDescription)) {
-  list.zip(values, types)
-  |> list.index_map(fn(pair, index) { #(index + 1, pair.0, pair.1) })
+  zip(values, types)
+  |> index_map(fn(pair, index) { #(index + 1, pair.0, pair.1) })
 }
 
 // The format of a written value is the format of its bytes. A NULL has no
 // bytes, and takes the codec's format.
 fn cell_format(value: Cell, codec_format: Format) -> Format {
   case value {
-    raw.Binary(..) -> BinaryFormat
-    raw.Text(..) -> TextFormat
-    raw.Null -> codec_format
+    Binary(..) -> BinaryFormat
+    Text(..) -> TextFormat
+    Null -> codec_format
   }
 }
 
@@ -328,5 +328,5 @@ fn write_value(
 ) -> Result(Cell, Reason) {
   let #(position, value, description) = numbered
   value.encode(description, lookup)
-  |> result.map_error(fn(reason) { EncodeFailed(position:, reason:) })
+  |> map_error(fn(reason) { EncodeFailed(position:, reason:) })
 }

@@ -8,9 +8,12 @@ import dream_test/matchers.{
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import fixtures/address_codec.{Address, address_codec}
+import fixtures/address_codec.{
+  Address, address_codec, main_street_in_lyon_bytes,
+  main_street_with_no_city_bytes,
+}
 import fixtures/label_codec.{label_codec}
-import fixtures/type_catalog
+import fixtures/type_catalog.{composite}
 import gleam/option.{None, Some}
 import matchers/accept_type.{accept_type}
 import matchers/decode_as.{decode_as}
@@ -32,7 +35,7 @@ pub fn tests() -> TestSuite {
     it("does not take a composite type of another name", fn() {
       // Arrange
       let place =
-        type_catalog.composite(90_201, "place", [
+        composite(90_201, "place", [
           #("street", 25),
           #("city", 25),
         ])
@@ -64,7 +67,7 @@ pub fn tests() -> TestSuite {
     it("does not take a type with another number of fields", fn() {
       // Arrange
       let three_fields =
-        type_catalog.composite(90_200, "address", [
+        composite(90_200, "address", [
           #("street", 25),
           #("city", 25),
           #("zip", 25),
@@ -80,7 +83,7 @@ pub fn tests() -> TestSuite {
     it("does not take a type with a field of an unknown type", fn() {
       // Arrange
       let unknown_field =
-        type_catalog.composite(90_200, "address", [
+        composite(90_200, "address", [
           #("street", 25),
           #("city", 999),
         ])
@@ -114,7 +117,7 @@ pub fn tests() -> TestSuite {
       |> should
       |> encode_as(address_codec(), type_catalog.address())
       |> be_ok()
-      |> be_equal(Binary(address_codec.main_street_in_lyon_bytes()))
+      |> be_equal(Binary(main_street_in_lyon_bytes()))
       |> or_fail_with("Expected the record of 1 Main St in Lyon")
     }),
     it("writes a NULL field", fn() {
@@ -126,13 +129,12 @@ pub fn tests() -> TestSuite {
       |> should
       |> encode_as(address_codec(), type_catalog.address())
       |> be_ok()
-      |> be_equal(Binary(address_codec.main_street_with_no_city_bytes()))
+      |> be_equal(Binary(main_street_with_no_city_bytes()))
       |> or_fail_with("Expected the record of 1 Main St with a NULL city")
     }),
     it("refuses fields that do not match the type's fields", fn() {
       // Arrange
-      let one_field =
-        type_catalog.composite(90_200, "address", [#("street", 25)])
+      let one_field = composite(90_200, "address", [#("street", 25)])
 
       // Act and assert
       Address("1 Main St", None)
@@ -176,7 +178,7 @@ pub fn tests() -> TestSuite {
     }),
     it("reads a composite value", fn() {
       // Arrange
-      let cell = Binary(address_codec.main_street_in_lyon_bytes())
+      let cell = Binary(main_street_in_lyon_bytes())
 
       // Act and assert
       cell
@@ -188,7 +190,7 @@ pub fn tests() -> TestSuite {
     }),
     it("reads a NULL field", fn() {
       // Arrange
-      let cell = Binary(address_codec.main_street_with_no_city_bytes())
+      let cell = Binary(main_street_with_no_city_bytes())
 
       // Act and assert
       cell
@@ -289,13 +291,13 @@ pub fn tests() -> TestSuite {
     it("refuses a type with a field of an unknown type", fn() {
       // Arrange
       let unknown_field =
-        type_catalog.composite(90_200, "address", [
+        composite(90_200, "address", [
           #("street", 25),
           #("city", 999),
         ])
 
       // Act and assert
-      Binary(address_codec.main_street_in_lyon_bytes())
+      Binary(main_street_in_lyon_bytes())
       |> should
       |> decode_as(address_codec(), unknown_field)
       |> be_error()

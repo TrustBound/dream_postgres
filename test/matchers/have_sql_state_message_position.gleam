@@ -2,7 +2,7 @@
 //// server error of a client error.
 
 import dream_errors.{type Error, get_message}
-import dream_postgres/error.{type PostgresError}
+import dream_postgres/error.{type PostgresError, get_server_error}
 import dream_postgres/sql_state.{type SqlState}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
@@ -35,7 +35,7 @@ pub fn have_sql_state_message_position(
 fn parts_of(
   failure: Error(PostgresError),
 ) -> MatchResult(#(SqlState, String, Option(Int))) {
-  case error.get_server_error(failure) {
+  case get_server_error(failure) {
     Some(server_error) ->
       MatchOk(#(
         server_error.sql_state,

@@ -31,7 +31,8 @@
 import dream_postgres/internal/codec/array
 import dream_postgres/internal/codec/codec_type.{
   type Origin, type ReadIssue, NotSameType, OptionOrigin, accepts_function,
-  coerce, decode_function, encode_function, new, text_reading, wrapped_reading,
+  coerce, decode_function, encode_function, format, name, new, read,
+  text_reading, tid_codec, timestamp_codec, wrapped_reading,
 }
 import dream_postgres/internal/codec/hstore
 import dream_postgres/internal/codec/range as range_codecs
@@ -39,19 +40,19 @@ import dream_postgres/internal/codec/value_reading.{
   type DecodeIssue, Malformed, utf8_text,
 }
 import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
-import dream_postgres/internal/query/definition
+import dream_postgres/internal/query/definition.{type Value, value_of}
 import dream_postgres/range.{type Range}
 import dream_postgres/raw.{
   type Cell, type TypeDescription, Array, Base, Binary, Composite, Domain, Enum,
   Multirange, Null, Pseudo, Range, Text,
 }
-import gleam/bit_array
+import gleam/bit_array.{from_string}
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
-import gleam/list
+import gleam/list.{find, sort}
 import gleam/option.{type Option, None, Some}
-import gleam/result
-import gleam/string
+import gleam/result.{map_error, try}
+import gleam/string.{compare}
 
 /// A codec of the Gleam type `a`: it writes `a` as a PostgreSQL value, and
 /// reads it back.
@@ -75,7 +76,7 @@ pub opaque type Codec(a) {
 /// }
 /// ```
 pub fn get_codec_name(codec: Codec(a)) -> String {
-  codec_type.name(codec.hidden)
+  name(codec.hidden)
 }
 
 /// The hidden codec inside the codec, for the modules of this package.
@@ -133,9 +134,9 @@ pub fn nullable(inner: Codec(a)) -> Codec(Option(a)) {
   let inner_encode = encode_function(hidden_inner)
   let inner_decode = decode_function(hidden_inner)
   new(
-    name: "nullable " <> codec_type.name(hidden_inner),
+    name: "nullable " <> name(hidden_inner),
     gleam_type: "Option(" <> codec_type.gleam_type(hidden_inner) <> ")",
-    format: codec_type.format(hidden_inner),
+    format: format(hidden_inner),
     accepts: accepts_function(hidden_inner),
     encode: fn(value, description, lookup) {
       case value {
@@ -176,7 +177,7 @@ fn read_present(
   origin: Origin,
 ) -> Result(Option(a), ReadIssue) {
   case value {
-    Some(present) -> codec_type.read(inner, present, origin) |> result.map(Some)
+    Some(present) -> read(inner, present, origin) |> result.map(Some)
     None -> Ok(None)
   }
 }
@@ -240,7 +241,7 @@ pub fn enum(
       encode_enum_label(values, value, type_name)
     },
     decode: fn(value, _description, _lookup) {
-      use label <- result.try(utf8_text(value))
+      use label <- try(utf8_text(value))
       decode_enum_label(values, label)
     },
     placeholder: first.0,
@@ -260,8 +261,7 @@ fn accepts_enum(
   case description.kind {
     Enum(labels: database_labels) ->
       description.name == type_name
-      && list.sort(database_labels, string.compare)
-      == list.sort(labels, string.compare)
+      && sort(database_labels, compare) == sort(labels, compare)
     Base
     | Composite(..)
     | Domain(..)
@@ -278,7 +278,7 @@ fn encode_enum_label(
   type_name: String,
 ) -> Result(Cell, String) {
   enum_label(values, value, type_name)
-  |> result.map(fn(label) { Binary(bit_array.from_string(label)) })
+  |> result.map(fn(label) { Binary(from_string(label)) })
 }
 
 fn enum_label(
@@ -286,7 +286,7 @@ fn enum_label(
   value: a,
   type_name: String,
 ) -> Result(String, String) {
-  case list.find(values, fn(pair) { pair.0 == value }) {
+  case find(values, fn(pair) { pair.0 == value }) {
     Ok(#(_, label)) -> Ok(label)
     Error(Nil) -> Error("the value is not one of the labels of " <> type_name)
   }
@@ -296,14 +296,14 @@ fn decode_enum_label(
   values: List(#(a, String)),
   label: String,
 ) -> Result(a, DecodeIssue) {
-  parse_enum_label(values, label) |> result.map_error(Malformed)
+  parse_enum_label(values, label) |> map_error(Malformed)
 }
 
 fn parse_enum_label(
   values: List(#(a, String)),
   label: String,
 ) -> Result(a, String) {
-  case list.find(values, fn(pair) { pair.1 == label }) {
+  case find(values, fn(pair) { pair.1 == label }) {
     Ok(#(found, _)) -> Ok(found)
     Error(Nil) -> Error("the label " <> label <> " is not a label of the codec")
   }
@@ -359,11 +359,11 @@ pub fn custom(
     format: TextFormat,
     accepts: fn(description, _lookup) { description.name == type_name },
     encode: fn(value, _description, _lookup) {
-      Ok(Text(bit_array.from_string(to_text(value))))
+      Ok(Text(from_string(to_text(value))))
     },
     decode: fn(value, _description, _lookup) {
-      use text <- result.try(utf8_text(value))
-      from_text(text) |> result.map_error(Malformed)
+      use text <- try(utf8_text(value))
+      from_text(text) |> map_error(Malformed)
     },
     placeholder:,
     reading: text_reading(custom_text(to_text, _), from_text),
@@ -443,7 +443,7 @@ pub const time_with_offset = Codec(hidden: codec_type.time_with_offset)
 
 /// `timestamp`, as `gleam_time`'s `Timestamp`, read as UTC. A value is
 /// rounded to the nearest microsecond, as PostgreSQL stores it.
-pub const timestamp = Codec(hidden: codec_type.timestamp_codec)
+pub const timestamp = Codec(hidden: timestamp_codec)
 
 /// `timestamp`, as a `MaybeInfinite(Timestamp)`, which holds `infinity` too.
 pub const timestamp_or_infinite = Codec(hidden: codec_type.timestamp_or_infinite)
@@ -475,7 +475,7 @@ pub const mac_address = Codec(hidden: codec_type.mac_address)
 pub const bit_string = Codec(hidden: codec_type.bit_string)
 
 /// `tid`, as a `Tid`.
-pub const tid = Codec(hidden: codec_type.tid_codec)
+pub const tid = Codec(hidden: tid_codec)
 
 /// The extension type `hstore`, as a `Dict` of keys to values that can be
 /// NULL. A function, because a constant cannot hold a `Dict`.
@@ -563,18 +563,18 @@ pub const sparse_vector = Codec(hidden: codec_type.sparse_vector)
 /// A field of a composite value, with its codec, for the `write` function
 /// of `composite`.
 pub opaque type Field {
-  Field(hidden: definition.Value)
+  Field(hidden: Value)
 }
 
 /// The hidden value inside the field, for the modules of this package.
 @internal
-pub fn field_to_hidden(field: Field) -> definition.Value {
+pub fn field_to_hidden(field: Field) -> Value {
   field.hidden
 }
 
 /// The field of a hidden value, for the modules of this package.
 @internal
-pub fn hidden_to_field(hidden: definition.Value) -> Field {
+pub fn hidden_to_field(hidden: Value) -> Field {
   Field(hidden:)
 }
 
@@ -582,7 +582,7 @@ pub fn hidden_to_field(hidden: definition.Value) -> Field {
 /// the order of the type's fields. `row.composite` writes a value as its
 /// fields.
 pub fn field(codec: Codec(a), value: a) -> Field {
-  definition.value_of(codec.hidden, value)
+  value_of(codec.hidden, value)
   |> Field
 }
 
@@ -592,7 +592,7 @@ pub fn field(codec: Codec(a), value: a) -> Field {
 pub fn write_hidden_fields(
   value: a,
   to_fields: fn(a) -> List(Field),
-) -> List(definition.Value) {
+) -> List(Value) {
   value
   |> to_fields
   |> list.map(field_to_hidden)

@@ -2,7 +2,7 @@
 //// format: the bytes that numeric_in and numeric_send give for a text, and
 //// the text that numeric_recv and numeric_out give for the bytes.
 
-import dream_postgres/codec
+import dream_postgres/codec.{codec_to_hidden, get_codec_placeholder}
 import dream_postgres/internal/codec/codec_type
 import dream_postgres/internal/codec/value_reading.{Malformed, NullValue}
 import dream_postgres/internal/driver/message.{BinaryFormat}
@@ -13,8 +13,8 @@ import dream_test/matchers.{
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import fixtures/numeric_examples.{negative_sign, numeric_value, positive_sign}
-import fixtures/type_catalog
-import gleam/string
+import fixtures/type_catalog.{int4}
+import gleam/string.{repeat}
 import matchers/accept_type.{accept_type}
 import matchers/be_repeated_text.{be_repeated_text}
 import matchers/decode_as.{decode_as}
@@ -41,7 +41,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.int4())
+        |> accept_type(int4())
         |> be_false()
         |> or_fail_with("Expected the numeric codec to refuse int4")
       }),
@@ -50,7 +50,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.numeric
 
         // Act
-        let format = codec_type.format(codec.codec_to_hidden(subject))
+        let format = codec_type.format(codec_to_hidden(subject))
 
         // Assert
         format
@@ -63,7 +63,7 @@ pub fn tests() -> TestSuite {
         let subject = codec.numeric
 
         // Act
-        let placeholder = codec.get_codec_placeholder(subject)
+        let placeholder = get_codec_placeholder(subject)
 
         // Assert
         placeholder
@@ -1284,7 +1284,7 @@ pub fn tests() -> TestSuite {
         "refuses a hexadecimal integer of more than 131072 decimal digits",
         fn() {
           // Arrange
-          let huge_hexadecimal = "0x" <> string.repeat("F", 109_000)
+          let huge_hexadecimal = "0x" <> repeat("F", 109_000)
 
           // Act and assert
           huge_hexadecimal

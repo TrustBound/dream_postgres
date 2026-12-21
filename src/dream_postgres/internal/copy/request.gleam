@@ -7,14 +7,14 @@
 //// An interceptor that must see each row adds a watcher.
 
 import dream_postgres/error.{type Reason}
-import dream_postgres/internal/copy/binary_format
+import dream_postgres/internal/copy/binary_format.{quote_identifier}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/query/definition.{type Value}
 import dream_postgres/internal/query/query_end.{type QueryEnd}
 import dream_postgres/internal/secrets.{type Secrets}
 import dream_postgres/raw.{type Cell}
-import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/list.{append}
+import gleam/option.{type Option, None, Some, map}
 
 /// The table that a `copy_from` stores its rows in.
 pub opaque type Table {
@@ -24,45 +24,6 @@ pub opaque type Table {
   TableInSchema(schema: String, name: String)
 }
 
-/// A table found through the search path. The name is one identifier: a
-/// dot in it is part of the name.
-pub fn table(name: String) -> Table {
-  Table(name:)
-}
-
-/// A table in the schema. Each part is quoted on its own.
-pub fn table_in_schema(schema: String, name: String) -> Table {
-  TableInSchema(schema:, name:)
-}
-
-/// The name of the table, without its schema.
-pub fn table_name(table: Table) -> String {
-  case table {
-    Table(name:) -> name
-    TableInSchema(name:, ..) -> name
-  }
-}
-
-/// The schema of the table, or `None` for a table found through the
-/// search path.
-pub fn table_schema(table: Table) -> Option(String) {
-  case table {
-    Table(..) -> None
-    TableInSchema(schema:, ..) -> Some(schema)
-  }
-}
-
-/// The table as SQL, each part quoted as an identifier.
-pub fn table_sql(table: Table) -> String {
-  case table {
-    Table(name:) -> binary_format.quote_identifier(name)
-    TableInSchema(schema:, name:) ->
-      binary_format.quote_identifier(schema)
-      <> "."
-      <> binary_format.quote_identifier(name)
-  }
-}
-
 /// The rows of a `copy_from`, each made from a row of the app when it is
 /// needed. A feed can be read more than one time: each read makes the
 /// rows again from the start.
@@ -70,81 +31,10 @@ pub opaque type RowFeed {
   RowFeed(next: fn() -> Option(#(List(Value), RowFeed)))
 }
 
-/// The feed of the rows, each written with `write`.
-pub fn feed(rows: List(a), write: fn(a) -> List(Value)) -> RowFeed {
-  RowFeed(next: fn() {
-    case rows {
-      [] -> None
-      [row, ..rest] -> Some(#(write(row), feed(rest, write)))
-    }
-  })
-}
-
-/// The fields of the next row and the feed of the rows after it, or
-/// `None` after the last row.
-pub fn next_row(feed: RowFeed) -> Option(#(List(Value), RowFeed)) {
-  feed.next()
-}
-
-/// The feed with the fields of each row changed by `change`, which gets
-/// the number of the row, from 0, and its fields.
-pub fn map_rows(
-  feed: RowFeed,
-  change: fn(Int, List(Value)) -> List(Value),
-) -> RowFeed {
-  map_rows_from(feed, 0, change)
-}
-
-fn map_rows_from(
-  feed: RowFeed,
-  row_number: Int,
-  change: fn(Int, List(Value)) -> List(Value),
-) -> RowFeed {
-  RowFeed(next: fn() {
-    feed.next()
-    |> option.map(fn(next) {
-      #(
-        change(row_number, next.0),
-        map_rows_from(next.1, row_number + 1, change),
-      )
-    })
-  })
-}
-
 /// The rows of the answer to a `copy_to`: where they come from, and the
 /// watchers that see each of them.
 pub opaque type CopyRows {
   CopyRows(source: RowSource, watchers: List(RowWatcher))
-}
-
-/// The rows that come from the source, with the watchers that see each
-/// of them.
-pub fn copy_rows(source: RowSource, watchers: List(RowWatcher)) -> CopyRows {
-  CopyRows(source:, watchers:)
-}
-
-/// Where the rows come from.
-pub fn rows_source(rows: CopyRows) -> RowSource {
-  rows.source
-}
-
-/// The watchers of the rows, in the order they see each row.
-pub fn rows_watchers(rows: CopyRows) -> List(RowWatcher) {
-  rows.watchers
-}
-
-/// What `recorded` makes from the rows and the ending of a recording, or
-/// `database` when the rows come from a database.
-pub fn on_recorded(
-  rows: CopyRows,
-  recorded: fn(List(List(Cell)), Result(Nil, Reason)) -> a,
-  database: a,
-) -> a {
-  case rows.source {
-    RecordedRows(rows: recorded_rows, ending:) ->
-      recorded(recorded_rows, ending)
-    DatabaseRows(..) -> database
-  }
 }
 
 /// Where the rows of a `copy_to` come from.
@@ -179,9 +69,101 @@ pub type RowWatcher {
   )
 }
 
+/// A table found through the search path. The name is one identifier: a
+/// dot in it is part of the name.
+pub fn table(name: String) -> Table {
+  Table(name:)
+}
+
+/// A table in the schema. Each part is quoted on its own.
+pub fn table_in_schema(schema: String, name: String) -> Table {
+  TableInSchema(schema:, name:)
+}
+
+/// The name of the table, without its schema.
+pub fn table_name(table: Table) -> String {
+  case table {
+    Table(name:) -> name
+    TableInSchema(name:, ..) -> name
+  }
+}
+
+/// The schema of the table, or `None` for a table found through the
+/// search path.
+pub fn table_schema(table: Table) -> Option(String) {
+  case table {
+    Table(..) -> None
+    TableInSchema(schema:, ..) -> Some(schema)
+  }
+}
+
+/// The table as SQL, each part quoted as an identifier.
+pub fn table_sql(table: Table) -> String {
+  case table {
+    Table(name:) -> quote_identifier(name)
+    TableInSchema(schema:, name:) ->
+      quote_identifier(schema) <> "." <> quote_identifier(name)
+  }
+}
+
+/// The feed of the rows, each written with `write`.
+pub fn feed(rows: List(a), write: fn(a) -> List(Value)) -> RowFeed {
+  RowFeed(next: fn() {
+    case rows {
+      [] -> None
+      [row, ..rest] -> Some(#(write(row), feed(rest, write)))
+    }
+  })
+}
+
+/// The fields of the next row and the feed of the rows after it, or
+/// `None` after the last row.
+pub fn next_row(feed: RowFeed) -> Option(#(List(Value), RowFeed)) {
+  feed.next()
+}
+
+/// The feed with the fields of each row changed by `change`, which gets
+/// the number of the row, from 0, and its fields.
+pub fn map_rows(
+  feed: RowFeed,
+  change: fn(Int, List(Value)) -> List(Value),
+) -> RowFeed {
+  map_rows_from(feed, 0, change)
+}
+
+/// The rows that come from the source, with the watchers that see each
+/// of them.
+pub fn copy_rows(source: RowSource, watchers: List(RowWatcher)) -> CopyRows {
+  CopyRows(source:, watchers:)
+}
+
+/// Where the rows come from.
+pub fn rows_source(rows: CopyRows) -> RowSource {
+  rows.source
+}
+
+/// The watchers of the rows, in the order they see each row.
+pub fn rows_watchers(rows: CopyRows) -> List(RowWatcher) {
+  rows.watchers
+}
+
+/// What `recorded` makes from the rows and the ending of a recording, or
+/// `database` when the rows come from a database.
+pub fn on_recorded(
+  rows: CopyRows,
+  recorded: fn(List(List(Cell)), Result(Nil, Reason)) -> a,
+  database: a,
+) -> a {
+  case rows.source {
+    RecordedRows(rows: recorded_rows, ending:) ->
+      recorded(recorded_rows, ending)
+    DatabaseRows(..) -> database
+  }
+}
+
 /// The rows with one more watcher, after the watchers they have.
 pub fn watch(rows: CopyRows, watcher: RowWatcher) -> CopyRows {
-  CopyRows(..rows, watchers: list.append(rows.watchers, [watcher]))
+  CopyRows(..rows, watchers: append(rows.watchers, [watcher]))
 }
 
 /// The rows with the rows of a recording changed. The rows of a database
@@ -195,6 +177,22 @@ pub fn change_recorded_rows(
     fn(recorded, ending) { changed_recording(rows, change, recorded, ending) },
     rows,
   )
+}
+
+fn map_rows_from(
+  feed: RowFeed,
+  row_number: Int,
+  change: fn(Int, List(Value)) -> List(Value),
+) -> RowFeed {
+  RowFeed(next: fn() {
+    feed.next()
+    |> map(fn(next) {
+      #(
+        change(row_number, next.0),
+        map_rows_from(next.1, row_number + 1, change),
+      )
+    })
+  })
 }
 
 fn changed_recording(

@@ -23,7 +23,7 @@ import dream_postgres/internal/driver/connection/request_failure.{
   CopyUnencodable, DeadlinePassed, SimpleQueryRequestFailed,
 }
 import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
-import dream_postgres/internal/driver/connection/statement as connection_statement
+import dream_postgres/internal/driver/connection/statement.{statement}
 import dream_postgres/internal/driver/connection/status.{transaction_status}
 import dream_postgres/internal/driver/deadline.{Unbounded, Within}
 import dream_postgres/internal/driver/message.{
@@ -65,8 +65,8 @@ import fixtures/copy_callbacks.{
   suspend_at_first_row,
 }
 import fixtures/driver_tls.{verify_full}
-import gleam/bit_array
-import gleam/erlang/process.{type Subject}
+import gleam/bit_array.{from_string}
+import gleam/erlang/process.{type Subject, kill, new_subject, receive, send}
 import gleam/int.{to_string}
 import gleam/list.{map, try_each}
 import gleam/option.{None, Some}
@@ -162,7 +162,7 @@ fn store_tests() -> List(ContextNode(Connection(String))) {
           let stored =
             copy_from(
               connection,
-              connection_statement.statement("COPY copied FROM STDIN"),
+              statement("COPY copied FROM STDIN"),
               Within(5000),
               send_three_rows,
             )
@@ -182,7 +182,7 @@ fn store_tests() -> List(ContextNode(Connection(String))) {
           let stored =
             copy_from(
               connection,
-              connection_statement.statement("COPY copied FROM STDIN"),
+              statement("COPY copied FROM STDIN"),
               Unbounded,
               send_three_rows,
             )
@@ -202,9 +202,7 @@ fn store_tests() -> List(ContextNode(Connection(String))) {
           let rows =
             run_simple_query(
               connection,
-              connection_statement.statement(
-                "SELECT id::text, name FROM copied ORDER BY id",
-              ),
+              statement("SELECT id::text, name FROM copied ORDER BY id"),
               Within(5000),
             )
 
@@ -229,7 +227,7 @@ fn store_tests() -> List(ContextNode(Connection(String))) {
       let rows =
         copy_to(
           connection,
-          connection_statement.statement(
+          statement(
             "COPY (SELECT n, 'r' || n FROM generate_series(1, 3) n) TO STDOUT",
           ),
           Within(5000),
@@ -249,7 +247,7 @@ fn store_tests() -> List(ContextNode(Connection(String))) {
       let rows =
         copy_to(
           connection,
-          connection_statement.statement(
+          statement(
             "COPY (SELECT n, 'r' || n FROM generate_series(1, 3) n) TO STDOUT",
           ),
           Unbounded,
@@ -269,9 +267,7 @@ fn store_tests() -> List(ContextNode(Connection(String))) {
       let sizes =
         copy_to(
           connection,
-          connection_statement.statement(
-            "COPY (SELECT repeat('x', 4000000)) TO STDOUT",
-          ),
+          statement("COPY (SELECT repeat('x', 4000000)) TO STDOUT"),
           Within(5000),
           [],
           collect_size,
@@ -298,7 +294,7 @@ fn both_ways_tests() -> List(ContextNode(Connection(String))) {
         let stored =
           copy_from(
             connection,
-            connection_statement.statement("COPY csv FROM STDIN (FORMAT csv)"),
+            statement("COPY csv FROM STDIN (FORMAT csv)"),
             Within(5000),
             send_csv,
           )
@@ -317,7 +313,7 @@ fn both_ways_tests() -> List(ContextNode(Connection(String))) {
           let rows =
             copy_to(
               connection,
-              connection_statement.statement("COPY csv TO STDOUT (FORMAT csv)"),
+              statement("COPY csv TO STDOUT (FORMAT csv)"),
               Within(5000),
               [],
               collect_row,
@@ -339,7 +335,7 @@ fn both_ways_tests() -> List(ContextNode(Connection(String))) {
         let stored =
           copy_from(
             connection,
-            connection_statement.statement("COPY b FROM STDIN (FORMAT binary)"),
+            statement("COPY b FROM STDIN (FORMAT binary)"),
             Within(5000),
             send_binary,
           )
@@ -361,7 +357,7 @@ fn both_ways_tests() -> List(ContextNode(Connection(String))) {
           let data =
             copy_to(
               connection,
-              connection_statement.statement("COPY b TO STDOUT (FORMAT binary)"),
+              statement("COPY b TO STDOUT (FORMAT binary)"),
               Within(5000),
               <<>>,
               append_row,
@@ -394,7 +390,7 @@ fn transaction_tests() -> List(ContextNode(Connection(String))) {
             let copied =
               copy_from(
                 connection,
-                connection_statement.statement("COPY kept FROM STDIN"),
+                statement("COPY kept FROM STDIN"),
                 Within(5000),
                 send_three_rows,
               )
@@ -419,7 +415,7 @@ fn transaction_tests() -> List(ContextNode(Connection(String))) {
           let count =
             run_simple_query(
               connection,
-              connection_statement.statement("SELECT count(*)::text FROM kept"),
+              statement("SELECT count(*)::text FROM kept"),
               Within(5000),
             )
 
@@ -446,7 +442,7 @@ fn transaction_tests() -> List(ContextNode(Connection(String))) {
         let failed =
           copy_from(
             connection,
-            connection_statement.statement("COPY failing FROM STDIN"),
+            statement("COPY failing FROM STDIN"),
             Within(5000),
             send_then_fail,
           )
@@ -490,7 +486,7 @@ fn committed_tests() -> List(ContextNode(Connection(String))) {
           let copied =
             copy_from(
               connection,
-              connection_statement.statement("COPY kept FROM STDIN"),
+              statement("COPY kept FROM STDIN"),
               Within(5000),
               send_three_rows,
             )
@@ -517,7 +513,7 @@ fn committed_tests() -> List(ContextNode(Connection(String))) {
           let count =
             run_simple_query(
               connection,
-              connection_statement.statement("SELECT count(*)::text FROM kept"),
+              statement("SELECT count(*)::text FROM kept"),
               Within(5000),
             )
 
@@ -549,7 +545,7 @@ fn refusal_tests() -> List(ContextNode(Connection(String))) {
           let refused =
             copy_from(
               connection,
-              connection_statement.statement("COPY refused FROM STDIN"),
+              statement("COPY refused FROM STDIN"),
               Within(5000),
               send_until_refused,
             )
@@ -576,9 +572,7 @@ fn refusal_tests() -> List(ContextNode(Connection(String))) {
             let count =
               run_simple_query(
                 connection,
-                connection_statement.statement(
-                  "SELECT count(*)::text FROM refused",
-                ),
+                statement("SELECT count(*)::text FROM refused"),
                 Within(5000),
               )
 
@@ -606,7 +600,7 @@ fn refusal_tests() -> List(ContextNode(Connection(String))) {
           let refused =
             copy_from(
               connection,
-              connection_statement.statement("COPY bad FROM STDIN"),
+              statement("COPY bad FROM STDIN"),
               Within(5000),
               send_bad_row,
             )
@@ -641,7 +635,7 @@ fn refusal_tests() -> List(ContextNode(Connection(String))) {
         let refused =
           copy_from(
             connection,
-            connection_statement.statement("COPY no_such_table FROM STDIN"),
+            statement("COPY no_such_table FROM STDIN"),
             Within(5000),
             send_three_rows,
           )
@@ -669,7 +663,7 @@ fn app_failure_tests() -> List(ContextNode(Connection(String))) {
         let failed =
           copy_from(
             connection,
-            connection_statement.statement("COPY abandoned FROM STDIN"),
+            statement("COPY abandoned FROM STDIN"),
             Within(5000),
             send_then_fail,
           )
@@ -692,9 +686,7 @@ fn app_failure_tests() -> List(ContextNode(Connection(String))) {
           let count =
             run_simple_query(
               connection,
-              connection_statement.statement(
-                "SELECT count(*)::text FROM abandoned",
-              ),
+              statement("SELECT count(*)::text FROM abandoned"),
               Within(5000),
             )
 
@@ -715,7 +707,7 @@ fn app_failure_tests() -> List(ContextNode(Connection(String))) {
       let failed =
         copy_to(
           connection,
-          connection_statement.statement(
+          statement(
             "COPY (SELECT n FROM generate_series(1, 100000) n) TO STDOUT",
           ),
           Within(5000),
@@ -742,11 +734,7 @@ fn app_failure_tests() -> List(ContextNode(Connection(String))) {
         fn(connection) {
           // Act
           let next =
-            run_simple_query(
-              connection,
-              connection_statement.statement("SELECT 7"),
-              Within(5000),
-            )
+            run_simple_query(connection, statement("SELECT 7"), Within(5000))
 
           // Assert
           next
@@ -768,7 +756,7 @@ fn no_copy_tests() -> List(ContextNode(Connection(String))) {
       let select =
         copy_from(
           connection,
-          connection_statement.statement("SELECT 1"),
+          statement("SELECT 1"),
           Within(5000),
           send_three_rows,
         )
@@ -801,7 +789,7 @@ fn no_copy_tests() -> List(ContextNode(Connection(String))) {
           let out =
             copy_from(
               connection,
-              connection_statement.statement("COPY other TO STDOUT"),
+              statement("COPY other TO STDOUT"),
               Within(5000),
               send_three_rows,
             )
@@ -831,7 +819,7 @@ fn no_copy_tests() -> List(ContextNode(Connection(String))) {
           let into =
             copy_to(
               connection,
-              connection_statement.statement("COPY other FROM STDIN"),
+              statement("COPY other FROM STDIN"),
               Within(5000),
               [],
               collect_row,
@@ -861,7 +849,7 @@ fn no_copy_tests() -> List(ContextNode(Connection(String))) {
           let count =
             run_simple_query(
               connection,
-              connection_statement.statement("SELECT count(*)::text FROM other"),
+              statement("SELECT count(*)::text FROM other"),
               Within(5000),
             )
 
@@ -888,14 +876,14 @@ fn memory_tests() -> List(ContextNode(Connection(String))) {
       )),
       it("keeps the memory flat while it loads 1,000,000 rows", fn(connection) {
         // Arrange
-        let peaks = process.new_subject()
+        let peaks = new_subject()
         let connection_pid = pid_of(connection)
 
         // Act
         let stored =
           copy_from(
             connection,
-            connection_statement.statement("COPY loaded FROM STDIN"),
+            statement("COPY loaded FROM STDIN"),
             Within(5000),
             load_chunks_sampling(_, connection_pid, peaks),
           )
@@ -918,7 +906,7 @@ fn memory_tests() -> List(ContextNode(Connection(String))) {
       let counted =
         copy_to(
           connection,
-          connection_statement.statement(
+          statement(
             "COPY (SELECT n, 'some text' FROM generate_series(1, 1000000) n) TO STDOUT",
           ),
           Within(60_000),
@@ -943,11 +931,7 @@ fn caller_tests() -> List(ContextNode(Connection(String))) {
       // Act
       send_stray_down(pid_of(connection))
       let next =
-        run_simple_query(
-          connection,
-          connection_statement.statement("SELECT 10"),
-          Within(5000),
-        )
+        run_simple_query(connection, statement("SELECT 10"), Within(5000))
 
       // Assert
       next
@@ -964,9 +948,7 @@ fn caller_tests() -> List(ContextNode(Connection(String))) {
         let copied =
           copy_to(
             connection,
-            connection_statement.statement(
-              "COPY (SELECT generate_series(1, 10)) TO STDOUT",
-            ),
+            statement("COPY (SELECT generate_series(1, 10)) TO STDOUT"),
             Within(5000),
             False,
             fn(stopped, row) { stop_at_first_row(stopped, row, connection) },
@@ -986,13 +968,13 @@ fn caller_tests() -> List(ContextNode(Connection(String))) {
       )),
       it("gives the count of a COPY whose app sent nothing", fn(connection) {
         // Arrange
-        let senders = process.new_subject()
+        let senders = new_subject()
 
         // Act
         let stored =
           copy_from(
             connection,
-            connection_statement.statement("COPY stale FROM STDIN"),
+            statement("COPY stale FROM STDIN"),
             Within(5000),
             keep_sender(_, senders),
           )
@@ -1007,7 +989,7 @@ fn caller_tests() -> List(ContextNode(Connection(String))) {
       it("refuses a chunk after its COPY ended", fn(connection) {
         // Act
         let late = {
-          let senders = process.new_subject()
+          let senders = new_subject()
           use _stored <- try(
             copy_rows_in(connection, "COPY stale FROM STDIN", keep_sender(
               _,
@@ -1038,7 +1020,7 @@ fn caller_tests() -> List(ContextNode(Connection(String))) {
           let refused =
             copy_from(
               connection,
-              connection_statement.statement("COPY again FROM STDIN"),
+              statement("COPY again FROM STDIN"),
               Within(5000),
               send_twice_after_error,
             )
@@ -1061,7 +1043,7 @@ fn caller_tests() -> List(ContextNode(Connection(String))) {
           let refused =
             copy_from(
               connection,
-              connection_statement.statement("COPY again FROM STDIN"),
+              statement("COPY again FROM STDIN"),
               Within(5000),
               send_twice_after_error,
             )
@@ -1086,7 +1068,7 @@ fn caller_tests() -> List(ContextNode(Connection(String))) {
         let refused =
           copy_from(
             connection,
-            connection_statement.statement("COPY t FROM STDIN\u{0000}"),
+            statement("COPY t FROM STDIN\u{0000}"),
             Within(5000),
             send_three_rows,
           )
@@ -1124,7 +1106,7 @@ fn session_end_tests(server: Server) -> ContextNode(ControlledConnection) {
         let ended =
           copy_from(
             controlled.connection,
-            connection_statement.statement("COPY ended FROM STDIN"),
+            statement("COPY ended FROM STDIN"),
             Within(5000),
             send_after_end(_, controlled.control, controlled.backend_pid),
           )
@@ -1170,7 +1152,7 @@ fn proxied_tests() -> TestSuite {
               start_caller(fn() {
                 run_simple_query(
                   proxied.connection,
-                  connection_statement.statement("SELECT 1"),
+                  statement("SELECT 1"),
                   Within(5000),
                 )
               })
@@ -1214,7 +1196,7 @@ fn loss_tests() -> List(ContextNode(ProxiedConnection)) {
         fn(proxied: ProxiedConnection) {
           copy_from(
             proxied.connection,
-            connection_statement.statement("COPY lost FROM STDIN"),
+            statement("COPY lost FROM STDIN"),
             Within(5000),
             send_across_close(_, proxied.proxy),
           )
@@ -1235,7 +1217,7 @@ fn loss_tests() -> List(ContextNode(ProxiedConnection)) {
         fn(proxied: ProxiedConnection) {
           copy_from(
             proxied.connection,
-            connection_statement.statement("COPY broken FROM STDIN"),
+            statement("COPY broken FROM STDIN"),
             Within(5000),
             send_across_violation(_, proxied.proxy),
           )
@@ -1260,7 +1242,7 @@ fn loss_tests() -> List(ContextNode(ProxiedConnection)) {
         let refused =
           copy_from(
             proxied.connection,
-            connection_statement.statement("COPY ended FROM STDIN"),
+            statement("COPY ended FROM STDIN"),
             Within(5000),
             send_bad_row,
           )
@@ -1280,13 +1262,13 @@ fn loss_tests() -> List(ContextNode(ProxiedConnection)) {
         answer_next_request(proxied.proxy, <<
           "1", 4:32, "2", 4:32, "G", 7:32, 0, 0:16,
         >>)
-        let chunk = bit_array.from_string(repeat("x", 65_536))
+        let chunk = from_string(repeat("x", 65_536))
 
         // Act
         let lost =
           copy_from(
             proxied.connection,
-            connection_statement.statement("COPY t FROM STDIN"),
+            statement("COPY t FROM STDIN"),
             Within(5000),
             send_until_error(_, chunk),
           )
@@ -1305,7 +1287,7 @@ fn loss_tests() -> List(ContextNode(ProxiedConnection)) {
       fn(proxied: ProxiedConnection) {
         copy_to(
           proxied.connection,
-          connection_statement.statement(
+          statement(
             "COPY (SELECT n FROM generate_series(1, 1000000) n) TO STDOUT",
           ),
           Within(5000),
@@ -1336,7 +1318,7 @@ fn write_failure_tests() -> List(ContextNode(ProxiedConnection)) {
             start_caller(fn() {
               run_simple_query(
                 proxied.connection,
-                connection_statement.statement("SELECT 1"),
+                statement("SELECT 1"),
                 Within(5000),
               )
             })
@@ -1372,19 +1354,19 @@ fn write_failure_tests() -> List(ContextNode(ProxiedConnection)) {
           // Act
           let answer = {
             let pid = pid_of(proxied.connection)
-            let started = process.new_subject()
+            let started = new_subject()
             let caller =
               start_caller(fn() {
                 copy_from(
                   proxied.connection,
-                  connection_statement.statement("COPY gated FROM STDIN"),
+                  statement("COPY gated FROM STDIN"),
                   Within(5000),
                   send_after_go(_, started),
                 )
               })
             use go <- try(await_go(started))
             suspend_connection(proxied.connection)
-            process.send(go, Nil)
+            send(go, Nil)
             use _chunk_sent <- try(wait_for_message(
               pid,
               ["send_chunk"],
@@ -1440,18 +1422,18 @@ fn copy_past_deadline(
     connection,
     "CREATE TEMP TABLE late (id int, name text)",
   ))
-  let chunk = bit_array.from_string(repeat("1\tone\n", 1000))
+  let chunk = from_string(repeat("1\tone\n", 1000))
   let copied =
     copy_from(
       connection,
-      connection_statement.statement("COPY late FROM STDIN"),
+      statement("COPY late FROM STDIN"),
       Within(300),
       send_until_error(_, chunk),
     )
   let next =
     run_simple_query(
       connection,
-      connection_statement.statement("SELECT count(*)::text FROM late"),
+      statement("SELECT count(*)::text FROM late"),
       Within(5000),
     )
   Ok(CopyAndNext(copied:, next:))
@@ -1503,14 +1485,14 @@ fn copy_slowly(
   let copied =
     copy_from(
       controlled.connection,
-      connection_statement.statement("COPY idle FROM STDIN"),
+      statement("COPY idle FROM STDIN"),
       Within(300),
       send_after_idle(_, controlled.control, controlled.backend_pid),
     )
   let next =
     run_simple_query(
       controlled.connection,
-      connection_statement.statement("SELECT count(*)::text FROM idle"),
+      statement("SELECT count(*)::text FROM idle"),
       Within(5000),
     )
   Ok(CopyAndNext(copied:, next:))
@@ -1557,9 +1539,7 @@ fn read_slowly(
   let copied =
     copy_to(
       controlled.connection,
-      connection_statement.statement(
-        "COPY (SELECT n FROM generate_series(1, 10000000) n) TO STDOUT",
-      ),
+      statement("COPY (SELECT n FROM generate_series(1, 10000000) n) TO STDOUT"),
       Within(300),
       False,
       fn(waited, row) {
@@ -1567,11 +1547,7 @@ fn read_slowly(
       },
     )
   let next =
-    run_simple_query(
-      controlled.connection,
-      connection_statement.statement("SELECT 8"),
-      Within(5000),
-    )
+    run_simple_query(controlled.connection, statement("SELECT 8"), Within(5000))
   Ok(CopyAndNext(copied:, next:))
 }
 
@@ -1615,19 +1591,12 @@ fn read_after_failed_fold(
   let copied =
     copy_to(
       connection,
-      connection_statement.statement(
-        "COPY (SELECT n FROM generate_series(1, 10000000) n) TO STDOUT",
-      ),
+      statement("COPY (SELECT n FROM generate_series(1, 10000000) n) TO STDOUT"),
       Within(300),
       0,
       fail_at_first_row,
     )
-  let next =
-    run_simple_query(
-      connection,
-      connection_statement.statement("SELECT 9"),
-      Within(5000),
-    )
+  let next = run_simple_query(connection, statement("SELECT 9"), Within(5000))
   Ok(CopyAndNext(copied:, next:))
 }
 
@@ -1674,9 +1643,7 @@ fn hold_first_row(
   Ok(
     copy_to(
       controlled.connection,
-      connection_statement.statement(
-        "COPY (SELECT generate_series(1, 10000000)) TO STDOUT",
-      ),
+      statement("COPY (SELECT generate_series(1, 10000000)) TO STDOUT"),
       Within(300),
       False,
       fn(waited, row) {
@@ -1720,9 +1687,7 @@ fn read_from_suspended(
   let copied =
     copy_to(
       connection,
-      connection_statement.statement(
-        "COPY (SELECT generate_series(1, 10)) TO STDOUT",
-      ),
+      statement("COPY (SELECT generate_series(1, 10)) TO STDOUT"),
       Within(300),
       False,
       fn(suspended, row) { suspend_at_first_row(suspended, row, connection) },
@@ -1768,7 +1733,7 @@ fn end_on_suspended(
   let copied =
     copy_from(
       connection,
-      connection_statement.statement("COPY suspended FROM STDIN"),
+      statement("COPY suspended FROM STDIN"),
       Within(300),
       suspend_and_send_nothing(_, connection),
     )
@@ -1818,20 +1783,13 @@ fn fail_fold_in_transaction(
   let copied =
     copy_to(
       connection,
-      connection_statement.statement(
-        "COPY (SELECT generate_series(1, 100000)) TO STDOUT",
-      ),
+      statement("COPY (SELECT generate_series(1, 100000)) TO STDOUT"),
       Within(5000),
       0,
       fail_at_first_row,
     )
   let status = transaction_status(connection)
-  let next =
-    run_simple_query(
-      connection,
-      connection_statement.statement("SELECT 9"),
-      Within(5000),
-    )
+  let next = run_simple_query(connection, statement("SELECT 9"), Within(5000))
   Ok(AfterFailedFold(copied:, status:, next:))
 }
 
@@ -1898,7 +1856,7 @@ fn copy_inside_copy(
   Ok(
     copy_from(
       connection,
-      connection_statement.statement("COPY waiting FROM STDIN"),
+      statement("COPY waiting FROM STDIN"),
       Within(5000),
       copy_inside(_, connection),
     ),
@@ -1965,15 +1923,15 @@ fn copy_stopping_its_connection(
     connection,
     "CREATE TEMP TABLE stopped (id int, name text)",
   ))
-  let told = process.new_subject()
+  let told = new_subject()
   let copied =
     copy_from(
       connection,
-      connection_statement.statement("COPY stopped FROM STDIN"),
+      statement("COPY stopped FROM STDIN"),
       Within(5000),
       stop_then_send(_, connection, told),
     )
-  Ok(#(copied, process.receive(told, 0)))
+  Ok(#(copied, receive(told, 0)))
 }
 
 fn copy_stopping_tests() -> TestSuite {
@@ -2058,7 +2016,7 @@ fn start_hung_copy(
 }
 
 fn stop_hung_copy(hung: HungCopy(told)) -> Result(Nil, String) {
-  process.kill(hung.caller.pid)
+  kill(hung.caller.pid)
   stop_connection(hung.connection)
 }
 
@@ -2067,13 +2025,9 @@ fn end_caller(
   next_sql: String,
 ) -> Result(CallerEnd(told), String) {
   let told = caller_told(hung.caller)
-  process.kill(hung.caller.pid)
+  kill(hung.caller.pid)
   let next =
-    run_simple_query(
-      hung.connection,
-      connection_statement.statement(next_sql),
-      Within(5000),
-    )
+    run_simple_query(hung.connection, statement(next_sql), Within(5000))
   Ok(CallerEnd(told:, next:))
 }
 

@@ -14,18 +14,18 @@
 
 import dream_postgres/internal/codec/value_reading.{
   type DecodeIssue, type TypeLookup, Malformed, binary_bytes, is_base,
-  utf8_bytes,
+  utf8_bytes, wrong_size,
 }
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
 import dream_postgres/text_search.{
   type Lexeme, type TsQuery, type TsVector, type Weight, And, EmptyQuery, Lexeme,
   Not, Or, Phrase, Term, WeightA, WeightB, WeightC, WeightD,
 }
-import gleam/bit_array
-import gleam/int
-import gleam/list
-import gleam/result
-import gleam/set.{type Set}
+import gleam/bit_array.{byte_size, from_string}
+import gleam/int.{bitwise_and, bitwise_or, to_string}
+import gleam/list.{filter_map, fold, length, reverse, try_fold}
+import gleam/result.{try}
+import gleam/set.{type Set, contains, insert, new}
 
 // The limits PostgreSQL's receive functions check.
 const max_word_bytes = 2047
@@ -50,12 +50,8 @@ pub fn encode_text_search_vector(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Cell, String) {
-  use #(body, _words) <- result.try(list.try_fold(
-    value,
-    #(<<>>, set.new()),
-    encode_lexeme,
-  ))
-  Ok(Binary(<<{ list.length(value) }:size(32), body:bits>>))
+  use #(body, _words) <- try(try_fold(value, #(<<>>, new()), encode_lexeme))
+  Ok(Binary(<<{ length(value) }:size(32), body:bits>>))
 }
 
 fn encode_lexeme(
@@ -63,24 +59,24 @@ fn encode_lexeme(
   lexeme: Lexeme,
 ) -> Result(#(BitArray, Set(String)), String) {
   let #(body, words) = encoded
-  use word <- result.try(word_bytes(lexeme.word))
-  use Nil <- result.try(case set.contains(words, lexeme.word) {
+  use word <- try(word_bytes(lexeme.word))
+  use Nil <- try(case contains(words, lexeme.word) {
     True -> Error("the lexeme " <> lexeme.word <> " is in the vector twice")
     False -> Ok(Nil)
   })
-  use Nil <- result.try(case list.length(lexeme.positions) > max_positions {
+  use Nil <- try(case length(lexeme.positions) > max_positions {
     True ->
       Error(
         "the lexeme "
         <> lexeme.word
         <> " has more than "
-        <> int.to_string(max_positions)
+        <> to_string(max_positions)
         <> " positions",
       )
     False -> Ok(Nil)
   })
-  use #(positions, _last) <- result.try(
-    list.try_fold(lexeme.positions, #(<<>>, 0), fn(packed, position) {
+  use #(positions, _last) <- try(
+    try_fold(lexeme.positions, #(<<>>, 0), fn(packed, position) {
       encode_position(packed, position, lexeme.word)
     }),
   )
@@ -89,10 +85,10 @@ fn encode_lexeme(
       body:bits,
       word:bits,
       0,
-      { list.length(lexeme.positions) }:size(16),
+      { length(lexeme.positions) }:size(16),
       positions:bits,
     >>,
-    set.insert(words, lexeme.word),
+    insert(words, lexeme.word),
   ))
 }
 
@@ -107,11 +103,11 @@ fn encode_position(
     True, _ ->
       Error(
         "the position "
-        <> int.to_string(number)
+        <> to_string(number)
         <> " of "
         <> word
         <> " is outside 1 to "
-        <> int.to_string(max_position),
+        <> to_string(max_position),
       )
     False, True ->
       Error("the positions of " <> word <> " must go up, each once")
@@ -137,10 +133,10 @@ pub fn decode_text_search_vector(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(TsVector, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case bytes {
     <<count:size(32), rest:bits>> -> decode_lexemes(rest, count, [])
-    _ -> Error(value_reading.wrong_size(description, bytes))
+    _ -> Error(wrong_size(description, bytes))
   }
 }
 
@@ -160,11 +156,11 @@ fn decode_lexemes(
   lexemes: List(Lexeme),
 ) -> Result(TsVector, DecodeIssue) {
   case remaining, bytes {
-    0, <<>> -> Ok(list.reverse(lexemes))
+    0, <<>> -> Ok(reverse(lexemes))
     0, _ -> Error(Malformed("the vector has bytes after its last lexeme"))
     _, _ -> {
-      use #(word, rest) <- result.try(read_word(bytes, <<>>))
-      use #(positions, rest) <- result.try(read_positions(word, rest))
+      use #(word, rest) <- try(read_word(bytes, <<>>))
+      use #(positions, rest) <- try(read_positions(word, rest))
       decode_lexemes(rest, remaining - 1, [Lexeme(word, positions), ..lexemes])
     }
   }
@@ -176,7 +172,7 @@ fn decode_positions(
   positions: List(#(Int, Weight)),
 ) -> Result(#(List(#(Int, Weight)), BitArray), DecodeIssue) {
   case remaining, bytes {
-    0, _ -> Ok(#(list.reverse(positions), bytes))
+    0, _ -> Ok(#(reverse(positions), bytes))
     _, <<weight:size(2), number:size(14), rest:bits>> ->
       decode_positions(rest, remaining - 1, [
         #(number, weight_of_position(weight)),
@@ -216,7 +212,7 @@ pub fn encode_text_search_query(
 }
 
 fn encode_query_items(value: TsQuery) -> Result(Cell, String) {
-  use #(items, count) <- result.try(encode_items(value))
+  use #(items, count) <- try(encode_items(value))
   Ok(Binary(<<count:size(32), items:bits>>))
 }
 
@@ -227,7 +223,7 @@ fn encode_items(query: TsQuery) -> Result(#(BitArray, Int), String) {
       Error("an empty query can only be the whole query, not a part of one")
     Term(word:, weights:, prefix:) -> encode_term(word, weights, prefix)
     Not(operand) -> {
-      use #(items, count) <- result.try(encode_items(operand))
+      use #(items, count) <- try(encode_items(operand))
       Ok(#(<<2, 1, items:bits>>, count + 1))
     }
     And(left, right) -> encode_operator(<<2, 2>>, left, right)
@@ -241,11 +237,9 @@ fn encode_term(
   weights: List(Weight),
   prefix: Bool,
 ) -> Result(#(BitArray, Int), String) {
-  use bytes <- result.try(word_bytes(word))
+  use bytes <- try(word_bytes(word))
   let weight_bits =
-    list.fold(weights, 0, fn(bits, weight) {
-      int.bitwise_or(bits, query_weight(weight))
-    })
+    fold(weights, 0, fn(bits, weight) { bitwise_or(bits, query_weight(weight)) })
   Ok(#(<<1, weight_bits, prefix_flag(prefix), bytes:bits, 0>>, 1))
 }
 
@@ -265,9 +259,9 @@ fn encode_phrase(
     True ->
       Error(
         "the phrase distance "
-        <> int.to_string(distance)
+        <> to_string(distance)
         <> " is outside 0 to "
-        <> int.to_string(max_phrase_distance),
+        <> to_string(max_phrase_distance),
       )
     False -> encode_operator(<<2, 4, distance:size(16)>>, left, right)
   }
@@ -278,8 +272,8 @@ fn encode_operator(
   left: TsQuery,
   right: TsQuery,
 ) -> Result(#(BitArray, Int), String) {
-  use #(right_items, right_count) <- result.try(encode_items(right))
-  use #(left_items, left_count) <- result.try(encode_items(left))
+  use #(right_items, right_count) <- try(encode_items(right))
+  use #(left_items, left_count) <- try(encode_items(left))
   Ok(#(
     <<operator:bits, right_items:bits, left_items:bits>>,
     1 + right_count + left_count,
@@ -296,7 +290,7 @@ fn query_weight(weight: Weight) -> Int {
 }
 
 fn decode_whole_query(items: BitArray) -> Result(TsQuery, DecodeIssue) {
-  use #(query, rest) <- result.try(decode_item(items))
+  use #(query, rest) <- try(decode_item(items))
   case rest {
     <<>> -> Ok(query)
     _ -> Error(Malformed("the query has bytes after its last item"))
@@ -308,18 +302,18 @@ pub fn decode_text_search_query(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(TsQuery, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case bytes {
     <<0:size(32)>> -> Ok(EmptyQuery)
     <<_count:size(32), items:bits>> -> decode_whole_query(items)
-    _ -> Error(value_reading.wrong_size(description, bytes))
+    _ -> Error(wrong_size(description, bytes))
   }
 }
 
 fn decode_item(bytes: BitArray) -> Result(#(TsQuery, BitArray), DecodeIssue) {
   case bytes {
     <<1, weight_bits, prefix_flag, rest:bits>> -> {
-      use #(word, rest) <- result.try(read_word(rest, <<>>))
+      use #(word, rest) <- try(read_word(rest, <<>>))
       Ok(#(
         Term(
           word:,
@@ -330,7 +324,7 @@ fn decode_item(bytes: BitArray) -> Result(#(TsQuery, BitArray), DecodeIssue) {
       ))
     }
     <<2, 1, rest:bits>> -> {
-      use #(operand, rest) <- result.try(decode_item(rest))
+      use #(operand, rest) <- try(decode_item(rest))
       Ok(#(Not(operand), rest))
     }
     <<2, 2, rest:bits>> -> decode_operands(rest, And)
@@ -345,15 +339,15 @@ fn decode_operands(
   bytes: BitArray,
   make: fn(TsQuery, TsQuery) -> TsQuery,
 ) -> Result(#(TsQuery, BitArray), DecodeIssue) {
-  use #(right, rest) <- result.try(decode_item(bytes))
-  use #(left, rest) <- result.try(decode_item(rest))
+  use #(right, rest) <- try(decode_item(bytes))
+  use #(left, rest) <- try(decode_item(rest))
   Ok(#(make(left, right), rest))
 }
 
 fn query_weights(bits: Int) -> List(Weight) {
   [#(8, WeightA), #(4, WeightB), #(2, WeightC), #(1, WeightD)]
-  |> list.filter_map(fn(flag) {
-    case int.bitwise_and(bits, flag.0) {
+  |> filter_map(fn(flag) {
+    case bitwise_and(bits, flag.0) {
       0 -> Error(Nil)
       _ -> Ok(flag.1)
     }
@@ -365,15 +359,15 @@ fn query_weights(bits: Int) -> List(Weight) {
 // The bytes of a word, which PostgreSQL ends with a 0 byte: so the word
 // cannot hold one, cannot be empty, and has at most 2047 bytes.
 fn word_bytes(word: String) -> Result(BitArray, String) {
-  let bytes = bit_array.from_string(word)
-  case bit_array.byte_size(bytes), has_zero_byte(bytes) {
+  let bytes = from_string(word)
+  case byte_size(bytes), has_zero_byte(bytes) {
     0, _ -> Error("a lexeme or a query word cannot be empty")
     size, _ if size > max_word_bytes ->
       Error(
         "the word "
         <> word
         <> " is longer than "
-        <> int.to_string(max_word_bytes)
+        <> to_string(max_word_bytes)
         <> " bytes",
       )
     _, True -> Error("a lexeme or a query word cannot hold a 0 byte")
@@ -396,7 +390,7 @@ fn read_word(
 ) -> Result(#(String, BitArray), DecodeIssue) {
   case bytes {
     <<0, rest:bits>> -> {
-      use text <- result.try(utf8_bytes(word))
+      use text <- try(utf8_bytes(word))
       Ok(#(text, rest))
     }
     <<byte, rest:bits>> -> read_word(rest, <<word:bits, byte>>)

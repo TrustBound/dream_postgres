@@ -8,7 +8,7 @@ import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
 import gleam/option.{Some}
-import gleam/string
+import gleam/string.{inspect}
 
 /// Gives the description of the prepared statement of a statement answer
 /// or of a COPY TO answer. The answer of a `run_sql` call and of a COPY
@@ -42,7 +42,7 @@ fn description_of(answer: Answer) -> MatchResult(StatementDescription(String)) {
         operator: "extract_answer_description",
         message: "",
         payload: Some(CustomMatcherFailure(
-          actual: string.inspect(answer),
+          actual: inspect(answer),
           description: "expected an answer with a statement description",
         )),
       ))

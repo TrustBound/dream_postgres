@@ -18,21 +18,23 @@ import dream_postgres/internal/driver/connection/settings.{ConnectionConfig}
 import dream_postgres/internal/driver/connection/state.{
   type State, Lost, Open, State,
 }
-import dream_postgres/internal/driver/sink.{type Delivery, Delivered, MapFailed}
+import dream_postgres/internal/driver/sink.{
+  type Delivery, Delivered, MapFailed, deliver,
+}
 import dream_postgres/internal/driver/transaction.{new_tracker}
 import dream_postgres/internal/driver/transport.{
-  type SendError, SendFailed, SendTimedOut,
+  type Connection, type SendError, SendFailed, SendTimedOut, close,
 }
-import gleam/erlang/process
-import gleam/list.{reverse}
-import gleam/option.{None, Some}
+import gleam/erlang/process.{send_after}
+import gleam/list.{each, reverse}
+import gleam/option.{None, Some, map}
 
 /// The connection is lost: the socket closes, the running request and
 /// every waiting one fail with the error, the subscriber hears of it, and
 /// a reconnect follows after the first delay of the backoff.
 pub fn lose(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   end: ConnectionEnd(text),
 ) -> State(text) {
   end_link(state, socket, running_error: ConnectionEnded(end), end:)
@@ -44,14 +46,14 @@ pub fn lose(
 /// `Disconnected(end)`.
 pub fn end_link(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   running_error running_error: RequestFailure(text),
   end end: ConnectionEnd(text),
 ) -> State(text) {
   let refusal = RefusedWithFailure(ConnectionEnded(end))
-  transport.close(socket)
-  option.map(state.running, refuse_running(_, running_error))
-  list.each(reverse(state.waiting), refuse_ticket(_, refusal))
+  close(socket)
+  map(state.running, refuse_running(_, running_error))
+  each(reverse(state.waiting), refuse_ticket(_, refusal))
   let state = tell(state, Disconnected(end))
   schedule_reconnect(state, 0, 0)
   State(
@@ -67,17 +69,8 @@ pub fn end_link(
 /// Sends the event through the events sink, if the process has one.
 pub fn tell(state: State(text), event: ConnectionEvent(text)) -> State(text) {
   case state.config.events {
-    Some(events) -> sink.deliver(events, event) |> keep_events(state, _)
+    Some(events) -> deliver(events, event) |> keep_events(state, _)
     None -> state
-  }
-}
-
-/// An events sink whose map crashed is dropped.
-fn keep_events(state: State(text), delivery: Delivery) -> State(text) {
-  case delivery {
-    Delivered -> state
-    MapFailed ->
-      State(..state, config: ConnectionConfig(..state.config, events: None))
   }
 }
 
@@ -88,13 +81,13 @@ pub fn schedule_reconnect(
 ) -> Nil {
   let wait =
     backoff_wait(state.config.reconnect, attempt, previous_wait_milliseconds)
-  process.send_after(state.subject, wait, ReconnectNow(attempt, wait))
+  send_after(state.subject, wait, ReconnectNow(attempt, wait))
   Nil
 }
 
 pub fn lose_if_connected(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   end: ConnectionEnd(text),
 ) -> State(text) {
   case state.link {
@@ -107,5 +100,14 @@ pub fn send_loss(error: SendError) -> LossReason {
   case error {
     SendTimedOut -> ServerStoppedReading
     SendFailed(error) -> SocketFailed(error)
+  }
+}
+
+/// An events sink whose map crashed is dropped.
+fn keep_events(state: State(text), delivery: Delivery) -> State(text) {
+  case delivery {
+    Delivered -> state
+    MapFailed ->
+      State(..state, config: ConnectionConfig(..state.config, events: None))
   }
 }

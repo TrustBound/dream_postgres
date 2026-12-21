@@ -4,7 +4,7 @@
 
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import fixtures/document_links.{type DocumentLinks, type RepositoryLink}
-import gleam/list
+import gleam/list.{filter}
 
 /// Find the repository links of the document `file` whose ref is neither
 /// the version of the package nor `older`. The chain goes on with those
@@ -29,7 +29,7 @@ pub fn links_off_version_or(
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(links) ->
       MatchOk(
-        list.filter(links.repository_links, fn(link) {
+        filter(links.repository_links, fn(link) {
           link.file == file && link.ref != links.version && link.ref != older
         }),
       )

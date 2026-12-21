@@ -1,7 +1,7 @@
 //// A composite codec for the composite type `address` of the test catalog
 //// (`type_catalog.address()`), and the bytes of its values.
 
-import dream_postgres/codec.{type Codec}
+import dream_postgres/codec.{type Codec, type Field, field, nullable, text}
 import dream_postgres/row.{column, composite, row}
 import gleam/option.{type Option, None}
 
@@ -23,20 +23,13 @@ pub fn address_codec() -> Codec(Address) {
   composite(
     "address",
     read: {
-      use street <- column(codec.text)
-      use city <- column(codec.nullable(codec.text))
+      use street <- column(text)
+      use city <- column(nullable(text))
       row(Address(street:, city:))
     },
     write: address_fields,
     placeholder: Address(street: "", city: None),
   )
-}
-
-fn address_fields(address: Address) -> List(codec.Field) {
-  [
-    codec.field(codec.text, address.street),
-    codec.field(codec.nullable(codec.text), address.city),
-  ]
 }
 
 /// The binary record of the address `1 Main St` in `Lyon`.
@@ -62,4 +55,11 @@ pub fn main_street_with_no_city_bytes() -> BitArray {
     25:size(32),
     -1:size(32),
   >>
+}
+
+fn address_fields(address: Address) -> List(Field) {
+  [
+    field(text, address.street),
+    field(nullable(text), address.city),
+  ]
 }

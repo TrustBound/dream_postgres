@@ -22,7 +22,7 @@ import dream_postgres/internal/driver/query/step.{
 }
 import gleam/list.{reverse}
 import gleam/option.{None}
-import gleam/result
+import gleam/result.{map}
 
 /// The state of a copy step.
 pub opaque type CopyState(text) {
@@ -113,7 +113,7 @@ pub fn step_copy(
   message: BackendMessage(text),
 ) -> Result(CopyStep(text), UnexpectedMessage(text)) {
   receive(state.machine, message)
-  |> result.map(to_copy_step)
+  |> map(to_copy_step)
 }
 
 /// Whether the server reads CopyData now: the `COPY ... FROM STDIN`

@@ -1,13 +1,13 @@
 //// A matcher that starts a listener on the server of the chosen version,
 //// runs work with it and the pool of that server, and stops it.
 
-import dream_postgres/error
+import dream_postgres/error.{describe_error}
 import dream_postgres/listener.{type Listener}
 import dream_postgres/pool.{type Connection}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import fixtures/server_pools.{type ServerPools}
+import fixtures/server_pools.{type ServerPools, chosen, config}
 import gleam/option.{Some}
 import gleam/result
 
@@ -45,11 +45,11 @@ fn run_on_chosen(
   work: fn(Listener, Connection) -> a,
 ) -> MatchResult(a) {
   let started = {
-    use pool <- result.try(server_pools.chosen(pools))
-    server_pools.config(pool.port)
+    use pool <- result.try(chosen(pools))
+    config(pool.port)
     |> listener.start_listener
     |> result.map(fn(listener) { #(listener, pool.connection) })
-    |> result.map_error(error.describe_error)
+    |> result.map_error(describe_error)
   }
   case started {
     Ok(#(listener, connection)) -> {

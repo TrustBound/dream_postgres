@@ -2,20 +2,20 @@
 //// one at a time.
 
 import dream_errors.{type Error}
-import dream_postgres/codec.{write_hidden_fields}
+import dream_postgres/codec.{type Field, write_hidden_fields}
 import dream_postgres/error.{type PostgresError}
-import dream_postgres/internal/copy/executor
+import dream_postgres/internal/copy/executor.{copy_from_sql}
 import dream_postgres/internal/error/failure.{failure}
 import dream_postgres/internal/pool/connection_state.{
   chain_of, copy_from_end, copy_to_end, hold, secret_free_error,
 }
-import dream_postgres/internal/query/definition
+import dream_postgres/internal/query/definition.{name, sql}
 import dream_postgres/pool.{type Connection, connection_to_hidden}
 import dream_postgres/query.{type Query, query_to_hidden}
 import dream_postgres/row.{type Row, row_to_hidden}
 import dream_postgres/table.{type Table, table_to_hidden}
 import gleam/option.{None, Some}
-import gleam/result
+import gleam/result.{flatten, map_error}
 
 /// Stores rows in a table with one binary `COPY ... FROM STDIN`, and gives
 /// the number of rows stored. It is the fastest way to load many rows.
@@ -80,7 +80,7 @@ pub fn copy_from(
   into table: Table,
   columns columns: List(String),
   rows rows: List(a),
-  write write: fn(a) -> List(codec.Field),
+  write write: fn(a) -> List(Field),
 ) -> Result(Int, Error(PostgresError)) {
   hold(connection_to_hidden(connection), fn(held) {
     executor.copy_from(
@@ -92,13 +92,13 @@ pub fn copy_from(
       write_hidden_fields(_, write),
     )
   })
-  |> result.flatten
-  |> result.map_error(failure(
+  |> flatten
+  |> map_error(failure(
     None,
-    Some(executor.copy_from_sql(table_to_hidden(table), columns)),
+    Some(copy_from_sql(table_to_hidden(table), columns)),
     _,
   ))
-  |> result.map_error(secret_free_error(connection_to_hidden(connection), _))
+  |> map_error(secret_free_error(connection_to_hidden(connection), _))
 }
 
 /// Reads the rows of a query with one binary `COPY (...) TO STDOUT`, and
@@ -155,11 +155,11 @@ pub fn copy_to(
       fold,
     )
   })
-  |> result.flatten
-  |> result.map_error(failure(
-    definition.name(query_to_hidden(query)),
-    Some(definition.sql(query_to_hidden(query))),
+  |> flatten
+  |> map_error(failure(
+    name(query_to_hidden(query)),
+    Some(sql(query_to_hidden(query))),
     _,
   ))
-  |> result.map_error(secret_free_error(connection_to_hidden(connection), _))
+  |> map_error(secret_free_error(connection_to_hidden(connection), _))
 }

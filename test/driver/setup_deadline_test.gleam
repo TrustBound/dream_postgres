@@ -20,26 +20,30 @@ import dream_postgres/internal/driver/transport.{
 import dream_test/matchers.{
   be_equal, be_error, be_false, be_ok, be_true, or_fail_with, should,
 }
-import dream_test/suite.{type TestSuite}
+import dream_test/suite.{type TestSuite, group}
 import dream_test/unit
 import dream_test/unit_context
 import driver/fake_server.{start_silent_server}
 import driver/reconnect_server.{
-  type BadReconnect, Silent, Trickle, bad_reconnect_setup, kill_linked_process,
-  linked_process, monitor_count, monitored_by_count, start_watched_silent_server,
-  wait_for_connection,
+  type BadReconnect, type SecondConnection, Silent, Trickle, bad_reconnect_setup,
+  kill_linked_process, linked_process, monitor_count, monitored_by_count,
+  start_watched_silent_server, wait_for_connection,
 }
 import driver/server_connection.{connection_config}
 import driver/servers.{first_driver_server}
-import gleam/bool
-import gleam/erlang/process
-import gleam/otp/actor
-import gleam/result.{map_error, try}
+import gleam/bool.{guard}
+import gleam/erlang/process.{
+  Normal, kill, monitor, new_selector, new_subject, receive,
+  select_specific_monitor, selector_receive, self, send, spawn_unlinked,
+  trap_exits,
+}
+import gleam/otp/actor.{InitExited, InitFailed, InitTimeout}
+import gleam/result.{flatten, is_ok, map_error, replace_error, try}
 import gleam/string.{inspect}
 
 /// The tests of the setup deadline.
 pub fn tests() -> TestSuite {
-  suite.group("the setup deadline", [
+  group("the setup deadline", [
     deadline_tests(),
     start_failure_tests(),
     start_tests(),
@@ -112,7 +116,7 @@ fn start_failure_tests() -> TestSuite {
   unit.describe("a process that did not start", [
     unit.it("gives SetupTimedOut when the VM did not run it in time", fn() {
       // Act
-      let error = start_failure(actor.InitTimeout)
+      let error = start_failure(InitTimeout)
 
       // Assert
       error
@@ -122,7 +126,7 @@ fn start_failure_tests() -> TestSuite {
     }),
     unit.it("gives SetupExited when its start failed", fn() {
       // Act
-      let error = start_failure(actor.InitFailed("no start"))
+      let error = start_failure(InitFailed("no start"))
 
       // Assert
       error
@@ -132,7 +136,7 @@ fn start_failure_tests() -> TestSuite {
     }),
     unit.it("gives SetupExited when it exited while it started", fn() {
       // Act
-      let error = start_failure(actor.InitExited(process.Normal))
+      let error = start_failure(InitExited(Normal))
 
       // Assert
       error
@@ -150,16 +154,16 @@ fn start_tests() -> TestSuite {
       let started = {
         use #(port, server) <- try(start_watched_silent_server())
         use config <- try(connection_config(port))
-        let answers = process.new_subject()
+        let answers = new_subject()
         let starter =
-          process.spawn_unlinked(fn() {
-            process.trap_exits(True)
-            process.send(answers, connection.start(config))
+          spawn_unlinked(fn() {
+            trap_exits(True)
+            send(answers, connection.start(config))
           })
         use Nil <- try(wait_for_connection(server))
         use Nil <- try(kill_linked_process(starter))
-        process.receive(answers, 5000)
-        |> result.replace_error("no answer of the start")
+        receive(answers, 5000)
+        |> replace_error("no answer of the start")
       }
 
       // Assert
@@ -179,21 +183,21 @@ fn start_monitor_tests() -> TestSuite {
       // Act
       let monitors = {
         use config <- try(connection_config(first_driver_server.port))
-        let answers = process.new_subject()
-        process.spawn_unlinked(fn() {
+        let answers = new_subject()
+        spawn_unlinked(fn() {
           let count = {
             use connection <- try(
               connection.start(config) |> map_error(inspect),
             )
-            let count = monitor_count(process.self())
+            let count = monitor_count(self())
             connection.stop(connection)
             count
           }
-          process.send(answers, count)
+          send(answers, count)
         })
-        process.receive(answers, 5000)
-        |> result.replace_error("no count")
-        |> result.flatten
+        receive(answers, 5000)
+        |> replace_error("no count")
+        |> flatten
       }
 
       // Assert
@@ -208,21 +212,21 @@ fn start_monitor_tests() -> TestSuite {
         use port <- try(start_silent_server())
         use config <- try(connection_config(port))
         let config = ConnectionConfig(..config, setup_timeout_milliseconds: 100)
-        let answers = process.new_subject()
-        process.spawn_unlinked(fn() {
-          let worked = connection.start(config) |> result.is_ok
-          process.send(
+        let answers = new_subject()
+        spawn_unlinked(fn() {
+          let worked = connection.start(config) |> is_ok
+          send(
             answers,
-            bool.guard(
+            guard(
               when: worked,
               return: Error("the start worked"),
-              otherwise: fn() { monitor_count(process.self()) },
+              otherwise: fn() { monitor_count(self()) },
             ),
           )
         })
-        process.receive(answers, 5000)
-        |> result.replace_error("no count")
-        |> result.flatten
+        receive(answers, 5000)
+        |> replace_error("no count")
+        |> flatten
       }
 
       // Assert
@@ -237,16 +241,16 @@ fn start_monitor_tests() -> TestSuite {
         use #(port, server) <- try(start_watched_silent_server())
         use config <- try(connection_config(port))
         let config = ConnectionConfig(..config, setup_timeout_milliseconds: 300)
-        let starter = process.spawn_unlinked(fn() { connection.start(config) })
+        let starter = spawn_unlinked(fn() { connection.start(config) })
         use Nil <- try(wait_for_connection(server))
         use connection_pid <- try(linked_process(starter))
-        let starter_monitor = process.monitor(starter)
-        process.kill(starter)
+        let starter_monitor = monitor(starter)
+        kill(starter)
         use _down <- try(
-          process.new_selector()
-          |> process.select_specific_monitor(starter_monitor, fn(down) { down })
-          |> process.selector_receive(5000)
-          |> result.replace_error("the starter did not end"),
+          new_selector()
+          |> select_specific_monitor(starter_monitor, fn(down) { down })
+          |> selector_receive(5000)
+          |> replace_error("the starter did not end"),
         )
         monitored_by_count(connection_pid)
       }
@@ -319,7 +323,7 @@ fn transport_tests() -> TestSuite {
   ])
 }
 
-fn reconnect_tests(name: String, second: reconnect_server.SecondConnection) {
+fn reconnect_tests(name: String, second: SecondConnection) {
   unit_context.describe(name, bad_reconnect_setup(second, 200), [
     unit_context.it(
       "ends the reconnect with SetupTimedOut at the deadline",

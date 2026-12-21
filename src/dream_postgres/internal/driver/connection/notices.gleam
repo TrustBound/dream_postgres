@@ -12,10 +12,12 @@ import dream_postgres/internal/driver/message.{
 import dream_postgres/internal/driver/query/step.{
   type AsynchronousMessage, type StatementResult, Notice, ParameterChanged,
 } as query_step
-import dream_postgres/internal/driver/sink.{type Delivery, Delivered, MapFailed}
-import dream_postgres/internal/driver/trace
-import gleam/dict
-import gleam/list.{filter_map, fold, reverse}
+import dream_postgres/internal/driver/sink.{
+  type Delivery, Delivered, MapFailed, deliver,
+}
+import dream_postgres/internal/driver/trace.{later_warning_code}
+import gleam/dict.{insert}
+import gleam/list.{filter_map, fold, map, reverse}
 import gleam/option.{None, Some}
 
 /// Sends a notice to the notices subscriber, if any, and keeps it for the
@@ -31,14 +33,14 @@ pub fn keep_asynchronous(
   case message, state.config.notifications {
     query_step.Notification(process_id:, channel:, payload:), Some(subscriber)
     ->
-      sink.deliver(subscriber, Notification(process_id:, channel:, payload:))
+      deliver(subscriber, Notification(process_id:, channel:, payload:))
       |> keep_notifications(state, _)
     Notice(report:), _subscriber -> {
       let state = send_notice(state, report)
       State(
         ..state,
         pending: [message, ..state.pending],
-        warning_code: trace.later_warning_code(state.warning_code, report.code),
+        warning_code: later_warning_code(state.warning_code, report.code),
       )
     }
     query_step.Notification(..), None | ParameterChanged(..), _subscriber ->
@@ -52,29 +54,8 @@ pub fn send_notice(
   report: ServerReport(text),
 ) -> State(text) {
   case state.config.notices {
-    Some(notices) -> sink.deliver(notices, report) |> keep_notices(state, _)
+    Some(notices) -> deliver(notices, report) |> keep_notices(state, _)
     None -> state
-  }
-}
-
-/// A notices sink whose map crashed is dropped.
-fn keep_notices(state: State(text), delivery: Delivery) -> State(text) {
-  case delivery {
-    Delivered -> state
-    MapFailed ->
-      State(..state, config: ConnectionConfig(..state.config, notices: None))
-  }
-}
-
-/// A notifications sink whose map crashed is dropped.
-fn keep_notifications(state: State(text), delivery: Delivery) -> State(text) {
-  case delivery {
-    Delivered -> state
-    MapFailed ->
-      State(
-        ..state,
-        config: ConnectionConfig(..state.config, notifications: None),
-      )
   }
 }
 
@@ -93,7 +74,7 @@ pub fn outcomes_of(
   statements: List(StatementResult(text)),
   status: TransactionStatus,
 ) -> #(State(text), List(Outcome(text))) {
-  let outcomes = list.map(statements, plain_outcome(_, status))
+  let outcomes = map(statements, plain_outcome(_, status))
   case reverse(outcomes) {
     [] -> #(state, [])
     [last, ..earlier] -> {
@@ -123,6 +104,36 @@ pub fn plain_outcome(
     notifications: [],
     transaction_status: status,
   )
+}
+
+/// Keeps the parameter changes, and adds the notices and notifications to
+/// the pending ones.
+pub fn after_step(
+  state: State(text),
+  messages: List(AsynchronousMessage(text)),
+) -> State(text) {
+  fold(messages, state, after_message)
+}
+
+/// A notices sink whose map crashed is dropped.
+fn keep_notices(state: State(text), delivery: Delivery) -> State(text) {
+  case delivery {
+    Delivered -> state
+    MapFailed ->
+      State(..state, config: ConnectionConfig(..state.config, notices: None))
+  }
+}
+
+/// A notifications sink whose map crashed is dropped.
+fn keep_notifications(state: State(text), delivery: Delivery) -> State(text) {
+  case delivery {
+    Delivered -> state
+    MapFailed ->
+      State(
+        ..state,
+        config: ConnectionConfig(..state.config, notifications: None),
+      )
+  }
 }
 
 fn with_pending(
@@ -156,22 +167,13 @@ fn notification_of(
   }
 }
 
-/// Keeps the parameter changes, and adds the notices and notifications to
-/// the pending ones.
-pub fn after_step(
-  state: State(text),
-  messages: List(AsynchronousMessage(text)),
-) -> State(text) {
-  fold(messages, state, after_message)
-}
-
 fn after_message(
   state: State(text),
   message: AsynchronousMessage(text),
 ) -> State(text) {
   case message {
     ParameterChanged(name:, value:) ->
-      State(..state, parameters: dict.insert(state.parameters, name, value))
+      State(..state, parameters: insert(state.parameters, name, value))
     _notice_or_notification -> keep_asynchronous(state, message)
   }
 }

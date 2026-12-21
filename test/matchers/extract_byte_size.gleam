@@ -1,7 +1,7 @@
 //// Extracts the number of bytes of a bit array.
 
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
-import gleam/bit_array
+import gleam/bit_array.{byte_size}
 
 /// Gives the number of bytes of the bit array.
 ///
@@ -17,6 +17,6 @@ import gleam/bit_array
 pub fn extract_byte_size(result: MatchResult(BitArray)) -> MatchResult(Int) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(bytes) -> MatchOk(bit_array.byte_size(bytes))
+    MatchOk(bytes) -> MatchOk(byte_size(bytes))
   }
 }

@@ -1,10 +1,12 @@
 //// A matcher that reads chunks of binary COPY data to their end.
 
 import dream_postgres/error.{type CopyStreamFault}
-import dream_postgres/internal/copy/binary_format.{type StreamReader}
+import dream_postgres/internal/copy/binary_format.{
+  type StreamReader, finish, new_reader, read_chunk,
+}
 import dream_postgres/raw.{type Cell}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
-import gleam/list
+import gleam/list.{append, try_fold}
 import gleam/result
 
 /// Read each chunk in order with one stream reader, then check that the
@@ -32,12 +34,12 @@ pub fn read_copy_stream(
 fn read_all(
   chunks: List(BitArray),
 ) -> Result(List(List(Cell)), CopyStreamFault) {
-  use #(reader, tuples) <- result.try(list.try_fold(
+  use #(reader, tuples) <- result.try(try_fold(
     chunks,
-    #(binary_format.new_reader(), []),
+    #(new_reader(), []),
     read_one,
   ))
-  binary_format.finish(reader) |> result.replace(tuples)
+  finish(reader) |> result.replace(tuples)
 }
 
 fn read_one(
@@ -45,6 +47,6 @@ fn read_one(
   chunk: BitArray,
 ) -> Result(#(StreamReader, List(List(Cell))), CopyStreamFault) {
   let #(reader, tuples) = read_so_far
-  binary_format.read_chunk(reader, chunk)
-  |> result.map(fn(read) { #(read.0, list.append(tuples, read.1)) })
+  read_chunk(reader, chunk)
+  |> result.map(fn(read) { #(read.0, append(tuples, read.1)) })
 }

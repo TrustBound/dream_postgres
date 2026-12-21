@@ -19,7 +19,7 @@ import dream_postgres/internal/driver/message.{
 }
 import dream_postgres/internal/driver/session_text.{type SessionText, write}
 import dream_postgres/raw.{type Cell, Binary, Null, Text}
-import gleam/bit_array.{byte_size}
+import gleam/bit_array.{byte_size, concat}
 import gleam/bool.{guard}
 import gleam/list.{length, try_map}
 import gleam/option.{type Option, None, Some}
@@ -166,6 +166,33 @@ pub fn copy_data_messages(data: BitArray) -> BitArray {
   copy_data_pieces(data, <<>>)
 }
 
+/// The bytes of a Terminate. It has no field, so it cannot fail.
+///
+/// ## Returns
+///
+/// The five bytes of the Terminate.
+pub fn terminate() -> BitArray {
+  <<"X", 4:32>>
+}
+
+/// Writes a 32-bit length field: of a whole message, or of one value of a
+/// Bind, a FunctionCall or a SASLInitialResponse. The protocol reads it as
+/// a signed number, so the largest length is 2147483647.
+///
+/// ## Parameters
+///
+/// - `byte_count`: the length to write
+///
+/// ## Returns
+///
+/// - `Ok(bytes)`: the four bytes of the length
+/// - `Error(byte_count)`: the length is above 2147483647, so it is the
+///   only failure and the error is the length itself
+pub fn length_field(byte_count: Int) -> Result(BitArray, Int) {
+  use <- guard(byte_count > largest_length, Error(byte_count))
+  Ok(<<byte_count:32>>)
+}
+
 fn copy_data_pieces(data: BitArray, written: BitArray) -> BitArray {
   case data {
     <<>> -> written
@@ -177,15 +204,6 @@ fn copy_data_pieces(data: BitArray, written: BitArray) -> BitArray {
 
 fn copy_data_message(piece: BitArray) -> BitArray {
   <<"d", { byte_size(piece) + 4 }:32, piece:bits>>
-}
-
-/// The bytes of a Terminate. It has no field, so it cannot fail.
-///
-/// ## Returns
-///
-/// The five bytes of the Terminate.
-pub fn terminate() -> BitArray {
-  <<"X", 4:32>>
 }
 
 fn cancel_request(
@@ -209,10 +227,7 @@ fn parse(
   use text <- try(text_field(session_text, "query", query))
   use count <- try(count_field("parameter_type_ids", parameter_type_ids))
   use type_ids <- try(try_map(parameter_type_ids, object_id))
-  framed(
-    <<name:bits, text:bits, count:bits, bit_array.concat(type_ids):bits>>,
-    "P",
-  )
+  framed(<<name:bits, text:bits, count:bits, concat(type_ids):bits>>, "P")
 }
 
 fn bind(
@@ -249,9 +264,9 @@ fn cells(field: String, values: List(Cell)) -> Result(BitArray, EncodeError) {
   let codes = list.map(values, cell_format_code)
   Ok(<<
     count:bits,
-    bit_array.concat(codes):bits,
+    concat(codes):bits,
     count:bits,
-    bit_array.concat(bodies):bits,
+    concat(bodies):bits,
   >>)
 }
 
@@ -286,7 +301,7 @@ fn format_codes(
 ) -> Result(BitArray, EncodeError) {
   use count <- map(count_field(field, formats))
   let codes = list.map(formats, format_code_bytes)
-  <<count:bits, bit_array.concat(codes):bits>>
+  <<count:bits, concat(codes):bits>>
 }
 
 fn format_code_bytes(format: Format) -> BitArray {
@@ -397,22 +412,4 @@ fn message_length(body: BitArray) -> Result(BitArray, EncodeError) {
 
 fn encoded_length(byte_count: Int) -> Result(BitArray, EncodeError) {
   length_field(byte_count) |> map_error(MessageTooLong)
-}
-
-/// Writes a 32-bit length field: of a whole message, or of one value of a
-/// Bind, a FunctionCall or a SASLInitialResponse. The protocol reads it as
-/// a signed number, so the largest length is 2147483647.
-///
-/// ## Parameters
-///
-/// - `byte_count`: the length to write
-///
-/// ## Returns
-///
-/// - `Ok(bytes)`: the four bytes of the length
-/// - `Error(byte_count)`: the length is above 2147483647, so it is the
-///   only failure and the error is the length itself
-pub fn length_field(byte_count: Int) -> Result(BitArray, Int) {
-  use <- guard(byte_count > largest_length, Error(byte_count))
-  Ok(<<byte_count:32>>)
 }

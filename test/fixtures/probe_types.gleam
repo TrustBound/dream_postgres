@@ -2,7 +2,9 @@
 //// make (`fixtures/probe_sessions`), and a codec for the text form of a
 //// type with no built-in codec.
 
-import dream_postgres/codec.{type Codec}
+import dream_postgres/codec.{
+  type Codec, custom, enum, field, int, nullable, numeric,
+}
 import dream_postgres/row.{column, composite, row}
 import gleam/option.{type Option, None}
 
@@ -39,7 +41,7 @@ pub type Order {
 /// codec.array(probe_types.mood_codec())
 /// ```
 pub fn mood_codec() -> Codec(Mood) {
-  codec.enum("probe_mood", #(Sad, "sad"), [#(Okay, "ok"), #(Happy, "happy")])
+  enum("probe_mood", #(Sad, "sad"), [#(Okay, "ok"), #(Happy, "happy")])
 }
 
 /// The codec of the composite `probe_address`.
@@ -54,15 +56,15 @@ pub fn address_codec() -> Codec(Address) {
     "probe_address",
     read: {
       use street <- column(codec.text)
-      use number <- column(codec.int)
-      use note <- column(codec.nullable(codec.text))
+      use number <- column(int)
+      use note <- column(nullable(codec.text))
       row(Address(street:, number:, note:))
     },
     write: fn(address) {
       [
-        codec.field(codec.text, address.street),
-        codec.field(codec.int, address.number),
-        codec.field(codec.nullable(codec.text), address.note),
+        field(codec.text, address.street),
+        field(int, address.number),
+        field(nullable(codec.text), address.note),
       ]
     },
     placeholder: Address(street: "", number: 0, note: None),
@@ -80,14 +82,14 @@ pub fn line_item_codec() -> Codec(LineItem) {
   composite(
     "probe_line_item",
     read: {
-      use amount <- column(codec.numeric)
-      use quantity <- column(codec.int)
+      use amount <- column(numeric)
+      use quantity <- column(int)
       row(LineItem(amount:, quantity:))
     },
     write: fn(line_item) {
       [
-        codec.field(codec.numeric, line_item.amount),
-        codec.field(codec.int, line_item.quantity),
+        field(numeric, line_item.amount),
+        field(int, line_item.quantity),
       ]
     },
     placeholder: LineItem(amount: "0", quantity: 0),
@@ -107,13 +109,13 @@ pub fn order_codec() -> Codec(Order) {
     "probe_order",
     read: {
       use item <- column(line_item_codec())
-      use note <- column(codec.nullable(codec.text))
+      use note <- column(nullable(codec.text))
       row(Order(item:, note:))
     },
     write: fn(order) {
       [
-        codec.field(line_item_codec(), order.item),
-        codec.field(codec.nullable(codec.text), order.note),
+        field(line_item_codec(), order.item),
+        field(nullable(codec.text), order.note),
       ]
     },
     placeholder: Order(item: LineItem(amount: "0", quantity: 0), note: None),
@@ -129,10 +131,5 @@ pub fn order_codec() -> Codec(Order) {
 /// probe_types.text_form_codec("pg_snapshot")
 /// ```
 pub fn text_form_codec(type_name: String) -> Codec(String) {
-  codec.custom(
-    type_name:,
-    to_text: fn(text) { text },
-    from_text: Ok,
-    placeholder: "",
-  )
+  custom(type_name:, to_text: fn(text) { text }, from_text: Ok, placeholder: "")
 }

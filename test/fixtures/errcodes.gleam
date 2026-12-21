@@ -1,10 +1,10 @@
 //// The named codes of the errcodes.txt file of each supported PostgreSQL
 //// version, from the copies under test/fixtures/errcodes.
 
-import gleam/list
-import gleam/result
-import gleam/string
-import simplifile
+import gleam/list.{filter, filter_map}
+import gleam/result.{unwrap}
+import gleam/string.{split}
+import simplifile.{read}
 
 /// Each code of the errcodes.txt file of PostgreSQL `version` that has a
 /// condition name, as `#(code, condition_name)`. A line of the file is
@@ -19,13 +19,13 @@ import simplifile
 /// ```
 pub fn named_codes(version: String) -> List(#(String, String)) {
   let path = "test/fixtures/errcodes/postgresql-" <> version <> ".txt"
-  let text = simplifile.read(path) |> result.unwrap("")
-  string.split(text, "\n")
-  |> list.filter_map(named_code)
+  let text = read(path) |> unwrap("")
+  split(text, "\n")
+  |> filter_map(named_code)
 }
 
 fn named_code(line: String) -> Result(#(String, String), Nil) {
-  case string.split(line, " ") |> list.filter(fn(part) { part != "" }) {
+  case split(line, " ") |> filter(fn(part) { part != "" }) {
     [code, _severity, "ERRCODE_" <> _, name] -> Ok(#(code, name))
     _ -> Error(Nil)
   }

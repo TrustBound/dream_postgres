@@ -5,14 +5,15 @@
 import dream_postgres/sql_state.{
   DeadlockDetected, IntegrityConstraintViolationClass, TransactionRollbackClass,
   UniqueViolation, Unlisted, UnlistedClass, UnlistedCode,
-  WarningStringDataRightTruncation,
+  WarningStringDataRightTruncation, get_sql_state_class, get_sql_state_name,
+  parse_sql_state, sql_state_to_string,
 }
 import dream_test/matchers.{
   be_empty, be_equal, be_error, be_ok, or_fail_with, should,
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/errcodes
+import fixtures/errcodes.{named_codes}
 import matchers/find_round_trip_mismatches.{find_round_trip_mismatches}
 import matchers/find_unlisted_class_mismatches.{find_unlisted_class_mismatches}
 
@@ -21,7 +22,7 @@ pub fn tests() -> TestSuite {
     group("each code of errcodes.txt", [
       it("round trips every named code of PostgreSQL 16", fn() {
         // Arrange
-        let codes = errcodes.named_codes("16")
+        let codes = named_codes("16")
 
         // Act and assert
         codes
@@ -34,7 +35,7 @@ pub fn tests() -> TestSuite {
       }),
       it("round trips every named code of PostgreSQL 17", fn() {
         // Arrange
-        let codes = errcodes.named_codes("17")
+        let codes = named_codes("17")
 
         // Act and assert
         codes
@@ -47,7 +48,7 @@ pub fn tests() -> TestSuite {
       }),
       it("round trips every named code of PostgreSQL 18", fn() {
         // Arrange
-        let codes = errcodes.named_codes("18")
+        let codes = named_codes("18")
 
         // Act and assert
         codes
@@ -60,7 +61,7 @@ pub fn tests() -> TestSuite {
       }),
       it("round trips every named code of PostgreSQL 19", fn() {
         // Arrange
-        let codes = errcodes.named_codes("19")
+        let codes = named_codes("19")
 
         // Act and assert
         codes
@@ -75,7 +76,7 @@ pub fn tests() -> TestSuite {
     group("an unlisted code of each class", [
       it("gives the class of PostgreSQL 16 to an unlisted code", fn() {
         // Arrange
-        let codes = errcodes.named_codes("16")
+        let codes = named_codes("16")
 
         // Act and assert
         codes
@@ -88,7 +89,7 @@ pub fn tests() -> TestSuite {
       }),
       it("gives the class of PostgreSQL 17 to an unlisted code", fn() {
         // Arrange
-        let codes = errcodes.named_codes("17")
+        let codes = named_codes("17")
 
         // Act and assert
         codes
@@ -101,7 +102,7 @@ pub fn tests() -> TestSuite {
       }),
       it("gives the class of PostgreSQL 18 to an unlisted code", fn() {
         // Arrange
-        let codes = errcodes.named_codes("18")
+        let codes = named_codes("18")
 
         // Act and assert
         codes
@@ -114,7 +115,7 @@ pub fn tests() -> TestSuite {
       }),
       it("gives the class of PostgreSQL 19 to an unlisted code", fn() {
         // Arrange
-        let codes = errcodes.named_codes("19")
+        let codes = named_codes("19")
 
         // Act and assert
         codes
@@ -132,7 +133,7 @@ pub fn tests() -> TestSuite {
         let code = "23505"
 
         // Act
-        let found = sql_state.parse_sql_state(code)
+        let found = parse_sql_state(code)
 
         // Assert
         found
@@ -145,7 +146,7 @@ pub fn tests() -> TestSuite {
         let code = "99X99"
 
         // Act
-        let found = sql_state.parse_sql_state(code)
+        let found = parse_sql_state(code)
 
         // Assert
         found
@@ -158,7 +159,7 @@ pub fn tests() -> TestSuite {
         let code = Unlisted("99X99")
 
         // Act
-        let found = sql_state.sql_state_to_string(code)
+        let found = sql_state_to_string(code)
 
         // Assert
         found
@@ -173,7 +174,7 @@ pub fn tests() -> TestSuite {
         let code = WarningStringDataRightTruncation
 
         // Act
-        let found = sql_state.get_sql_state_name(code)
+        let found = get_sql_state_name(code)
 
         // Assert
         found
@@ -189,7 +190,7 @@ pub fn tests() -> TestSuite {
         let code = Unlisted("99X99")
 
         // Act
-        let found = sql_state.get_sql_state_name(code)
+        let found = get_sql_state_name(code)
 
         // Assert
         found
@@ -207,7 +208,7 @@ pub fn tests() -> TestSuite {
         let code = DeadlockDetected
 
         // Act
-        let found = sql_state.get_sql_state_class(code)
+        let found = get_sql_state_class(code)
 
         // Assert
         found
@@ -222,7 +223,7 @@ pub fn tests() -> TestSuite {
         let code = Unlisted("23999")
 
         // Act
-        let found = sql_state.get_sql_state_class(code)
+        let found = get_sql_state_class(code)
 
         // Assert
         found
@@ -235,7 +236,7 @@ pub fn tests() -> TestSuite {
         let code = Unlisted("99X99")
 
         // Act
-        let found = sql_state.get_sql_state_class(code)
+        let found = get_sql_state_class(code)
 
         // Assert
         found

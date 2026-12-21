@@ -1,12 +1,12 @@
 //// A result of three user columns, `id int4, name text, score numeric`,
 //// with its readers and the cells of one row.
 
-import dream_postgres/codec
+import dream_postgres/codec.{int}
 import dream_postgres/internal/row/reader.{type DescribedColumn}
 import dream_postgres/raw.{type Cell, Binary}
 import dream_postgres/row.{type Row, column, column_at, column_named, row}
-import fixtures/described_column
-import fixtures/type_catalog
+import fixtures/described_column.{new}
+import fixtures/type_catalog.{int4}
 
 /// The columns `id int4, name text, score numeric`.
 ///
@@ -19,9 +19,9 @@ import fixtures/type_catalog
 /// ```
 pub fn columns() -> List(DescribedColumn) {
   [
-    described_column.new("id", type_catalog.int4()),
-    described_column.new("name", type_catalog.text()),
-    described_column.new("score", type_catalog.numeric()),
+    new("id", int4()),
+    new("name", type_catalog.text()),
+    new("score", type_catalog.numeric()),
   ]
 }
 
@@ -36,7 +36,7 @@ pub fn columns() -> List(DescribedColumn) {
 /// // -> Ok(#(7, "Ada", "9.5"))
 /// ```
 pub fn reader() -> Row(#(Int, String, String)) {
-  use id <- column(codec.int)
+  use id <- column(int)
   use name <- column(codec.text)
   use score <- column(codec.numeric)
   row(#(id, name, score))
@@ -55,7 +55,7 @@ pub fn reader() -> Row(#(Int, String, String)) {
 /// ```
 pub fn score_and_id_reader() -> Row(#(String, Int)) {
   use score <- column_at(3, codec.numeric)
-  use id <- column_named("id", codec.int)
+  use id <- column_named("id", int)
   row(#(score, id))
 }
 

@@ -9,12 +9,14 @@ import dream_postgres/internal/codec/value_reading.{
 }
 import dream_postgres/network.{
   type IpAddress, type IpNetwork, type MacAddress, IpNetwork, Ipv4, Ipv6,
+  bit_array_to_mac_address, ip_network_to_string, is_valid,
+  mac_address_to_bit_array, mac_address_to_string,
 }
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
-import gleam/bit_array
-import gleam/int
-import gleam/list
-import gleam/result
+import gleam/bit_array.{byte_size}
+import gleam/int.{bitwise_and, bitwise_shift_left}
+import gleam/list.{fold}
+import gleam/result.{replace_error, try}
 
 // --- inet and cidr ------------------------------------------------------------
 
@@ -31,15 +33,14 @@ pub fn encode_ip_network(
   _lookup: TypeLookup,
 ) -> Result(Cell, String) {
   let is_cidr = description.name == "cidr"
-  use Nil <- result.try(case network.is_valid(value) {
+  use Nil <- try(case is_valid(value) {
     True -> Ok(Nil)
-    False ->
-      Error(network.ip_network_to_string(value) <> " is not a valid network")
+    False -> Error(ip_network_to_string(value) <> " is not a valid network")
   })
-  use Nil <- result.try(case is_cidr && has_host_bits(value) {
+  use Nil <- try(case is_cidr && has_host_bits(value) {
     True ->
       Error(
-        network.ip_network_to_string(value)
+        ip_network_to_string(value)
         <> " has bits set right of its prefix, which cidr does not take",
       )
     False -> Ok(Nil)
@@ -54,7 +55,7 @@ pub fn encode_ip_network(
       family,
       value.prefix_length,
       cidr_flag,
-      { bit_array.byte_size(address) },
+      { byte_size(address) },
       address:bits,
     >>),
   )
@@ -78,18 +79,18 @@ fn address_bytes(address: IpAddress) -> #(Int, BitArray) {
 
 fn has_host_bits(value: IpNetwork) -> Bool {
   let #(total_bits, number) = case value.address {
-    Ipv4(a, b, c, d) -> #(32, list.fold([a, b, c, d], 0, shift_in(8)))
+    Ipv4(a, b, c, d) -> #(32, fold([a, b, c, d], 0, shift_in(8)))
     Ipv6(a, b, c, d, e, f, g, h) -> #(
       128,
-      list.fold([a, b, c, d, e, f, g, h], 0, shift_in(16)),
+      fold([a, b, c, d, e, f, g, h], 0, shift_in(16)),
     )
   }
   let host_bits = total_bits - value.prefix_length
-  int.bitwise_and(number, int.bitwise_shift_left(1, host_bits) - 1) != 0
+  bitwise_and(number, bitwise_shift_left(1, host_bits) - 1) != 0
 }
 
 fn shift_in(width: Int) -> fn(Int, Int) -> Int {
-  fn(number, part) { int.bitwise_shift_left(number, width) + part }
+  fn(number, part) { bitwise_shift_left(number, width) + part }
 }
 
 pub fn decode_ip_network(
@@ -97,7 +98,7 @@ pub fn decode_ip_network(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(IpNetwork, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case bytes {
     <<2, prefix_length, _cidr, 4, a, b, c, d>> ->
       Ok(IpNetwork(Ipv4(a, b, c, d), prefix_length))
@@ -135,13 +136,10 @@ pub fn encode_mac_address(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Cell, String) {
-  let bytes = network.mac_address_to_bit_array(value)
-  case description.name, bit_array.byte_size(bytes) {
+  let bytes = mac_address_to_bit_array(value)
+  case description.name, byte_size(bytes) {
     "macaddr", 8 ->
-      Error(
-        network.mac_address_to_string(value)
-        <> " has 8 bytes, and macaddr holds 6",
-      )
+      Error(mac_address_to_string(value) <> " has 8 bytes, and macaddr holds 6")
     _, _ -> Ok(Binary(bytes))
   }
 }
@@ -151,7 +149,7 @@ pub fn decode_mac_address(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(MacAddress, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
-  network.bit_array_to_mac_address(bytes)
-  |> result.replace_error(wrong_size(description, bytes))
+  use bytes <- try(binary_bytes(value))
+  bit_array_to_mac_address(bytes)
+  |> replace_error(wrong_size(description, bytes))
 }

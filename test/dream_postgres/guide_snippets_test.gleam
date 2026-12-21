@@ -4,25 +4,29 @@
 //// server.
 
 import dream_errors.{Failed, Invalid, NotFound, Retry, Timeout, Unavailable}
-import dream_postgres/codec
-import dream_postgres/config.{TimeoutAfter, query_timeout}
-import dream_postgres/error
+import dream_postgres/codec.{bool, jsonb}
+import dream_postgres/config.{
+  TimeoutAfter, default_config, pool_size, query_timeout,
+}
+import dream_postgres/error.{
+  type PostgresError, NoConnection, NoRows, PostgresError,
+}
 import dream_postgres/pool.{create_pool_name}
 import dream_postgres/query.{one, parameter, query, run_sql}
 import dream_postgres/reconnect.{ReconnectStep}
 import dream_postgres/row.{single}
 import dream_postgres/sql_state.{UniqueViolation}
-import dream_test/context
+import dream_test/context.{setup}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit_context.{before_all, describe, group, it}
 import driver/servers.{first_driver_server}
-import fixtures/driver_tls
-import fixtures/server_pools
-import gleam/erlang/process
-import gleam/int
+import fixtures/driver_tls.{certificate_authority}
+import fixtures/server_pools.{choose_version, start, stop}
+import gleam/erlang/process.{receive}
+import gleam/int.{to_string}
 import gleam/option.{None, Some}
-import gleam/result
+import gleam/result.{map, map_error, try}
 import matchers/extract_driver_times.{extract_driver_times}
 import matchers/have_kind_and_sql_state.{have_kind_and_sql_state}
 import matchers/run_and_stop_pool.{run_and_stop_pool}
@@ -69,26 +73,26 @@ import snippets/verified_tls.{verified_tls}
 pub fn tests() -> TestSuite {
   describe(
     "the code of the guides on PostgreSQL 16",
-    context.setup(server_pools.start, teardown: server_pools.stop),
+    setup(start, teardown: stop),
     [
       group("connecting", [
-        before_all(server_pools.choose_version(first_driver_server.version)),
+        before_all(choose_version(first_driver_server.version)),
         ..connecting_tests()
       ]),
       group("queries", [
-        before_all(server_pools.choose_version(first_driver_server.version)),
+        before_all(choose_version(first_driver_server.version)),
         ..query_tests()
       ]),
       group("errors", [
-        before_all(server_pools.choose_version(first_driver_server.version)),
+        before_all(choose_version(first_driver_server.version)),
         ..error_tests()
       ]),
       group("transactions", [
-        before_all(server_pools.choose_version(first_driver_server.version)),
+        before_all(choose_version(first_driver_server.version)),
         ..transaction_tests()
       ]),
       group("codecs", [
-        before_all(server_pools.choose_version(first_driver_server.version)),
+        before_all(choose_version(first_driver_server.version)),
         ..codec_tests()
       ]),
     ],
@@ -124,7 +128,7 @@ fn connecting_tests() {
       // Act and assert
       connect_with_url(
         "postgres://dream:dream@localhost:"
-        <> int.to_string(first_driver_server.port)
+        <> to_string(first_driver_server.port)
         <> "/dream_test?sslmode=disable",
       )
       |> should
@@ -139,11 +143,11 @@ fn connecting_tests() {
     it("verified_tls.gleam connects over TLS to the test server", fn(_pools) {
       // Act and assert
       server_pools.config(first_driver_server.port)
-      |> verified_tls(driver_tls.certificate_authority)
+      |> verified_tls(certificate_authority)
       |> should
       |> run_on_started_pool(fn(connection) {
         query("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()")
-        |> one(single(codec.bool), connection)
+        |> one(single(bool), connection)
       })
       |> be_ok()
       |> be_equal(True)
@@ -182,7 +186,7 @@ fn connecting_tests() {
       |> behind_pgbouncer
       |> should
       |> run_on_started_pool(fn(connection) {
-        use _first <- result.try(
+        use _first <- try(
           query("SELECT $1::int8")
           |> parameter(codec.int, 1)
           |> one(single(codec.int), connection),
@@ -223,7 +227,7 @@ fn connecting_tests() {
     }),
     it("distant_server.gleam gives the driver each of its times", fn(_pools) {
       // Act and assert
-      config.default_config()
+      default_config()
       |> distant_server
       |> should
       |> extract_driver_times()
@@ -242,7 +246,7 @@ fn connecting_tests() {
             "DO $$ BEGIN RAISE NOTICE 'the table is empty'; END $$",
             connection,
           )
-        process.receive(notice_subject, 2000) |> result.map(notice_line)
+        receive(notice_subject, 2000) |> map(notice_line)
       })
       |> be_ok()
       |> be_equal("NOTICE: the table is empty")
@@ -251,12 +255,12 @@ fn connecting_tests() {
     it("pool_events.gleam sends the first connect to the subject", fn(_pools) {
       // Act and assert
       server_pools.config(first_driver_server.port)
-      |> config.pool_size(1)
+      |> pool_size(1)
       |> start_with_pool_events
       |> should
       |> be_ok()
       |> run_on_pool_with_subject(fn(_connection, event_subject) {
-        process.receive(event_subject, 5000) |> result.map(event_line)
+        receive(event_subject, 5000) |> map(event_line)
       })
       |> be_ok()
       |> be_equal("connection 0 connected")
@@ -321,7 +325,7 @@ fn query_tests() {
       pools
       |> should
       |> run_with_example_tables(fn(connection) {
-        use _ann <- result.try(create_user(connection, "ann@example.com", "Ann"))
+        use _ann <- try(create_user(connection, "ann@example.com", "Ann"))
         find_user(connection, "ann@example.com")
       })
       |> be_ok()
@@ -342,8 +346,8 @@ fn query_tests() {
       pools
       |> should
       |> run_with_example_tables(fn(connection) {
-        use _ann <- result.try(create_user(connection, "ann@example.com", "Ann"))
-        use _bob <- result.try(create_user(connection, "bob@example.com", "Bob"))
+        use _ann <- try(create_user(connection, "ann@example.com", "Ann"))
+        use _bob <- try(create_user(connection, "bob@example.com", "Bob"))
         list_users(connection)
       })
       |> be_ok()
@@ -358,7 +362,7 @@ fn query_tests() {
       pools
       |> should
       |> run_with_example_tables(fn(connection) {
-        use ann <- result.try(create_user(connection, "ann@example.com", "Ann"))
+        use ann <- try(create_user(connection, "ann@example.com", "Ann"))
         rename_user(connection, ann.id, "Anne")
       })
       |> be_ok()
@@ -379,7 +383,7 @@ fn query_tests() {
       pools
       |> should
       |> run_with_example_tables(fn(connection) {
-        use _ann <- result.try(create_user(connection, "ann@example.com", "Ann"))
+        use _ann <- try(create_user(connection, "ann@example.com", "Ann"))
         count_users(connection)
       })
       |> be_ok()
@@ -391,7 +395,7 @@ fn query_tests() {
       pools
       |> should
       |> run_with_example_tables(fn(connection) {
-        use _ann <- result.try(create_user(connection, "ann@example.com", "Ann"))
+        use _ann <- try(create_user(connection, "ann@example.com", "Ann"))
         user_names(connection)
       })
       |> be_ok()
@@ -403,8 +407,8 @@ fn query_tests() {
       pools
       |> should
       |> run_with_example_tables(fn(connection) {
-        use _ann <- result.try(create_user(connection, "ann@example.com", "Ann"))
-        use _bob <- result.try(create_user(connection, "bob@example.com", "Bob"))
+        use _ann <- try(create_user(connection, "ann@example.com", "Ann"))
+        use _bob <- try(create_user(connection, "bob@example.com", "Bob"))
         find_users(connection, [2, 3])
       })
       |> be_ok()
@@ -416,8 +420,8 @@ fn query_tests() {
       pools
       |> should
       |> run_with_example_tables(fn(connection) {
-        use _account <- result.try(sign_up(connection, "ann@example.com", "Ann"))
-        use _bob <- result.try(create_user(connection, "bob@example.com", "Bob"))
+        use _account <- try(sign_up(connection, "ann@example.com", "Ann"))
+        use _bob <- try(create_user(connection, "bob@example.com", "Bob"))
         balances(connection)
       })
       |> be_ok()
@@ -434,7 +438,7 @@ fn error_tests() {
       pools
       |> should
       |> run_with_example_tables(fn(connection) {
-        use _ann <- result.try(create_user(connection, "ann@example.com", "Ann"))
+        use _ann <- try(create_user(connection, "ann@example.com", "Ann"))
         create_user(connection, "ann@example.com", "Ann")
       })
       |> be_error()
@@ -449,7 +453,7 @@ fn error_tests() {
       |> run_with_example_tables(fn(connection) {
         let _ann = create_user(connection, "ann@example.com", "Ann")
         create_user(connection, "ann@example.com", "Ann")
-        |> result.map_error(is_email_taken)
+        |> map_error(is_email_taken)
       })
       |> be_error()
       |> be_equal(True)
@@ -521,12 +525,12 @@ fn error_tests() {
   ]
 }
 
-fn no_row() -> error.PostgresError {
-  error.PostgresError(query_name: None, sql: None, reason: error.NoRows)
+fn no_row() -> PostgresError {
+  PostgresError(query_name: None, sql: None, reason: NoRows)
 }
 
-fn no_connection() -> error.PostgresError {
-  error.PostgresError(query_name: None, sql: None, reason: error.NoConnection)
+fn no_connection() -> PostgresError {
+  PostgresError(query_name: None, sql: None, reason: NoConnection)
 }
 
 fn transaction_tests() {
@@ -668,7 +672,7 @@ fn codec_tests() {
       pools
       |> should
       |> run_with_example_tables(fn(connection) {
-        use Nil <- result.try(run_sql(
+        use Nil <- try(run_sql(
           "CREATE TYPE mood AS ENUM ('happy', 'sad')",
           connection,
         ))
@@ -688,7 +692,7 @@ fn codec_tests() {
       pools
       |> should
       |> run_with_example_tables(fn(connection) {
-        use Nil <- result.try(run_sql(
+        use Nil <- try(run_sql(
           "CREATE TYPE address AS (street text, city text)",
           connection,
         ))
@@ -725,9 +729,9 @@ fn codec_tests() {
       |> should
       |> run_on_pool(fn(connection) {
         query("SELECT $1::jsonb")
-        |> parameter(codec.jsonb, theme_document(theme))
-        |> one(single(codec.jsonb), connection)
-        |> result.map(theme_from_document)
+        |> parameter(jsonb, theme_document(theme))
+        |> one(single(jsonb), connection)
+        |> map(theme_from_document)
       })
       |> be_ok()
       |> be_equal(Ok(theme))

@@ -21,8 +21,8 @@ import dream_postgres/internal/driver/query/step.{
   type CopyResult, type Failure, CopyCompleted, CopyNotSupported, NoCopyStarted,
   ServerError,
 } as query_step
-import gleam/erlang/process
-import gleam/list
+import gleam/erlang/process.{demonitor_process}
+import gleam/list.{each}
 import gleam/option.{type Option, None, Some}
 import gleam/result.{map_error}
 
@@ -98,27 +98,11 @@ pub fn answer_session(
   ended: Result(Int, CopyFault(text)),
   warning_code: Option(String),
 ) -> Nil {
-  list.each(session.waiting_chunks, reply(_, chunk_answer(ended)))
+  each(session.waiting_chunks, reply(_, chunk_answer(ended)))
   case session.start {
     Some(start) ->
       reply(start, result.replace(ended, Nil) |> map_error(StartEnded))
     None -> reply(session.pushes, PushedEnd(ended, warning_code))
-  }
-}
-
-/// A caller that got the end with its start, or that finished its side
-/// already, needs the COPY no more, and the process watches it no more.
-/// Else the end waits until the caller finishes its side.
-fn close_session(
-  session: CopySession(text),
-  ended: Result(Int, CopyFault(text)),
-) -> Option(EndedCopy(text)) {
-  case session.start, session.finished {
-    None, False -> Some(EndedCopy(session.id, session.monitor, ended))
-    Some(_start), _ | None, True -> {
-      process.demonitor_process(session.monitor)
-      None
-    }
   }
 }
 
@@ -160,5 +144,21 @@ pub fn lost_copy(
     Some(RunningCopy(session:, ..)) ->
       close_session(session, Error(CopyFaultFailed(failure)))
     _ -> state.copy
+  }
+}
+
+/// A caller that got the end with its start, or that finished its side
+/// already, needs the COPY no more, and the process watches it no more.
+/// Else the end waits until the caller finishes its side.
+fn close_session(
+  session: CopySession(text),
+  ended: Result(Int, CopyFault(text)),
+) -> Option(EndedCopy(text)) {
+  case session.start, session.finished {
+    None, False -> Some(EndedCopy(session.id, session.monitor, ended))
+    Some(_start), _ | None, True -> {
+      demonitor_process(session.monitor)
+      None
+    }
   }
 }

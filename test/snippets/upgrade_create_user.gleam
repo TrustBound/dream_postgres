@@ -4,7 +4,7 @@ import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{named, one, parameter, query}
 import dream_postgres/row.{single}
-import gleam/int
+import gleam/int.{to_string}
 import snippets/upgrade_show_user.{type Response, Response}
 
 pub fn create_user(
@@ -22,7 +22,7 @@ pub fn create_user(
 
 pub fn created_response(result: Result(Int, Error(PostgresError))) -> Response {
   case result {
-    Ok(id) -> Response(201, "Created user " <> int.to_string(id))
+    Ok(id) -> Response(201, "Created user " <> to_string(id))
     Error(Conflict(..)) -> Response(409, "That email is already taken")
     Error(_other) -> Response(500, "Internal server error")
   }

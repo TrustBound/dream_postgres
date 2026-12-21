@@ -49,7 +49,7 @@ import fixtures/login_message_bytes.{
   startup_message_bytes,
 }
 import fixtures/long_startup_parameters.{long_startup_parameters}
-import gleam/dict
+import gleam/dict.{from_list}
 import gleam/list.{map}
 import gleam/option.{type Option, None, Some}
 import gleam/string.{repeat}
@@ -298,7 +298,7 @@ fn ready_messages() -> List(BackendMessage(String)) {
 
 fn ready_outcome() -> LoginOutcome(String) {
   LoginOutcome(
-    parameters: dict.from_list([
+    parameters: from_list([
       #("server_version", "17.0"),
       #("client_encoding", "UTF8"),
     ]),

@@ -4,18 +4,25 @@
 import dream_errors.{type Error}
 import dream_postgres/config.{type Config, pool_config}
 import dream_postgres/error.{type PostgresError}
-import dream_postgres/internal/driver/listener as driver_listener
-import dream_postgres/internal/driver/listener/process_message
-import dream_postgres/internal/driver/sink
+import dream_postgres/internal/driver/listener.{
+  from_name, monitor_registry, start, stop, subscribe, supervised, unsubscribe,
+} as driver_listener
+import dream_postgres/internal/driver/listener/process_message.{
+  type ListenerMessage, type ListenerProcessMessage, ListenerConfig,
+}
+import dream_postgres/internal/driver/sink.{to}
 import dream_postgres/internal/error/failure.{failure_with_no_query}
 import dream_postgres/internal/pool/connection_state.{
   settings_host, settings_port, settings_query_deadline,
 }
-import dream_postgres/internal/query/driver_executor
-import gleam/erlang/process.{type Monitor, type Subject}
+import dream_postgres/internal/query/driver_executor.{
+  listen_failure_reason, listener_error_reason, listener_start_error_reason,
+  unsubscribe_error_reason,
+}
+import gleam/erlang/process.{type Monitor, type Name, type Subject, new_name}
 import gleam/option.{None}
-import gleam/otp/supervision.{type ChildSpecification}
-import gleam/result
+import gleam/otp/supervision.{type ChildSpecification, map_data}
+import gleam/result.{map, map_error, try}
 
 /// A listener: one connection of its own, outside the pool, that listens
 /// for `NOTIFY` on the channels of its subscriptions. The first
@@ -37,6 +44,38 @@ pub opaque type Subscription {
   Subscription(subscription: process_message.Subscription, channel: String)
 }
 
+/// The name of a listener that runs under a supervisor. Make it one time
+/// when the program starts, with `create_listener_name("notifications")`:
+/// each name is an atom.
+pub opaque type ListenerName {
+  ListenerName(hidden: Name(ListenerProcessMessage))
+}
+
+/// The process name inside the listener name, for the modules of this
+/// package.
+@internal
+pub fn listener_name_to_hidden(
+  name: ListenerName,
+) -> Name(ListenerProcessMessage) {
+  name.hidden
+}
+
+/// What the subject of a subscription gets.
+pub type ListenMessage {
+  /// A notification on the channel, from the server process with
+  /// `process_id`.
+  NotificationArrived(channel: String, payload: String, process_id: Int)
+  /// The session does not listen on the channel: the connection is not up
+  /// yet, or it is lost. `Listening` or `ListenFailed` follows when the
+  /// connection is up again. A notification between the two can be lost.
+  NotListening
+  /// The listener listens on the channel again, after `NotListening`.
+  Listening(channel: String)
+  /// The `LISTEN` for the channel failed after a reconnect. The listener
+  /// tries again after the next reconnect.
+  ListenFailed(channel: String, error: Error(PostgresError))
+}
+
 /// Gets the channel of a subscription.
 ///
 /// Returns the channel as `listen` was given it.
@@ -55,44 +94,12 @@ pub fn get_subscription_channel(subscription: Subscription) -> String {
   subscription.channel
 }
 
-/// The name of a listener that runs under a supervisor. Make it one time
-/// when the program starts, with `create_listener_name("notifications")`:
-/// each name is an atom.
-pub opaque type ListenerName {
-  ListenerName(hidden: process.Name(process_message.ListenerProcessMessage))
-}
-
 /// A new listener name, made from the prefix and a unique number. Each name
 /// is an atom, and the Erlang VM never frees an atom, so make it one time
 /// when the program starts.
 pub fn create_listener_name(prefix: String) -> ListenerName {
-  process.new_name(prefix)
+  new_name(prefix)
   |> ListenerName
-}
-
-/// The process name inside the listener name, for the modules of this
-/// package.
-@internal
-pub fn listener_name_to_hidden(
-  name: ListenerName,
-) -> process.Name(process_message.ListenerProcessMessage) {
-  name.hidden
-}
-
-/// What the subject of a subscription gets.
-pub type ListenMessage {
-  /// A notification on the channel, from the server process with
-  /// `process_id`.
-  NotificationArrived(channel: String, payload: String, process_id: Int)
-  /// The session does not listen on the channel: the connection is not up
-  /// yet, or it is lost. `Listening` or `ListenFailed` follows when the
-  /// connection is up again. A notification between the two can be lost.
-  NotListening
-  /// The listener listens on the channel again, after `NotListening`.
-  Listening(channel: String)
-  /// The `LISTEN` for the channel failed after a reconnect. The listener
-  /// tries again after the next reconnect.
-  ListenFailed(channel: String, error: Error(PostgresError))
 }
 
 /// Starts a listener with the server, the login and the TLS of the
@@ -126,14 +133,14 @@ pub type ListenMessage {
 pub fn start_listener(
   config: Config,
 ) -> Result(Listener, Error(PostgresError)) {
-  use checked <- result.try(pool_config(config, [], None))
-  driver_listener.start(process_message.ListenerConfig(
+  use checked <- try(pool_config(config, [], None))
+  start(ListenerConfig(
     connection: checked.connection,
     deadline: settings_query_deadline(checked.attachment),
   ))
-  |> result.map(Listener)
-  |> result.map_error(fn(start_error) {
-    failure_with_no_query(driver_executor.listener_start_error_reason(
+  |> map(Listener)
+  |> map_error(fn(start_error) {
+    failure_with_no_query(listener_start_error_reason(
       start_error,
       settings_host(checked.attachment),
       settings_port(checked.attachment),
@@ -178,15 +185,15 @@ pub fn supervised_listener(
   config: Config,
   name name: ListenerName,
 ) -> Result(ChildSpecification(Listener), Error(PostgresError)) {
-  use checked <- result.try(pool_config(config, [], None))
-  driver_listener.supervised(
-    process_message.ListenerConfig(
+  use checked <- try(pool_config(config, [], None))
+  supervised(
+    ListenerConfig(
       connection: checked.connection,
       deadline: settings_query_deadline(checked.attachment),
     ),
     name.hidden,
   )
-  |> supervision.map_data(Listener)
+  |> map_data(Listener)
   |> Ok
 }
 
@@ -216,7 +223,7 @@ pub fn supervised_listener(
 /// }
 /// ```
 pub fn named_listener(name: ListenerName) -> Listener {
-  Listener(driver_listener.from_name(name.hidden))
+  Listener(from_name(name.hidden))
 }
 
 /// A monitor of the listener's registry, owned by the calling process.
@@ -261,9 +268,9 @@ pub fn named_listener(name: ListenerName) -> Listener {
 pub fn monitor_listener(
   listener: Listener,
 ) -> Result(Monitor, Error(PostgresError)) {
-  driver_listener.monitor_registry(listener.listener)
-  |> result.map_error(fn(listener_error) {
-    failure_with_no_query(driver_executor.listener_error_reason(listener_error))
+  monitor_registry(listener.listener)
+  |> map_error(fn(listener_error) {
+    failure_with_no_query(listener_error_reason(listener_error))
   })
 }
 
@@ -290,7 +297,7 @@ pub fn monitor_listener(
 /// }
 /// ```
 pub fn stop_listener(listener: Listener) -> Nil {
-  driver_listener.stop(listener.listener)
+  stop(listener.listener)
 }
 
 /// Subscribes the subject to the channel. The channel name is exact: `Jobs`
@@ -327,14 +334,10 @@ pub fn listen(
   channel: String,
   subject: Subject(ListenMessage),
 ) -> Result(Subscription, Error(PostgresError)) {
-  driver_listener.subscribe(
-    listener.listener,
-    channel,
-    sink.to(subject, listen_message),
-  )
-  |> result.map(Subscription(_, channel:))
-  |> result.map_error(fn(listener_error) {
-    failure_with_no_query(driver_executor.listener_error_reason(listener_error))
+  subscribe(listener.listener, channel, to(subject, listen_message))
+  |> map(Subscription(_, channel:))
+  |> map_error(fn(listener_error) {
+    failure_with_no_query(listener_error_reason(listener_error))
   })
 }
 
@@ -365,20 +368,16 @@ pub fn unlisten(
   listener: Listener,
   subscription: Subscription,
 ) -> Result(Nil, Error(PostgresError)) {
-  driver_listener.unsubscribe(listener.listener, subscription.subscription)
-  |> result.map_error(fn(unsubscribe_error) {
-    failure_with_no_query(driver_executor.unsubscribe_error_reason(
-      unsubscribe_error,
-    ))
+  unsubscribe(listener.listener, subscription.subscription)
+  |> map_error(fn(unsubscribe_error) {
+    failure_with_no_query(unsubscribe_error_reason(unsubscribe_error))
   })
 }
 
 /// The listen message of the client for a message of the driver's
 /// listener.
 @internal
-pub fn listen_message(
-  message: process_message.ListenerMessage,
-) -> ListenMessage {
+pub fn listen_message(message: ListenerMessage) -> ListenMessage {
   case message {
     process_message.NotificationArrived(notification:) ->
       NotificationArrived(
@@ -391,9 +390,7 @@ pub fn listen_message(
     process_message.ListenFailed(channel:, error: failure) ->
       ListenFailed(
         channel:,
-        error: failure_with_no_query(driver_executor.listen_failure_reason(
-          failure,
-        )),
+        error: failure_with_no_query(listen_failure_reason(failure)),
       )
   }
 }

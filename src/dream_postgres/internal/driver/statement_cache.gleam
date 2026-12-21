@@ -15,9 +15,9 @@
 //// This module is internal to Dream Postgres.
 
 import dream_postgres/raw.{type StatementDescription}
-import gleam/dict.{type Dict}
+import gleam/dict.{type Dict, delete, get, size, to_list}
 import gleam/int.{to_string}
-import gleam/list.{fold}
+import gleam/list.{append, fold}
 import gleam/option.{type Option, None, Some}
 
 /// The number of statements a connection keeps when its settings name no
@@ -75,27 +75,10 @@ pub fn lookup(
   cache: StatementCache(text),
   sql: text,
 ) -> #(StatementCache(text), Option(CachedStatement(text))) {
-  case dict.get(cache.entries, sql) {
+  case get(cache.entries, sql) {
     Ok(entry) -> #(touch(cache, sql, entry), Some(cached(entry)))
     Error(Nil) -> #(cache, None)
   }
-}
-
-fn touch(
-  cache: StatementCache(text),
-  sql: text,
-  entry: Entry(text),
-) -> StatementCache(text) {
-  let used = Entry(..entry, last_used: cache.clock)
-  StatementCache(
-    ..cache,
-    entries: dict.insert(cache.entries, sql, used),
-    clock: cache.clock + 1,
-  )
-}
-
-fn cached(entry: Entry(text)) -> CachedStatement(text) {
-  CachedStatement(name: entry.name, description: entry.description)
 }
 
 /// Gives a new statement name, which no statement of this cache had.
@@ -153,28 +136,10 @@ pub fn insert(
 ///
 /// The cache, with room for one more statement.
 pub fn make_room(cache: StatementCache(text)) -> StatementCache(text) {
-  let full = dict.size(cache.entries) >= cache.limit
-  case full, dict.to_list(cache.entries) {
+  let full = size(cache.entries) >= cache.limit
+  case full, to_list(cache.entries) {
     True, [first, ..others] -> forget(cache, least_recent(first, others))
     _, _ -> cache
-  }
-}
-
-fn least_recent(
-  first: #(text, Entry(text)),
-  others: List(#(text, Entry(text))),
-) -> text {
-  let #(sql, _entry) = fold(others, first, older_entry)
-  sql
-}
-
-fn older_entry(
-  oldest: #(text, Entry(text)),
-  candidate: #(text, Entry(text)),
-) -> #(text, Entry(text)) {
-  case { candidate.1 }.last_used < { oldest.1 }.last_used {
-    True -> candidate
-    False -> oldest
   }
 }
 
@@ -190,12 +155,12 @@ fn older_entry(
 ///
 /// The cache without the statement.
 pub fn forget(cache: StatementCache(text), sql: text) -> StatementCache(text) {
-  case dict.get(cache.entries, sql) {
+  case get(cache.entries, sql) {
     Ok(entry) ->
       StatementCache(
         ..cache,
-        entries: dict.delete(cache.entries, sql),
-        stale: list.append(cache.stale, [entry.name]),
+        entries: delete(cache.entries, sql),
+        stale: append(cache.stale, [entry.name]),
       )
     Error(Nil) -> cache
   }
@@ -214,4 +179,39 @@ pub fn take_stale(
   cache: StatementCache(text),
 ) -> #(StatementCache(text), List(String)) {
   #(StatementCache(..cache, stale: []), cache.stale)
+}
+
+fn touch(
+  cache: StatementCache(text),
+  sql: text,
+  entry: Entry(text),
+) -> StatementCache(text) {
+  let used = Entry(..entry, last_used: cache.clock)
+  StatementCache(
+    ..cache,
+    entries: dict.insert(cache.entries, sql, used),
+    clock: cache.clock + 1,
+  )
+}
+
+fn cached(entry: Entry(text)) -> CachedStatement(text) {
+  CachedStatement(name: entry.name, description: entry.description)
+}
+
+fn least_recent(
+  first: #(text, Entry(text)),
+  others: List(#(text, Entry(text))),
+) -> text {
+  let #(sql, _entry) = fold(others, first, older_entry)
+  sql
+}
+
+fn older_entry(
+  oldest: #(text, Entry(text)),
+  candidate: #(text, Entry(text)),
+) -> #(text, Entry(text)) {
+  case { candidate.1 }.last_used < { oldest.1 }.last_used {
+    True -> candidate
+    False -> oldest
+  }
 }

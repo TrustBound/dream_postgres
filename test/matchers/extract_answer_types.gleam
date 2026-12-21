@@ -8,7 +8,7 @@ import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
 import gleam/option.{Some}
-import gleam/string
+import gleam/string.{inspect}
 
 /// Gives the types of the columns and parameters of a statement answer or
 /// of a COPY TO answer, with the types of their parts. The answer of a
@@ -42,7 +42,7 @@ fn types_of(answer: Answer) -> MatchResult(List(TypeDescription)) {
         operator: "extract_answer_types",
         message: "",
         payload: Some(CustomMatcherFailure(
-          actual: string.inspect(answer),
+          actual: inspect(answer),
           description: "expected an answer with type descriptions",
         )),
       ))

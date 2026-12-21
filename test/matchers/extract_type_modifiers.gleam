@@ -2,7 +2,7 @@
 
 import dream_postgres/raw.{type ColumnDescription}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
-import gleam/list
+import gleam/list.{map}
 
 /// Gives the type modifier of each column, in order: -1 for a column
 /// with none.
@@ -19,7 +19,7 @@ pub fn extract_type_modifiers(
 ) -> MatchResult(List(Int)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(columns) -> MatchOk(list.map(columns, type_modifier_of))
+    MatchOk(columns) -> MatchOk(map(columns, type_modifier_of))
   }
 }
 

@@ -2,14 +2,14 @@
 //// chosen version, with a deadline for each query.
 
 import dream_postgres/internal/driver/deadline.{type RequestDeadline}
-import dream_postgres/internal/query/driver_executor
+import dream_postgres/internal/query/driver_executor.{executor}
 import dream_postgres/internal/query/runner.{type Executor}
 import dream_postgres/internal/secrets.{secrets}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import fixtures/endpoints
-import fixtures/executor_sessions.{type ExecutorSessions}
+import fixtures/endpoints.{example_endpoint}
+import fixtures/executor_sessions.{type ExecutorSessions, chosen}
 import gleam/option.{Some}
 
 /// Run `work` on the executor of the session of the chosen version, with
@@ -46,12 +46,12 @@ fn run_on_chosen(
   deadline: RequestDeadline,
   work: fn(Executor) -> a,
 ) -> MatchResult(a) {
-  case executor_sessions.chosen(sessions) {
+  case chosen(sessions) {
     Ok(session) ->
-      driver_executor.executor(
+      executor(
         session.connection,
         session.catalog,
-        endpoints.example_endpoint(),
+        example_endpoint(),
         secrets(),
         deadline,
       )

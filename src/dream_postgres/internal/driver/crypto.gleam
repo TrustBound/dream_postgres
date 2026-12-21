@@ -59,14 +59,6 @@ pub fn hmac(
   mac(Hmac, algorithm, key, data)
 }
 
-@external(erlang, "crypto", "mac")
-fn mac(
-  kind: MacKind,
-  algorithm: HashAlgorithm,
-  key: BitArray,
-  data: BitArray,
-) -> BitArray
-
 /// Derives a key from a password with PBKDF2 and HMAC (RFC 8018). SCRAM
 /// calls this function `Hi` (RFC 5802 section 2.2).
 ///
@@ -130,3 +122,11 @@ pub fn equal_in_constant_time(first: BitArray, second: BitArray) -> Bool
 /// `count` random bytes.
 @external(erlang, "crypto", "strong_rand_bytes")
 pub fn random_bytes(count: Int) -> BitArray
+
+@external(erlang, "crypto", "mac")
+fn mac(
+  kind: MacKind,
+  algorithm: HashAlgorithm,
+  key: BitArray,
+  data: BitArray,
+) -> BitArray

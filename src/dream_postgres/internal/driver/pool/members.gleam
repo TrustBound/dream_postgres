@@ -14,10 +14,10 @@ import dream_postgres/internal/driver/pool/pool_state.{
 }
 import dream_postgres/internal/driver/pool_member.{
   type Member, type MemberReport, MemberReady, MemberStarted, SessionBack,
-  SessionLost,
+  SessionLost, member_pid,
 }
-import gleam/dict.{type Dict}
-import gleam/erlang/process
+import gleam/dict.{type Dict, get, insert, map_values}
+import gleam/erlang/process.{send_after}
 import gleam/option.{type Option, None, Some}
 import gleam/result
 
@@ -40,8 +40,35 @@ pub fn after_report(
   }
 }
 
+/// Changes the slot of a member that runs. A member's reports all come
+/// before the monitor of its exit, so the slot is there.
+pub fn update_slot(
+  state: State(attachment),
+  slot_id: Int,
+  change: fn(Slot) -> Slot,
+) -> State(attachment) {
+  get(state.slots, slot_id)
+  |> result.map(change)
+  |> result.map(insert(state.slots, slot_id, _))
+  |> result.map(with_slots(state, _))
+  |> result.unwrap(state)
+}
+
+/// Gives each connection that was free and unused for a whole interval to
+/// its member for a health check, and sets the timer for the next one. A
+/// connection that was used in the interval proved itself: it waits for
+/// the next interval.
+pub fn check_health(state: State(attachment)) -> State(attachment) {
+  send_after(
+    state.subject,
+    state.settings.health_check_interval_milliseconds,
+    HealthCheckDue,
+  )
+  State(..state, slots: map_values(state.slots, health_checked))
+}
+
 fn slot_is_free(state: State(attachment), slot_id: Int) -> Bool {
-  dict.get(state.slots, slot_id) |> result.map(is_free) |> result.unwrap(False)
+  get(state.slots, slot_id) |> result.map(is_free) |> result.unwrap(False)
 }
 
 fn report_slot(report: MemberReport) -> Int {
@@ -86,7 +113,7 @@ fn member_started(
   slot_id: Int,
   member: Member,
 ) -> State(attachment) {
-  let monitor = process.monitor(pool_member.member_pid(member))
+  let monitor = process.monitor(member_pid(member))
   let slot =
     Slot(
       process: MemberProcess(member:, monitor:),
@@ -95,7 +122,7 @@ fn member_started(
       usage: Free,
       used_since_check: False,
     )
-  State(..state, slots: dict.insert(state.slots, slot_id, slot))
+  State(..state, slots: insert(state.slots, slot_id, slot))
 }
 
 fn connected(slot: Slot, connection: Connection(String)) -> Slot {
@@ -120,38 +147,11 @@ fn without_connection(slot: Slot) -> Slot {
   Slot(..slot, connection: None, connected: False)
 }
 
-/// Changes the slot of a member that runs. A member's reports all come
-/// before the monitor of its exit, so the slot is there.
-pub fn update_slot(
-  state: State(attachment),
-  slot_id: Int,
-  change: fn(Slot) -> Slot,
-) -> State(attachment) {
-  dict.get(state.slots, slot_id)
-  |> result.map(change)
-  |> result.map(dict.insert(state.slots, slot_id, _))
-  |> result.map(with_slots(state, _))
-  |> result.unwrap(state)
-}
-
 fn with_slots(
   state: State(attachment),
   slots: Dict(Int, Slot),
 ) -> State(attachment) {
   State(..state, slots:)
-}
-
-/// Gives each connection that was free and unused for a whole interval to
-/// its member for a health check, and sets the timer for the next one. A
-/// connection that was used in the interval proved itself: it waits for
-/// the next interval.
-pub fn check_health(state: State(attachment)) -> State(attachment) {
-  process.send_after(
-    state.subject,
-    state.settings.health_check_interval_milliseconds,
-    HealthCheckDue,
-  )
-  State(..state, slots: dict.map_values(state.slots, health_checked))
 }
 
 fn health_checked(_slot_id: Int, slot: Slot) -> Slot {

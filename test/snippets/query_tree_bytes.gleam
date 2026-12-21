@@ -2,9 +2,9 @@ import dream_errors.{type Error}
 import dream_postgres/config.{type Config, type ServerNotice}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/server_text.{describe, start_connection, stop_connection}
-import gleam/list
+import gleam/list.{filter_map}
 import gleam/option.{Some}
-import gleam/result
+import gleam/result.{map, try}
 
 const print_query_trees =
   "-c debug_print_rewritten=on -c debug_pretty_print=on -c client_min_messages=log"
@@ -15,14 +15,11 @@ pub fn query_tree_bytes(
   config: Config,
   sql: BitArray,
 ) -> Result(List(BitArray), Error(PostgresError)) {
-  use connection <- result.try(start_connection(
-    config,
-    options: print_query_trees,
-  ))
+  use connection <- try(start_connection(config, options: print_query_trees))
   let described = describe(connection, sql)
   stop_connection(connection)
-  use described <- result.map(described)
-  list.filter_map(described.notices, tree_detail)
+  use described <- map(described)
+  filter_map(described.notices, tree_detail)
 }
 
 fn tree_detail(notice: ServerNotice(BitArray)) -> Result(BitArray, Nil) {

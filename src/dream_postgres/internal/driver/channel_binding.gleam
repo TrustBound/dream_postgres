@@ -27,6 +27,33 @@ pub type CertificateError {
   UnsupportedSignatureAlgorithm(object_identifier: List(Int))
 }
 
+/// Gives the `tls-server-end-point` channel binding data of a server
+/// certificate (RFC 5929 section 4.1).
+///
+/// ## Parameters
+///
+/// - `certificate`: the DER bytes of the server's TLS certificate
+///
+/// ## Returns
+///
+/// - `Ok(hash)`: the hash of `certificate`, with the hash function of its
+///   signature algorithm
+/// - `Error(CertificateError)`: the bytes are not a certificate, or its
+///   signature algorithm names no hash that RFC 5929 can use
+pub fn server_end_point_hash(
+  certificate: BitArray,
+) -> Result(BitArray, CertificateError) {
+  use identifier <- try(
+    certificate_hash_identifier(certificate)
+    |> replace_error(InvalidCertificate),
+  )
+  use algorithm <- try(
+    key_find(hash_of_identifier, identifier)
+    |> replace_error(UnsupportedSignatureAlgorithm(identifier)),
+  )
+  Ok(hash(algorithm, certificate))
+}
+
 /// The hash function of each signature algorithm, by the object identifier
 /// that names its hash. MD5 and SHA-1 give SHA-256 (RFC 5929 section 4.1).
 const hash_of_identifier: List(#(List(Int), HashAlgorithm)) = [
@@ -74,30 +101,3 @@ const hash_of_identifier: List(#(List(Int), HashAlgorithm)) = [
 
 @external(erlang, "dream_postgres_driver_ffi", "certificate_hash_identifier")
 fn certificate_hash_identifier(certificate: BitArray) -> Result(List(Int), Nil)
-
-/// Gives the `tls-server-end-point` channel binding data of a server
-/// certificate (RFC 5929 section 4.1).
-///
-/// ## Parameters
-///
-/// - `certificate`: the DER bytes of the server's TLS certificate
-///
-/// ## Returns
-///
-/// - `Ok(hash)`: the hash of `certificate`, with the hash function of its
-///   signature algorithm
-/// - `Error(CertificateError)`: the bytes are not a certificate, or its
-///   signature algorithm names no hash that RFC 5929 can use
-pub fn server_end_point_hash(
-  certificate: BitArray,
-) -> Result(BitArray, CertificateError) {
-  use identifier <- try(
-    certificate_hash_identifier(certificate)
-    |> replace_error(InvalidCertificate),
-  )
-  use algorithm <- try(
-    key_find(hash_of_identifier, identifier)
-    |> replace_error(UnsupportedSignatureAlgorithm(identifier)),
-  )
-  Ok(hash(algorithm, certificate))
-}

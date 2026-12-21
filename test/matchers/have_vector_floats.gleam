@@ -1,6 +1,6 @@
 //// A matcher that gives the floats of the pgvector `vector` of the chain.
 
-import dream_postgres/vector.{type Vector}
+import dream_postgres/vector.{type Vector, vector_to_list}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Give the floats of the vector, in order. The chain goes on with the list.
@@ -20,6 +20,6 @@ pub fn have_vector_floats(
 ) -> MatchResult(List(Float)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(value) -> MatchOk(vector.vector_to_list(value))
+    MatchOk(value) -> MatchOk(vector_to_list(value))
   }
 }

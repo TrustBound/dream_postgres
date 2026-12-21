@@ -10,9 +10,6 @@ import dream_test/types.{
 }
 import gleam/option.{type Option, None, Some}
 
-@external(erlang, "driver_file_ffi", "read_certificate")
-fn read_certificate(name: String) -> Result(BitArray, String)
-
 /// Gives the result of `start` for the settings, the client nonce and the
 /// server certificate: the first login state and the StartupMessage, or
 /// the error. `nonce` has from `shortest_client_nonce` to
@@ -44,6 +41,9 @@ pub fn extract_login_start(
       start_with_nonce(config, client_nonce(nonce), certificate_file)
   }
 }
+
+@external(erlang, "driver_file_ffi", "read_certificate")
+fn read_certificate(name: String) -> Result(BitArray, String)
 
 fn start_with_nonce(
   config: LoginConfig(String),

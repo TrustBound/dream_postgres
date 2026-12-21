@@ -5,37 +5,44 @@
 //// holds one connection with `with_connection` and makes its own
 //// temporary table on it, so no table stays on the server.
 
-import dream_errors.{Invalid, NotFound, Unavailable}
-import dream_postgres/codec
+import dream_errors.{Invalid, NotFound, Unavailable, map_cause}
+import dream_postgres/codec.{int, text}
 import dream_postgres/config
-import dream_postgres/error
-import dream_postgres/pool.{with_connection, with_interceptor}
+import dream_postgres/error.{
+  InterceptorFailed, NoRows, PostgresError, report_to_server_error,
+}
+import dream_postgres/pool.{
+  start_pool, stop_pool, with_connection, with_interceptor,
+}
 import dream_postgres/query.{
   affected, all, maybe_one, named, one, parameter, query, run_sql,
 }
 import dream_postgres/row.{column, column_at, column_named, row, single}
 import dream_postgres/transaction.{
-  ReadCommitted, RepeatableRead, Serializable, check, commit, isolation,
-  keep_both_errors, read_only, run_transaction, step, step_with, transaction,
+  ReadCommitted, RepeatableRead, Serializable, check, commit, commit_answer,
+  isolation, keep_both_errors, read_only, run_transaction, step, step_with,
+  transaction,
 }
-import dream_test/context
+import dream_test/context.{setup}
 import dream_test/matchers.{
   be_equal, be_error, be_none, be_ok, or_fail_with, should,
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit
 import dream_test/unit_context.{before_all, describe, group, it}
-import fixtures/client_statements
-import fixtures/interceptors
-import fixtures/server_pools
-import fixtures/server_reports
-import fixtures/server_versions
-import fixtures/transfer_error.{DatabaseFailed, NotEnough, RollbackFailed}
-import gleam/bool
-import gleam/function
-import gleam/list
+import fixtures/client_statements.{divide_by_zero, ids, insert, setting}
+import fixtures/interceptors.{refuse_rollback}
+import fixtures/server_pools.{choose_version, start, stop}
+import fixtures/server_reports.{division_by_zero}
+import fixtures/server_versions.{group_name}
+import fixtures/transfer_error.{
+  DatabaseFailed, NotEnough, RollbackFailed, require_more_than,
+}
+import gleam/bool.{lazy_guard}
+import gleam/function.{identity}
+import gleam/list.{repeat}
 import gleam/option.{None, Some}
-import gleam/result
+import gleam/result.{flatten, is_error, lazy_or, map_error, replace, try}
 import matchers/be_database_failed.{be_database_failed}
 import matchers/have_kind_name.{have_kind_name}
 import matchers/leave_rows.{leave_rows}
@@ -50,18 +57,18 @@ import matchers/summarise_errors.{summarise_errors}
 pub fn tests() -> TestSuite {
   describe(
     "the client on PostgreSQL 16 to 19",
-    context.setup(server_pools.start, teardown: server_pools.stop),
+    setup(start, teardown: stop),
     list.map(server_versions.all(), fn(version) {
-      group(server_versions.group_name(version), [
-        before_all(server_pools.choose_version(version)),
+      group(group_name(version), [
+        before_all(choose_version(version)),
         it("all reads every row on a pool", fn(pools) {
           // Act and assert
           pools
           |> should
           |> run_on_pool(fn(connection) {
             query("SELECT generate_series(1, $1)")
-            |> parameter(codec.int, 3)
-            |> all(single(codec.int), connection)
+            |> parameter(int, 3)
+            |> all(single(int), connection)
           })
           |> be_ok()
           |> be_equal([1, 2, 3])
@@ -76,8 +83,8 @@ pub fn tests() -> TestSuite {
             |> named("seven")
             |> one(
               {
-                use number <- column(codec.int)
-                use name <- column(codec.text)
+                use number <- column(int)
+                use name <- column(text)
                 row(#(number, name))
               },
               connection,
@@ -95,8 +102,8 @@ pub fn tests() -> TestSuite {
             query("SELECT 1 AS first, 'two'::text AS second, 3 AS third")
             |> one(
               {
-                use third <- column_at(3, codec.int)
-                use second <- column_named("second", codec.text)
+                use third <- column_at(3, int)
+                use second <- column_named("second", text)
                 row(#(third, second))
               },
               connection,
@@ -112,7 +119,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> run_on_pool(fn(connection) {
             query("SELECT 1 WHERE false")
-            |> maybe_one(single(codec.int), connection)
+            |> maybe_one(single(int), connection)
           })
           |> be_ok()
           |> be_none()
@@ -127,15 +134,15 @@ pub fn tests() -> TestSuite {
             |> run_on_pool(fn(connection) {
               query("SELECT 1 WHERE false")
               |> named("user.find")
-              |> one(single(codec.int), connection)
+              |> one(single(int), connection)
             })
             |> be_error()
             |> be_equal(NotFound(
               "user.find: the query returned no row",
-              error.PostgresError(
+              PostgresError(
                 query_name: Some("user.find"),
                 sql: Some("SELECT 1 WHERE false"),
-                reason: error.NoRows,
+                reason: NoRows,
               ),
             ))
             |> or_fail_with(
@@ -158,7 +165,7 @@ pub fn tests() -> TestSuite {
           // Act and assert
           pools
           |> should
-          |> run_on_pool(client_statements.divide_by_zero)
+          |> run_on_pool(divide_by_zero)
           |> be_error()
           |> summarise_error()
           |> be_equal("invalid 22012")
@@ -169,19 +176,13 @@ pub fn tests() -> TestSuite {
           pools
           |> should
           |> run_with_table("held_rows", fn(held) {
-            use _inserted <- result.try(client_statements.insert(
-              held,
-              "held_rows",
-              1,
-            ))
+            use _inserted <- try(insert(held, "held_rows", 1))
             // A nested with_connection gets the same connection.
-            use inner <- result.try(
-              with_connection(held, fn(inner) {
-                client_statements.ids(inner, "held_rows")
-              })
-              |> result.flatten,
+            use inner <- try(
+              with_connection(held, fn(inner) { ids(inner, "held_rows") })
+              |> flatten,
             )
-            pool.stop_pool(held)
+            stop_pool(held)
             Ok(inner)
           })
           |> leave_rows([1])
@@ -227,7 +228,7 @@ pub fn tests() -> TestSuite {
                   "CREATE TEMPORARY TABLE run_sql_rolled_back (id int4); SELECT 1 / 0",
                   held,
                 )
-                  |> result.is_error,
+                  |> is_error,
                 query(
                   "SELECT to_regclass('pg_temp.run_sql_rolled_back') IS NULL",
                 )
@@ -246,38 +247,38 @@ pub fn tests() -> TestSuite {
           |> run_on_stopped_pool(fn(connection) {
             [
               query("SELECT 1")
-                |> all(single(codec.int), connection)
-                |> result.replace(Nil),
+                |> all(single(int), connection)
+                |> replace(Nil),
               run_sql("SELECT 1", connection),
               with_connection(connection, fn(_held) { Nil }),
               transaction(
                 connection,
-                database: function.identity,
+                database: identity,
                 rollback_also_failed: keep_both_errors,
               )
-                |> step(client_statements.divide_by_zero)
+                |> step(divide_by_zero)
                 |> commit
-                |> result.replace(Nil),
+                |> replace(Nil),
               {
                 use _transaction_connection <- run_transaction(transaction(
                   connection,
-                  database: function.identity,
+                  database: identity,
                   rollback_also_failed: keep_both_errors,
                 ))
                 Ok(Nil)
               },
               transaction(
                 connection,
-                database: function.identity,
+                database: identity,
                 rollback_also_failed: keep_both_errors,
               )
-                |> step(client_statements.divide_by_zero)
+                |> step(divide_by_zero)
                 |> commit
-                |> result.replace(Nil),
+                |> replace(Nil),
             ]
           })
           |> summarise_errors()
-          |> be_equal(list.repeat("unavailable PoolStopped", 6))
+          |> be_equal(repeat("unavailable PoolStopped", 6))
           |> or_fail_with("Expected each of the six calls to be unavailable")
         }),
         it("commit keeps the work of every step", fn(pools) {
@@ -287,11 +288,11 @@ pub fn tests() -> TestSuite {
           |> run_with_table("committed_rows", fn(held) {
             transaction(
               held,
-              database: function.identity,
+              database: identity,
               rollback_also_failed: keep_both_errors,
             )
-            |> step(client_statements.insert(_, "committed_rows", 1))
-            |> step(client_statements.insert(_, "committed_rows", 2))
+            |> step(insert(_, "committed_rows", 1))
+            |> step(insert(_, "committed_rows", 2))
             |> commit
           })
           |> leave_rows([1, 2])
@@ -306,7 +307,7 @@ pub fn tests() -> TestSuite {
           |> run_on_pool(fn(connection) {
             transaction(
               connection,
-              database: function.identity,
+              database: identity,
               rollback_also_failed: keep_both_errors,
             )
             |> step(fn(transaction_connection) {
@@ -315,8 +316,8 @@ pub fn tests() -> TestSuite {
                 transaction_connection,
               )
             })
-            |> step(client_statements.insert(_, "pooled_rows", 5))
-            |> step(client_statements.ids(_, "pooled_rows"))
+            |> step(insert(_, "pooled_rows", 5))
+            |> step(ids(_, "pooled_rows"))
             |> commit
           })
           |> be_ok()
@@ -333,9 +334,9 @@ pub fn tests() -> TestSuite {
               database: DatabaseFailed,
               rollback_also_failed: RollbackFailed,
             )
-            |> step(client_statements.insert(_, "step_error_rows", 1))
-            |> step(client_statements.divide_by_zero)
-            |> step(client_statements.insert(_, "step_error_rows", 2))
+            |> step(insert(_, "step_error_rows", 1))
+            |> step(divide_by_zero)
+            |> step(insert(_, "step_error_rows", 2))
             |> commit
           })
           |> leave_rows([])
@@ -355,9 +356,9 @@ pub fn tests() -> TestSuite {
               database: DatabaseFailed,
               rollback_also_failed: RollbackFailed,
             )
-            |> step(client_statements.insert(_, "check_error_rows", 1))
-            |> check(transfer_error.require_more_than(_, 1))
-            |> step(client_statements.insert(_, "check_error_rows", 2))
+            |> step(insert(_, "check_error_rows", 1))
+            |> check(require_more_than(_, 1))
+            |> step(insert(_, "check_error_rows", 2))
             |> commit
           })
           |> leave_rows([])
@@ -377,13 +378,13 @@ pub fn tests() -> TestSuite {
             )
             |> step(fn(transaction_connection) {
               query("SELECT 5")
-              |> one(single(codec.int), transaction_connection)
+              |> one(single(int), transaction_connection)
             })
-            |> check(transfer_error.require_more_than(_, 1))
+            |> check(require_more_than(_, 1))
             |> step_with(fn(transaction_connection, found) {
               query("SELECT $1 * 10")
-              |> parameter(codec.int, found)
-              |> one(single(codec.int), transaction_connection)
+              |> parameter(int, found)
+              |> one(single(int), transaction_connection)
             })
             |> commit
           })
@@ -398,19 +399,15 @@ pub fn tests() -> TestSuite {
           |> run_with_table("step_with_rows", fn(held) {
             transaction(
               held,
-              database: function.identity,
+              database: identity,
               rollback_also_failed: keep_both_errors,
             )
             |> step(fn(transaction_connection) {
               query("SELECT 4")
-              |> one(single(codec.int), transaction_connection)
+              |> one(single(int), transaction_connection)
             })
             |> step_with(fn(transaction_connection, id) {
-              client_statements.insert(
-                transaction_connection,
-                "step_with_rows",
-                id * 2,
-              )
+              insert(transaction_connection, "step_with_rows", id * 2)
             })
             |> commit
           })
@@ -427,11 +424,11 @@ pub fn tests() -> TestSuite {
             list.map([ReadCommitted, RepeatableRead, Serializable], fn(level) {
               transaction(
                 connection,
-                database: function.identity,
+                database: identity,
                 rollback_also_failed: keep_both_errors,
               )
               |> isolation(level)
-              |> step(client_statements.setting(_, "transaction_isolation"))
+              |> step(setting(_, "transaction_isolation"))
               |> commit
             })
           })
@@ -449,17 +446,14 @@ pub fn tests() -> TestSuite {
           |> run_on_pool(fn(connection) {
             transaction(
               connection,
-              database: function.identity,
+              database: identity,
               rollback_also_failed: keep_both_errors,
             )
             |> isolation(RepeatableRead)
             |> read_only
-            |> step(client_statements.setting(_, "transaction_isolation"))
+            |> step(setting(_, "transaction_isolation"))
             |> step_with(fn(transaction_connection, level) {
-              client_statements.setting(
-                transaction_connection,
-                "transaction_read_only",
-              )
+              setting(transaction_connection, "transaction_read_only")
               |> result.map(fn(read_only_setting) {
                 #(level, read_only_setting)
               })
@@ -477,7 +471,7 @@ pub fn tests() -> TestSuite {
           |> run_on_pool(fn(connection) {
             transaction(
               connection,
-              database: function.identity,
+              database: identity,
               rollback_also_failed: keep_both_errors,
             )
             |> read_only
@@ -501,13 +495,13 @@ pub fn tests() -> TestSuite {
             |> run_with_table("swallowed_rows", fn(held) {
               transaction(
                 held,
-                database: function.identity,
+                database: identity,
                 rollback_also_failed: keep_both_errors,
               )
-              |> step(client_statements.insert(_, "swallowed_rows", 1))
+              |> step(insert(_, "swallowed_rows", 1))
               |> step(fn(transaction_connection) {
-                client_statements.divide_by_zero(transaction_connection)
-                |> result.lazy_or(fn() { Ok(0) })
+                divide_by_zero(transaction_connection)
+                |> lazy_or(fn() { Ok(0) })
               })
               |> commit
             })
@@ -548,21 +542,17 @@ pub fn tests() -> TestSuite {
           |> run_with_table("branch_rows", fn(held) {
             use transaction_connection <- run_transaction(transaction(
               held,
-              database: function.identity,
+              database: identity,
               rollback_also_failed: keep_both_errors,
             ))
-            use found <- result.try(
+            use found <- try(
               query("SELECT 2")
-              |> one(single(codec.int), transaction_connection),
+              |> one(single(int), transaction_connection),
             )
-            use <- bool.lazy_guard(when: found <= 1, return: fn() {
-              client_statements.insert(transaction_connection, "branch_rows", 0)
+            use <- lazy_guard(when: found <= 1, return: fn() {
+              insert(transaction_connection, "branch_rows", 0)
             })
-            client_statements.insert(
-              transaction_connection,
-              "branch_rows",
-              found,
-            )
+            insert(transaction_connection, "branch_rows", found)
           })
           |> leave_rows([2])
           |> be_ok()
@@ -579,13 +569,9 @@ pub fn tests() -> TestSuite {
               database: DatabaseFailed,
               rollback_also_failed: RollbackFailed,
             ))
-            use _inserted <- result.try(
-              client_statements.insert(
-                transaction_connection,
-                "run_error_rows",
-                1,
-              )
-              |> result.map_error(dream_errors.map_cause(_, DatabaseFailed)),
+            use _inserted <- try(
+              insert(transaction_connection, "run_error_rows", 1)
+              |> map_error(map_cause(_, DatabaseFailed)),
             )
             Error(Invalid("too few rows", NotEnough(found: 1)))
           })
@@ -601,28 +587,24 @@ pub fn tests() -> TestSuite {
           |> run_with_table("nested_failed_rows", fn(held) {
             transaction(
               held,
-              database: function.identity,
+              database: identity,
               rollback_also_failed: keep_both_errors,
             )
-            |> step(client_statements.insert(_, "nested_failed_rows", 1))
+            |> step(insert(_, "nested_failed_rows", 1))
             |> step(fn(transaction_connection) {
               transaction(
                 transaction_connection,
-                database: function.identity,
+                database: identity,
                 rollback_also_failed: keep_both_errors,
               )
-              |> step(client_statements.insert(_, "nested_failed_rows", 2))
-              |> step(client_statements.divide_by_zero)
+              |> step(insert(_, "nested_failed_rows", 2))
+              |> step(divide_by_zero)
               |> commit
               |> Ok
             })
             |> step_with(fn(transaction_connection, inner) {
-              client_statements.insert(
-                transaction_connection,
-                "nested_failed_rows",
-                3,
-              )
-              |> result.replace(inner)
+              insert(transaction_connection, "nested_failed_rows", 3)
+              |> replace(inner)
             })
             |> commit
           })
@@ -642,24 +624,24 @@ pub fn tests() -> TestSuite {
             |> run_with_table("nested_kept_rows", fn(held) {
               transaction(
                 held,
-                database: function.identity,
+                database: identity,
                 rollback_also_failed: keep_both_errors,
               )
-              |> step(client_statements.insert(_, "nested_kept_rows", 1))
+              |> step(insert(_, "nested_kept_rows", 1))
               |> step(fn(transaction_connection) {
                 transaction(
                   transaction_connection,
-                  database: function.identity,
+                  database: identity,
                   rollback_also_failed: keep_both_errors,
                 )
-                |> step(client_statements.insert(_, "nested_kept_rows", 2))
+                |> step(insert(_, "nested_kept_rows", 2))
                 |> step(fn(inner_connection) {
                   transaction(
                     inner_connection,
-                    database: function.identity,
+                    database: identity,
                     rollback_also_failed: keep_both_errors,
                   )
-                  |> step(client_statements.insert(_, "nested_kept_rows", 3))
+                  |> step(insert(_, "nested_kept_rows", 3))
                   |> commit
                 })
                 |> commit
@@ -681,20 +663,20 @@ pub fn tests() -> TestSuite {
             |> run_with_table("nested_swallowed_rows", fn(held) {
               transaction(
                 held,
-                database: function.identity,
+                database: identity,
                 rollback_also_failed: keep_both_errors,
               )
-              |> step(client_statements.insert(_, "nested_swallowed_rows", 1))
+              |> step(insert(_, "nested_swallowed_rows", 1))
               |> step(fn(transaction_connection) {
                 transaction(
                   transaction_connection,
-                  database: function.identity,
+                  database: identity,
                   rollback_also_failed: keep_both_errors,
                 )
-                |> step(client_statements.insert(_, "nested_swallowed_rows", 2))
+                |> step(insert(_, "nested_swallowed_rows", 2))
                 |> step(fn(inner_connection) {
-                  client_statements.divide_by_zero(inner_connection)
-                  |> result.lazy_or(fn() { Ok(0) })
+                  divide_by_zero(inner_connection)
+                  |> lazy_or(fn() { Ok(0) })
                 })
                 |> commit
                 |> Ok
@@ -715,15 +697,15 @@ pub fn tests() -> TestSuite {
           |> should
           |> run_on_pool(fn(connection) {
             transaction(
-              with_interceptor(connection, interceptors.refuse_rollback()),
+              with_interceptor(connection, refuse_rollback()),
               database: DatabaseFailed,
               rollback_also_failed: RollbackFailed,
             )
             |> step(fn(transaction_connection) {
               query("SELECT 1")
-              |> one(single(codec.int), transaction_connection)
+              |> one(single(int), transaction_connection)
             })
-            |> check(transfer_error.require_more_than(_, 1))
+            |> check(require_more_than(_, 1))
             |> commit
           })
           |> be_error()
@@ -731,10 +713,10 @@ pub fn tests() -> TestSuite {
             "the rollback after a failed step failed",
             RollbackFailed(
               step_error: Invalid("too few rows", NotEnough(found: 1)),
-              rollback_error: error.PostgresError(
+              rollback_error: PostgresError(
                 query_name: None,
                 sql: Some("ROLLBACK"),
-                reason: error.InterceptorFailed("rollback refused"),
+                reason: InterceptorFailed("rollback refused"),
               ),
             ),
           ))
@@ -748,7 +730,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> run_on_pool(fn(connection) {
             use _transaction_connection <- run_transaction(transaction(
-              with_interceptor(connection, interceptors.refuse_rollback()),
+              with_interceptor(connection, refuse_rollback()),
               database: DatabaseFailed,
               rollback_also_failed: RollbackFailed,
             ))
@@ -759,10 +741,10 @@ pub fn tests() -> TestSuite {
             "the rollback after a failed step failed",
             RollbackFailed(
               step_error: Invalid("too few rows", NotEnough(found: 0)),
-              rollback_error: error.PostgresError(
+              rollback_error: PostgresError(
                 query_name: None,
                 sql: Some("ROLLBACK"),
-                reason: error.InterceptorFailed("rollback refused"),
+                reason: InterceptorFailed("rollback refused"),
               ),
             ),
           ))
@@ -776,11 +758,11 @@ pub fn tests() -> TestSuite {
           |> should
           |> run_on_pool(fn(connection) {
             transaction(
-              with_interceptor(connection, interceptors.refuse_rollback()),
-              database: function.identity,
+              with_interceptor(connection, refuse_rollback()),
+              database: identity,
               rollback_also_failed: keep_both_errors,
             )
-            |> step(client_statements.divide_by_zero)
+            |> step(divide_by_zero)
             |> commit
           })
           |> be_error()
@@ -801,18 +783,15 @@ pub fn tests() -> TestSuite {
             |> run_on_pool(fn(connection) {
               use transaction_connection <- run_transaction(transaction(
                 connection,
-                database: function.identity,
+                database: identity,
                 rollback_also_failed: keep_both_errors,
               ))
               transaction(
-                with_interceptor(
-                  transaction_connection,
-                  interceptors.refuse_rollback(),
-                ),
-                database: function.identity,
+                with_interceptor(transaction_connection, refuse_rollback()),
+                database: identity,
                 rollback_also_failed: keep_both_errors,
               )
-              |> step(client_statements.divide_by_zero)
+              |> step(divide_by_zero)
               |> commit
             })
             |> be_error()
@@ -834,32 +813,26 @@ pub fn tests() -> TestSuite {
             |> run_on_pool(fn(connection) {
               transaction(
                 connection,
-                database: function.identity,
+                database: identity,
                 rollback_also_failed: keep_both_errors,
               )
               |> step(fn(transaction_connection) {
                 Ok([
                   transaction(
                     transaction_connection,
-                    database: function.identity,
+                    database: identity,
                     rollback_also_failed: keep_both_errors,
                   )
                     |> isolation(Serializable)
-                    |> step(client_statements.setting(
-                      _,
-                      "transaction_isolation",
-                    ))
+                    |> step(setting(_, "transaction_isolation"))
                     |> commit,
                   transaction(
                     transaction_connection,
-                    database: function.identity,
+                    database: identity,
                     rollback_also_failed: keep_both_errors,
                   )
                     |> read_only
-                    |> step(client_statements.setting(
-                      _,
-                      "transaction_read_only",
-                    ))
+                    |> step(setting(_, "transaction_read_only"))
                     |> commit,
                 ])
               })
@@ -867,7 +840,7 @@ pub fn tests() -> TestSuite {
             })
             |> be_ok()
             |> summarise_errors()
-            |> be_equal(list.repeat("failed OptionsInNestedTransaction", 2))
+            |> be_equal(repeat("failed OptionsInNestedTransaction", 2))
             |> or_fail_with("Expected both nested options to be refused")
           },
         ),
@@ -880,20 +853,20 @@ pub fn tests() -> TestSuite {
             |> run_on_pool(fn(connection) {
               transaction(
                 connection,
-                database: function.identity,
+                database: identity,
                 rollback_also_failed: keep_both_errors,
               )
               |> step(fn(transaction_connection) {
-                client_statements.divide_by_zero(transaction_connection)
-                |> result.lazy_or(fn() { Ok(0) })
+                divide_by_zero(transaction_connection)
+                |> lazy_or(fn() { Ok(0) })
               })
               |> step(fn(transaction_connection) {
                 transaction(
                   transaction_connection,
-                  database: function.identity,
+                  database: identity,
                   rollback_also_failed: keep_both_errors,
                 )
-                |> step(client_statements.setting(_, "transaction_isolation"))
+                |> step(setting(_, "transaction_isolation"))
                 |> commit
                 |> Ok
               })
@@ -918,7 +891,7 @@ pub fn unit_tests() -> TestSuite {
         // Act and assert
         config.default_config()
         |> config.host("")
-        |> pool.start_pool
+        |> start_pool
         |> should
         |> be_error()
         |> summarise_error()
@@ -929,7 +902,7 @@ pub fn unit_tests() -> TestSuite {
         // Act and assert
         config.default_config()
         |> config.port(0)
-        |> pool.start_pool
+        |> start_pool
         |> should
         |> be_error()
         |> summarise_error()
@@ -940,7 +913,7 @@ pub fn unit_tests() -> TestSuite {
         // Act and assert
         config.default_config()
         |> config.user("")
-        |> pool.start_pool
+        |> start_pool
         |> should
         |> be_error()
         |> summarise_error()
@@ -951,7 +924,7 @@ pub fn unit_tests() -> TestSuite {
         // Act and assert
         config.default_config()
         |> config.password("a\u{0000}b")
-        |> pool.start_pool
+        |> start_pool
         |> should
         |> be_error()
         |> summarise_error()
@@ -962,7 +935,7 @@ pub fn unit_tests() -> TestSuite {
         // Act and assert
         config.default_config()
         |> config.pool_size(0)
-        |> pool.start_pool
+        |> start_pool
         |> should
         |> be_error()
         |> summarise_error()
@@ -973,7 +946,7 @@ pub fn unit_tests() -> TestSuite {
     unit.group("the answer to COMMIT", [
       unit.it("COMMIT is a commit", fn() {
         // Act and assert
-        transaction.commit_answer(["COMMIT"], None)
+        commit_answer(["COMMIT"], None)
         |> should
         |> be_ok()
         |> be_equal(Nil)
@@ -983,11 +956,9 @@ pub fn unit_tests() -> TestSuite {
         "ROLLBACK is CommitRolledBack with the report that failed it",
         fn() {
           // Act and assert
-          transaction.commit_answer(
+          commit_answer(
             ["ROLLBACK"],
-            Some(
-              error.report_to_server_error(server_reports.division_by_zero()),
-            ),
+            Some(report_to_server_error(division_by_zero())),
           )
           |> should
           |> be_error()
@@ -998,7 +969,7 @@ pub fn unit_tests() -> TestSuite {
       ),
       unit.it("ROLLBACK with no report is CommitRolledBack with no cause", fn() {
         // Act and assert
-        transaction.commit_answer(["ROLLBACK"], None)
+        commit_answer(["ROLLBACK"], None)
         |> should
         |> be_error()
         |> summarise_error()
@@ -1007,7 +978,7 @@ pub fn unit_tests() -> TestSuite {
       }),
       unit.it("other tags are UnexpectedCommitAnswer", fn() {
         // Act and assert
-        transaction.commit_answer(["COMMIT", "COMMIT"], None)
+        commit_answer(["COMMIT", "COMMIT"], None)
         |> should
         |> be_error()
         |> summarise_error()
@@ -1031,7 +1002,7 @@ pub fn unit_tests() -> TestSuite {
         config
         |> should
         |> run_on_started_pool(fn(connection) {
-          query("SELECT 1") |> all(single(codec.int), connection)
+          query("SELECT 1") |> all(single(int), connection)
         })
         |> be_error()
         |> have_kind_name()

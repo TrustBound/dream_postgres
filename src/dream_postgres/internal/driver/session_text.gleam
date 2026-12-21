@@ -53,10 +53,6 @@ pub fn server_encoded_text() -> SessionText(BitArray) {
   )
 }
 
-fn utf8_sql(sql: BitArray) -> Option(String) {
-  to_string(sql) |> from_result
-}
-
 /// The `client_encoding` that the StartupMessage of the session sends.
 pub fn client_encoding(session_text: SessionText(text)) -> String {
   session_text.client_encoding
@@ -95,4 +91,8 @@ pub fn write(session_text: SessionText(text), text: text) -> BitArray {
 /// - `None`: the span records no text
 pub fn span_sql(session_text: SessionText(text), sql: text) -> Option(String) {
   session_text.span_sql(sql)
+}
+
+fn utf8_sql(sql: BitArray) -> Option(String) {
+  to_string(sql) |> from_result
 }

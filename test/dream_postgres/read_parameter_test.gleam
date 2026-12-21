@@ -21,7 +21,7 @@ import fixtures/address_readers.{
   numbered_street_codec, place_codec, street_only_codec,
 }
 import fixtures/ltree_codec.{ltree_codec}
-import fixtures/map_pin_codec.{map_pin_codec}
+import fixtures/map_pin_codec.{Point, map_pin_codec}
 import fixtures/mood_codec.{Angry, Happy, Sad, mood_codec}
 import gleam/option.{None, Some}
 import gleam/time/timestamp.{from_unix_seconds}
@@ -67,8 +67,7 @@ pub fn tests() -> TestSuite {
     }),
     it("an app's own point is a different type for the point codec", fn() {
       // Arrange
-      let pin =
-        field(map_pin_codec(), map_pin_codec.Point(x: -122.68, y: 45.52))
+      let pin = field(map_pin_codec(), Point(x: -122.68, y: 45.52))
 
       // Act and assert
       read_parameter(pin, point)
@@ -79,13 +78,13 @@ pub fn tests() -> TestSuite {
     }),
     it("an app's own point reads back with the app's codec", fn() {
       // Arrange
-      let pin = field(map_pin_codec(), map_pin_codec.Point(x: -122.5, y: 45.5))
+      let pin = field(map_pin_codec(), Point(x: -122.5, y: 45.5))
 
       // Act and assert
       read_parameter(pin, map_pin_codec())
       |> should
       |> be_ok()
-      |> be_equal(map_pin_codec.Point(x: -122.5, y: 45.5))
+      |> be_equal(Point(x: -122.5, y: 45.5))
       |> or_fail_with("Expected the pin to read back through its text")
     }),
     it("a mood parameter reads back as its enum value", fn() {

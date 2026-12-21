@@ -24,7 +24,7 @@ import dream_postgres/internal/driver/fixed_statement.{
 }
 import dream_postgres/internal/driver/message.{type Format}
 import dream_postgres/raw.{type Cell, type StatementDescription}
-import gleam/result
+import gleam/result.{map}
 
 /// Prepares a statement and describes it, before any run. A statement
 /// that the cache holds is answered from the cache, with no round trip.
@@ -70,7 +70,7 @@ pub fn prepare(
       PrepareFailed,
     )
   }
-  |> result.map(fn(prepared) { prepared.description })
+  |> map(fn(prepared) { prepared.description })
 }
 
 /// Prepares a statement and gives the server's description of it now. A
@@ -118,7 +118,7 @@ pub fn describe_current(
       PrepareFailed,
     )
   }
-  |> result.map(fn(prepared) { prepared.description })
+  |> map(fn(prepared) { prepared.description })
 }
 
 /// Runs a statement with its parameters. Each cell carries its own format.

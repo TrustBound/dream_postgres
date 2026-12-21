@@ -1,26 +1,38 @@
 //// The options of a pool: TLS, the statement cache, the notices subject
 //// and the pool events subject, with the mapping of each to the driver.
 
-import dream_postgres/codec
+import dream_postgres/codec.{bool, int}
 import dream_postgres/config.{
   AuthorityCertificates, AuthorityFile, CacheStatements, CheckAuthority,
   CheckAuthorityAndHost, ConnectFailed, Connected, Disconnected, Free, Held,
   NoCertificateCheck, NoStatementCache, Reconnected, Refused, Replacing,
   Returned, Stopping, SystemAuthorities, TlsOff, TlsPreferred, TlsRequired,
   Waiting, cancel_timeout, checkout_timeout, connect_timeout, default_config,
-  health_check_interval, reconnect_delays, return_rollback_timeout,
-  setup_timeout, statement_cache,
+  health_check_interval, pool_events, pool_size, port, reconnect_delays,
+  return_rollback_timeout, setup_timeout, statement_cache, tls,
 }
-import dream_postgres/error
+import dream_postgres/error.{
+  ClientEncodingChanged, InvalidCancelTimeout, InvalidCheckoutTimeout,
+  InvalidConfig, InvalidConnectTimeout, InvalidHealthCheckInterval,
+  InvalidReconnectDelays, InvalidReturnRollbackTimeout, InvalidSetupTimeout,
+  InvalidStatementCacheLimit, NoConnection, ServerHasNoTls, TlsFailed,
+  UndecodableServerMessage,
+}
 import dream_postgres/internal/driver/connection/event as connection_event
-import dream_postgres/internal/driver/connection/settings as connection_settings
-import dream_postgres/internal/driver/pool/pool_event
-import dream_postgres/internal/driver/pool/pool_failure
-import dream_postgres/internal/driver/transport
+import dream_postgres/internal/driver/connection/settings.{UnnamedStatements} as connection_settings
+import dream_postgres/internal/driver/pool/pool_event.{
+  HoldRefused, HoldWaiting, MemberConnectFailed, MemberConnected,
+  MemberDisconnected, MemberFree, MemberHeld, MemberReconnected, MemberReplacing,
+  MemberReturned, PoolStopping,
+}
+import dream_postgres/internal/driver/pool/pool_failure.{HoldDeadlinePassed}
+import dream_postgres/internal/driver/transport.{
+  DirectNegotiation, NoTls, PostgresNegotiation, PreferTls, RequireTls,
+}
 import dream_postgres/pool.{
-  create_pool_name, named_connection, start_pool, supervised_pool,
+  create_pool_name, named_connection, start_pool, stop_pool, supervised_pool,
   with_connection,
-} as postgres_pool
+}
 import dream_postgres/query.{all, one, query, run_sql}
 import dream_postgres/row.{single}
 import dream_test/matchers.{
@@ -29,12 +41,12 @@ import dream_test/matchers.{
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import driver/servers.{first_driver_server, server_without_tls}
-import fixtures/driver_tls
-import fixtures/postgres_failure
+import fixtures/driver_tls.{certificate_authority}
+import fixtures/postgres_failure.{without_query}
 import fixtures/server_pools
-import fixtures/server_reports
-import gleam/erlang/process
-import gleam/result
+import fixtures/server_reports.{unique_violation}
+import gleam/erlang/process.{new_subject}
+import gleam/result.{try}
 import matchers/extract_driver_times.{extract_driver_times}
 import matchers/extract_notice_message.{extract_notice_message}
 import matchers/extract_tree_notice_detail.{extract_tree_notice_detail}
@@ -57,7 +69,7 @@ pub fn unit_tests() -> TestSuite {
     group("notices", [
       it("a notice report keeps its message", fn() {
         // Act and assert
-        server_reports.unique_violation("NOTICE")
+        unique_violation("NOTICE")
         |> should
         |> map_server_notice()
         |> extract_notice_message()
@@ -67,6 +79,17 @@ pub fn unit_tests() -> TestSuite {
     ]),
     pool_event_mapping_tests(),
     time_setting_tests(),
+  ])
+}
+
+/// The options of a pool on the driver servers.
+pub fn tests() -> TestSuite {
+  describe("the options of a pool, on a server", [
+    tls_tests(),
+    statement_cache_tests(),
+    notice_tests(),
+    client_encoding_tests(),
+    pool_event_tests(),
   ])
 }
 
@@ -133,7 +156,7 @@ fn time_setting_tests() {
       |> be_error()
       |> have_cause()
       |> have_reason()
-      |> be_equal(error.InvalidConfig(error.InvalidCheckoutTimeout(0)))
+      |> be_equal(InvalidConfig(InvalidCheckoutTimeout(0)))
       |> or_fail_with("Expected the config to be refused at start")
     }),
     it(
@@ -146,7 +169,7 @@ fn time_setting_tests() {
         |> be_error()
         |> have_cause()
         |> have_reason()
-        |> be_equal(error.InvalidConfig(error.InvalidCheckoutTimeout(-5)))
+        |> be_equal(InvalidConfig(InvalidCheckoutTimeout(-5)))
         |> or_fail_with("Expected the config to be refused when supervised")
       },
     ),
@@ -162,7 +185,7 @@ fn time_setting_tests() {
       |> be_error()
       |> have_cause()
       |> have_reason()
-      |> be_equal(error.InvalidConfig(error.InvalidReconnectDelays(0, 10_000)))
+      |> be_equal(InvalidConfig(InvalidReconnectDelays(0, 10_000)))
       |> or_fail_with("Expected the config to be refused at start")
     }),
     it(
@@ -179,9 +202,7 @@ fn time_setting_tests() {
         |> be_error()
         |> have_cause()
         |> have_reason()
-        |> be_equal(
-          error.InvalidConfig(error.InvalidReconnectDelays(-5, 10_000)),
-        )
+        |> be_equal(InvalidConfig(InvalidReconnectDelays(-5, 10_000)))
         |> or_fail_with("Expected the config to be refused when supervised")
       },
     ),
@@ -199,7 +220,7 @@ fn time_setting_tests() {
         |> be_error()
         |> have_cause()
         |> have_reason()
-        |> be_equal(error.InvalidConfig(error.InvalidReconnectDelays(500, 100)))
+        |> be_equal(InvalidConfig(InvalidReconnectDelays(500, 100)))
         |> or_fail_with("Expected the config to be refused at start")
       },
     ),
@@ -211,7 +232,7 @@ fn time_setting_tests() {
       |> be_error()
       |> have_cause()
       |> have_reason()
-      |> be_equal(error.InvalidConfig(error.InvalidStatementCacheLimit(0)))
+      |> be_equal(InvalidConfig(InvalidStatementCacheLimit(0)))
       |> or_fail_with("Expected the config to be refused at start")
     }),
     it(
@@ -224,7 +245,7 @@ fn time_setting_tests() {
         |> be_error()
         |> have_cause()
         |> have_reason()
-        |> be_equal(error.InvalidConfig(error.InvalidStatementCacheLimit(-3)))
+        |> be_equal(InvalidConfig(InvalidStatementCacheLimit(-3)))
         |> or_fail_with("Expected the config to be refused when supervised")
       },
     ),
@@ -236,7 +257,7 @@ fn time_setting_tests() {
       |> be_error()
       |> have_cause()
       |> have_reason()
-      |> be_equal(error.InvalidConfig(error.InvalidConnectTimeout(0)))
+      |> be_equal(InvalidConfig(InvalidConnectTimeout(0)))
       |> or_fail_with("Expected the config to be refused at start")
     }),
     it(
@@ -249,7 +270,7 @@ fn time_setting_tests() {
         |> be_error()
         |> have_cause()
         |> have_reason()
-        |> be_equal(error.InvalidConfig(error.InvalidConnectTimeout(0)))
+        |> be_equal(InvalidConfig(InvalidConnectTimeout(0)))
         |> or_fail_with("Expected the config to be refused when supervised")
       },
     ),
@@ -261,7 +282,7 @@ fn time_setting_tests() {
       |> be_error()
       |> have_cause()
       |> have_reason()
-      |> be_equal(error.InvalidConfig(error.InvalidSetupTimeout(0)))
+      |> be_equal(InvalidConfig(InvalidSetupTimeout(0)))
       |> or_fail_with("Expected the config to be refused at start")
     }),
     it("a setup timeout below 1 stops the supervised pool from starting", fn() {
@@ -272,7 +293,7 @@ fn time_setting_tests() {
       |> be_error()
       |> have_cause()
       |> have_reason()
-      |> be_equal(error.InvalidConfig(error.InvalidSetupTimeout(0)))
+      |> be_equal(InvalidConfig(InvalidSetupTimeout(0)))
       |> or_fail_with("Expected the config to be refused when supervised")
     }),
     it("a cancel timeout below 1 stops the pool from starting", fn() {
@@ -283,7 +304,7 @@ fn time_setting_tests() {
       |> be_error()
       |> have_cause()
       |> have_reason()
-      |> be_equal(error.InvalidConfig(error.InvalidCancelTimeout(-5)))
+      |> be_equal(InvalidConfig(InvalidCancelTimeout(-5)))
       |> or_fail_with("Expected the config to be refused at start")
     }),
     it("a cancel timeout below 1 stops the supervised pool from starting", fn() {
@@ -294,7 +315,7 @@ fn time_setting_tests() {
       |> be_error()
       |> have_cause()
       |> have_reason()
-      |> be_equal(error.InvalidConfig(error.InvalidCancelTimeout(-5)))
+      |> be_equal(InvalidConfig(InvalidCancelTimeout(-5)))
       |> or_fail_with("Expected the config to be refused when supervised")
     }),
     it("a health check interval below 1 stops the pool from starting", fn() {
@@ -305,7 +326,7 @@ fn time_setting_tests() {
       |> be_error()
       |> have_cause()
       |> have_reason()
-      |> be_equal(error.InvalidConfig(error.InvalidHealthCheckInterval(0)))
+      |> be_equal(InvalidConfig(InvalidHealthCheckInterval(0)))
       |> or_fail_with("Expected the config to be refused at start")
     }),
     it(
@@ -318,7 +339,7 @@ fn time_setting_tests() {
         |> be_error()
         |> have_cause()
         |> have_reason()
-        |> be_equal(error.InvalidConfig(error.InvalidHealthCheckInterval(0)))
+        |> be_equal(InvalidConfig(InvalidHealthCheckInterval(0)))
         |> or_fail_with("Expected the config to be refused when supervised")
       },
     ),
@@ -330,7 +351,7 @@ fn time_setting_tests() {
       |> be_error()
       |> have_cause()
       |> have_reason()
-      |> be_equal(error.InvalidConfig(error.InvalidReturnRollbackTimeout(0)))
+      |> be_equal(InvalidConfig(InvalidReturnRollbackTimeout(0)))
       |> or_fail_with("Expected the config to be refused at start")
     }),
     it(
@@ -343,7 +364,7 @@ fn time_setting_tests() {
         |> be_error()
         |> have_cause()
         |> have_reason()
-        |> be_equal(error.InvalidConfig(error.InvalidReturnRollbackTimeout(0)))
+        |> be_equal(InvalidConfig(InvalidReturnRollbackTimeout(0)))
         |> or_fail_with("Expected the config to be refused when supervised")
       },
     ),
@@ -357,7 +378,7 @@ fn tls_mapping_tests() {
       TlsOff
       |> should
       |> map_tls()
-      |> be_equal(transport.NoTls)
+      |> be_equal(NoTls)
       |> or_fail_with("Expected NoTls")
     }),
     it("TlsPreferred prefers TLS", fn() {
@@ -365,7 +386,7 @@ fn tls_mapping_tests() {
       TlsPreferred
       |> should
       |> map_tls()
-      |> be_equal(transport.PreferTls)
+      |> be_equal(PreferTls)
       |> or_fail_with("Expected PreferTls")
     }),
     it("a direct TLS with no check negotiates directly", fn() {
@@ -373,10 +394,7 @@ fn tls_mapping_tests() {
       TlsRequired(check: NoCertificateCheck, direct: True)
       |> should
       |> map_tls()
-      |> be_equal(transport.RequireTls(
-        transport.NoCertificateCheck,
-        transport.DirectNegotiation,
-      ))
+      |> be_equal(RequireTls(transport.NoCertificateCheck, DirectNegotiation))
       |> or_fail_with("Expected RequireTls with no check, negotiated directly")
     }),
     it("a check of the system authorities asks the server first", fn() {
@@ -384,9 +402,9 @@ fn tls_mapping_tests() {
       TlsRequired(check: CheckAuthority(SystemAuthorities), direct: False)
       |> should
       |> map_tls()
-      |> be_equal(transport.RequireTls(
+      |> be_equal(RequireTls(
         transport.CheckAuthority(transport.SystemAuthorities),
-        transport.PostgresNegotiation,
+        PostgresNegotiation,
       ))
       |> or_fail_with("Expected RequireTls with the system authorities")
     }),
@@ -398,9 +416,9 @@ fn tls_mapping_tests() {
       )
       |> should
       |> map_tls()
-      |> be_equal(transport.RequireTls(
+      |> be_equal(RequireTls(
         transport.CheckAuthorityAndHost(transport.AuthorityFile("ca.crt")),
-        transport.PostgresNegotiation,
+        PostgresNegotiation,
       ))
       |> or_fail_with("Expected RequireTls with the authority file")
     }),
@@ -412,9 +430,9 @@ fn tls_mapping_tests() {
       )
       |> should
       |> map_tls()
-      |> be_equal(transport.RequireTls(
+      |> be_equal(RequireTls(
         transport.CheckAuthority(transport.AuthorityCertificates([<<1, 2, 3>>])),
-        transport.PostgresNegotiation,
+        PostgresNegotiation,
       ))
       |> or_fail_with("Expected RequireTls with the certificates")
     }),
@@ -436,7 +454,7 @@ fn statement_cache_mapping_tests() {
       NoStatementCache
       |> should
       |> map_statement_cache()
-      |> be_equal(connection_settings.UnnamedStatements)
+      |> be_equal(UnnamedStatements)
       |> or_fail_with("Expected UnnamedStatements")
     }),
   ])
@@ -446,7 +464,7 @@ fn pool_event_mapping_tests() {
   group("pool events", [
     it("a member that connected is Connected", fn() {
       // Act and assert
-      pool_event.MemberConnected(slot: 1)
+      MemberConnected(slot: 1)
       |> should
       |> map_pool_event("db", 5432)
       |> be_equal(Connected(slot: 1))
@@ -454,7 +472,7 @@ fn pool_event_mapping_tests() {
     }),
     it("a member that lost its session is Disconnected with the reason", fn() {
       // Act and assert
-      pool_event.MemberDisconnected(
+      MemberDisconnected(
         slot: 2,
         error: connection_event.ConnectionLost(
           connection_event.ClosedAfterDeadline,
@@ -464,15 +482,13 @@ fn pool_event_mapping_tests() {
       |> map_pool_event("db", 5432)
       |> be_equal(Disconnected(
         slot: 2,
-        reason: postgres_failure.without_query(error.ConnectionLost(
-          error.ClosedAfterDeadline,
-        )),
+        reason: without_query(error.ConnectionLost(error.ClosedAfterDeadline)),
       ))
       |> or_fail_with("Expected Disconnected(2) with ClosedAfterDeadline")
     }),
     it("a member that connected again is Reconnected", fn() {
       // Act and assert
-      pool_event.MemberReconnected(slot: 3)
+      MemberReconnected(slot: 3)
       |> should
       |> map_pool_event("db", 5432)
       |> be_equal(Reconnected(slot: 3))
@@ -480,23 +496,18 @@ fn pool_event_mapping_tests() {
     }),
     it("a failed connect is ConnectFailed with the reason", fn() {
       // Act and assert
-      pool_event.MemberConnectFailed(
-        slot: 0,
-        error: connection_event.SetupTimedOut,
-      )
+      MemberConnectFailed(slot: 0, error: connection_event.SetupTimedOut)
       |> should
       |> map_pool_event("db", 5432)
       |> be_equal(ConnectFailed(
         slot: 0,
-        error: postgres_failure.without_query(error.ConnectFailed(
-          error.SetupTimedOut,
-        )),
+        error: without_query(error.ConnectFailed(error.SetupTimedOut)),
       ))
       |> or_fail_with("Expected ConnectFailed(0) with SetupTimedOut")
     }),
     it("a member that is replaced is Replacing", fn() {
       // Act and assert
-      pool_event.MemberReplacing(slot: 1)
+      MemberReplacing(slot: 1)
       |> should
       |> map_pool_event("db", 5432)
       |> be_equal(Replacing(slot: 1))
@@ -504,7 +515,7 @@ fn pool_event_mapping_tests() {
     }),
     it("a free member is Free", fn() {
       // Act and assert
-      pool_event.MemberFree(slot: 1)
+      MemberFree(slot: 1)
       |> should
       |> map_pool_event("db", 5432)
       |> be_equal(Free(slot: 1))
@@ -512,7 +523,7 @@ fn pool_event_mapping_tests() {
     }),
     it("a hold that waits is Waiting with the count", fn() {
       // Act and assert
-      pool_event.HoldWaiting(waiting: 4)
+      HoldWaiting(waiting: 4)
       |> should
       |> map_pool_event("db", 5432)
       |> be_equal(Waiting(count: 4))
@@ -520,7 +531,7 @@ fn pool_event_mapping_tests() {
     }),
     it("a held member is Held", fn() {
       // Act and assert
-      pool_event.MemberHeld(slot: 2)
+      MemberHeld(slot: 2)
       |> should
       |> map_pool_event("db", 5432)
       |> be_equal(Held(slot: 2))
@@ -528,7 +539,7 @@ fn pool_event_mapping_tests() {
     }),
     it("a returned member is Returned", fn() {
       // Act and assert
-      pool_event.MemberReturned(slot: 2)
+      MemberReturned(slot: 2)
       |> should
       |> map_pool_event("db", 5432)
       |> be_equal(Returned(slot: 2))
@@ -536,33 +547,20 @@ fn pool_event_mapping_tests() {
     }),
     it("a refused hold is Refused with the reason", fn() {
       // Act and assert
-      pool_event.HoldRefused(error: pool_failure.HoldDeadlinePassed)
+      HoldRefused(error: HoldDeadlinePassed)
       |> should
       |> map_pool_event("db", 5432)
-      |> be_equal(
-        Refused(error: postgres_failure.without_query(error.NoConnection)),
-      )
+      |> be_equal(Refused(error: without_query(NoConnection)))
       |> or_fail_with("Expected Refused with NoConnection")
     }),
     it("a pool that stops is Stopping", fn() {
       // Act and assert
-      pool_event.PoolStopping
+      PoolStopping
       |> should
       |> map_pool_event("db", 5432)
       |> be_equal(Stopping)
       |> or_fail_with("Expected Stopping")
     }),
-  ])
-}
-
-/// The options of a pool on the driver servers.
-pub fn tests() -> TestSuite {
-  describe("the options of a pool, on a server", [
-    tls_tests(),
-    statement_cache_tests(),
-    notice_tests(),
-    client_encoding_tests(),
-    pool_event_tests(),
   ])
 }
 
@@ -572,19 +570,17 @@ fn tls_tests() {
       // Arrange
       let required =
         TlsRequired(
-          check: CheckAuthorityAndHost(AuthorityFile(
-            driver_tls.certificate_authority,
-          )),
+          check: CheckAuthorityAndHost(AuthorityFile(certificate_authority)),
           direct: False,
         )
 
       // Act and assert
       server_pools.config(first_driver_server.port)
-      |> config.tls(required)
+      |> tls(required)
       |> should
       |> run_on_started_pool(fn(connection) {
         query("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()")
-        |> one(single(codec.bool), connection)
+        |> one(single(bool), connection)
       })
       |> be_ok()
       |> be_equal(True)
@@ -593,11 +589,11 @@ fn tls_tests() {
     it("TlsOff connects with no TLS", fn() {
       // Act and assert
       server_pools.config(first_driver_server.port)
-      |> config.tls(TlsOff)
+      |> tls(TlsOff)
       |> should
       |> run_on_started_pool(fn(connection) {
         query("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()")
-        |> one(single(codec.bool), connection)
+        |> one(single(bool), connection)
       })
       |> be_ok()
       |> be_equal(False)
@@ -606,16 +602,16 @@ fn tls_tests() {
     it("the default refuses a server with no TLS", fn() {
       // Act and assert
       config.default_config()
-      |> config.port(server_without_tls)
-      |> config.pool_size(1)
+      |> port(server_without_tls)
+      |> pool_size(1)
       |> should
       |> run_on_started_pool(fn(connection) {
-        query("SELECT 1") |> all(single(codec.int), connection)
+        query("SELECT 1") |> all(single(int), connection)
       })
       |> be_error()
       |> have_cause()
       |> have_reason()
-      |> be_equal(error.ConnectFailed(error.TlsFailed(error.ServerHasNoTls)))
+      |> be_equal(error.ConnectFailed(TlsFailed(ServerHasNoTls)))
       |> or_fail_with("Expected the TLS failure ServerHasNoTls")
     }),
   ])
@@ -630,11 +626,9 @@ fn statement_cache_tests() {
       |> should
       |> run_on_started_pool(fn(connection) {
         with_connection(connection, fn(held) {
-          use _rows <- result.try(
-            query("SELECT 1") |> all(single(codec.int), held),
-          )
+          use _rows <- try(query("SELECT 1") |> all(single(int), held))
           query("SELECT count(*)::int FROM pg_prepared_statements")
-          |> one(single(codec.int), held)
+          |> one(single(int), held)
         })
       })
       |> be_ok()
@@ -649,7 +643,7 @@ fn notice_tests() {
   group("notices", [
     it("the NOTICE of a statement reaches the subject", fn() {
       // Arrange
-      let notices = process.new_subject()
+      let notices = new_subject()
 
       // Act and assert
       server_pools.config(first_driver_server.port)
@@ -667,16 +661,16 @@ fn notice_tests() {
       "a query tree with a cut character arrives with U+FFFD in its place",
       fn() {
         // Arrange
-        let notices = process.new_subject()
+        let notices = new_subject()
 
         // Act and assert
         server_pools.config(first_driver_server.port)
-        |> config.pool_size(1)
+        |> pool_size(1)
         |> config.notices(notices)
         |> should
         |> run_on_started_pool(fn(connection) {
           with_connection(connection, fn(held) {
-            use _ <- result.try(run_sql(print_query_trees, held))
+            use _ <- try(run_sql(print_query_trees, held))
             run_sql(query_with_a_cut_tree, held)
           })
         })
@@ -694,7 +688,7 @@ fn client_encoding_tests() {
     it("a change of client_encoding closes the connection", fn() {
       // Act and assert
       server_pools.config(first_driver_server.port)
-      |> config.pool_size(1)
+      |> pool_size(1)
       |> should
       |> run_on_started_pool(fn(connection) {
         run_sql("SET client_encoding = 'LATIN1'", connection)
@@ -702,9 +696,7 @@ fn client_encoding_tests() {
       |> be_error()
       |> have_cause()
       |> have_reason()
-      |> be_equal(
-        error.UndecodableServerMessage(error.ClientEncodingChanged("LATIN1")),
-      )
+      |> be_equal(UndecodableServerMessage(ClientEncodingChanged("LATIN1")))
       |> or_fail_with("Expected ClientEncodingChanged with LATIN1")
     }),
   ])
@@ -724,15 +716,15 @@ fn pool_event_tests() {
   group("pool events", [
     it("Connected arrives after the start", fn() {
       // Arrange
-      let events = process.new_subject()
+      let events = new_subject()
 
       // Act and assert
       server_pools.config(first_driver_server.port)
-      |> config.pool_size(1)
-      |> config.pool_events(events)
+      |> pool_size(1)
+      |> pool_events(events)
       |> should
       |> run_on_started_pool(fn(connection) {
-        query("SELECT 1") |> all(single(codec.int), connection)
+        query("SELECT 1") |> all(single(int), connection)
       })
       |> receive_all_messages(events, within: 100)
       |> contain(Connected(slot: 0))
@@ -740,15 +732,15 @@ fn pool_event_tests() {
     }),
     it("Held arrives when a query holds the connection", fn() {
       // Arrange
-      let events = process.new_subject()
+      let events = new_subject()
 
       // Act and assert
       server_pools.config(first_driver_server.port)
-      |> config.pool_size(1)
-      |> config.pool_events(events)
+      |> pool_size(1)
+      |> pool_events(events)
       |> should
       |> run_on_started_pool(fn(connection) {
-        query("SELECT 1") |> all(single(codec.int), connection)
+        query("SELECT 1") |> all(single(int), connection)
       })
       |> receive_all_messages(events, within: 100)
       |> contain(Held(slot: 0))
@@ -756,15 +748,15 @@ fn pool_event_tests() {
     }),
     it("Returned arrives when the query ends", fn() {
       // Arrange
-      let events = process.new_subject()
+      let events = new_subject()
 
       // Act and assert
       server_pools.config(first_driver_server.port)
-      |> config.pool_size(1)
-      |> config.pool_events(events)
+      |> pool_size(1)
+      |> pool_events(events)
       |> should
       |> run_on_started_pool(fn(connection) {
-        query("SELECT 1") |> all(single(codec.int), connection)
+        query("SELECT 1") |> all(single(int), connection)
       })
       |> receive_all_messages(events, within: 100)
       |> contain(Returned(slot: 0))
@@ -772,15 +764,15 @@ fn pool_event_tests() {
     }),
     it("Stopping arrives before stop returns", fn() {
       // Arrange
-      let events = process.new_subject()
+      let events = new_subject()
 
       // Act and assert
       server_pools.config(first_driver_server.port)
-      |> config.pool_size(1)
-      |> config.pool_events(events)
+      |> pool_size(1)
+      |> pool_events(events)
       |> should
       |> run_on_started_pool(fn(connection) {
-        query("SELECT 1") |> all(single(codec.int), connection)
+        query("SELECT 1") |> all(single(int), connection)
       })
       |> receive_all_messages(events, within: 0)
       |> contain(Stopping)
@@ -789,24 +781,24 @@ fn pool_event_tests() {
     it("a stop of a pool that stopped already does nothing", fn() {
       // Act and assert
       server_pools.config(first_driver_server.port)
-      |> config.pool_size(1)
+      |> pool_size(1)
       |> should
-      |> run_on_started_pool(postgres_pool.stop_pool)
+      |> run_on_started_pool(stop_pool)
       |> be_equal(Nil)
       |> or_fail_with("Expected the second stop to do nothing")
     }),
     it("a supervised pool sends its events", fn() {
       // Arrange
-      let events = process.new_subject()
+      let events = new_subject()
       let name = create_pool_name("supervised_pool_events")
 
       // Act and assert
       server_pools.config(first_driver_server.port)
-      |> config.pool_size(1)
-      |> config.pool_events(events)
+      |> pool_size(1)
+      |> pool_events(events)
       |> should
       |> run_on_supervised_pool(name, fn(_supervisor) {
-        all(query("SELECT 1"), single(codec.int), named_connection(name))
+        all(query("SELECT 1"), single(int), named_connection(name))
       })
       |> receive_all_messages(events, within: 200)
       |> contain(Held(slot: 0))

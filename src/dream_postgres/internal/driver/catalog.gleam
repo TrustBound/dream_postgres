@@ -38,22 +38,32 @@
 //// This module is internal to Dream Postgres.
 
 import dream_postgres/internal/driver/catalog_table.{
-  type CatalogTable, type RowError, find, find_underlying, merge,
+  type CatalogTable, type RowError, empty, find, find_underlying, from_rows,
+  merge,
 }
 import dream_postgres/internal/driver/connection/call.{type Connection}
-import dream_postgres/internal/driver/connection/extended_query as connection_extended_query
+import dream_postgres/internal/driver/connection/extended_query.{
+  load_built_in_types, look_up_type,
+}
 import dream_postgres/internal/driver/connection/outcome.{type Outcome}
 import dream_postgres/internal/driver/connection/request_failure.{
   type FixedStatementError,
 }
 import dream_postgres/internal/driver/deadline.{type RequestDeadline}
 import dream_postgres/raw.{type TypeDescription}
-import gleam/dict.{type Dict}
-import gleam/erlang/process.{type Down, type Monitor, type Pid, type Subject}
-import gleam/option.{type Option, None, Some}
-import gleam/otp/actor
-import gleam/otp/supervision.{type ChildSpecification}
-import gleam/result.{map_error, try}
+import gleam/dict.{type Dict, delete, get, insert, new}
+import gleam/erlang/process.{
+  type Down, type Monitor, type Pid, type Subject, demonitor_process,
+  new_selector, new_subject, select, select_map, select_monitors,
+  select_specific_monitor, selector_receive_forever, send,
+}
+import gleam/option.{type Option, None, Some, to_result}
+import gleam/otp/actor.{
+  type Initialised, type Next, type StartError, type Started, Started, continue,
+  initialised, new_with_initialiser, on_message, returning, selecting,
+}
+import gleam/otp/supervision.{type ChildSpecification, worker}
+import gleam/result.{map_error, try, unwrap}
 
 // Types -----------------------------------------------------------------------
 
@@ -164,7 +174,7 @@ const first_user_type_id = 16_384
 /// - `Error(actor.StartError)`: the process did not start
 pub fn start(
   events: Option(Subject(CatalogEvent)),
-) -> Result(Catalog, actor.StartError) {
+) -> Result(Catalog, StartError) {
   start_process(events) |> result.map(started_catalog)
 }
 
@@ -182,14 +192,14 @@ pub fn start(
 pub fn supervised(
   events: Option(Subject(CatalogEvent)),
 ) -> ChildSpecification(Catalog) {
-  supervision.worker(fn() { start_process(events) })
+  worker(fn() { start_process(events) })
 }
 
 fn start_process(
   events: Option(Subject(CatalogEvent)),
-) -> Result(actor.Started(Catalog), actor.StartError) {
-  actor.new_with_initialiser(start_timeout_milliseconds, initialise(_, events))
-  |> actor.on_message(handle_message)
+) -> Result(Started(Catalog), StartError) {
+  new_with_initialiser(start_timeout_milliseconds, initialise(_, events))
+  |> on_message(handle_message)
   |> actor.start
   |> result.map(with_catalog)
 }
@@ -201,23 +211,23 @@ const start_timeout_milliseconds = 5000
 fn initialise(
   subject: Subject(Message),
   events: Option(Subject(CatalogEvent)),
-) -> Result(actor.Initialised(State, Message, Subject(Message)), String) {
+) -> Result(Initialised(State, Message, Subject(Message)), String) {
   let state =
     State(
-      built_in: catalog_table.empty(),
+      built_in: empty(),
       installed_load: 0,
       started_load: 0,
-      user_types: dict.new(),
-      watches: dict.new(),
+      user_types: new(),
+      watches: new(),
       events:,
     )
   let selector =
-    process.new_selector()
-    |> process.select(subject)
-    |> process.select_monitors(connection_down)
-  actor.initialised(state)
-  |> actor.selecting(selector)
-  |> actor.returning(subject)
+    new_selector()
+    |> select(subject)
+    |> select_monitors(connection_down)
+  initialised(state)
+  |> selecting(selector)
+  |> returning(subject)
   |> Ok
 }
 
@@ -225,16 +235,14 @@ fn connection_down(down: Down) -> Message {
   ConnectionDown(down.monitor)
 }
 
-fn with_catalog(
-  started: actor.Started(Subject(Message)),
-) -> actor.Started(Catalog) {
-  actor.Started(
+fn with_catalog(started: Started(Subject(Message))) -> Started(Catalog) {
+  Started(
     pid: started.pid,
     data: Catalog(subject: started.data, pid: started.pid),
   )
 }
 
-fn started_catalog(started: actor.Started(Catalog)) -> Catalog {
+fn started_catalog(started: Started(Catalog)) -> Catalog {
   started.data
 }
 
@@ -248,7 +256,7 @@ fn started_catalog(started: actor.Started(Catalog)) -> Catalog {
 ///
 /// `Nil`, also when the process is gone already.
 pub fn stop(catalog: Catalog) -> Nil {
-  ask(catalog, Stop) |> result.unwrap(Nil)
+  ask(catalog, Stop) |> unwrap(Nil)
 }
 
 // Lookups ---------------------------------------------------------------------
@@ -343,7 +351,7 @@ fn load_built_in_and_find(
 ) -> Result(TypeDescription, CatalogError) {
   use table <- try(
     lookup.connection
-    |> connection_extended_query.load_built_in_types(lookup.deadline)
+    |> load_built_in_types(lookup.deadline)
     |> map_error(LoadFailed)
     |> try(read_table),
   )
@@ -354,7 +362,7 @@ fn load_built_in_and_find(
     lookup.resolution,
     _,
   ))
-  |> try(option.to_result(_, UnknownType(lookup.type_id)))
+  |> try(to_result(_, UnknownType(lookup.type_id)))
 }
 
 /// Looks up the one type and its parts on the caller's connection, gives
@@ -366,7 +374,7 @@ fn look_up_and_find(
 ) -> Result(TypeDescription, CatalogError) {
   use table <- try(
     lookup.connection
-    |> connection_extended_query.look_up_type(lookup.type_id, lookup.deadline)
+    |> look_up_type(lookup.type_id, lookup.deadline)
     |> map_error(LoadFailed)
     |> try(read_table),
   )
@@ -377,11 +385,11 @@ fn look_up_and_find(
     lookup.resolution,
     _,
   ))
-  |> try(option.to_result(_, UnknownType(lookup.type_id)))
+  |> try(to_result(_, UnknownType(lookup.type_id)))
 }
 
 fn read_table(outcome: Outcome(String)) -> Result(CatalogTable, CatalogError) {
-  catalog_table.from_rows(outcome.result.rows) |> map_error(UnreadableCatalog)
+  from_rows(outcome.result.rows) |> map_error(UnreadableCatalog)
 }
 
 /// Sends a message to the catalog and waits for the answer, or for the
@@ -391,15 +399,15 @@ fn ask(
   catalog: Catalog,
   make: fn(Subject(reply)) -> Message,
 ) -> Result(reply, CatalogError) {
-  let answers = process.new_subject()
+  let answers = new_subject()
   let monitor = process.monitor(catalog.pid)
-  process.send(catalog.subject, make(answers))
+  send(catalog.subject, make(answers))
   let answer =
-    process.new_selector()
-    |> process.select_map(answers, Ok)
-    |> process.select_specific_monitor(monitor, catalog_down)
-    |> process.selector_receive_forever
-  process.demonitor_process(monitor)
+    new_selector()
+    |> select_map(answers, Ok)
+    |> select_specific_monitor(monitor, catalog_down)
+    |> selector_receive_forever
+  demonitor_process(monitor)
   answer
 }
 
@@ -409,27 +417,24 @@ fn catalog_down(_down: Down) -> Result(reply, CatalogError) {
 
 // The process -----------------------------------------------------------------
 
-fn handle_message(
-  state: State,
-  message: Message,
-) -> actor.Next(State, Message) {
+fn handle_message(state: State, message: Message) -> Next(State, Message) {
   case message {
     Lookup(connection:, type_id:, resolution:, reply:) ->
-      actor.continue(look_up(state, connection, type_id, resolution, reply))
+      continue(look_up(state, connection, type_id, resolution, reply))
     InstallBuiltInAndFind(load_number:, table:, type_id:, resolution:, reply:) -> {
       let state = install_built_in(state, load_number, table)
-      process.send(reply, find_in(state.built_in, type_id, resolution))
-      actor.continue(state)
+      send(reply, find_in(state.built_in, type_id, resolution))
+      continue(state)
     }
     RememberAndFind(connection:, table:, type_id:, resolution:, reply:) -> {
       let state = remember(state, connection, table)
       let found = find_in(user_types_of(state, connection), type_id, resolution)
-      process.send(reply, found)
-      actor.continue(state)
+      send(reply, found)
+      continue(state)
     }
-    ConnectionDown(monitor:) -> actor.continue(forget(state, monitor))
+    ConnectionDown(monitor:) -> continue(forget(state, monitor))
     Stop(reply:) -> {
-      process.send(reply, Nil)
+      send(reply, Nil)
       actor.stop()
     }
   }
@@ -446,13 +451,13 @@ fn look_up(
   let #(table, load) = table_for(state, connection, type_id)
   case find_in(table, type_id, resolution) {
     Some(description) -> {
-      process.send(reply, Found(description))
+      send(reply, Found(description))
       state
     }
     None -> {
       let load_number = state.started_load + 1
-      option.map(state.events, process.send(_, LoadStarted(load_number)))
-      process.send(reply, LoadNeeded(load, load_number))
+      option.map(state.events, send(_, LoadStarted(load_number)))
+      send(reply, LoadNeeded(load, load_number))
       State(..state, started_load: load_number)
     }
   }
@@ -471,8 +476,8 @@ fn table_for(
 }
 
 fn user_types_of(state: State, connection: Pid) -> CatalogTable {
-  dict.get(state.user_types, connection)
-  |> result.unwrap(catalog_table.empty())
+  get(state.user_types, connection)
+  |> unwrap(empty())
 }
 
 /// The table replaces the built-in types only when its load started after
@@ -491,11 +496,11 @@ fn install_built_in(
 /// Merges the table into the connection's user types. The first table of a
 /// connection starts a watch of its process.
 fn remember(state: State, connection: Pid, table: CatalogTable) -> State {
-  case dict.get(state.user_types, connection) {
+  case get(state.user_types, connection) {
     Ok(user_types) ->
       State(
         ..state,
-        user_types: dict.insert(
+        user_types: insert(
           state.user_types,
           connection,
           merge(user_types, table),
@@ -509,19 +514,19 @@ fn watch(state: State, connection: Pid, table: CatalogTable) -> State {
   let monitor = process.monitor(connection)
   State(
     ..state,
-    user_types: dict.insert(state.user_types, connection, table),
-    watches: dict.insert(state.watches, monitor, connection),
+    user_types: insert(state.user_types, connection, table),
+    watches: insert(state.watches, monitor, connection),
   )
 }
 
 /// Drops the user types of a connection whose process ended.
 fn forget(state: State, monitor: Monitor) -> State {
-  let connection = dict.get(state.watches, monitor)
+  let connection = get(state.watches, monitor)
   State(
     ..state,
-    user_types: result.map(connection, dict.delete(state.user_types, _))
-      |> result.unwrap(state.user_types),
-    watches: dict.delete(state.watches, monitor),
+    user_types: result.map(connection, delete(state.user_types, _))
+      |> unwrap(state.user_types),
+    watches: delete(state.watches, monitor),
   )
 }
 

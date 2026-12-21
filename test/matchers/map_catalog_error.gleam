@@ -2,9 +2,9 @@
 
 import dream_postgres/error.{type Reason}
 import dream_postgres/internal/driver/catalog.{type CatalogError}
-import dream_postgres/internal/query/driver_executor
+import dream_postgres/internal/query/driver_executor.{catalog_error_reason}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
-import fixtures/endpoints
+import fixtures/endpoints.{example_endpoint}
 
 /// Give the client reason of an error of the type catalog, as the client
 /// sees it.
@@ -24,9 +24,6 @@ pub fn map_catalog_error(
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(catalog_error) ->
-      MatchOk(driver_executor.catalog_error_reason(
-        catalog_error,
-        endpoints.example_endpoint(),
-      ))
+      MatchOk(catalog_error_reason(catalog_error, example_endpoint()))
   }
 }

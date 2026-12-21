@@ -2,7 +2,7 @@
 //// of its server error.
 
 import dream_errors.{type Error, get_kind_name}
-import dream_postgres/error.{type PostgresError}
+import dream_postgres/error.{type PostgresError, get_sql_state}
 import dream_postgres/sql_state.{type SqlState}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/option.{type Option}
@@ -26,6 +26,6 @@ pub fn have_kind_and_sql_state(
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(failure) ->
-      MatchOk(#(get_kind_name(failure), error.get_sql_state(failure)))
+      MatchOk(#(get_kind_name(failure), get_sql_state(failure)))
   }
 }

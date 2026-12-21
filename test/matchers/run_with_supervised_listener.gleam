@@ -3,9 +3,9 @@
 //// gate and the pool of that server, and stops the supervisor and the
 //// gate.
 
-import dream_postgres/config
-import dream_postgres/error
-import dream_postgres/listener.{type ListenerName}
+import dream_postgres/config.{reconnect_delays}
+import dream_postgres/error.{describe_error}
+import dream_postgres/listener.{type ListenerName, supervised_listener}
 import dream_postgres/pool.{type Connection}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
@@ -13,12 +13,12 @@ import dream_test/types.{
 import driver/listener_gate.{
   type Gate, break_gate, start_gate, stop_gate, wait_refused,
 }
-import fixtures/server_pools.{type ServerPools}
-import fixtures/supervisors
+import fixtures/server_pools.{type ServerPools, chosen}
+import fixtures/supervisors.{stop_supervisor}
 import gleam/option.{Some}
-import gleam/otp/static_supervisor
+import gleam/otp/static_supervisor.{OneForOne, add, new, start}
 import gleam/result
-import gleam/string
+import gleam/string.{inspect}
 
 /// Start a gate proxy to the server of the chosen version with the gate
 /// closed, and a supervisor with the listener of the client tests' config
@@ -60,7 +60,7 @@ fn run_on_chosen(
   name: ListenerName,
   work: fn(Gate, Connection) -> Result(a, String),
 ) -> Result(a, String) {
-  use pool <- result.try(server_pools.chosen(pools))
+  use pool <- result.try(chosen(pools))
   use #(gate_port, gate) <- result.try(start_gate(pool.port))
   break_gate(gate)
   let outcome = run_behind_gate(gate_port, gate, pool.connection, name, work)
@@ -77,22 +77,22 @@ fn run_behind_gate(
 ) -> Result(a, String) {
   use child <- result.try(
     server_pools.config(gate_port)
-    |> config.reconnect_delays(
+    |> reconnect_delays(
       first_delay_milliseconds: 10,
       longest_delay_milliseconds: 50,
     )
-    |> listener.supervised_listener(name:)
-    |> result.map_error(error.describe_error),
+    |> supervised_listener(name:)
+    |> result.map_error(describe_error),
   )
   use started <- result.try(
-    static_supervisor.new(static_supervisor.OneForOne)
-    |> static_supervisor.add(child)
-    |> static_supervisor.start
-    |> result.map_error(string.inspect),
+    new(OneForOne)
+    |> add(child)
+    |> start
+    |> result.map_error(inspect),
   )
   wait_refused(gate)
   let outcome = work(gate, connection)
-  supervisors.stop_supervisor(started.pid)
+  stop_supervisor(started.pid)
   outcome
 }
 

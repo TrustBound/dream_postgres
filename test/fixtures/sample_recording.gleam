@@ -18,10 +18,10 @@ import dream_postgres/recording.{
   RecordedStream, Recording, SecretCell, StatementReply, WrittenCell,
   WrittenParameters, WrittenRows,
 }
-import dream_postgres/sql_state
-import fixtures/server_error
-import gleam/int
-import gleam/list
+import dream_postgres/sql_state.{DivisionByZero, UniqueViolation}
+import fixtures/server_error.{with_sql_state}
+import gleam/int.{to_string}
+import gleam/list.{flatten, index_map, map}
 import gleam/option.{None, Some}
 
 /// The recording with every form.
@@ -93,15 +93,15 @@ pub fn every_form() -> Recording {
     )
   let cells = [Binary(bytes: <<0, 0, 0, 1>>), Text(bytes: <<"ok":utf8>>), Null]
   Recording(
-    entries: list.index_map(
-      list.flatten([
+    entries: index_map(
+      flatten([
         [
           RecordedStatement(
             sql: "SELECT $1",
             parameters: Some(
               WrittenParameters(types: [], parameters: [
                 SecretCell(codec: "text"),
-                ..list.map(cells, WrittenCell)
+                ..map(cells, WrittenCell)
               ]),
             ),
             types:,
@@ -163,7 +163,7 @@ pub fn every_form() -> Recording {
             outcome: Error(RecordedServerError(server_error: every_field())),
           ),
         ],
-        list.map(
+        map(
           [
             ErrorSeverity,
             FatalSeverity,
@@ -180,7 +180,7 @@ pub fn every_form() -> Recording {
               sql: "SELECT 1",
               outcome: Error(RecordedServerError(
                 server_error: ServerError(
-                  ..server_error.with_sql_state(sql_state.UniqueViolation, None),
+                  ..with_sql_state(UniqueViolation, None),
                   severity:,
                 ),
               )),
@@ -189,7 +189,7 @@ pub fn every_form() -> Recording {
         ),
       ]),
       fn(request, number) {
-        RecordedEntry(key: "request " <> int.to_string(number + 1), request:)
+        RecordedEntry(key: "request " <> to_string(number + 1), request:)
       },
     ),
   )
@@ -198,7 +198,7 @@ pub fn every_form() -> Recording {
 // A server error with each optional field set.
 fn every_field() -> ServerError {
   ServerError(
-    ..server_error.with_sql_state(sql_state.DivisionByZero, None),
+    ..with_sql_state(DivisionByZero, None),
     detail: Some("detail"),
     hint: Some("hint"),
     position: Some(8),

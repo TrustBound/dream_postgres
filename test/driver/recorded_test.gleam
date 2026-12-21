@@ -41,6 +41,11 @@ type Recording {
   )
 }
 
+/// The tests of the recorded bytes.
+pub fn tests() -> TestSuite {
+  describe("bytes recorded from real servers", map(recordings(), version_tests))
+}
+
 fn recordings() -> List(Recording) {
   [
     Recording(16, 0, 4, "16.16"),
@@ -48,11 +53,6 @@ fn recordings() -> List(Recording) {
     Recording(18, 2, 32, "18.7"),
     Recording(19, 2, 32, "19.0"),
   ]
-}
-
-/// The tests of the recorded bytes.
-pub fn tests() -> TestSuite {
-  describe("bytes recorded from real servers", map(recordings(), version_tests))
 }
 
 fn version_tests(recording: Recording) {

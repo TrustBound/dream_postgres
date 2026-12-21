@@ -9,15 +9,15 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import gleam/bit_array
-import gleam/string
+import gleam/bit_array.{to_string}
+import gleam/string.{from_utf_codepoints}
 
 /// The text of the bytes. Each maximal subpart of an ill-formed sequence
 /// becomes one U+FFFD: a lead byte with the continuation bytes that could
 /// still have made a character, or one byte that no character starts
 /// with. `<<"caf":utf8, 0xC3>>` is `"caf\u{FFFD}"`.
 pub fn text_with_replacements(bytes: BitArray) -> String {
-  case bit_array.to_string(bytes) {
+  case to_string(bytes) {
     Ok(text) -> text
     Error(Nil) -> replaced(bytes, "")
   }
@@ -26,7 +26,7 @@ pub fn text_with_replacements(bytes: BitArray) -> String {
 fn replaced(bytes: BitArray, text: String) -> String {
   case bytes {
     <<character:utf8_codepoint, rest:bytes>> ->
-      replaced(rest, text <> string.from_utf_codepoints([character]))
+      replaced(rest, text <> from_utf_codepoints([character]))
     <<lead, rest:bytes>> ->
       replaced(
         after_subpart(rest, continuation_ranges(lead)),

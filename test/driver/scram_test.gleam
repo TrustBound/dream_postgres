@@ -23,6 +23,62 @@ import matchers/extract_byte_size.{extract_byte_size}
 import matchers/extract_client_final_message.{extract_client_final_message}
 import matchers/extract_server_final_check.{extract_server_final_check}
 
+/// The nonce of the example, as the bytes that give it in base64.
+const rfc_nonce = <<
+  0xAC, 0xEA, 0x6B, 0x34, 0x67, 0xF0, 0x11, 0xB7, 0x91, 0x5A, 0x06, 0xCD, 0x12,
+  0x4A, 0x8E,
+>>
+
+const rfc_server_first =
+  "r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096"
+
+/// The nonce of the other cases: the bytes 0 to 17.
+const nonce = <<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17>>
+
+const server_first =
+  "r=AAECAwQFBgcICQoLDA0ODxARserver-nonce,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096"
+
+/// The SHA-256 of `test/fixtures/channel_binding/rsa_sha256.der`:
+/// 196B6924B0FE3D952F50D1E49779CF1FD45FB0C1FA201D6232C6A993392A18D5.
+const certificate_hash = <<
+  0x19,
+  0x6B,
+  0x69,
+  0x24,
+  0xB0,
+  0xFE,
+  0x3D,
+  0x95,
+  0x2F,
+  0x50,
+  0xD1,
+  0xE4,
+  0x97,
+  0x79,
+  0xCF,
+  0x1F,
+  0xD4,
+  0x5F,
+  0xB0,
+  0xC1,
+  0xFA,
+  0x20,
+  0x1D,
+  0x62,
+  0x32,
+  0xC6,
+  0xA9,
+  0x93,
+  0x39,
+  0x2A,
+  0x18,
+  0xD5,
+>>
+
+type ServerMessageCase(error) {
+  ServerMessageCase(name: String, message: BitArray, error: error)
+}
+
 /// The tests of SCRAM.
 pub fn tests() -> TestSuite {
   describe("dream_postgres/internal/driver/scram", [
@@ -271,62 +327,6 @@ pub fn tests() -> TestSuite {
       map(server_final_cases(), server_final_test),
     ),
   ])
-}
-
-/// The nonce of the example, as the bytes that give it in base64.
-const rfc_nonce = <<
-  0xAC, 0xEA, 0x6B, 0x34, 0x67, 0xF0, 0x11, 0xB7, 0x91, 0x5A, 0x06, 0xCD, 0x12,
-  0x4A, 0x8E,
->>
-
-const rfc_server_first =
-  "r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096"
-
-/// The nonce of the other cases: the bytes 0 to 17.
-const nonce = <<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17>>
-
-const server_first =
-  "r=AAECAwQFBgcICQoLDA0ODxARserver-nonce,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096"
-
-/// The SHA-256 of `test/fixtures/channel_binding/rsa_sha256.der`:
-/// 196B6924B0FE3D952F50D1E49779CF1FD45FB0C1FA201D6232C6A993392A18D5.
-const certificate_hash = <<
-  0x19,
-  0x6B,
-  0x69,
-  0x24,
-  0xB0,
-  0xFE,
-  0x3D,
-  0x95,
-  0x2F,
-  0x50,
-  0xD1,
-  0xE4,
-  0x97,
-  0x79,
-  0xCF,
-  0x1F,
-  0xD4,
-  0x5F,
-  0xB0,
-  0xC1,
-  0xFA,
-  0x20,
-  0x1D,
-  0x62,
-  0x32,
-  0xC6,
-  0xA9,
-  0x93,
-  0x39,
-  0x2A,
-  0x18,
-  0xD5,
->>
-
-type ServerMessageCase(error) {
-  ServerMessageCase(name: String, message: BitArray, error: error)
 }
 
 fn server_first_test(test_case: ServerMessageCase(ServerFirstError)) {

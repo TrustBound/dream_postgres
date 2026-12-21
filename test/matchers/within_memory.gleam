@@ -5,7 +5,7 @@ import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
 import fixtures/copy_callbacks.{type MemoryPeak}
-import gleam/int
+import gleam/int.{to_string}
 import gleam/option.{Some}
 
 /// Checks that the memory of the connection process and of the caller
@@ -56,15 +56,15 @@ fn peak_failure(
     message: "",
     payload: Some(CustomMatcherFailure(
       actual: "connection "
-        <> int.to_string(peak.connection)
+        <> to_string(peak.connection)
         <> " bytes, caller "
-        <> int.to_string(peak.caller)
+        <> to_string(peak.caller)
         <> " bytes, mailbox "
-        <> int.to_string(peak.queue),
+        <> to_string(peak.queue),
       description: "expected each memory under "
-        <> int.to_string(bound)
+        <> to_string(bound)
         <> " bytes and the mailbox at most "
-        <> int.to_string(queue_bound),
+        <> to_string(queue_bound),
     )),
   ))
 }

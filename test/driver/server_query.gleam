@@ -22,7 +22,7 @@ import driver/server_login.{type LoginFailure, TestLogin, open_logged_in}
 import driver/servers.{type Server}
 import gleam/bit_array.{concat}
 import gleam/list.{try_map}
-import gleam/result.{map_error, try}
+import gleam/result.{map, map_error, try}
 
 /// Why a test query failed, at the layer where it failed.
 pub type QueryFailure {
@@ -58,12 +58,8 @@ pub fn open_session(server: Server) -> Result(Session, QueryFailure) {
       protocol_version: Protocol30,
     )
   open_logged_in(server, test_login)
-  |> result.map(session_of)
+  |> map(session_of)
   |> map_error(LoginFailed)
-}
-
-fn session_of(opened: #(Connection, BitArray)) -> Session {
-  Session(connection: opened.0, bytes: opened.1)
 }
 
 /// Runs one query step to its end, and gives its outcome and the session
@@ -75,6 +71,10 @@ pub fn run_step(
 ) -> Result(#(outcome, Session), QueryFailure) {
   use Nil <- try(send_messages(session.connection, start.messages))
   read_messages(session, start.state, step)
+}
+
+fn session_of(opened: #(Connection, BitArray)) -> Session {
+  Session(connection: opened.0, bytes: opened.1)
 }
 
 fn read_messages(
@@ -143,5 +143,5 @@ fn try_each_encoded(
 ) -> Result(BitArray, EncodeError) {
   messages
   |> try_map(encode(_, utf8_text()))
-  |> result.map(concat)
+  |> map(concat)
 }

@@ -23,7 +23,7 @@ import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/message.{
   type TransactionStatus, Idle, InTransaction,
 }
-import dream_postgres/internal/driver/pool
+import dream_postgres/internal/driver/pool.{from_name, start, stop}
 import dream_postgres/internal/driver/pool/holds as pool_holds
 import dream_postgres/internal/driver/pool/pool_event.{
   type PoolEvent, HoldRefused, HoldWaiting, MemberConnected, MemberDisconnected,
@@ -39,7 +39,7 @@ import dream_postgres/internal/driver/pool/pool_status.{
   type PoolStatus, PoolStatus,
 }
 import dream_postgres/internal/driver/transport.{ConnectRefused, SocketClosed}
-import dream_test/context
+import dream_test/context.{setup}
 import dream_test/matchers.{
   be_equal, be_error, be_ok, be_some, have_length, or_fail_with, should,
 }
@@ -80,11 +80,11 @@ import driver/servers.{
   type Server, driver_servers, first_driver_server, password,
 }
 import gleam/dynamic
-import gleam/erlang/process.{Abnormal}
+import gleam/erlang/process.{Abnormal, kill, new_name}
 import gleam/int.{to_string}
-import gleam/list.{map, try_map}
+import gleam/list.{append, map, try_map}
 import gleam/option.{None}
-import gleam/result.{map_error, try}
+import gleam/result.{flatten, map_error, try}
 import gleam/string.{inspect}
 import matchers/be_different_parts.{be_different_parts}
 import matchers/be_equal_parts.{be_equal_parts}
@@ -241,7 +241,7 @@ fn server_tests(server: Server) -> ContextNode(PoolSession) {
                 session.control,
                 session.lock_key,
               ))
-              process.kill(caller.pid)
+              kill(caller.pid)
               use Nil <- try(wait_for_pool_event(
                 session.pool_events,
                 MemberReturned(0),
@@ -294,7 +294,7 @@ fn server_tests(server: Server) -> ContextNode(PoolSession) {
           use types <- try(
             pool_holds.catalog(session.pool) |> map_error(inspect),
           )
-          pool.stop(session.pool, 1000)
+          stop(session.pool, 1000)
           Ok(catalog.describe(types, session.control, 23, Within(5000)))
         }
 
@@ -308,7 +308,7 @@ fn server_tests(server: Server) -> ContextNode(PoolSession) {
       }),
       it("gives no catalog after it stopped", fn(session: PoolSession) {
         // Act
-        pool.stop(session.pool, 1000)
+        stop(session.pool, 1000)
         let answer = pool_holds.catalog(session.pool)
 
         // Assert
@@ -637,7 +637,7 @@ fn stop_tests() -> ContextNode(PoolSession) {
             session.control,
             session.lock_key,
           ))
-          pool.stop(session.pool, 20)
+          stop(session.pool, 20)
           let ended = caller_answer(running)
           use _unlocked <- try(release_pool_lock(session))
           ended
@@ -655,7 +655,7 @@ fn stop_tests() -> ContextNode(PoolSession) {
     ]),
     it("gives PoolStopped after it stopped", fn(session: PoolSession) {
       // Act
-      pool.stop(session.pool, 1000)
+      stop(session.pool, 1000)
       let answer = pool_holds.hold(session.pool, 5000, backend_pid)
 
       // Assert
@@ -669,7 +669,7 @@ fn stop_tests() -> ContextNode(PoolSession) {
       "gives PoolStopped for the status after it stopped",
       fn(session: PoolSession) {
         // Act
-        pool.stop(session.pool, 1000)
+        stop(session.pool, 1000)
         let status = pool_holds.status(session.pool)
 
         // Assert
@@ -754,7 +754,7 @@ fn proxied_tests() -> TestSuite {
           let last_bytes = {
             use _backend <- try(held_backend_pid(proxied.pool))
             let watch = watch_client_end(proxied.proxy)
-            pool.stop(proxied.pool, 1000)
+            stop(proxied.pool, 1000)
             Ok(client_end(watch))
           }
 
@@ -809,11 +809,11 @@ fn stop_start_inputs(inputs: StartInputs) -> Result(Nil, String) {
 fn start_tests() -> TestSuite {
   describe(
     "starting",
-    context.setup(setup: build_start_inputs, teardown: stop_start_inputs),
+    setup(setup: build_start_inputs, teardown: stop_start_inputs),
     [
       it("refuses a size below 1", fn(inputs: StartInputs) {
         // Act
-        let started = pool.start(inputs.config, 0)
+        let started = start(inputs.config, 0)
 
         // Assert
         started
@@ -824,7 +824,7 @@ fn start_tests() -> TestSuite {
       }),
       it("refuses a health check interval below 1", fn(inputs: StartInputs) {
         // Act
-        let started = pool.start(health_check_config(inputs.config, 0, 5000), 1)
+        let started = start(health_check_config(inputs.config, 0, 5000), 1)
 
         // Assert
         started
@@ -871,8 +871,7 @@ fn start_tests() -> TestSuite {
         "gives PoolNotRunning for the attachment of a name that no pool has",
         fn(_inputs) {
           // Arrange
-          let handle: Pool(String) =
-            pool.from_name(process.new_name("pool_test_unused"))
+          let handle: Pool(String) = from_name(new_name("pool_test_unused"))
 
           // Act
           let answer = pool_holds.attachment(handle)
@@ -887,7 +886,7 @@ fn start_tests() -> TestSuite {
       ),
       it("gives PoolStopped for a name that no pool has", fn(_inputs) {
         // Arrange
-        let handle = pool.from_name(process.new_name("pool_test_unused"))
+        let handle = from_name(new_name("pool_test_unused"))
 
         // Act
         let answer = pool_holds.hold(handle, 5000, backend_pid)
@@ -901,7 +900,7 @@ fn start_tests() -> TestSuite {
       }),
       it("refuses a size below 1 under a supervisor", fn(inputs: StartInputs) {
         // Arrange
-        let name = process.new_name("pool_test_size")
+        let name = new_name("pool_test_size")
 
         // Act
         let started =
@@ -939,14 +938,14 @@ fn start_two_pools() -> Result(TwoPools, String) {
 }
 
 fn stop_two_pools(pools: TwoPools) -> Result(Nil, String) {
-  pool.stop(pools.first, 1000)
-  Ok(pool.stop(pools.second, 1000))
+  stop(pools.first, 1000)
+  Ok(stop(pools.second, 1000))
 }
 
 fn two_pool_tests() -> TestSuite {
   describe(
     "two pools",
-    context.setup(setup: start_two_pools, teardown: stop_two_pools),
+    setup(setup: start_two_pools, teardown: stop_two_pools),
     [
       it(
         "keeps the settings and the catalog of each pool apart",
@@ -1084,7 +1083,7 @@ fn stop_restarted_pool(restarted: RestartedPool) -> Result(Nil, String) {
 fn restarted_tests() -> TestSuite {
   describe(
     "a pool under a name that its supervisor started again",
-    context.setup(setup: start_restarted_pool, teardown: stop_restarted_pool),
+    setup(setup: start_restarted_pool, teardown: stop_restarted_pool),
     [
       it(
         "holds a new connection through the same handle",
@@ -1260,7 +1259,7 @@ fn drain_running_hold(session: PoolSession) -> Result(Drain, String) {
       advisory_lock_sql(session.lock_key),
     ))
   use _waited <- try(wait_for_lock_waiter(session.control, session.lock_key))
-  let stopper = start_caller(fn() { pool.stop(session.pool, 5000) })
+  let stopper = start_caller(fn() { stop(session.pool, 5000) })
   use Nil <- try(wait_for_pool_event(session.pool_events, PoolStopping))
   let refused = pool_holds.hold(session.pool, 5000, backend_pid)
   use _unlocked <- try(release_pool_lock(session))
@@ -1339,12 +1338,12 @@ fn replace_lost_connection(
       |> result.map(LostInHold(backend, _))
     })
     |> map_error(inspect)
-    |> result.flatten,
+    |> flatten,
   )
   let replace_events = pool_events_until_free(proxied.pool_events, 0)
   let connection_events =
     connection_events_until_connected(proxied.events)
-    |> result.map(list.append(lost.events, _))
+    |> result.map(append(lost.events, _))
   let backends =
     held_backend_pid(proxied.pool)
     |> result.map(fn(second) { #(lost.backend, second) })
@@ -1436,7 +1435,7 @@ fn walk_holds_and_stop(session: PoolSession) -> Result(HoldsAndStop, String) {
   let timed_out = pool_holds.hold(session.pool, 50, backend_pid)
   use waiting <- try(next_pool_event(session.pool_events))
   use refused <- try(next_pool_event(session.pool_events))
-  let stopper = start_caller(fn() { pool.stop(session.pool, 5000) })
+  let stopper = start_caller(fn() { stop(session.pool, 5000) })
   use stopping <- try(next_pool_event(session.pool_events))
   let after_stop = pool_holds.hold(session.pool, 5000, backend_pid)
   use late_refused <- try(next_pool_event(session.pool_events))

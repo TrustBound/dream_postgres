@@ -5,7 +5,7 @@ import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
 import fixtures/copy_callbacks.{type MemoryPeak}
-import gleam/erlang/process.{type Subject}
+import gleam/erlang/process.{type Subject, receive}
 import gleam/option.{Some}
 
 /// Gives the count with the peak that `load_chunks_sampling` sent to
@@ -26,7 +26,7 @@ pub fn extract_sampled_peak(
 ) -> MatchResult(#(Int, MemoryPeak)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(count) -> paired_with_peak(count, process.receive(peaks, 0))
+    MatchOk(count) -> paired_with_peak(count, receive(peaks, 0))
   }
 }
 

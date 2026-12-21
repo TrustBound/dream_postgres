@@ -5,7 +5,7 @@ import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{affected, one, parameter, query}
 import dream_postgres/row.{single}
 import dream_postgres/transaction.{check, commit, step, transaction}
-import gleam/result
+import gleam/result.{replace}
 
 /// Why a move of money failed.
 pub type MoveMoneyCause {
@@ -78,5 +78,5 @@ fn credit(
   |> parameter(int, cents)
   |> parameter(int, account_id)
   |> affected(connection)
-  |> result.replace(Nil)
+  |> replace(Nil)
 }

@@ -26,16 +26,6 @@ import dream_postgres/internal/driver/query/step.{
   ReadingSimpleQueryRows,
 }
 
-fn ready_answer(
-  machine: Machine(text),
-  message: BackendMessage(text),
-) -> Result(Transition(text), UnexpectedMessage(text)) {
-  case message {
-    ReadyForQuery(status:) -> Ok(Ready(status:, machine:))
-    _ -> unexpected(machine, message)
-  }
-}
-
 /// Takes the messages that every phase allows, then gives the others to
 /// the handler of the phase.
 pub fn receive(
@@ -50,6 +40,16 @@ pub fn receive(
       Ok(keep(machine, Notification(process_id:, channel:, payload:)))
     ErrorResponse(report:) -> server_error(machine, report)
     _ -> receive_in_phase(machine, message)
+  }
+}
+
+fn ready_answer(
+  machine: Machine(text),
+  message: BackendMessage(text),
+) -> Result(Transition(text), UnexpectedMessage(text)) {
+  case message {
+    ReadyForQuery(status:) -> Ok(Ready(status:, machine:))
+    _ -> unexpected(machine, message)
   }
 }
 

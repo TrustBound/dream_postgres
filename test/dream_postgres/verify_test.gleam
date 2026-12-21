@@ -2,17 +2,21 @@
 //// prepared and checked against the live database, and none runs.
 
 import dream_postgres/boot_check.{verify_queries}
-import dream_test/context
+import dream_test/context.{setup}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit
 import dream_test/unit_context.{before_all, describe, group, it}
-import fixtures/boot_checks
-import fixtures/no_database
+import fixtures/boot_checks.{
+  add_one, changed_columns, columns, container_columns, find_with_wrong_codec,
+  insert_one, missing_columns, queries, read, read_array, read_composite,
+  read_multirange, read_range,
+}
+import fixtures/no_database.{connection}
 import fixtures/schema_changes.{check_after_dropping_not_null, check_unchanged}
-import fixtures/server_pools
-import fixtures/server_versions
-import gleam/list
+import fixtures/server_pools.{choose_version, start, stop}
+import fixtures/server_versions.{all, group_name}
+import gleam/list.{map}
 import matchers/describe_each_error.{describe_each_error}
 import matchers/leave_rows.{leave_rows}
 import matchers/run_on_pool.{run_on_pool}
@@ -25,10 +29,10 @@ import snippets/check_models.{check_models}
 pub fn tests() -> TestSuite {
   describe(
     "verify on PostgreSQL 16 to 19",
-    context.setup(server_pools.start, teardown: server_pools.stop),
-    list.map(server_versions.all(), fn(version) {
-      group(server_versions.group_name(version), [
-        before_all(server_pools.choose_version(version)),
+    setup(start, teardown: stop),
+    map(all(), fn(version) {
+      group(group_name(version), [
+        before_all(choose_version(version)),
         it(
           "a module whose table did not change passes the schema check",
           fn(pools) {
@@ -69,11 +73,9 @@ pub fn tests() -> TestSuite {
           // Act and assert
           pools
           |> should
-          |> run_with_temporary_table(
-            "checked_users",
-            boot_checks.columns,
-            fn(held) { verify_queries(held, [boot_checks.queries()]) },
-          )
+          |> run_with_temporary_table("checked_users", columns, fn(held) {
+            verify_queries(held, [queries()])
+          })
           |> be_ok()
           |> be_equal(Nil)
           |> or_fail_with("Expected every query to fit the table")
@@ -82,9 +84,7 @@ pub fn tests() -> TestSuite {
           // Act and assert
           pools
           |> should
-          |> run_on_pool(fn(pool) {
-            verify_queries(pool, [[boot_checks.add_one()], []])
-          })
+          |> run_on_pool(fn(pool) { verify_queries(pool, [[add_one()], []]) })
           |> be_ok()
           |> be_equal(Nil)
           |> or_fail_with("Expected the query to fit the server")
@@ -95,8 +95,8 @@ pub fn tests() -> TestSuite {
           |> should
           |> run_with_temporary_table(
             "checked_events",
-            boot_checks.container_columns,
-            fn(held) { verify_queries(held, [[boot_checks.read_array()]]) },
+            container_columns,
+            fn(held) { verify_queries(held, [[read_array()]]) },
           )
           |> be_ok()
           |> be_equal(Nil)
@@ -108,8 +108,8 @@ pub fn tests() -> TestSuite {
           |> should
           |> run_with_temporary_table(
             "checked_events",
-            boot_checks.container_columns,
-            fn(held) { verify_queries(held, [[boot_checks.read_range()]]) },
+            container_columns,
+            fn(held) { verify_queries(held, [[read_range()]]) },
           )
           |> be_ok()
           |> be_equal(Nil)
@@ -121,8 +121,8 @@ pub fn tests() -> TestSuite {
           |> should
           |> run_with_temporary_table(
             "checked_events",
-            boot_checks.container_columns,
-            fn(held) { verify_queries(held, [[boot_checks.read_multirange()]]) },
+            container_columns,
+            fn(held) { verify_queries(held, [[read_multirange()]]) },
           )
           |> be_ok()
           |> be_equal(Nil)
@@ -134,8 +134,8 @@ pub fn tests() -> TestSuite {
           |> should
           |> run_with_temporary_table(
             "checked_events",
-            boot_checks.container_columns,
-            fn(held) { verify_queries(held, [[boot_checks.read_composite()]]) },
+            container_columns,
+            fn(held) { verify_queries(held, [[read_composite()]]) },
           )
           |> be_ok()
           |> be_equal(Nil)
@@ -147,8 +147,8 @@ pub fn tests() -> TestSuite {
           |> should
           |> run_with_temporary_table(
             "checked_users",
-            boot_checks.changed_columns,
-            fn(held) { verify_queries(held, [[boot_checks.read()]]) },
+            changed_columns,
+            fn(held) { verify_queries(held, [[read()]]) },
           )
           |> be_error()
           |> describe_each_error()
@@ -163,8 +163,8 @@ pub fn tests() -> TestSuite {
           |> should
           |> run_with_temporary_table(
             "checked_users",
-            boot_checks.missing_columns,
-            fn(held) { verify_queries(held, [[boot_checks.read()]]) },
+            missing_columns,
+            fn(held) { verify_queries(held, [[read()]]) },
           )
           |> be_error()
           |> describe_each_error()
@@ -177,13 +177,9 @@ pub fn tests() -> TestSuite {
           // Act and assert
           pools
           |> should
-          |> run_with_temporary_table(
-            "checked_users",
-            boot_checks.columns,
-            fn(held) {
-              verify_queries(held, [[boot_checks.find_with_wrong_codec()]])
-            },
-          )
+          |> run_with_temporary_table("checked_users", columns, fn(held) {
+            verify_queries(held, [[find_with_wrong_codec()]])
+          })
           |> be_error()
           |> describe_each_error()
           |> be_equal([
@@ -197,11 +193,11 @@ pub fn tests() -> TestSuite {
           |> should
           |> run_with_temporary_table(
             "checked_users",
-            boot_checks.changed_columns,
+            changed_columns,
             fn(held) {
               verify_queries(held, [
-                boot_checks.queries(),
-                [boot_checks.find_with_wrong_codec()],
+                queries(),
+                [find_with_wrong_codec()],
               ])
             },
           )
@@ -219,7 +215,7 @@ pub fn tests() -> TestSuite {
           pools
           |> should
           |> run_with_table("checked_rows", fn(held) {
-            verify_queries(held, [[boot_checks.insert_one()]])
+            verify_queries(held, [[insert_one()]])
           })
           |> leave_rows([])
           |> be_ok()
@@ -231,7 +227,7 @@ pub fn tests() -> TestSuite {
           pools
           |> should
           |> run_on_stopped_pool(fn(stopped) {
-            verify_queries(stopped, [[boot_checks.add_one()]])
+            verify_queries(stopped, [[add_one()]])
           })
           |> be_error()
           |> describe_each_error()
@@ -263,7 +259,7 @@ pub fn unit_tests() -> TestSuite {
   unit.describe("verify with no database", [
     unit.it("a connection with no database gives NoDatabaseToVerify", fn() {
       // Act and assert
-      verify_queries(no_database.connection(), [boot_checks.queries()])
+      verify_queries(connection(), [queries()])
       |> should
       |> be_error()
       |> describe_each_error()

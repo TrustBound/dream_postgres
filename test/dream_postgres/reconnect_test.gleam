@@ -1,14 +1,14 @@
 //// The reconnect backoff of the config: the default strategy, and a
 //// strategy the app gives.
 
-import dream_postgres/config
+import dream_postgres/config.{pool_size, reconnect_delays, reconnect_strategy}
 import dream_postgres/reconnect.{ReconnectStep, full_jitter}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import fixtures/free_ports
+import fixtures/free_ports.{free_port}
 import fixtures/server_pools
-import gleam/erlang/process
+import gleam/erlang/process.{new_subject, send}
 import matchers/receive_message.{receive_message}
 import matchers/run_on_started_pool.{run_on_started_pool}
 
@@ -28,17 +28,17 @@ pub fn tests() -> TestSuite {
     }),
     it("calls the app's strategy for the first wait", fn() {
       // Arrange
-      let steps = process.new_subject()
+      let steps = new_subject()
 
       // Act and assert
-      server_pools.config(free_ports.free_port())
-      |> config.pool_size(1)
-      |> config.reconnect_delays(
+      server_pools.config(free_port())
+      |> pool_size(1)
+      |> reconnect_delays(
         first_delay_milliseconds: 5,
         longest_delay_milliseconds: 40,
       )
-      |> config.reconnect_strategy(fn(step) {
-        process.send(steps, step)
+      |> reconnect_strategy(fn(step) {
+        send(steps, step)
         0
       })
       |> should

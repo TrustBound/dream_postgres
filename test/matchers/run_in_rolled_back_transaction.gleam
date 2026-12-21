@@ -3,13 +3,15 @@
 //// the server.
 
 import dream_errors.{type Error, Failed, get_cause}
-import dream_postgres/error.{type PostgresError}
+import dream_postgres/error.{
+  type PostgresError, describe_error, postgres_error_to_dream_error,
+}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/transaction.{run_transaction, transaction}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import fixtures/server_pools.{type ServerPools}
+import fixtures/server_pools.{type ServerPools, chosen}
 import gleam/option.{Some}
 import gleam/result
 
@@ -45,7 +47,7 @@ pub fn run_in_rolled_back_transaction(
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(pools) ->
-      case server_pools.chosen(pools) {
+      case chosen(pools) {
         Ok(pool) -> roll_back(pool.connection, work)
         Error(reason) -> not_run(reason)
       }
@@ -68,13 +70,9 @@ fn roll_back(
   case result.map_error(ended, get_cause) {
     Error(WorkDone(value:)) -> MatchOk(value)
     Error(DatabaseFailed(error: failure)) ->
-      not_run(
-        error.describe_error(error.postgres_error_to_dream_error(failure)),
-      )
+      not_run(describe_error(postgres_error_to_dream_error(failure)))
     Error(RollbackFailed(rollback_error:, ..)) ->
-      not_run(
-        error.describe_error(error.postgres_error_to_dream_error(rollback_error)),
-      )
+      not_run(describe_error(postgres_error_to_dream_error(rollback_error)))
     Ok(Nil) -> not_run("the transaction committed")
   }
 }

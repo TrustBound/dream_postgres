@@ -2,9 +2,9 @@ import dream_postgres/config.{type Config, record}
 import dream_postgres/error.{describe_error}
 import dream_postgres/pool.{type PoolName, supervised_pool}
 import dream_postgres/recorder.{type Recorder}
-import gleam/otp/actor
-import gleam/otp/static_supervisor.{type Supervisor}
-import gleam/result
+import gleam/otp/actor.{type Started}
+import gleam/otp/static_supervisor.{type Supervisor, OneForOne, add, new, start}
+import gleam/result.{map_error, replace_error, try}
 import snippets/app_config.{app_config}
 
 /// Starts the app's supervisor with the pool of the app config under
@@ -14,15 +14,15 @@ pub fn start_app_supervisor(
   config: Config,
   test_recorder: Recorder,
   pool_name: PoolName,
-) -> Result(actor.Started(Supervisor), String) {
-  use pool_child <- result.try(
+) -> Result(Started(Supervisor), String) {
+  use pool_child <- try(
     app_config(config)
     |> record(test_recorder)
     |> supervised_pool(name: pool_name)
-    |> result.map_error(describe_error),
+    |> map_error(describe_error),
   )
-  static_supervisor.new(static_supervisor.OneForOne)
-  |> static_supervisor.add(pool_child)
-  |> static_supervisor.start
-  |> result.replace_error("the supervisor did not start")
+  new(OneForOne)
+  |> add(pool_child)
+  |> start
+  |> replace_error("the supervisor did not start")
 }

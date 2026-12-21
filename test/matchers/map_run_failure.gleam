@@ -2,10 +2,10 @@
 //// statement to check again, or the client reason of the failure.
 
 import dream_postgres/internal/driver/connection/request_failure.{type RunError}
-import dream_postgres/internal/query/driver_executor
+import dream_postgres/internal/query/driver_executor.{run_failure}
 import dream_postgres/internal/query/runner.{type RunFailure}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
-import fixtures/endpoints
+import fixtures/endpoints.{example_endpoint}
 
 /// Give what the runner gets from a failed run.
 ///
@@ -23,10 +23,6 @@ pub fn map_run_failure(
 ) -> MatchResult(RunFailure) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(run_error) ->
-      MatchOk(driver_executor.run_failure(
-        run_error,
-        endpoints.example_endpoint(),
-      ))
+    MatchOk(run_error) -> MatchOk(run_failure(run_error, example_endpoint()))
   }
 }

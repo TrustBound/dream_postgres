@@ -6,19 +6,21 @@
 
 import dream_postgres/internal/driver/catalog.{type Catalog}
 import dream_postgres/internal/driver/connection
-import dream_postgres/internal/driver/connection/backoff.{Backoff} as connection_backoff
+import dream_postgres/internal/driver/connection/backoff.{Backoff, full_jitter}
 import dream_postgres/internal/driver/connection/call.{type Connection}
-import dream_postgres/internal/driver/connection/settings.{ConnectionConfig} as connection_settings
+import dream_postgres/internal/driver/connection/settings.{
+  CacheStatements, ConnectionConfig,
+}
 import dream_postgres/internal/driver/login/login_config.{PreferChannelBinding}
-import dream_postgres/internal/driver/message
+import dream_postgres/internal/driver/message.{Protocol30}
 import dream_postgres/internal/driver/session_text.{utf8_text}
 import dream_postgres/internal/driver/transport.{NoTls, TransportConfig}
-import driver/servers.{type Server, driver_servers}
-import gleam/int
-import gleam/list
+import driver/servers.{type Server, database, driver_servers, password}
+import gleam/int.{to_string}
+import gleam/list.{each, find, map}
 import gleam/option.{None}
-import gleam/result
-import gleam/string
+import gleam/result.{all, map_error, replace, replace_error, try, values}
+import gleam/string.{inspect}
 
 /// One connection and one type catalog for one driver server.
 pub type ExecutorSession {
@@ -47,11 +49,11 @@ pub const deadline_milliseconds = 5000
 /// context.setup(executor_sessions.start, teardown: executor_sessions.stop)
 /// ```
 pub fn start() -> Result(ExecutorSessions, String) {
-  let started = list.map(driver_servers(), start_session)
-  case result.all(started) {
+  let started = map(driver_servers(), start_session)
+  case all(started) {
     Ok(sessions) -> Ok(ExecutorSessions(sessions:, version: 0))
     Error(reason) -> {
-      started |> result.values |> list.each(stop_session)
+      started |> values |> each(stop_session)
       Error(reason)
     }
   }
@@ -65,7 +67,7 @@ pub fn start() -> Result(ExecutorSessions, String) {
 /// context.setup(executor_sessions.start, teardown: executor_sessions.stop)
 /// ```
 pub fn stop(sessions: ExecutorSessions) -> Result(Nil, String) {
-  list.each(sessions.sessions, stop_session)
+  each(sessions.sessions, stop_session)
   Ok(Nil)
 }
 
@@ -82,7 +84,7 @@ pub fn choose_version(
 ) -> fn(ExecutorSessions) -> Result(ExecutorSessions, String) {
   fn(sessions: ExecutorSessions) {
     let chosen_sessions = ExecutorSessions(..sessions, version:)
-    chosen(chosen_sessions) |> result.replace(chosen_sessions)
+    chosen(chosen_sessions) |> replace(chosen_sessions)
   }
 }
 
@@ -95,11 +97,9 @@ pub fn choose_version(
 /// // -> Ok(ExecutorSession(version: 16, ..))
 /// ```
 pub fn chosen(sessions: ExecutorSessions) -> Result(ExecutorSession, String) {
-  list.find(sessions.sessions, fn(session) {
-    session.version == sessions.version
-  })
-  |> result.replace_error(
-    "no executor session for PostgreSQL " <> int.to_string(sessions.version),
+  find(sessions.sessions, fn(session) { session.version == sessions.version })
+  |> replace_error(
+    "no executor session for PostgreSQL " <> to_string(sessions.version),
   )
 }
 
@@ -109,35 +109,35 @@ fn stop_session(session: ExecutorSession) -> Nil {
 }
 
 fn start_session(server: Server) -> Result(ExecutorSession, String) {
-  use address <- result.try(
+  use address <- try(
     transport.address("localhost", server.port)
-    |> result.map_error(string.inspect),
+    |> map_error(inspect),
   )
-  use login_config <- result.try(
+  use login_config <- try(
     login_config.new(
       user: "dream",
-      database: servers.database,
-      password: login_config.password(servers.password),
+      database: database,
+      password: login_config.password(password),
       parameters: [],
       channel_binding: PreferChannelBinding,
-      protocol_version: message.Protocol30,
+      protocol_version: Protocol30,
       text: utf8_text(),
     )
-    |> result.map_error(string.inspect),
+    |> map_error(inspect),
   )
-  use started <- result.try(
+  use started <- try(
     connection.start(ConnectionConfig(
       transport: TransportConfig(address, NoTls, 5000, 500),
       login: login_config,
       setup_timeout_milliseconds: 5000,
       cancel_timeout_milliseconds: 2000,
-      reconnect: Backoff(10, 60_000, connection_backoff.full_jitter),
+      reconnect: Backoff(10, 60_000, full_jitter),
       events: None,
       notifications: None,
       notices: None,
-      statements: connection_settings.CacheStatements(limit: 512),
+      statements: CacheStatements(limit: 512),
     ))
-    |> result.map_error(string.inspect),
+    |> map_error(inspect),
   )
   case catalog.start(None) {
     Ok(started_catalog) ->
@@ -148,7 +148,7 @@ fn start_session(server: Server) -> Result(ExecutorSession, String) {
       ))
     Error(start_error) -> {
       connection.stop(started)
-      Error(string.inspect(start_error))
+      Error(inspect(start_error))
     }
   }
 }

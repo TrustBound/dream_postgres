@@ -2,21 +2,22 @@
 //// expression of the chain, and reads the value with a codec.
 
 import dream_postgres/codec.{type Codec, codec_to_hidden}
-import dream_postgres/internal/codec/codec_type
-import dream_postgres/internal/driver/connection/extended_query as connection_extended_query
-import dream_postgres/internal/driver/connection/statement as connection_statement
+import dream_postgres/internal/codec/codec_type.{accepts, decode, format, name}
+import dream_postgres/internal/driver/connection/extended_query.{run}
+import dream_postgres/internal/driver/connection/statement.{statement}
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
 import fixtures/probe_sessions.{
   type ProbeSession, type ProbeSessions, type ReadFailure, ReadDecodeFailed,
-  ReadNotAccepted, ReadRefused,
+  ReadNotAccepted, ReadRefused, chosen, deadline_milliseconds, first_cell,
+  lookup, type_of,
 }
 import gleam/list
 import gleam/option.{Some}
 import gleam/result
-import gleam/string
+import gleam/string.{inspect}
 
 /// Run `SELECT <expression>` on the server of the chosen version, in the
 /// format of `codec`, and read the cell with `codec`. The chain goes on
@@ -48,7 +49,7 @@ fn read_on_chosen(
   codec: Codec(a),
   expression: String,
 ) -> MatchResult(Result(a, ReadFailure)) {
-  case probe_sessions.chosen(sessions) {
+  case chosen(sessions) {
     Ok(session) -> MatchOk(read_value(session, codec, expression))
     Error(reason) ->
       MatchFailed(AssertionFailure(
@@ -69,47 +70,31 @@ fn read_value(
 ) -> Result(a, ReadFailure) {
   let sql = "SELECT " <> expression
   use outcome <- result.try(
-    connection_extended_query.run(
+    run(
       session.connection,
-      connection_statement.statement(sql),
+      statement(sql),
       [],
-      [codec_type.format(codec_to_hidden(codec))],
-      Within(probe_sessions.deadline_milliseconds),
+      [format(codec_to_hidden(codec))],
+      Within(deadline_milliseconds),
     )
-    |> result.map_error(fn(error) { ReadRefused(string.inspect(error)) }),
+    |> result.map_error(fn(error) { ReadRefused(inspect(error)) }),
   )
-  use first <- result.try(
-    probe_sessions.first_cell(outcome) |> result.map_error(ReadRefused),
-  )
+  use first <- result.try(first_cell(outcome) |> result.map_error(ReadRefused))
   use column <- result.try(
     list.first(outcome.columns)
     |> result.replace_error(ReadRefused("the result has no column")),
   )
   use column_type <- result.try(
-    probe_sessions.type_of(session, column.type_id)
+    type_of(session, column.type_id)
     |> result.map_error(ReadRefused),
   )
   use _ <- result.try(
-    case
-      codec_type.accepts(
-        codec_to_hidden(codec),
-        column_type,
-        probe_sessions.lookup(session),
-      )
-    {
+    case accepts(codec_to_hidden(codec), column_type, lookup(session)) {
       True -> Ok(Nil)
       False ->
-        Error(ReadNotAccepted(
-          codec_type.name(codec_to_hidden(codec)),
-          column_type.name,
-        ))
+        Error(ReadNotAccepted(name(codec_to_hidden(codec)), column_type.name))
     },
   )
-  codec_type.decode(
-    codec_to_hidden(codec),
-    first,
-    column_type,
-    probe_sessions.lookup(session),
-  )
+  decode(codec_to_hidden(codec), first, column_type, lookup(session))
   |> result.map_error(ReadDecodeFailed)
 }

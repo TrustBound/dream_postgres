@@ -1,7 +1,9 @@
 //// The Simple Query protocol: one Query message, and the results of each of its
 //// statements.
 
-import dream_postgres/internal/driver/fixed_statement.{type FixedStatement}
+import dream_postgres/internal/driver/fixed_statement.{
+  type FixedStatement, query_message,
+}
 import dream_postgres/internal/driver/message.{
   type BackendMessage, type TransactionStatus, Query,
 }
@@ -16,7 +18,7 @@ import dream_postgres/internal/driver/query/step.{
   AwaitingStatementResult, FixedStatementStart, SimpleQueryFailure, Start,
 }
 import gleam/list.{reverse}
-import gleam/result
+import gleam/result.{map, map_error}
 
 /// The state of a simple query step.
 pub opaque type SimpleQueryState(text) {
@@ -50,15 +52,7 @@ pub fn start_simple_query(sql: text) -> Start(SimpleQueryState(text), text) {
 pub fn start_fixed_statement_simple_query(
   sql: FixedStatement,
 ) -> FixedStatementStart(SimpleQueryState(text)) {
-  FixedStatementStart(
-    bytes: fixed_statement.query_message(sql),
-    state: simple_query_state(),
-  )
-}
-
-fn simple_query_state() -> SimpleQueryState(text) {
-  new_machine(SimpleProtocol, AwaitingStatementResult, [], ColumnFormats([]))
-  |> SimpleQueryState
+  FixedStatementStart(bytes: query_message(sql), state: simple_query_state())
 }
 
 /// Reads one message from the server in a simple query step. The outcome
@@ -91,7 +85,12 @@ pub fn step_simple_query(
   UnexpectedMessage(text),
 ) {
   receive(state.machine, message)
-  |> result.map(to_step(_, SimpleQueryState, simple_query_outcome))
+  |> map(to_step(_, SimpleQueryState, simple_query_outcome))
+}
+
+fn simple_query_state() -> SimpleQueryState(text) {
+  new_machine(SimpleProtocol, AwaitingStatementResult, [], ColumnFormats([]))
+  |> SimpleQueryState
 }
 
 fn simple_query_outcome(
@@ -100,6 +99,6 @@ fn simple_query_outcome(
 ) -> Outcome(List(StatementResult(text)), SimpleQueryFailure(text), text) {
   let completed = reverse(machine.results)
   step_result(machine, completed)
-  |> result.map_error(SimpleQueryFailure(completed, _))
+  |> map_error(SimpleQueryFailure(completed, _))
   |> outcome(machine, status, _)
 }

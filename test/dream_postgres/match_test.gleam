@@ -8,7 +8,7 @@ import dream_postgres/raw.{Binary, Null, Text}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import fixtures/normalize_inputs
+import fixtures/normalize_inputs.{copy_from, statement, written, written_secret}
 import gleam/option.{None}
 
 /// The key tests, with no database.
@@ -16,8 +16,8 @@ pub fn tests() -> TestSuite {
   describe("match", [
     it("sql_and_parameters keys a binary parameter by its type and bytes", fn() {
       // Act and assert
-      normalize_inputs.statement("SELECT $1", [
-        normalize_inputs.written("int4", Binary(<<1:32>>)),
+      statement("SELECT $1", [
+        written("int4", Binary(<<1:32>>)),
       ])
       |> sql_and_parameters
       |> should
@@ -26,8 +26,8 @@ pub fn tests() -> TestSuite {
     }),
     it("sql_and_parameters keys a text parameter by its type and bytes", fn() {
       // Act and assert
-      normalize_inputs.statement("SELECT $1", [
-        normalize_inputs.written("text", Text(<<"ab":utf8>>)),
+      statement("SELECT $1", [
+        written("text", Text(<<"ab":utf8>>)),
       ])
       |> sql_and_parameters
       |> should
@@ -36,8 +36,8 @@ pub fn tests() -> TestSuite {
     }),
     it("sql_and_parameters keys a NULL parameter by its type", fn() {
       // Act and assert
-      normalize_inputs.statement("SELECT $1", [
-        normalize_inputs.written("int4", Null),
+      statement("SELECT $1", [
+        written("int4", Null),
       ])
       |> sql_and_parameters
       |> should
@@ -46,7 +46,7 @@ pub fn tests() -> TestSuite {
     }),
     it("sql_and_parameters keys a secret parameter by its codec only", fn() {
       // Act and assert
-      normalize_inputs.statement("SELECT $1", normalize_inputs.written_secret())
+      statement("SELECT $1", written_secret())
       |> sql_and_parameters
       |> should
       |> be_equal("statement\nSELECT $1\n$1 secret text")
@@ -54,9 +54,9 @@ pub fn tests() -> TestSuite {
     }),
     it("sql_and_parameters keys each written row of a COPY FROM", fn() {
       // Act and assert
-      normalize_inputs.copy_from([
-        [normalize_inputs.written("int4", Binary(<<1:32>>))],
-        [normalize_inputs.written("int4", Null)],
+      copy_from([
+        [written("int4", Binary(<<1:32>>))],
+        [written("int4", Null)],
       ])
       |> sql_and_parameters
       |> should
@@ -67,8 +67,8 @@ pub fn tests() -> TestSuite {
     }),
     it("sql_only keys a statement by its SQL alone", fn() {
       // Act and assert
-      normalize_inputs.statement("SELECT $1", [
-        normalize_inputs.written("int4", Binary(<<1:32>>)),
+      statement("SELECT $1", [
+        written("int4", Binary(<<1:32>>)),
       ])
       |> sql_only
       |> should

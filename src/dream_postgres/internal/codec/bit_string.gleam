@@ -8,8 +8,8 @@ import dream_postgres/internal/codec/value_reading.{
   wrong_size,
 }
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
-import gleam/bit_array
-import gleam/result
+import gleam/bit_array.{bit_size}
+import gleam/result.{try}
 
 pub fn accepts_bit_string(
   description: TypeDescription,
@@ -23,7 +23,7 @@ pub fn encode_bit_string(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Cell, String) {
-  let length = bit_array.bit_size(value)
+  let length = bit_size(value)
   let padding = { 8 - length % 8 } % 8
   Ok(Binary(<<length:size(32), value:bits, 0:size(padding)>>))
 }
@@ -33,7 +33,7 @@ pub fn decode_bit_string(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(BitArray, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case bytes {
     <<length:size(32), rest:bits>> -> take_bit_string(rest, length)
     _ -> Error(wrong_size(description, bytes))

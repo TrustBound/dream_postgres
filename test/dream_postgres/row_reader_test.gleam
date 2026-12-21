@@ -1,7 +1,7 @@
 //// Row readers: the check of a reader against the columns of a result,
 //// and the read of a row.
 
-import dream_postgres/codec
+import dream_postgres/codec.{float, int, nullable, numeric}
 import dream_postgres/error.{
   AmbiguousColumnName, ColumnCountMismatch, ColumnReadTwice, ColumnTypeMismatch,
   DecodeFailed, MixedColumnReaders, NoColumnAtPosition, NoColumnNamed,
@@ -15,10 +15,10 @@ import dream_test/matchers.{
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/described_column
-import fixtures/type_catalog
-import fixtures/user_rows
-import fixtures/value_dependent_readers
+import fixtures/described_column.{new}
+import fixtures/type_catalog.{float8, int4, int8}
+import fixtures/user_rows.{cells, columns, score_and_id_reader}
+import fixtures/value_dependent_readers.{branching, switching}
 import gleam/option.{Some}
 import matchers/check_row.{check_row}
 import matchers/read_row.{read_row}
@@ -33,7 +33,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         reader
         |> should
-        |> check_row(user_rows.columns())
+        |> check_row(columns())
         |> be_ok()
         |> be_equal([BinaryFormat, BinaryFormat, BinaryFormat])
         |> or_fail_with(
@@ -42,24 +42,24 @@ pub fn tests() -> TestSuite {
       }),
       it("gives text to the columns a reader leaves unread", fn() {
         // Arrange
-        let reader = user_rows.score_and_id_reader()
+        let reader = score_and_id_reader()
 
         // Act and assert
         reader
         |> should
-        |> check_row(user_rows.columns())
+        |> check_row(columns())
         |> be_ok()
         |> be_equal([BinaryFormat, TextFormat, BinaryFormat])
         |> or_fail_with("Expected the text format for the unread name column")
       }),
       it("refuses a reader of fewer columns than the result", fn() {
         // Arrange
-        let reader = single(codec.int)
+        let reader = single(int)
 
         // Act and assert
         reader
         |> should
-        |> check_row(user_rows.columns())
+        |> check_row(columns())
         |> be_error()
         |> be_equal(ColumnCountMismatch(expected: 1, got: 3))
         |> or_fail_with("Expected a count mismatch of 1 read and 3 columns")
@@ -71,7 +71,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         reader
         |> should
-        |> check_row([described_column.new("id", type_catalog.int4())])
+        |> check_row([new("id", int4())])
         |> be_error()
         |> be_equal(ColumnCountMismatch(expected: 3, got: 1))
         |> or_fail_with("Expected a count mismatch of 3 reads and 1 column")
@@ -79,16 +79,16 @@ pub fn tests() -> TestSuite {
       it("refuses a codec that does not take the column's type", fn() {
         // Arrange
         let reader = {
-          use id <- column(codec.int)
-          use name <- column(codec.int)
-          use score <- column(codec.numeric)
+          use id <- column(int)
+          use name <- column(int)
+          use score <- column(numeric)
           row(#(id, name, score))
         }
 
         // Act and assert
         reader
         |> should
-        |> check_row(user_rows.columns())
+        |> check_row(columns())
         |> be_error()
         |> be_equal(ColumnTypeMismatch(
           position: 2,
@@ -100,24 +100,24 @@ pub fn tests() -> TestSuite {
       }),
       it("refuses a position past the last column", fn() {
         // Arrange
-        let reader = column_at(4, codec.int, row)
+        let reader = column_at(4, int, row)
 
         // Act and assert
         reader
         |> should
-        |> check_row(user_rows.columns())
+        |> check_row(columns())
         |> be_error()
         |> be_equal(NoColumnAtPosition(position: 4, columns: 3))
         |> or_fail_with("Expected no column at the position 4 of 3 columns")
       }),
       it("refuses the position 0", fn() {
         // Arrange
-        let reader = column_at(0, codec.int, row)
+        let reader = column_at(0, int, row)
 
         // Act and assert
         reader
         |> should
-        |> check_row(user_rows.columns())
+        |> check_row(columns())
         |> be_error()
         |> be_equal(NoColumnAtPosition(position: 0, columns: 3))
         |> or_fail_with("Expected no column at the position 0 of 3 columns")
@@ -129,21 +129,21 @@ pub fn tests() -> TestSuite {
         // Act and assert
         reader
         |> should
-        |> check_row(user_rows.columns())
+        |> check_row(columns())
         |> be_error()
         |> be_equal(NoColumnNamed("email"))
         |> or_fail_with("Expected no column named email")
       }),
       it("refuses a name that two columns have", fn() {
         // Arrange
-        let reader = column_named("id", codec.int, row)
+        let reader = column_named("id", int, row)
 
         // Act and assert
         reader
         |> should
         |> check_row([
-          described_column.new("id", type_catalog.int4()),
-          described_column.new("id", type_catalog.int4()),
+          new("id", int4()),
+          new("id", int4()),
         ])
         |> be_error()
         |> be_equal(AmbiguousColumnName(name: "id", count: 2))
@@ -152,15 +152,15 @@ pub fn tests() -> TestSuite {
       it("refuses a column read two times", fn() {
         // Arrange
         let reader = {
-          use first <- column_at(1, codec.int)
-          use second <- column_named("id", codec.int)
+          use first <- column_at(1, int)
+          use second <- column_named("id", int)
           row(#(first, second))
         }
 
         // Act and assert
         reader
         |> should
-        |> check_row(user_rows.columns())
+        |> check_row(columns())
         |> be_error()
         |> be_equal(ColumnReadTwice(position: 1, name: "id"))
         |> or_fail_with("Expected the column 1 (id) to be read two times")
@@ -168,7 +168,7 @@ pub fn tests() -> TestSuite {
       it("refuses a reader that mixes column with column_at", fn() {
         // Arrange
         let reader = {
-          use id <- column(codec.int)
+          use id <- column(int)
           use name <- column_at(2, codec.text)
           row(#(id, name))
         }
@@ -176,7 +176,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         reader
         |> should
-        |> check_row(user_rows.columns())
+        |> check_row(columns())
         |> be_error()
         |> be_equal(MixedColumnReaders)
         |> or_fail_with("Expected MixedColumnReaders for column with column_at")
@@ -190,19 +190,19 @@ pub fn tests() -> TestSuite {
         // Act and assert
         reader
         |> should
-        |> read_row(user_rows.columns(), user_rows.cells())
+        |> read_row(columns(), cells())
         |> be_ok()
         |> be_equal(#(7, "Ada", "9.5"))
         |> or_fail_with("Expected the row 7, Ada, 9.5")
       }),
       it("reads columns by position and by name", fn() {
         // Arrange
-        let reader = user_rows.score_and_id_reader()
+        let reader = score_and_id_reader()
 
         // Act and assert
         reader
         |> should
-        |> read_row(user_rows.columns(), user_rows.cells())
+        |> read_row(columns(), cells())
         |> be_ok()
         |> be_equal(#("9.5", 7))
         |> or_fail_with(
@@ -211,12 +211,12 @@ pub fn tests() -> TestSuite {
       }),
       it("reads a single column", fn() {
         // Arrange
-        let reader = single(codec.int)
+        let reader = single(int)
 
         // Act and assert
         reader
         |> should
-        |> read_row([described_column.new("count", type_catalog.int8())], [
+        |> read_row([new("count", int8())], [
           Binary(<<42:size(64)>>),
         ])
         |> be_ok()
@@ -230,7 +230,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         reader
         |> should
-        |> read_row(user_rows.columns(), [
+        |> read_row(columns(), [
           Null,
           Binary(<<"Ada":utf8>>),
           Binary(<<2:16, 0:16, 0:16, 1:16, 9:16, 5000:16>>),
@@ -241,24 +241,24 @@ pub fn tests() -> TestSuite {
       }),
       it("reads a NULL with a nullable codec", fn() {
         // Arrange
-        let reader = single(codec.nullable(codec.text))
+        let reader = single(nullable(codec.text))
 
         // Act and assert
         reader
         |> should
-        |> read_row([described_column.new("note", type_catalog.text())], [Null])
+        |> read_row([new("note", type_catalog.text())], [Null])
         |> be_ok()
         |> be_none()
         |> or_fail_with("Expected None for the NULL note")
       }),
       it("gives ValueOutOfRange for a value the codec cannot hold", fn() {
         // Arrange
-        let reader = single(codec.float)
+        let reader = single(float)
 
         // Act and assert
         reader
         |> should
-        |> read_row([described_column.new("ratio", type_catalog.float8())], [
+        |> read_row([new("ratio", float8())], [
           Binary(<<0x7FF8000000000000:size(64)>>),
         ])
         |> be_error()
@@ -267,12 +267,12 @@ pub fn tests() -> TestSuite {
       }),
       it("gives DecodeFailed for bytes the codec cannot read", fn() {
         // Arrange
-        let reader = single(codec.int)
+        let reader = single(int)
 
         // Act and assert
         reader
         |> should
-        |> read_row([described_column.new("id", type_catalog.int4())], [
+        |> read_row([new("id", int4())], [
           Binary(<<1, 2, 3>>),
         ])
         |> be_error()
@@ -290,7 +290,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         reader
         |> should
-        |> read_row(user_rows.columns(), [Binary(<<7:size(32)>>)])
+        |> read_row(columns(), [Binary(<<7:size(32)>>)])
         |> be_error()
         |> be_equal(ProtocolViolation(
           "a row has 1 values, and the result has 3 columns",
@@ -301,15 +301,15 @@ pub fn tests() -> TestSuite {
       }),
       it("reads a branching reader on the branch its check saw", fn() {
         // Arrange
-        let reader = value_dependent_readers.branching()
+        let reader = branching()
 
         // Act and assert
         reader
         |> should
         |> read_row(
           [
-            described_column.new("kind", type_catalog.int4()),
-            described_column.new("name", type_catalog.text()),
+            new("kind", int4()),
+            new("name", type_catalog.text()),
           ],
           [Binary(<<0:size(32)>>), Binary(<<"Ada":utf8>>)],
         )
@@ -319,15 +319,15 @@ pub fn tests() -> TestSuite {
       }),
       it("refuses a reader that stops early for a value", fn() {
         // Arrange
-        let reader = value_dependent_readers.branching()
+        let reader = branching()
 
         // Act and assert
         reader
         |> should
         |> read_row(
           [
-            described_column.new("kind", type_catalog.int4()),
-            described_column.new("name", type_catalog.text()),
+            new("kind", int4()),
+            new("name", type_catalog.text()),
           ],
           [Binary(<<1:size(32)>>), Binary(<<"Ada":utf8>>)],
         )
@@ -339,15 +339,15 @@ pub fn tests() -> TestSuite {
       }),
       it("refuses a reader that changes its codec for a value", fn() {
         // Arrange
-        let reader = value_dependent_readers.switching()
+        let reader = switching()
 
         // Act and assert
         reader
         |> should
         |> read_row(
           [
-            described_column.new("kind", type_catalog.int4()),
-            described_column.new("name", type_catalog.text()),
+            new("kind", int4()),
+            new("name", type_catalog.text()),
           ],
           [Binary(<<1:size(32)>>), Binary(<<"Ada":utf8>>)],
         )

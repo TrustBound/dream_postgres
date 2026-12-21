@@ -56,10 +56,17 @@ import dream_postgres/internal/driver/connection/state.{type State}
 import dream_postgres/internal/driver/connection/tracing.{span_target}
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/login/login_config.{session_text}
-import gleam/erlang/process.{type Subject}
-import gleam/otp/actor
-import gleam/otp/supervision.{type ChildSpecification}
-import gleam/result.{map_error, try}
+import gleam/erlang/process.{
+  type Subject, new_selector, select, select_monitors, select_other,
+  select_trapped_exits, self, send, trap_exits,
+}
+import gleam/otp/actor.{
+  type Initialised, type StartError, type Started, InitExited, InitFailed,
+  InitTimeout, initialised, new_with_initialiser, on_message, returning,
+  selecting,
+}
+import gleam/otp/supervision.{type ChildSpecification, worker}
+import gleam/result.{map, map_error, replace, try, unwrap}
 
 // Starting and stopping -------------------------------------------------------
 
@@ -78,12 +85,10 @@ import gleam/result.{map_error, try}
 pub fn start(
   config: ConnectionConfig(text),
 ) -> Result(Connection(text), ConnectError(text)) {
-  start_process(config) |> result.map(started_connection)
+  start_process(config) |> map(started_connection)
 }
 
-fn started_connection(
-  started: actor.Started(Connection(text)),
-) -> Connection(text) {
+fn started_connection(started: Started(Connection(text))) -> Connection(text) {
   started.data
 }
 
@@ -94,17 +99,17 @@ fn started_connection(
 /// no second timer can end a start that the process completed.
 fn start_process(
   config: ConnectionConfig(text),
-) -> Result(actor.Started(Connection(text)), ConnectError(text)) {
+) -> Result(Started(Connection(text)), ConnectError(text)) {
   use started <- try(
-    actor.new_with_initialiser(config.setup_timeout_milliseconds, initialise(
+    new_with_initialiser(config.setup_timeout_milliseconds, initialise(
       _,
       config,
     ))
-    |> actor.on_message(handle_message)
+    |> on_message(handle_message)
     |> actor.start
     |> map_error(start_failure),
   )
-  open_process(started.data) |> result.replace(started)
+  open_process(started.data) |> replace(started)
 }
 
 fn open_process(
@@ -138,10 +143,10 @@ fn open_process(
 /// and always returns `Ok`, so `InitFailed` and `InitExited` cannot come
 /// from it, and `InitTimeout` needs a VM too busy to run a new process
 /// within the setup timeout.
-pub fn start_failure(error: actor.StartError) -> ConnectError(text) {
+pub fn start_failure(error: StartError) -> ConnectError(text) {
   case error {
-    actor.InitTimeout -> SetupTimedOut
-    actor.InitFailed(_) | actor.InitExited(_) -> SetupExited
+    InitTimeout -> SetupTimedOut
+    InitFailed(_) | InitExited(_) -> SetupExited
   }
 }
 
@@ -167,17 +172,17 @@ pub fn start_failure(error: actor.StartError) -> ConnectError(text) {
 pub fn supervised(
   config: ConnectionConfig(text),
 ) -> ChildSpecification(Connection(text)) {
-  supervision.worker(fn() { start_child(config) })
+  worker(fn() { start_child(config) })
 }
 
 fn start_child(
   config: ConnectionConfig(text),
-) -> Result(actor.Started(Connection(text)), actor.StartError) {
-  actor.new_with_initialiser(config.setup_timeout_milliseconds, fn(subject) {
-    process.send(subject, OpenAttempt(0, 0))
+) -> Result(Started(Connection(text)), StartError) {
+  new_with_initialiser(config.setup_timeout_milliseconds, fn(subject) {
+    send(subject, OpenAttempt(0, 0))
     initialise(subject, config)
   })
-  |> actor.on_message(handle_message)
+  |> on_message(handle_message)
   |> actor.start
 }
 
@@ -185,23 +190,20 @@ fn start_child(
 fn initialise(
   subject: Subject(Message(text)),
   config: ConnectionConfig(text),
-) -> Result(
-  actor.Initialised(State(text), Message(text), Connection(text)),
-  String,
-) {
-  process.trap_exits(True)
+) -> Result(Initialised(State(text), Message(text), Connection(text)), String) {
+  trap_exits(True)
   let state = new_state(config, subject)
   let selector =
-    process.new_selector()
-    |> process.select(subject)
-    |> process.select_trapped_exits(ExitSignal)
-    |> process.select_monitors(CallerDown)
-    |> process.select_other(SocketMessage)
-  actor.initialised(state)
-  |> actor.selecting(selector)
-  |> actor.returning(Connection(
+    new_selector()
+    |> select(subject)
+    |> select_trapped_exits(ExitSignal)
+    |> select_monitors(CallerDown)
+    |> select_other(SocketMessage)
+  initialised(state)
+  |> selecting(selector)
+  |> returning(Connection(
     subject:,
-    pid: process.self(),
+    pid: self(),
     reply_margin_milliseconds: config.cancel_timeout_milliseconds
       + config.setup_timeout_milliseconds,
     span_target: span_target(config),
@@ -221,5 +223,5 @@ fn initialise(
 ///
 /// `Nil`, also when the process is gone already.
 pub fn stop(connection: Connection(text)) -> Nil {
-  call(connection, StopRequest, Within(5000)) |> result.unwrap(Nil)
+  call(connection, StopRequest, Within(5000)) |> unwrap(Nil)
 }

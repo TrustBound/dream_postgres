@@ -3,7 +3,7 @@
 
 import dream_postgres/error.{type ConnectFailure}
 import dream_postgres/internal/driver/connection/event.{type ConnectError}
-import dream_postgres/internal/query/driver_executor
+import dream_postgres/internal/query/driver_executor.{connect_failure}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Give the client failure of an error of a connect to the server at
@@ -26,6 +26,6 @@ pub fn map_connect_failure(
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(connect_error) ->
-      MatchOk(driver_executor.connect_failure(connect_error, host, port))
+      MatchOk(connect_failure(connect_error, host, port))
   }
 }

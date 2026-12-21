@@ -4,7 +4,7 @@ import dream_postgres/pool.{type Connection}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import fixtures/server_pools.{type ServerPools}
+import fixtures/server_pools.{type ServerPools, chosen}
 import gleam/option.{Some}
 
 /// Run `work` on the pool of the chosen version. The chain goes on with
@@ -36,7 +36,7 @@ fn run_on_chosen(
   pools: ServerPools,
   work: fn(Connection) -> a,
 ) -> MatchResult(a) {
-  case server_pools.chosen(pools) {
+  case chosen(pools) {
     Ok(pool) -> MatchOk(work(pool.connection))
     Error(reason) ->
       MatchFailed(AssertionFailure(

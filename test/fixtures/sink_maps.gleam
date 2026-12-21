@@ -7,7 +7,7 @@ import dream_postgres/internal/driver/listener/process_message.{
   NotificationArrived,
 }
 import dream_postgres/internal/driver/message.{type ServerReport}
-import gleam/erlang/process.{type Subject}
+import gleam/erlang/process.{type Subject, send}
 
 /// An event of the driver, wrapped in a message type of the test.
 pub type Wrapped(event) {
@@ -35,10 +35,6 @@ pub fn listener_message_text(message: ListenerMessage) -> String {
   }
 }
 
-/// Raises an Erlang error with the reason, for a map that crashes.
-@external(erlang, "erlang", "error")
-fn raise_error(reason: String) -> message
-
 /// A map that crashes on each event.
 pub fn crash(_event: event) -> message {
   raise_error("the map of the test crashed")
@@ -48,7 +44,11 @@ pub fn crash(_event: event) -> message {
 /// shows how many times the driver called the map.
 pub fn crash_after_telling(witness: Subject(event)) -> fn(event) -> message {
   fn(event) {
-    process.send(witness, event)
+    send(witness, event)
     raise_error("the map of the test crashed")
   }
 }
+
+/// Raises an Erlang error with the reason, for a map that crashes.
+@external(erlang, "erlang", "error")
+fn raise_error(reason: String) -> message

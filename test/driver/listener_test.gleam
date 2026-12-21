@@ -23,7 +23,7 @@ import dream_postgres/internal/driver/listener/process_message.{
 }
 import dream_postgres/internal/driver/message.{Idle}
 import dream_postgres/internal/driver/transport.{ConnectRefused}
-import dream_test/context
+import dream_test/context.{setup}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit
@@ -65,11 +65,14 @@ import driver/servers.{type Server, driver_servers, first_driver_server}
 import fixtures/backoff_strategies.{capped_delay}
 import fixtures/identity_sink.{identity_sink}
 import fixtures/server_report.{server_report}
-import gleam/erlang/process
+import gleam/erlang/process.{
+  Killed, named_subject, new_name, new_subject, receive, send, spawn_unlinked,
+  trap_exits,
+}
 import gleam/int.{to_string}
 import gleam/list.{map}
-import gleam/otp/actor
-import gleam/otp/static_supervisor
+import gleam/otp/actor.{InitExited}
+import gleam/otp/static_supervisor.{OneForOne, add, new}
 import gleam/result.{flatten, map_error, replace_error, try}
 import gleam/string.{repeat}
 import matchers/extract_arrived_notification.{extract_arrived_notification}
@@ -199,11 +202,7 @@ fn server_tests(server: Server) {
         let statement = {
           let caller =
             start_caller(fn() {
-              subscribe_to(
-                session.listener,
-                session.channel,
-                process.new_subject(),
-              )
+              subscribe_to(session.listener, session.channel, new_subject())
             })
           use _subscription <- try(caller_answer(caller) |> flatten)
           wait_for_statement(
@@ -262,7 +261,7 @@ fn remaining_subscriber_tests() {
             "still here",
           ))
           use _second_message <- try(receive_message(session.second))
-          Ok(process.receive(session.first, 0))
+          Ok(receive(session.first, 0))
         }
 
         // Assert
@@ -314,11 +313,7 @@ fn subscribe_tests() {
 
         // Act
         let answer =
-          subscribe(
-            session.listener,
-            channel,
-            identity_sink(process.new_subject()),
-          )
+          subscribe(session.listener, channel, identity_sink(new_subject()))
 
         // Assert
         answer
@@ -332,7 +327,7 @@ fn subscribe_tests() {
       "refuses a named subject that no process has",
       fn(session: ListenerSession) {
         // Arrange
-        let subscriber = process.named_subject(process.new_name("svc827"))
+        let subscriber = named_subject(new_name("svc827"))
 
         // Act
         let answer =
@@ -358,7 +353,7 @@ fn subscribe_tests() {
           subscribe(
             session.listener,
             "svc827\u{0}zero",
-            identity_sink(process.new_subject()),
+            identity_sink(new_subject()),
           )
 
         // Assert
@@ -410,7 +405,7 @@ fn two_channel_tests() {
             "one",
           ))
           use _first_message <- try(receive_message(session.first))
-          Ok(process.receive(session.second, 0))
+          Ok(receive(session.second, 0))
         }
 
         // Assert
@@ -708,7 +703,7 @@ fn build_start_inputs() -> Result(StartInputs, String) {
 fn start_tests() -> TestSuite {
   describe(
     "starting",
-    context.setup(setup: build_start_inputs, teardown: fn(_inputs) { Ok(Nil) }),
+    setup(setup: build_start_inputs, teardown: fn(_inputs) { Ok(Nil) }),
     [
       it(
         "gives ConnectFailed for a port with no server",
@@ -727,11 +722,8 @@ fn start_tests() -> TestSuite {
       it("starts under a supervisor", fn(inputs: StartInputs) {
         // Arrange
         let supervisor =
-          static_supervisor.new(static_supervisor.OneForOne)
-          |> static_supervisor.add(supervised(
-            inputs.served,
-            process.new_name("listener_test_supervised"),
-          ))
+          new(OneForOne)
+          |> add(supervised(inputs.served, new_name("listener_test_supervised")))
 
         // Act
         let started =
@@ -780,8 +772,8 @@ fn watch_late_listener(
   port: Int,
 ) -> Result(LateListener, String) {
   let listener = named.handle
-  let plain = process.new_subject()
-  let zero_byte = process.new_subject()
+  let plain = new_subject()
+  let zero_byte = new_subject()
   use _plain_subscription <- try(subscribe_to(listener, "svc827_late", plain))
   use _zero_byte_subscription <- try(subscribe_to(
     listener,
@@ -809,10 +801,7 @@ fn stop_late_listener(outcome: LateListener) -> Result(Nil, String) {
 fn late_server_tests() -> TestSuite {
   describe(
     "a supervised listener whose server is down at first",
-    context.setup(
-      setup: start_listener_before_server,
-      teardown: stop_late_listener,
-    ),
+    setup(setup: start_listener_before_server, teardown: stop_late_listener),
     [
       it(
         "says NotListening to a subscriber before the server listens",
@@ -1138,15 +1127,15 @@ fn killed_start_tests() -> TestSuite {
           "svc827_killed",
           Backoff(10, 60_000, capped_delay),
         ))
-        let answers = process.new_subject()
+        let answers = new_subject()
         let starter =
-          process.spawn_unlinked(fn() {
-            process.trap_exits(True)
-            process.send(answers, start(config))
+          spawn_unlinked(fn() {
+            trap_exits(True)
+            send(answers, start(config))
           })
         use Nil <- try(wait_for_connection(server))
         use Nil <- try(kill_linked_process(starter))
-        process.receive(answers, 5000)
+        receive(answers, 5000)
         |> replace_error("no answer of the start")
       }
 
@@ -1155,7 +1144,7 @@ fn killed_start_tests() -> TestSuite {
       |> should
       |> be_ok
       |> be_error
-      |> be_equal(ListenerNotStarted(actor.InitExited(process.Killed)))
+      |> be_equal(ListenerNotStarted(InitExited(Killed)))
       |> or_fail_with("Expected ListenerNotStarted with the kill")
     }),
   ])

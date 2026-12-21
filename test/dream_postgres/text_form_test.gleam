@@ -2,7 +2,11 @@
 //// writes a Gleam value as `$1` and checks that the server's text of it
 //// is the text that the value's `to_string` function gives.
 
-import dream_postgres/codec
+import dream_postgres/codec.{
+  box, circle, date_or_infinite, half_vector, interval, ip_network, line,
+  line_segment, path, point, polygon, sparse_vector, text, text_search_query,
+  text_search_vector,
+}
 import dream_postgres/geometry.{
   Box, Circle, Line, LineSegment, Path, Point, Polygon, box_to_string,
   circle_to_string, line_segment_to_string, line_to_string, path_to_string,
@@ -24,17 +28,17 @@ import dream_postgres/vector.{
   dict_to_sparse_vector, half_vector_to_string, list_to_half_vector,
   list_to_vector, sparse_vector_to_string, vector_to_string,
 }
-import dream_test/context
+import dream_test/context.{setup}
 import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit_context.{before_all, describe, group, it}
-import fixtures/probe_sessions
-import fixtures/server_versions
+import fixtures/probe_sessions.{choose_version, start, stop}
+import fixtures/server_versions.{all, group_name}
 import fixtures/text_form_elements.{infinite_date_text, network_address_text}
-import gleam/dict
+import gleam/dict.{from_list, new}
 import gleam/function.{identity}
-import gleam/int
-import gleam/list
+import gleam/int.{to_string}
+import gleam/list.{map}
 import gleam/time/calendar.{Date, January}
 import matchers/match_server_text.{match_server_text}
 
@@ -42,10 +46,10 @@ import matchers/match_server_text.{match_server_text}
 pub fn tests() -> TestSuite {
   describe(
     "text forms on PostgreSQL 16 to 19",
-    context.setup(probe_sessions.start, teardown: probe_sessions.stop),
-    list.map(server_versions.all(), fn(version) {
-      group(server_versions.group_name(version), [
-        before_all(probe_sessions.choose_version(version)),
+    setup(start, teardown: stop),
+    map(all(), fn(version) {
+      group(group_name(version), [
+        before_all(choose_version(version)),
         // The intervals.
         it(
           "gives the server's text 1 year 2 mons 3 days 01:02:03.000004 of an interval",
@@ -55,7 +59,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.interval,
+              interval,
               "$1::interval::text",
               interval_to_string,
             )
@@ -73,7 +77,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.interval,
+              interval,
               "$1::interval::text",
               interval_to_string,
             )
@@ -89,7 +93,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.interval,
+              interval,
               "$1::interval::text",
               interval_to_string,
             )
@@ -107,7 +111,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.interval,
+              interval,
               "$1::interval::text",
               interval_to_string,
             )
@@ -123,7 +127,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.interval,
+              interval,
               "$1::interval::text",
               interval_to_string,
             )
@@ -137,7 +141,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.interval,
+            interval,
             "$1::interval::text",
             interval_to_string,
           )
@@ -150,7 +154,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.interval,
+            interval,
             "$1::interval::text",
             interval_to_string,
           )
@@ -163,7 +167,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.interval,
+            interval,
             "$1::interval::text",
             interval_to_string,
           )
@@ -178,7 +182,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.interval,
+              interval,
               "$1::interval::text",
               interval_to_string,
             )
@@ -192,7 +196,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.interval,
+            interval,
             "$1::interval::text",
             interval_to_string,
           )
@@ -208,7 +212,7 @@ pub fn tests() -> TestSuite {
             sessions,
             codec.range(codec.int),
             "$1::int4range::text",
-            range_to_string(_, int.to_string),
+            range_to_string(_, to_string),
           )
           |> be_equal("[1,10)")
           |> or_fail_with("Expected the server's text [1,10)")
@@ -221,7 +225,7 @@ pub fn tests() -> TestSuite {
             sessions,
             codec.range(codec.int),
             "$1::int4range::text",
-            range_to_string(_, int.to_string),
+            range_to_string(_, to_string),
           )
           |> be_equal("(,5)")
           |> or_fail_with("Expected the server's text (,5)")
@@ -234,7 +238,7 @@ pub fn tests() -> TestSuite {
             sessions,
             codec.range(codec.int),
             "$1::int4range::text",
-            range_to_string(_, int.to_string),
+            range_to_string(_, to_string),
           )
           |> be_equal("(,)")
           |> or_fail_with("Expected the server's text (,)")
@@ -247,7 +251,7 @@ pub fn tests() -> TestSuite {
             sessions,
             codec.range(codec.int),
             "$1::int4range::text",
-            range_to_string(_, int.to_string),
+            range_to_string(_, to_string),
           )
           |> be_equal("empty")
           |> or_fail_with("Expected the server's text empty")
@@ -260,7 +264,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.range(codec.text),
+              codec.range(text),
               "$1::pg_temp.probe_word_range::text",
               range_to_string(_, identity),
             )
@@ -274,7 +278,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.range(codec.text),
+            codec.range(text),
             "$1::pg_temp.probe_word_range::text",
             range_to_string(_, identity),
           )
@@ -289,7 +293,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.range(codec.text),
+              codec.range(text),
               "$1::pg_temp.probe_word_range::text",
               range_to_string(_, identity),
             )
@@ -307,7 +311,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.range(codec.text),
+              codec.range(text),
               "$1::pg_temp.probe_word_range::text",
               range_to_string(_, identity),
             )
@@ -323,7 +327,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.range(codec.text),
+              codec.range(text),
               "$1::pg_temp.probe_word_range::text",
               range_to_string(_, identity),
             )
@@ -339,7 +343,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.range(codec.text),
+              codec.range(text),
               "$1::pg_temp.probe_word_range::text",
               range_to_string(_, identity),
             )
@@ -355,7 +359,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.range(codec.text),
+              codec.range(text),
               "$1::pg_temp.probe_word_range::text",
               range_to_string(_, identity),
             )
@@ -369,7 +373,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.range(codec.text),
+            codec.range(text),
             "$1::pg_temp.probe_word_range::text",
             range_to_string(_, identity),
           )
@@ -387,7 +391,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.range(codec.date_or_infinite),
+              codec.range(date_or_infinite),
               "$1::daterange::text",
               range_to_string(_, infinite_date_text),
             )
@@ -406,7 +410,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.range(codec.date_or_infinite),
+              codec.range(date_or_infinite),
               "$1::daterange::text",
               range_to_string(_, infinite_date_text),
             )
@@ -447,7 +451,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.ip_network,
+            ip_network,
             "host($1::inet)",
             network_address_text,
           )
@@ -460,7 +464,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.ip_network,
+            ip_network,
             "host($1::inet)",
             network_address_text,
           )
@@ -473,7 +477,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.ip_network,
+            ip_network,
             "host($1::inet)",
             network_address_text,
           )
@@ -488,7 +492,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.ip_network,
+              ip_network,
               "host($1::inet)",
               network_address_text,
             )
@@ -504,7 +508,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.ip_network,
+              ip_network,
               "host($1::inet)",
               network_address_text,
             )
@@ -531,7 +535,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.text_search_vector,
+              text_search_vector,
               "$1::tsvector::text",
               ts_vector_to_string,
             )
@@ -547,7 +551,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.text_search_vector,
+            text_search_vector,
             "$1::tsvector::text",
             ts_vector_to_string,
           )
@@ -566,7 +570,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.text_search_query,
+            text_search_query,
             "$1::tsquery::text",
             ts_query_to_string,
           )
@@ -587,7 +591,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.text_search_query,
+              text_search_query,
               "$1::tsquery::text",
               ts_query_to_string,
             )
@@ -604,7 +608,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.text_search_query,
+            text_search_query,
             "$1::tsquery::text",
             ts_query_to_string,
           )
@@ -617,7 +621,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.text_search_query,
+            text_search_query,
             "$1::tsquery::text",
             ts_query_to_string,
           )
@@ -640,7 +644,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.text_search_query,
+              text_search_query,
               "$1::tsquery::text",
               ts_query_to_string,
             )
@@ -666,7 +670,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.text_search_query,
+              text_search_query,
               "$1::tsquery::text",
               ts_query_to_string,
             )
@@ -689,7 +693,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.text_search_query,
+              text_search_query,
               "$1::tsquery::text",
               ts_query_to_string,
             )
@@ -707,7 +711,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.text_search_query,
+            text_search_query,
             "$1::tsquery::text",
             ts_query_to_string,
           )
@@ -724,7 +728,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.text_search_query,
+            text_search_query,
             "$1::tsquery::text",
             ts_query_to_string,
           )
@@ -740,7 +744,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.text_search_query,
+            text_search_query,
             "$1::tsquery::text",
             ts_query_to_string,
           )
@@ -753,7 +757,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.text_search_query,
+            text_search_query,
             "$1::tsquery::text",
             ts_query_to_string,
           )
@@ -771,7 +775,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.text_search_query,
+              text_search_query,
               "$1::tsquery::text",
               ts_query_to_string,
             )
@@ -785,7 +789,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.text_search_query,
+            text_search_query,
             "$1::tsquery::text",
             ts_query_to_string,
           )
@@ -799,7 +803,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.point,
+            point,
             "$1::point::text",
             point_to_string,
           )
@@ -812,7 +816,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.point,
+            point,
             "$1::point::text",
             point_to_string,
           )
@@ -827,7 +831,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.point,
+              point,
               "$1::point::text",
               point_to_string,
             )
@@ -843,7 +847,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.point,
+            point,
             "$1::point::text",
             point_to_string,
           )
@@ -858,7 +862,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.point,
+              point,
               "$1::point::text",
               point_to_string,
             )
@@ -874,7 +878,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.point,
+            point,
             "$1::point::text",
             point_to_string,
           )
@@ -889,7 +893,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.point,
+              point,
               "$1::point::text",
               point_to_string,
             )
@@ -905,7 +909,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.point,
+            point,
             "$1::point::text",
             point_to_string,
           )
@@ -916,12 +920,7 @@ pub fn tests() -> TestSuite {
           // Act and assert
           Line(1.0, -1.0, 0.5)
           |> should
-          |> match_server_text(
-            sessions,
-            codec.line,
-            "$1::line::text",
-            line_to_string,
-          )
+          |> match_server_text(sessions, line, "$1::line::text", line_to_string)
           |> be_equal("{1,-1,0.5}")
           |> or_fail_with("Expected the server's text {1,-1,0.5}")
         }),
@@ -933,7 +932,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.line_segment,
+              line_segment,
               "$1::lseg::text",
               line_segment_to_string,
             )
@@ -945,12 +944,7 @@ pub fn tests() -> TestSuite {
           // Act and assert
           Box(upper_right: Point(2.0, 3.0), lower_left: Point(0.0, 1.0))
           |> should
-          |> match_server_text(
-            sessions,
-            codec.box,
-            "$1::box::text",
-            box_to_string,
-          )
+          |> match_server_text(sessions, box, "$1::box::text", box_to_string)
           |> be_equal("(2,3),(0,1)")
           |> or_fail_with("Expected the server's text (2,3),(0,1)")
         }),
@@ -958,12 +952,7 @@ pub fn tests() -> TestSuite {
           // Act and assert
           Path(open: True, points: [Point(0.0, 0.0), Point(1.0, 1.0)])
           |> should
-          |> match_server_text(
-            sessions,
-            codec.path,
-            "$1::path::text",
-            path_to_string,
-          )
+          |> match_server_text(sessions, path, "$1::path::text", path_to_string)
           |> be_equal("[(0,0),(1,1)]")
           |> or_fail_with("Expected the server's text [(0,0),(1,1)]")
         }),
@@ -979,7 +968,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.path,
+              path,
               "$1::path::text",
               path_to_string,
             )
@@ -995,7 +984,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> match_server_text(
               sessions,
-              codec.polygon,
+              polygon,
               "$1::polygon::text",
               polygon_to_string,
             )
@@ -1009,7 +998,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> match_server_text(
             sessions,
-            codec.circle,
+            circle,
             "$1::circle::text",
             circle_to_string,
           )
@@ -1095,7 +1084,7 @@ pub fn tests() -> TestSuite {
             |> be_ok()
             |> match_server_text(
               sessions,
-              codec.half_vector,
+              half_vector,
               "$1::halfvec::text",
               half_vector_to_string,
             )
@@ -1114,7 +1103,7 @@ pub fn tests() -> TestSuite {
             |> be_ok()
             |> match_server_text(
               sessions,
-              codec.half_vector,
+              half_vector,
               "$1::halfvec::text",
               half_vector_to_string,
             )
@@ -1126,12 +1115,12 @@ pub fn tests() -> TestSuite {
           "gives the server's text {1:1.5,3:2}/5 of a sparse vector",
           fn(sessions) {
             // Act and assert
-            dict_to_sparse_vector(5, dict.from_list([#(0, 1.5), #(2, 2.0)]))
+            dict_to_sparse_vector(5, from_list([#(0, 1.5), #(2, 2.0)]))
             |> should
             |> be_ok()
             |> match_server_text(
               sessions,
-              codec.sparse_vector,
+              sparse_vector,
               "$1::sparsevec::text",
               sparse_vector_to_string,
             )
@@ -1141,12 +1130,12 @@ pub fn tests() -> TestSuite {
         ),
         it("gives the server's text {}/3 of a sparse vector", fn(sessions) {
           // Act and assert
-          dict_to_sparse_vector(3, dict.new())
+          dict_to_sparse_vector(3, new())
           |> should
           |> be_ok()
           |> match_server_text(
             sessions,
-            codec.sparse_vector,
+            sparse_vector,
             "$1::sparsevec::text",
             sparse_vector_to_string,
           )

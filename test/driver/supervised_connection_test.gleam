@@ -5,11 +5,13 @@
 import dream_postgres/internal/driver/connection.{supervised}
 import dream_postgres/internal/driver/connection/backoff.{Backoff}
 import dream_postgres/internal/driver/connection/call.{type Connection}
-import dream_postgres/internal/driver/connection/copy_caller as connection_copy_caller
+import dream_postgres/internal/driver/connection/copy_caller.{copy_from}
 import dream_postgres/internal/driver/connection/event.{
   type ConnectionEvent, ConnectFailed, Connected, TransportRefused,
 }
-import dream_postgres/internal/driver/connection/extended_query as connection_extended_query
+import dream_postgres/internal/driver/connection/extended_query.{
+  load_built_in_types, prepare, run,
+}
 import dream_postgres/internal/driver/connection/outcome.{type Outcome}
 import dream_postgres/internal/driver/connection/request_failure.{
   type ChunkError, type CopyError, type FixedStatementError, type PrepareError,
@@ -18,14 +20,18 @@ import dream_postgres/internal/driver/connection/request_failure.{
   SettleNotConnected, SimpleQueryNotConnected,
 }
 import dream_postgres/internal/driver/connection/settings.{ConnectionConfig}
-import dream_postgres/internal/driver/connection/simple_query as connection_simple_query
-import dream_postgres/internal/driver/connection/statement as connection_statement
-import dream_postgres/internal/driver/connection/status as connection_status
+import dream_postgres/internal/driver/connection/simple_query.{
+  roll_back_transaction, run_simple_query,
+}
+import dream_postgres/internal/driver/connection/statement.{statement}
+import dream_postgres/internal/driver/connection/status.{
+  settled_transaction_status,
+}
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/message.{type TransactionStatus}
 import dream_postgres/internal/driver/transport.{ConnectRefused}
 import dream_postgres/raw.{type StatementDescription}
-import dream_test/context.{type Context}
+import dream_test/context.{type Context, setup}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit_context.{describe, it}
@@ -38,10 +44,33 @@ import driver/servers.{first_driver_server}
 import fixtures/backoff_strategies.{capped_delay}
 import fixtures/copy_callbacks.{send_nothing}
 import fixtures/identity_sink.{identity_sink}
-import gleam/erlang/process
+import gleam/erlang/process.{type Subject, new_subject}
 import gleam/option.{Some}
 import gleam/result.{map_error, try}
 import gleam/string.{inspect}
+
+/// What a supervised connection did before and after its server listened.
+type LateServer {
+  LateServer(
+    connection: Connection(String),
+    first_event: Result(ConnectionEvent(String), Nil),
+    early_simple_query: Result(List(Outcome(String)), SimpleQueryError(String)),
+    early_prepare: Result(StatementDescription(String), PrepareError(String)),
+    early_run: Result(Outcome(String), RunError(String)),
+    early_settle: Result(TransactionStatus, SettleError(String)),
+    early_copy: Result(Int, CopyError(ChunkError(String), String)),
+    early_fixed_statement_run: Result(
+      Outcome(String),
+      FixedStatementError(String),
+    ),
+    early_fixed_statement_simple_query: Result(
+      List(Outcome(String)),
+      FixedStatementError(String),
+    ),
+    connected_event: Result(ConnectionEvent(String), Nil),
+    late_request: Result(List(Outcome(String)), SimpleQueryError(String)),
+  )
+}
 
 /// The tests of a supervised connection that starts with its server down.
 pub fn tests() -> TestSuite {
@@ -151,36 +180,13 @@ pub fn tests() -> TestSuite {
   ])
 }
 
-/// What a supervised connection did before and after its server listened.
-type LateServer {
-  LateServer(
-    connection: Connection(String),
-    first_event: Result(ConnectionEvent(String), Nil),
-    early_simple_query: Result(List(Outcome(String)), SimpleQueryError(String)),
-    early_prepare: Result(StatementDescription(String), PrepareError(String)),
-    early_run: Result(Outcome(String), RunError(String)),
-    early_settle: Result(TransactionStatus, SettleError(String)),
-    early_copy: Result(Int, CopyError(ChunkError(String), String)),
-    early_fixed_statement_run: Result(
-      Outcome(String),
-      FixedStatementError(String),
-    ),
-    early_fixed_statement_simple_query: Result(
-      List(Outcome(String)),
-      FixedStatementError(String),
-    ),
-    connected_event: Result(ConnectionEvent(String), Nil),
-    late_request: Result(List(Outcome(String)), SimpleQueryError(String)),
-  )
-}
-
 fn late_server_setup() -> Context(LateServer) {
-  context.setup(setup: start_before_server, teardown: stop_late_server)
+  setup(setup: start_before_server, teardown: stop_late_server)
 }
 
 fn start_before_server() -> Result(LateServer, String) {
   let port = free_port()
-  let events = process.new_subject()
+  let events = new_subject()
   use config <- try(connection_config(port))
   let config =
     ConnectionConfig(
@@ -199,50 +205,28 @@ fn start_before_server() -> Result(LateServer, String) {
 fn watch_late_server(
   connection: Connection(String),
   port: Int,
-  events: process.Subject(ConnectionEvent(String)),
+  events: Subject(ConnectionEvent(String)),
 ) -> Result(LateServer, String) {
   let first_event = next_event(events)
   let early_simple_query =
-    connection_simple_query.run_simple_query(
-      connection,
-      connection_statement.statement("SELECT 1"),
-      Within(5000),
-    )
-  let early_prepare =
-    connection_extended_query.prepare(
-      connection,
-      connection_statement.statement("SELECT 1"),
-      Within(5000),
-    )
-  let early_run =
-    connection_extended_query.run(
-      connection,
-      connection_statement.statement("SELECT 1"),
-      [],
-      [],
-      Within(5000),
-    )
-  let early_settle =
-    connection_status.settled_transaction_status(connection, Within(5000))
+    run_simple_query(connection, statement("SELECT 1"), Within(5000))
+  let early_prepare = prepare(connection, statement("SELECT 1"), Within(5000))
+  let early_run = run(connection, statement("SELECT 1"), [], [], Within(5000))
+  let early_settle = settled_transaction_status(connection, Within(5000))
   let early_copy =
-    connection_copy_caller.copy_from(
+    copy_from(
       connection,
-      connection_statement.statement("COPY items FROM STDIN"),
+      statement("COPY items FROM STDIN"),
       Within(5000),
       send_nothing,
     )
-  let early_fixed_statement_run =
-    connection_extended_query.load_built_in_types(connection, Within(5000))
+  let early_fixed_statement_run = load_built_in_types(connection, Within(5000))
   let early_fixed_statement_simple_query =
-    connection_simple_query.roll_back_transaction(connection, Within(5000))
+    roll_back_transaction(connection, Within(5000))
   use Nil <- try(start_forwarder(port, first_driver_server.port))
   let connected_event = next_event_after_failed_connects(events)
   let late_request =
-    connection_simple_query.run_simple_query(
-      connection,
-      connection_statement.statement("SELECT 1"),
-      Within(5000),
-    )
+    run_simple_query(connection, statement("SELECT 1"), Within(5000))
   Ok(LateServer(
     connection:,
     first_event:,

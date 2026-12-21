@@ -3,11 +3,11 @@
 //// after the end. A query with no timeout has no end, and each of its calls
 //// waits until the server answers.
 
-import dream_postgres/error.{type Reason}
+import dream_postgres/error.{type Reason, QueryTimeout}
 import dream_postgres/internal/driver/deadline.{
   type RequestDeadline, Unbounded, Within,
 }
-import gleam/result
+import gleam/result.{map}
 
 /// When a query must end.
 pub type QueryEnd {
@@ -35,10 +35,14 @@ pub fn next_call_deadline(
 ) -> Result(RequestDeadline, Reason) {
   case query_end {
     EndsAt(at_milliseconds:) ->
-      remaining_milliseconds(at_milliseconds) |> result.map(Within)
+      remaining_milliseconds(at_milliseconds) |> map(Within)
     NoEnd -> Ok(Unbounded)
   }
 }
+
+/// The time of the monotonic clock of the VM, in milliseconds.
+@external(erlang, "dream_postgres_driver_executor_ffi", "monotonic_milliseconds")
+pub fn monotonic_milliseconds() -> Int
 
 // The milliseconds that are left until `at_milliseconds`, or `QueryTimeout`
 // when none are.
@@ -46,10 +50,6 @@ fn remaining_milliseconds(at_milliseconds: Int) -> Result(Int, Reason) {
   let remaining = at_milliseconds - monotonic_milliseconds()
   case remaining > 0 {
     True -> Ok(remaining)
-    False -> Error(error.QueryTimeout(stopped_on_server: True))
+    False -> Error(QueryTimeout(stopped_on_server: True))
   }
 }
-
-/// The time of the monotonic clock of the VM, in milliseconds.
-@external(erlang, "dream_postgres_driver_executor_ffi", "monotonic_milliseconds")
-pub fn monotonic_milliseconds() -> Int

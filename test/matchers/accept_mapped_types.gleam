@@ -2,13 +2,15 @@
 //// `codec.standard_codecs`, on a probe server.
 
 import dream_postgres/codec.{type Codec, codec_to_hidden, standard_codecs}
-import dream_postgres/internal/codec/codec_type
+import dream_postgres/internal/codec/codec_type.{accepts}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import fixtures/probe_sessions.{type ProbeSession, type ProbeSessions}
-import gleam/dict
-import gleam/list
+import fixtures/probe_sessions.{
+  type ProbeSession, type ProbeSessions, chosen, lookup,
+}
+import gleam/dict.{values}
+import gleam/list.{filter, find}
 import gleam/option.{Some}
 import gleam/result
 
@@ -43,12 +45,12 @@ fn refused_types(
   code: String,
 ) -> MatchResult(List(String)) {
   let found = {
-    use session <- result.try(probe_sessions.chosen(sessions))
+    use session <- result.try(chosen(sessions))
     use mapping <- result.map(
-      list.find(standard_codecs(), fn(mapping) { mapping.code == code })
+      find(standard_codecs(), fn(mapping) { mapping.code == code })
       |> result.replace_error("no mapping has the code " <> code),
     )
-    list.filter(mapping.postgres_types, refused(session, codec, _))
+    filter(mapping.postgres_types, refused(session, codec, _))
   }
   case found {
     Ok(types) -> MatchOk(types)
@@ -66,15 +68,11 @@ fn refused_types(
 
 fn refused(session: ProbeSession, codec: Codec(a), type_name: String) -> Bool {
   case
-    dict.values(session.types)
-    |> list.find(fn(description) { description.name == type_name })
+    values(session.types)
+    |> find(fn(description) { description.name == type_name })
   {
     Ok(description) ->
-      !codec_type.accepts(
-        codec_to_hidden(codec),
-        description,
-        probe_sessions.lookup(session),
-      )
+      !accepts(codec_to_hidden(codec), description, lookup(session))
     Error(Nil) -> True
   }
 }

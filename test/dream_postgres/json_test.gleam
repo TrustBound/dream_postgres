@@ -1,21 +1,23 @@
 //// The JSON document type.
 
-import dream_postgres/json
+import dream_postgres/json.{
+  decode_json, gleam_json_to_json, json_to_string, parse_json,
+}
 import dream_test/matchers.{be_equal, be_ok, be_true, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
 import gleam/dynamic/decode
-import gleam/json as gleam_json
-import gleam/result
+import gleam/json.{object} as gleam_json
+import gleam/result.{is_error, map}
 
 pub fn tests() -> TestSuite {
   describe("json", [
     it("makes a document from a gleam/json value", fn() {
       // Arrange
-      let value = gleam_json.object([#("a", gleam_json.int(1))])
+      let value = object([#("a", gleam_json.int(1))])
 
       // Act
-      let text = json.gleam_json_to_json(value) |> json.json_to_string
+      let text = gleam_json_to_json(value) |> json_to_string
 
       // Assert
       text
@@ -25,7 +27,7 @@ pub fn tests() -> TestSuite {
     }),
     it("makes a document from valid JSON text", fn() {
       // Act
-      let text = json.parse_json("[1, 2]") |> result.map(json.json_to_string)
+      let text = parse_json("[1, 2]") |> map(json_to_string)
 
       // Assert
       text
@@ -36,7 +38,7 @@ pub fn tests() -> TestSuite {
     }),
     it("refuses text that is not JSON", fn() {
       // Act
-      let refused = json.parse_json("[1,") |> result.is_error
+      let refused = parse_json("[1,") |> is_error
 
       // Assert
       refused
@@ -46,10 +48,10 @@ pub fn tests() -> TestSuite {
     }),
     it("decodes a document", fn() {
       // Arrange
-      let document = json.gleam_json_to_json(gleam_json.int(7))
+      let document = gleam_json_to_json(gleam_json.int(7))
 
       // Act
-      let value = json.decode_json(document, decode.int)
+      let value = decode_json(document, decode.int)
 
       // Assert
       value

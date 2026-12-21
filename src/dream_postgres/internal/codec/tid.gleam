@@ -8,8 +8,8 @@ import dream_postgres/internal/codec/value_reading.{
 }
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
 import dream_postgres/tid.{type Tid, Tid}
-import gleam/int
-import gleam/result
+import gleam/int.{to_string}
+import gleam/result.{try}
 
 pub fn accepts_tid(description: TypeDescription, _lookup: TypeLookup) -> Bool {
   is_base(description, ["tid"])
@@ -26,9 +26,9 @@ pub fn encode_tid(
     False ->
       Error(
         "("
-        <> int.to_string(block)
+        <> to_string(block)
         <> ","
-        <> int.to_string(offset)
+        <> to_string(offset)
         <> ") is out of range for tid",
       )
   }
@@ -39,7 +39,7 @@ pub fn decode_tid(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Tid, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case bytes {
     <<block:size(32), offset:size(16)>> -> Ok(Tid(block:, offset:))
     _ -> Error(wrong_size(description, bytes))

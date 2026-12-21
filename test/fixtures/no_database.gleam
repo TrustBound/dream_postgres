@@ -1,14 +1,16 @@
 //// A connection with no database: the connection of a recorder in
 //// playback mode on an empty recording.
 
-import dream_postgres/config
-import dream_postgres/pool.{type Connection, create_pool_name}
-import dream_postgres/recorder
-import dream_postgres/recording.{Recording}
-import fixtures/recording_paths
-import gleam/result
-import gleam/string
-import simplifile
+import dream_postgres/config.{default_config, record}
+import dream_postgres/pool.{
+  type Connection, create_pool_name, named_connection, start_pool,
+}
+import dream_postgres/recorder.{start_recorder}
+import dream_postgres/recording.{Recording, format_recording}
+import fixtures/recording_paths.{unique}
+import gleam/result.{lazy_unwrap, map_error, try}
+import gleam/string.{inspect}
+import simplifile.{create_directory_all, write}
 
 /// The directory of the empty recordings.
 const directory = "build/no_database_recordings"
@@ -26,27 +28,25 @@ const directory = "build/no_database_recordings"
 /// verify(no_database.connection(), [boot_checks.queries()])
 /// ```
 pub fn connection() -> Connection {
-  let path = recording_paths.unique(in: directory, name: "empty")
+  let path = unique(in: directory, name: "empty")
   {
-    use Nil <- result.try(
-      simplifile.create_directory_all(directory)
-      |> result.map_error(string.inspect),
+    use Nil <- try(
+      create_directory_all(directory)
+      |> map_error(inspect),
     )
-    use Nil <- result.try(
-      simplifile.write(path, recording.format_recording(Recording(entries: [])))
-      |> result.map_error(string.inspect),
+    use Nil <- try(
+      write(path, format_recording(Recording(entries: [])))
+      |> map_error(inspect),
     )
-    use test_recorder <- result.try(
+    use test_recorder <- try(
       recorder.recorder(file: path)
-      |> recorder.start_recorder
-      |> result.map_error(string.inspect),
+      |> start_recorder
+      |> map_error(inspect),
     )
-    config.default_config()
-    |> config.record(test_recorder)
-    |> pool.start_pool
-    |> result.map_error(string.inspect)
+    default_config()
+    |> record(test_recorder)
+    |> start_pool
+    |> map_error(inspect)
   }
-  |> result.lazy_unwrap(fn() {
-    pool.named_connection(create_pool_name("no_database"))
-  })
+  |> lazy_unwrap(fn() { named_connection(create_pool_name("no_database")) })
 }

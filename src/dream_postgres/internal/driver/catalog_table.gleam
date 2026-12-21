@@ -22,12 +22,12 @@ import dream_postgres/raw.{
   type Cell, type TypeDescription, type TypeKind, Array, Base, Composite, Domain,
   Enum, Multirange, Null, Pseudo, Range, Text, TypeDescription,
 }
-import gleam/bit_array
-import gleam/dict.{type Dict}
-import gleam/int
-import gleam/list.{reverse, try_each, try_fold, try_map}
-import gleam/option.{type Option}
-import gleam/result.{replace_error, try, unwrap}
+import gleam/bit_array.{to_string}
+import gleam/dict.{type Dict, from_list, get, insert, new, size}
+import gleam/int.{parse}
+import gleam/list.{filter_map, map, repeat, reverse, try_each, try_fold, try_map}
+import gleam/option.{type Option, from_result}
+import gleam/result.{replace, replace_error, try, unwrap}
 
 // Types -----------------------------------------------------------------------
 
@@ -96,7 +96,7 @@ type SortedRows {
 ///
 /// A table in which no type OID is found.
 pub fn empty() -> CatalogTable {
-  CatalogTable(types: dict.new(), underlying: dict.new())
+  CatalogTable(types: new(), underlying: new())
 }
 
 /// Makes a table from the rows of the catalog query, in the order of the
@@ -112,17 +112,17 @@ pub fn empty() -> CatalogTable {
 /// - `Error(RowError)`: a row that cannot be read, a type kind that is not
 ///   known, a part that is not a type of the rows, or a circular domain
 pub fn from_rows(rows: List(List(Cell))) -> Result(CatalogTable, RowError) {
-  let no_rows = SortedRows(types: [], labels: dict.new(), fields: dict.new())
+  let no_rows = SortedRows(types: [], labels: new(), fields: new())
   use sorted <- try(try_fold(rows, no_rows, add_row))
   use descriptions <- try(
     try_map(reverse(sorted.types), describe_type(_, sorted)),
   )
-  let types = descriptions |> list.map(keyed_description) |> dict.from_list
+  let types = descriptions |> map(keyed_description) |> from_list
   use Nil <- try(try_each(descriptions, check_parts(_, types)))
   use underlying <- try(
     try_map(domain_ids(descriptions), underlying_pair(_, types)),
   )
-  Ok(CatalogTable(types:, underlying: dict.from_list(underlying)))
+  Ok(CatalogTable(types:, underlying: from_list(underlying)))
 }
 
 /// The description of a type, as the server's catalog has it. A domain is
@@ -138,7 +138,7 @@ pub fn from_rows(rows: List(List(Cell))) -> Result(CatalogTable, RowError) {
 /// - `Some(TypeDescription)`: the type's description
 /// - `None`: the table has no type with this OID
 pub fn find(table: CatalogTable, type_id: Int) -> Option(TypeDescription) {
-  dict.get(table.types, type_id) |> option.from_result
+  get(table.types, type_id) |> from_result
 }
 
 /// The description of the type that holds the values of a type: for a
@@ -158,7 +158,7 @@ pub fn find_underlying(
   table: CatalogTable,
   type_id: Int,
 ) -> Option(TypeDescription) {
-  find(table, dict.get(table.underlying, type_id) |> unwrap(type_id))
+  find(table, get(table.underlying, type_id) |> unwrap(type_id))
 }
 
 /// One table with the types of both tables. Each table is complete, so the
@@ -204,7 +204,7 @@ fn prepend(
   key: Int,
   value: value,
 ) -> Dict(Int, List(value)) {
-  dict.insert(lists, key, [value, ..dict.get(lists, key) |> unwrap([])])
+  insert(lists, key, [value, ..get(lists, key) |> unwrap([])])
 }
 
 fn read_row(cells: List(Cell)) -> Result(Row, RowError) {
@@ -303,19 +303,19 @@ fn all_null(
   count: Int,
   cells: List(Cell),
 ) -> Result(Nil, RowError) {
-  case rest == list.repeat(Null, count) {
+  case rest == repeat(Null, count) {
     True -> Ok(Nil)
     False -> Error(UnreadableRow(cells))
   }
 }
 
 fn text_of(bytes: BitArray, cells: List(Cell)) -> Result(String, RowError) {
-  bit_array.to_string(bytes) |> replace_error(UnreadableRow(cells))
+  to_string(bytes) |> replace_error(UnreadableRow(cells))
 }
 
 fn number_of(bytes: BitArray, cells: List(Cell)) -> Result(Int, RowError) {
   use text <- try(text_of(bytes, cells))
-  int.parse(text) |> replace_error(UnreadableRow(cells))
+  parse(text) |> replace_error(UnreadableRow(cells))
 }
 
 // Describing the types --------------------------------------------------------
@@ -353,7 +353,7 @@ fn kind_of(facts: TypeFacts, sorted: SortedRows) -> Result(TypeKind, RowError) {
 
 /// The labels or the fields of a type, in the order of the query.
 fn in_order(lists: Dict(Int, List(value)), type_id: Int) -> List(value) {
-  dict.get(lists, type_id) |> unwrap([]) |> reverse
+  get(lists, type_id) |> unwrap([]) |> reverse
 }
 
 fn keyed_description(description: TypeDescription) -> #(Int, TypeDescription) {
@@ -374,8 +374,8 @@ fn check_part(
   type_id: Int,
   types: Dict(Int, TypeDescription),
 ) -> Result(Nil, RowError) {
-  dict.get(types, part_type_id)
-  |> result.replace(Nil)
+  get(types, part_type_id)
+  |> replace(Nil)
   |> replace_error(MissingPart(type_id:, part_type_id:))
 }
 
@@ -383,7 +383,7 @@ fn check_part(
 fn parts_of(kind: TypeKind) -> List(Int) {
   case kind {
     Base | Enum(..) | Pseudo -> []
-    Composite(fields:) -> list.map(fields, field_type_id)
+    Composite(fields:) -> map(fields, field_type_id)
     Domain(base_type_id:) -> [base_type_id]
     Range(element_type_id:) -> [element_type_id]
     Multirange(range_type_id:) -> [range_type_id]
@@ -396,7 +396,7 @@ fn field_type_id(field: #(String, Int)) -> Int {
 }
 
 fn domain_ids(descriptions: List(TypeDescription)) -> List(Int) {
-  list.filter_map(descriptions, domain_id)
+  filter_map(descriptions, domain_id)
 }
 
 fn domain_id(description: TypeDescription) -> Result(Int, Nil) {
@@ -412,12 +412,7 @@ fn underlying_pair(
   domain_id: Int,
   types: Dict(Int, TypeDescription),
 ) -> Result(#(Int, Int), RowError) {
-  use underlying <- try(follow_chain(
-    types,
-    domain_id,
-    domain_id,
-    dict.size(types),
-  ))
+  use underlying <- try(follow_chain(types, domain_id, domain_id, size(types)))
   Ok(#(domain_id, underlying))
 }
 
@@ -427,7 +422,7 @@ fn follow_chain(
   domain_id: Int,
   steps_left: Int,
 ) -> Result(Int, RowError) {
-  case dict.get(types, type_id), steps_left {
+  case get(types, type_id), steps_left {
     Ok(TypeDescription(kind: Domain(..), ..)), 0 ->
       Error(CircularDomain(domain_id))
     Ok(TypeDescription(kind: Domain(base_type_id:), ..)), _steps_left ->

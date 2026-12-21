@@ -13,30 +13,12 @@ import dream_postgres/internal/driver/pool/pool_settings.{
   type Settings, Settings,
 }
 import dream_postgres/internal/driver/pool_member.{type Member}
-import dream_postgres/internal/driver/sink.{type Delivery, Delivered, MapFailed}
+import dream_postgres/internal/driver/sink.{
+  type Delivery, Delivered, MapFailed, deliver,
+}
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject, type Timer}
 import gleam/option.{type Option, None, Some}
-
-/// Sends the event through the events sink, if the pool has one. A sink
-/// whose map crashed is dropped: the pool sends nothing to it again.
-pub fn tell(state: State(attachment), event: PoolEvent) -> State(attachment) {
-  case state.settings.events {
-    Some(events) -> after_delivery(state, sink.deliver(events, event))
-    None -> state
-  }
-}
-
-fn after_delivery(
-  state: State(attachment),
-  delivery: Delivery,
-) -> State(attachment) {
-  case delivery {
-    Delivered -> state
-    MapFailed ->
-      State(..state, settings: Settings(..state.settings, events: None))
-  }
-}
 
 /// A member process, with the manager's monitor of it.
 pub type MemberProcess {
@@ -113,4 +95,24 @@ pub type State(attachment) {
     /// The callers of `stop` that wait for the pool to close.
     stop_replies: List(Subject(Nil)),
   )
+}
+
+/// Sends the event through the events sink, if the pool has one. A sink
+/// whose map crashed is dropped: the pool sends nothing to it again.
+pub fn tell(state: State(attachment), event: PoolEvent) -> State(attachment) {
+  case state.settings.events {
+    Some(events) -> after_delivery(state, deliver(events, event))
+    None -> state
+  }
+}
+
+fn after_delivery(
+  state: State(attachment),
+  delivery: Delivery,
+) -> State(attachment) {
+  case delivery {
+    Delivered -> state
+    MapFailed ->
+      State(..state, settings: Settings(..state.settings, events: None))
+  }
 }

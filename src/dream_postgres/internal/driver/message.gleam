@@ -159,43 +159,6 @@ pub type ServerReport(text) {
   )
 }
 
-/// The report with each text of the session made a `String` by
-/// `read_text`.
-pub fn report_with_string_texts(
-  report: ServerReport(text),
-  read_text: fn(text) -> String,
-) -> ServerReport(String) {
-  let read_optional = option.map(_, read_text)
-  ServerReport(
-    severity: report.severity,
-    localized_severity: read_text(report.localized_severity),
-    code: report.code,
-    message: read_text(report.message),
-    detail: read_optional(report.detail),
-    hint: read_optional(report.hint),
-    position: report.position,
-    internal_position: report.internal_position,
-    internal_query: read_optional(report.internal_query),
-    context: read_optional(report.context),
-    schema: read_optional(report.schema),
-    table: read_optional(report.table),
-    column: read_optional(report.column),
-    data_type: read_optional(report.data_type),
-    constraint: read_optional(report.constraint),
-    file: read_optional(report.file),
-    line: report.line,
-    routine: read_optional(report.routine),
-    other_fields: list.map(report.other_fields, read_field(_, read_text)),
-  )
-}
-
-fn read_field(
-  field: #(Int, text),
-  read_text: fn(text) -> String,
-) -> #(Int, String) {
-  #(field.0, read_text(field.1))
-}
-
 /// The state of the connection's transaction, after each command.
 pub type TransactionStatus {
   /// Not in a transaction.
@@ -361,4 +324,41 @@ pub type EncodeError {
   SecretKeyLengthOutOfRange(length: Int)
   /// A value or a message is longer than a 32-bit length can give.
   MessageTooLong(length: Int)
+}
+
+/// The report with each text of the session made a `String` by
+/// `read_text`.
+pub fn report_with_string_texts(
+  report: ServerReport(text),
+  read_text: fn(text) -> String,
+) -> ServerReport(String) {
+  let read_optional = option.map(_, read_text)
+  ServerReport(
+    severity: report.severity,
+    localized_severity: read_text(report.localized_severity),
+    code: report.code,
+    message: read_text(report.message),
+    detail: read_optional(report.detail),
+    hint: read_optional(report.hint),
+    position: report.position,
+    internal_position: report.internal_position,
+    internal_query: read_optional(report.internal_query),
+    context: read_optional(report.context),
+    schema: read_optional(report.schema),
+    table: read_optional(report.table),
+    column: read_optional(report.column),
+    data_type: read_optional(report.data_type),
+    constraint: read_optional(report.constraint),
+    file: read_optional(report.file),
+    line: report.line,
+    routine: read_optional(report.routine),
+    other_fields: list.map(report.other_fields, read_field(_, read_text)),
+  )
+}
+
+fn read_field(
+  field: #(Int, text),
+  read_text: fn(text) -> String,
+) -> #(Int, String) {
+  #(field.0, read_text(field.1))
 }

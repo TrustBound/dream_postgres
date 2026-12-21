@@ -2,14 +2,23 @@
 //// as `$1` and compares the server's text of it with the expected text,
 //// then reads that text back and compares the value.
 
-import dream_postgres/codec
+import dream_postgres/codec.{
+  array, bit_string, bool, box, bytea, circle, date, date_or_infinite, float,
+  half_vector, hstore, int, interval, interval_or_infinite, ip_network,
+  json_path, jsonb, label_path, label_path_query, label_path_text_query, line,
+  line_segment, log_sequence_number, mac_address, money, multirange, nullable,
+  numeric, path, point, polygon, sparse_vector, text, text_search_query,
+  text_search_vector, time_with_offset, timestamp_or_infinite,
+  timestamp_with_time_zone, timestamp_with_time_zone_or_infinite, transaction_id,
+  uuid, xml,
+}
 import dream_postgres/geometry.{
   Box, Circle, Line, LineSegment, Path, Point, Polygon,
 }
 import dream_postgres/internal/codec/value_reading.{OutOfRange}
-import dream_postgres/json
-import dream_postgres/network.{IpNetwork, Ipv4, Ipv6}
-import dream_postgres/range.{EmptyRange, Exclusive, Inclusive, Unbounded}
+import dream_postgres/json.{parse_json}
+import dream_postgres/network.{IpNetwork, Ipv4, Ipv6, parse_mac_address}
+import dream_postgres/range.{EmptyRange, Exclusive, Inclusive, Range, Unbounded}
 import dream_postgres/text_search.{
   And, Lexeme, Not, Or, Phrase, Term, WeightA, WeightB, WeightD,
 }
@@ -17,23 +26,28 @@ import dream_postgres/tid.{Tid}
 import dream_postgres/time.{
   Finite, Interval, NegativeInfinity, PositiveInfinity, TimeWithOffset,
 }
-import dream_postgres/vector
-import dream_test/context
+import dream_postgres/vector.{
+  dict_to_sparse_vector, list_to_half_vector, list_to_vector,
+}
+import dream_test/context.{setup}
 import dream_test/matchers.{
   be_equal, be_error, be_none, be_ok, be_some, or_fail_with, should,
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit_context.{before_all, describe, group, it}
-import dream_uuid
-import fixtures/probe_sessions.{ReadDecodeFailed}
-import fixtures/probe_types.{Address, Happy, LineItem, Okay, Order, Sad}
-import fixtures/server_versions
-import gleam/dict
-import gleam/list
+import dream_uuid.{from_string}
+import fixtures/probe_sessions.{ReadDecodeFailed, choose_version, start, stop}
+import fixtures/probe_types.{
+  Address, Happy, LineItem, Okay, Order, Sad, address_codec, line_item_codec,
+  mood_codec, order_codec, text_form_codec,
+}
+import fixtures/server_versions.{all, from, group_name}
+import gleam/dict.{from_list, new}
+import gleam/list.{append, map, try_map}
 import gleam/option.{None, Some}
 import gleam/time/calendar.{Date, February, January, March, TimeOfDay}
-import gleam/time/duration
-import gleam/time/timestamp
+import gleam/time/duration.{seconds}
+import gleam/time/timestamp.{from_calendar}
 import matchers/have_each_vector_floats.{have_each_vector_floats}
 import matchers/have_half_vector_floats.{have_half_vector_floats}
 import matchers/have_json_text.{have_json_text}
@@ -49,17 +63,17 @@ import matchers/write_on_server.{write_on_server}
 pub fn tests() -> TestSuite {
   describe(
     "codec probes on PostgreSQL 16 to 19",
-    context.setup(probe_sessions.start, teardown: probe_sessions.stop),
-    list.append(
-      list.map(server_versions.all(), fn(version) {
-        group(server_versions.group_name(version), [
-          before_all(probe_sessions.choose_version(version)),
+    setup(start, teardown: stop),
+    append(
+      map(all(), fn(version) {
+        group(group_name(version), [
+          before_all(choose_version(version)),
           // The integers, booleans and numerics.
           it("writes int2 -32768", fn(sessions) {
             // Act and assert
             -32_768
             |> should
-            |> write_on_server(sessions, codec.int, "int2")
+            |> write_on_server(sessions, int, "int2")
             |> be_ok()
             |> be_some()
             |> be_equal("-32768")
@@ -69,7 +83,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("-32768")
             |> should
-            |> read_on_server(sessions, codec.int, "int2")
+            |> read_on_server(sessions, int, "int2")
             |> be_ok()
             |> be_equal(-32_768)
             |> or_fail_with(
@@ -80,7 +94,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             32_767
             |> should
-            |> write_on_server(sessions, codec.int, "int2")
+            |> write_on_server(sessions, int, "int2")
             |> be_ok()
             |> be_some()
             |> be_equal("32767")
@@ -90,7 +104,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("32767")
             |> should
-            |> read_on_server(sessions, codec.int, "int2")
+            |> read_on_server(sessions, int, "int2")
             |> be_ok()
             |> be_equal(32_767)
             |> or_fail_with(
@@ -101,7 +115,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             0
             |> should
-            |> write_on_server(sessions, codec.int, "int4")
+            |> write_on_server(sessions, int, "int4")
             |> be_ok()
             |> be_some()
             |> be_equal("0")
@@ -111,7 +125,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("0")
             |> should
-            |> read_on_server(sessions, codec.int, "int4")
+            |> read_on_server(sessions, int, "int4")
             |> be_ok()
             |> be_equal(0)
             |> or_fail_with("Expected the int4 0 to read as its Gleam value")
@@ -120,7 +134,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             -2_147_483_648
             |> should
-            |> write_on_server(sessions, codec.int, "int4")
+            |> write_on_server(sessions, int, "int4")
             |> be_ok()
             |> be_some()
             |> be_equal("-2147483648")
@@ -130,7 +144,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("-2147483648")
             |> should
-            |> read_on_server(sessions, codec.int, "int4")
+            |> read_on_server(sessions, int, "int4")
             |> be_ok()
             |> be_equal(-2_147_483_648)
             |> or_fail_with(
@@ -141,7 +155,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             2_147_483_647
             |> should
-            |> write_on_server(sessions, codec.int, "int4")
+            |> write_on_server(sessions, int, "int4")
             |> be_ok()
             |> be_some()
             |> be_equal("2147483647")
@@ -151,7 +165,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("2147483647")
             |> should
-            |> read_on_server(sessions, codec.int, "int4")
+            |> read_on_server(sessions, int, "int4")
             |> be_ok()
             |> be_equal(2_147_483_647)
             |> or_fail_with(
@@ -162,7 +176,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             -9_223_372_036_854_775_808
             |> should
-            |> write_on_server(sessions, codec.int, "int8")
+            |> write_on_server(sessions, int, "int8")
             |> be_ok()
             |> be_some()
             |> be_equal("-9223372036854775808")
@@ -174,7 +188,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("-9223372036854775808")
             |> should
-            |> read_on_server(sessions, codec.int, "int8")
+            |> read_on_server(sessions, int, "int8")
             |> be_ok()
             |> be_equal(-9_223_372_036_854_775_808)
             |> or_fail_with(
@@ -185,7 +199,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             9_223_372_036_854_775_807
             |> should
-            |> write_on_server(sessions, codec.int, "int8")
+            |> write_on_server(sessions, int, "int8")
             |> be_ok()
             |> be_some()
             |> be_equal("9223372036854775807")
@@ -197,7 +211,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("9223372036854775807")
             |> should
-            |> read_on_server(sessions, codec.int, "int8")
+            |> read_on_server(sessions, int, "int8")
             |> be_ok()
             |> be_equal(9_223_372_036_854_775_807)
             |> or_fail_with(
@@ -208,7 +222,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             0
             |> should
-            |> write_on_server(sessions, codec.int, "oid")
+            |> write_on_server(sessions, int, "oid")
             |> be_ok()
             |> be_some()
             |> be_equal("0")
@@ -218,7 +232,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("0")
             |> should
-            |> read_on_server(sessions, codec.int, "oid")
+            |> read_on_server(sessions, int, "oid")
             |> be_ok()
             |> be_equal(0)
             |> or_fail_with("Expected the oid 0 to read as its Gleam value")
@@ -227,7 +241,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             4_294_967_295
             |> should
-            |> write_on_server(sessions, codec.int, "oid")
+            |> write_on_server(sessions, int, "oid")
             |> be_ok()
             |> be_some()
             |> be_equal("4294967295")
@@ -237,7 +251,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("4294967295")
             |> should
-            |> read_on_server(sessions, codec.int, "oid")
+            |> read_on_server(sessions, int, "oid")
             |> be_ok()
             |> be_equal(4_294_967_295)
             |> or_fail_with(
@@ -248,7 +262,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             None
             |> should
-            |> write_on_server(sessions, codec.nullable(codec.int), "int4")
+            |> write_on_server(sessions, nullable(int), "int4")
             |> be_ok()
             |> be_none()
             |> or_fail_with("Expected the server text NULL of int4")
@@ -257,7 +271,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             None
             |> should
-            |> read_on_server(sessions, codec.nullable(codec.int), "int4")
+            |> read_on_server(sessions, nullable(int), "int4")
             |> be_ok()
             |> be_equal(None)
             |> or_fail_with("Expected the int4 NULL to read as its Gleam value")
@@ -266,7 +280,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some(7)
             |> should
-            |> write_on_server(sessions, codec.nullable(codec.int), "int4")
+            |> write_on_server(sessions, nullable(int), "int4")
             |> be_ok()
             |> be_some()
             |> be_equal("7")
@@ -276,7 +290,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("7")
             |> should
-            |> read_on_server(sessions, codec.nullable(codec.int), "int4")
+            |> read_on_server(sessions, nullable(int), "int4")
             |> be_ok()
             |> be_equal(Some(7))
             |> or_fail_with("Expected the int4 7 to read as its Gleam value")
@@ -285,7 +299,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             True
             |> should
-            |> write_on_server(sessions, codec.bool, "bool")
+            |> write_on_server(sessions, bool, "bool")
             |> be_ok()
             |> be_some()
             |> be_equal("true")
@@ -295,7 +309,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("true")
             |> should
-            |> read_on_server(sessions, codec.bool, "bool")
+            |> read_on_server(sessions, bool, "bool")
             |> be_ok()
             |> be_equal(True)
             |> or_fail_with("Expected the bool true to read as its Gleam value")
@@ -304,7 +318,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             False
             |> should
-            |> write_on_server(sessions, codec.bool, "bool")
+            |> write_on_server(sessions, bool, "bool")
             |> be_ok()
             |> be_some()
             |> be_equal("false")
@@ -314,7 +328,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("false")
             |> should
-            |> read_on_server(sessions, codec.bool, "bool")
+            |> read_on_server(sessions, bool, "bool")
             |> be_ok()
             |> be_equal(False)
             |> or_fail_with(
@@ -325,7 +339,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "0"
             |> should
-            |> write_on_server(sessions, codec.numeric, "numeric")
+            |> write_on_server(sessions, numeric, "numeric")
             |> be_ok()
             |> be_some()
             |> be_equal("0")
@@ -335,7 +349,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("0")
             |> should
-            |> read_on_server(sessions, codec.numeric, "numeric")
+            |> read_on_server(sessions, numeric, "numeric")
             |> be_ok()
             |> be_equal("0")
             |> or_fail_with("Expected the numeric 0 to read as its Gleam value")
@@ -344,7 +358,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "1234.5600"
             |> should
-            |> write_on_server(sessions, codec.numeric, "numeric")
+            |> write_on_server(sessions, numeric, "numeric")
             |> be_ok()
             |> be_some()
             |> be_equal("1234.5600")
@@ -354,7 +368,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("1234.5600")
             |> should
-            |> read_on_server(sessions, codec.numeric, "numeric")
+            |> read_on_server(sessions, numeric, "numeric")
             |> be_ok()
             |> be_equal("1234.5600")
             |> or_fail_with(
@@ -365,7 +379,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "-0.001"
             |> should
-            |> write_on_server(sessions, codec.numeric, "numeric")
+            |> write_on_server(sessions, numeric, "numeric")
             |> be_ok()
             |> be_some()
             |> be_equal("-0.001")
@@ -375,7 +389,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("-0.001")
             |> should
-            |> read_on_server(sessions, codec.numeric, "numeric")
+            |> read_on_server(sessions, numeric, "numeric")
             |> be_ok()
             |> be_equal("-0.001")
             |> or_fail_with(
@@ -386,7 +400,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "0.0000000001"
             |> should
-            |> write_on_server(sessions, codec.numeric, "numeric")
+            |> write_on_server(sessions, numeric, "numeric")
             |> be_ok()
             |> be_some()
             |> be_equal("0.0000000001")
@@ -396,7 +410,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("0.0000000001")
             |> should
-            |> read_on_server(sessions, codec.numeric, "numeric")
+            |> read_on_server(sessions, numeric, "numeric")
             |> be_ok()
             |> be_equal("0.0000000001")
             |> or_fail_with(
@@ -409,7 +423,7 @@ pub fn tests() -> TestSuite {
               // Act and assert
               "123456789012345678901234567890.123456789"
               |> should
-              |> write_on_server(sessions, codec.numeric, "numeric")
+              |> write_on_server(sessions, numeric, "numeric")
               |> be_ok()
               |> be_some()
               |> be_equal("123456789012345678901234567890.123456789")
@@ -424,7 +438,7 @@ pub fn tests() -> TestSuite {
               // Act and assert
               Some("123456789012345678901234567890.123456789")
               |> should
-              |> read_on_server(sessions, codec.numeric, "numeric")
+              |> read_on_server(sessions, numeric, "numeric")
               |> be_ok()
               |> be_equal("123456789012345678901234567890.123456789")
               |> or_fail_with(
@@ -436,7 +450,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "10000"
             |> should
-            |> write_on_server(sessions, codec.numeric, "numeric")
+            |> write_on_server(sessions, numeric, "numeric")
             |> be_ok()
             |> be_some()
             |> be_equal("10000")
@@ -446,7 +460,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("10000")
             |> should
-            |> read_on_server(sessions, codec.numeric, "numeric")
+            |> read_on_server(sessions, numeric, "numeric")
             |> be_ok()
             |> be_equal("10000")
             |> or_fail_with(
@@ -457,7 +471,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "NaN"
             |> should
-            |> write_on_server(sessions, codec.numeric, "numeric")
+            |> write_on_server(sessions, numeric, "numeric")
             |> be_ok()
             |> be_some()
             |> be_equal("NaN")
@@ -467,7 +481,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("NaN")
             |> should
-            |> read_on_server(sessions, codec.numeric, "numeric")
+            |> read_on_server(sessions, numeric, "numeric")
             |> be_ok()
             |> be_equal("NaN")
             |> or_fail_with(
@@ -478,7 +492,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "Infinity"
             |> should
-            |> write_on_server(sessions, codec.numeric, "numeric")
+            |> write_on_server(sessions, numeric, "numeric")
             |> be_ok()
             |> be_some()
             |> be_equal("Infinity")
@@ -488,7 +502,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("Infinity")
             |> should
-            |> read_on_server(sessions, codec.numeric, "numeric")
+            |> read_on_server(sessions, numeric, "numeric")
             |> be_ok()
             |> be_equal("Infinity")
             |> or_fail_with(
@@ -499,7 +513,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "-Infinity"
             |> should
-            |> write_on_server(sessions, codec.numeric, "numeric")
+            |> write_on_server(sessions, numeric, "numeric")
             |> be_ok()
             |> be_some()
             |> be_equal("-Infinity")
@@ -509,7 +523,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("-Infinity")
             |> should
-            |> read_on_server(sessions, codec.numeric, "numeric")
+            |> read_on_server(sessions, numeric, "numeric")
             |> be_ok()
             |> be_equal("-Infinity")
             |> or_fail_with(
@@ -520,7 +534,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "3.10"
             |> should
-            |> write_on_server(sessions, codec.numeric, "numeric(10,2)")
+            |> write_on_server(sessions, numeric, "numeric(10,2)")
             |> be_ok()
             |> be_some()
             |> be_equal("3.10")
@@ -530,7 +544,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("3.10")
             |> should
-            |> read_on_server(sessions, codec.numeric, "numeric(10,2)")
+            |> read_on_server(sessions, numeric, "numeric(10,2)")
             |> be_ok()
             |> be_equal("3.10")
             |> or_fail_with(
@@ -542,7 +556,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             1.5
             |> should
-            |> write_on_server(sessions, codec.float, "float4")
+            |> write_on_server(sessions, float, "float4")
             |> be_ok()
             |> be_some()
             |> be_equal("1.5")
@@ -552,7 +566,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("1.5")
             |> should
-            |> read_on_server(sessions, codec.float, "float4")
+            |> read_on_server(sessions, float, "float4")
             |> be_ok()
             |> be_equal(1.5)
             |> or_fail_with(
@@ -563,7 +577,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             0.1
             |> should
-            |> write_on_server(sessions, codec.float, "float4")
+            |> write_on_server(sessions, float, "float4")
             |> be_ok()
             |> be_some()
             |> be_equal("0.1")
@@ -573,7 +587,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("0.1")
             |> should
-            |> read_on_server(sessions, codec.float, "float4")
+            |> read_on_server(sessions, float, "float4")
             |> be_ok()
             |> be_equal(0.10000000149011612)
             |> or_fail_with(
@@ -584,7 +598,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             0.1
             |> should
-            |> write_on_server(sessions, codec.float, "float8")
+            |> write_on_server(sessions, float, "float8")
             |> be_ok()
             |> be_some()
             |> be_equal("0.1")
@@ -594,7 +608,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("0.1")
             |> should
-            |> read_on_server(sessions, codec.float, "float8")
+            |> read_on_server(sessions, float, "float8")
             |> be_ok()
             |> be_equal(0.1)
             |> or_fail_with(
@@ -605,7 +619,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             -0.0
             |> should
-            |> write_on_server(sessions, codec.float, "float8")
+            |> write_on_server(sessions, float, "float8")
             |> be_ok()
             |> be_some()
             |> be_equal("-0")
@@ -615,7 +629,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("-0")
             |> should
-            |> read_on_server(sessions, codec.float, "float8")
+            |> read_on_server(sessions, float, "float8")
             |> be_ok()
             |> be_equal(-0.0)
             |> or_fail_with("Expected the float8 -0 to read as its Gleam value")
@@ -624,7 +638,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             1.0e300
             |> should
-            |> write_on_server(sessions, codec.float, "float8")
+            |> write_on_server(sessions, float, "float8")
             |> be_ok()
             |> be_some()
             |> be_equal("1e+300")
@@ -634,7 +648,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("1e+300")
             |> should
-            |> read_on_server(sessions, codec.float, "float8")
+            |> read_on_server(sessions, float, "float8")
             |> be_ok()
             |> be_equal(1.0e300)
             |> or_fail_with(
@@ -645,7 +659,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             -2.5e-300
             |> should
-            |> write_on_server(sessions, codec.float, "float8")
+            |> write_on_server(sessions, float, "float8")
             |> be_ok()
             |> be_some()
             |> be_equal("-2.5e-300")
@@ -655,7 +669,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("-2.5e-300")
             |> should
-            |> read_on_server(sessions, codec.float, "float8")
+            |> read_on_server(sessions, float, "float8")
             |> be_ok()
             |> be_equal(-2.5e-300)
             |> or_fail_with(
@@ -666,7 +680,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("NaN")
             |> should
-            |> read_on_server(sessions, codec.float, "float8")
+            |> read_on_server(sessions, float, "float8")
             |> be_error()
             |> be_equal(ReadDecodeFailed(OutOfRange("NaN")))
             |> or_fail_with("Expected the codec to refuse the float8 NaN")
@@ -675,7 +689,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("-Infinity")
             |> should
-            |> read_on_server(sessions, codec.float, "float8")
+            |> read_on_server(sessions, float, "float8")
             |> be_error()
             |> be_equal(ReadDecodeFailed(OutOfRange("-Infinity")))
             |> or_fail_with("Expected the codec to refuse the float8 -Infinity")
@@ -684,7 +698,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("Infinity")
             |> should
-            |> read_on_server(sessions, codec.float, "float4")
+            |> read_on_server(sessions, float, "float4")
             |> be_error()
             |> be_equal(ReadDecodeFailed(OutOfRange("Infinity")))
             |> or_fail_with("Expected the codec to refuse the float4 Infinity")
@@ -694,7 +708,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "hello"
             |> should
-            |> write_on_server(sessions, codec.text, "text")
+            |> write_on_server(sessions, text, "text")
             |> be_ok()
             |> be_some()
             |> be_equal("hello")
@@ -704,7 +718,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("hello")
             |> should
-            |> read_on_server(sessions, codec.text, "text")
+            |> read_on_server(sessions, text, "text")
             |> be_ok()
             |> be_equal("hello")
             |> or_fail_with(
@@ -715,7 +729,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             ""
             |> should
-            |> write_on_server(sessions, codec.text, "text")
+            |> write_on_server(sessions, text, "text")
             |> be_ok()
             |> be_some()
             |> be_equal("")
@@ -725,7 +739,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("")
             |> should
-            |> read_on_server(sessions, codec.text, "text")
+            |> read_on_server(sessions, text, "text")
             |> be_ok()
             |> be_equal("")
             |> or_fail_with("Expected an empty text to read as its Gleam value")
@@ -734,7 +748,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "Grüße ✓ 日本"
             |> should
-            |> write_on_server(sessions, codec.text, "text")
+            |> write_on_server(sessions, text, "text")
             |> be_ok()
             |> be_some()
             |> be_equal("Grüße ✓ 日本")
@@ -744,7 +758,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("Grüße ✓ 日本")
             |> should
-            |> read_on_server(sessions, codec.text, "text")
+            |> read_on_server(sessions, text, "text")
             |> be_ok()
             |> be_equal("Grüße ✓ 日本")
             |> or_fail_with(
@@ -755,7 +769,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "a'b\\c\"d"
             |> should
-            |> write_on_server(sessions, codec.text, "text")
+            |> write_on_server(sessions, text, "text")
             |> be_ok()
             |> be_some()
             |> be_equal("a'b\\c\"d")
@@ -765,7 +779,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("a'b\\c\"d")
             |> should
-            |> read_on_server(sessions, codec.text, "text")
+            |> read_on_server(sessions, text, "text")
             |> be_ok()
             |> be_equal("a'b\\c\"d")
             |> or_fail_with(
@@ -776,7 +790,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "abc"
             |> should
-            |> write_on_server(sessions, codec.text, "varchar(5)")
+            |> write_on_server(sessions, text, "varchar(5)")
             |> be_ok()
             |> be_some()
             |> be_equal("abc")
@@ -786,7 +800,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("abc")
             |> should
-            |> read_on_server(sessions, codec.text, "varchar(5)")
+            |> read_on_server(sessions, text, "varchar(5)")
             |> be_ok()
             |> be_equal("abc")
             |> or_fail_with(
@@ -798,7 +812,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "ab "
             |> should
-            |> write_on_server(sessions, codec.text, "char(3)")
+            |> write_on_server(sessions, text, "char(3)")
             |> be_ok()
             |> be_some()
             |> be_equal("ab")
@@ -808,7 +822,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("ab")
             |> should
-            |> read_on_server(sessions, codec.text, "char(3)")
+            |> read_on_server(sessions, text, "char(3)")
             |> be_ok()
             |> be_equal("ab ")
             |> or_fail_with(
@@ -819,7 +833,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "probe_name"
             |> should
-            |> write_on_server(sessions, codec.text, "name")
+            |> write_on_server(sessions, text, "name")
             |> be_ok()
             |> be_some()
             |> be_equal("probe_name")
@@ -829,7 +843,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("probe_name")
             |> should
-            |> read_on_server(sessions, codec.text, "name")
+            |> read_on_server(sessions, text, "name")
             |> be_ok()
             |> be_equal("probe_name")
             |> or_fail_with(
@@ -840,7 +854,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "MiXeD"
             |> should
-            |> write_on_server(sessions, codec.text, "citext")
+            |> write_on_server(sessions, text, "citext")
             |> be_ok()
             |> be_some()
             |> be_equal("MiXeD")
@@ -850,7 +864,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("MiXeD")
             |> should
-            |> read_on_server(sessions, codec.text, "citext")
+            |> read_on_server(sessions, text, "citext")
             |> be_ok()
             |> be_equal("MiXeD")
             |> or_fail_with(
@@ -861,7 +875,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             <<0, 1, 255>>
             |> should
-            |> write_on_server(sessions, codec.bytea, "bytea")
+            |> write_on_server(sessions, bytea, "bytea")
             |> be_ok()
             |> be_some()
             |> be_equal("\\x0001ff")
@@ -871,7 +885,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("\\x0001ff")
             |> should
-            |> read_on_server(sessions, codec.bytea, "bytea")
+            |> read_on_server(sessions, bytea, "bytea")
             |> be_ok()
             |> be_equal(<<0, 1, 255>>)
             |> or_fail_with(
@@ -882,7 +896,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             <<>>
             |> should
-            |> write_on_server(sessions, codec.bytea, "bytea")
+            |> write_on_server(sessions, bytea, "bytea")
             |> be_ok()
             |> be_some()
             |> be_equal("\\x")
@@ -892,17 +906,17 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("\\x")
             |> should
-            |> read_on_server(sessions, codec.bytea, "bytea")
+            |> read_on_server(sessions, bytea, "bytea")
             |> be_ok()
             |> be_equal(<<>>)
             |> or_fail_with("Expected the bytea \\x to read as its Gleam value")
           }),
           it("writes uuid a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", fn(sessions) {
             // Act and assert
-            dream_uuid.from_string("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11")
+            from_string("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11")
             |> should
             |> be_ok()
-            |> write_on_server(sessions, codec.uuid, "uuid")
+            |> write_on_server(sessions, uuid, "uuid")
             |> be_ok()
             |> be_some()
             |> be_equal("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11")
@@ -914,7 +928,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11")
             |> should
-            |> read_on_server(sessions, codec.uuid, "uuid")
+            |> read_on_server(sessions, uuid, "uuid")
             |> be_ok()
             |> have_uuid_text()
             |> be_equal("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11")
@@ -924,10 +938,10 @@ pub fn tests() -> TestSuite {
           }),
           it("writes uuid 00000000-0000-0000-0000-000000000000", fn(sessions) {
             // Act and assert
-            dream_uuid.from_string("00000000-0000-0000-0000-000000000000")
+            from_string("00000000-0000-0000-0000-000000000000")
             |> should
             |> be_ok()
-            |> write_on_server(sessions, codec.uuid, "uuid")
+            |> write_on_server(sessions, uuid, "uuid")
             |> be_ok()
             |> be_some()
             |> be_equal("00000000-0000-0000-0000-000000000000")
@@ -939,7 +953,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("00000000-0000-0000-0000-000000000000")
             |> should
-            |> read_on_server(sessions, codec.uuid, "uuid")
+            |> read_on_server(sessions, uuid, "uuid")
             |> be_ok()
             |> have_uuid_text()
             |> be_equal("00000000-0000-0000-0000-000000000000")
@@ -949,7 +963,7 @@ pub fn tests() -> TestSuite {
           }),
           it("writes json {\"b\":1,  \"a\":[1,2]}", fn(sessions) {
             // Act and assert
-            json.parse_json("{\"b\":1,  \"a\":[1,2]}")
+            parse_json("{\"b\":1,  \"a\":[1,2]}")
             |> should
             |> be_ok()
             |> write_on_server(sessions, codec.json, "json")
@@ -974,7 +988,7 @@ pub fn tests() -> TestSuite {
           }),
           it("writes json \"text\"", fn(sessions) {
             // Act and assert
-            json.parse_json("\"text\"")
+            parse_json("\"text\"")
             |> should
             |> be_ok()
             |> write_on_server(sessions, codec.json, "json")
@@ -997,7 +1011,7 @@ pub fn tests() -> TestSuite {
           }),
           it("writes json null", fn(sessions) {
             // Act and assert
-            json.parse_json("null")
+            parse_json("null")
             |> should
             |> be_ok()
             |> write_on_server(sessions, codec.json, "json")
@@ -1020,10 +1034,10 @@ pub fn tests() -> TestSuite {
             "writes jsonb {\"a\": 1, \"b\": [true, null, \"é\"]}",
             fn(sessions) {
               // Act and assert
-              json.parse_json("{\"a\": 1, \"b\": [true, null, \"é\"]}")
+              parse_json("{\"a\": 1, \"b\": [true, null, \"é\"]}")
               |> should
               |> be_ok()
-              |> write_on_server(sessions, codec.jsonb, "jsonb")
+              |> write_on_server(sessions, jsonb, "jsonb")
               |> be_ok()
               |> be_some()
               |> be_equal("{\"a\": 1, \"b\": [true, null, \"é\"]}")
@@ -1036,7 +1050,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("{\"a\": 1, \"b\": [true, null, \"é\"]}")
             |> should
-            |> read_on_server(sessions, codec.jsonb, "jsonb")
+            |> read_on_server(sessions, jsonb, "jsonb")
             |> be_ok()
             |> have_json_text()
             |> be_equal("{\"a\": 1, \"b\": [true, null, \"é\"]}")
@@ -1046,10 +1060,10 @@ pub fn tests() -> TestSuite {
           }),
           it("writes jsonb {\"a\": 1, \"b\": 2}", fn(sessions) {
             // Act and assert
-            json.parse_json("{\"b\":2,\"a\":1}")
+            parse_json("{\"b\":2,\"a\":1}")
             |> should
             |> be_ok()
-            |> write_on_server(sessions, codec.jsonb, "jsonb")
+            |> write_on_server(sessions, jsonb, "jsonb")
             |> be_ok()
             |> be_some()
             |> be_equal("{\"a\": 1, \"b\": 2}")
@@ -1061,7 +1075,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("{\"a\": 1, \"b\": 2}")
             |> should
-            |> read_on_server(sessions, codec.jsonb, "jsonb")
+            |> read_on_server(sessions, jsonb, "jsonb")
             |> be_ok()
             |> have_json_text()
             |> be_equal("{\"a\": 1, \"b\": 2}")
@@ -1071,10 +1085,10 @@ pub fn tests() -> TestSuite {
           }),
           it("writes jsonb 12.50", fn(sessions) {
             // Act and assert
-            json.parse_json("12.50")
+            parse_json("12.50")
             |> should
             |> be_ok()
-            |> write_on_server(sessions, codec.jsonb, "jsonb")
+            |> write_on_server(sessions, jsonb, "jsonb")
             |> be_ok()
             |> be_some()
             |> be_equal("12.50")
@@ -1084,7 +1098,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("12.50")
             |> should
-            |> read_on_server(sessions, codec.jsonb, "jsonb")
+            |> read_on_server(sessions, jsonb, "jsonb")
             |> be_ok()
             |> have_json_text()
             |> be_equal("12.50")
@@ -1094,9 +1108,9 @@ pub fn tests() -> TestSuite {
           }),
           it("writes hstore \"a\"=>\"1\", \"b\"=>NULL", fn(sessions) {
             // Act and assert
-            dict.from_list([#("a", Some("1")), #("b", None)])
+            from_list([#("a", Some("1")), #("b", None)])
             |> should
-            |> write_on_server(sessions, codec.hstore(), "hstore")
+            |> write_on_server(sessions, hstore(), "hstore")
             |> be_ok()
             |> be_some()
             |> be_equal("\"a\"=>\"1\", \"b\"=>NULL")
@@ -1108,18 +1122,18 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("\"a\"=>\"1\", \"b\"=>NULL")
             |> should
-            |> read_on_server(sessions, codec.hstore(), "hstore")
+            |> read_on_server(sessions, hstore(), "hstore")
             |> be_ok()
-            |> be_equal(dict.from_list([#("a", Some("1")), #("b", None)]))
+            |> be_equal(from_list([#("a", Some("1")), #("b", None)]))
             |> or_fail_with(
               "Expected the hstore \"a\"=>\"1\", \"b\"=>NULL to read as its Gleam value",
             )
           }),
           it("writes hstore \"x\\\"y\"=>\"back\\\\slash\"", fn(sessions) {
             // Act and assert
-            dict.from_list([#("x\"y", Some("back\\slash"))])
+            from_list([#("x\"y", Some("back\\slash"))])
             |> should
-            |> write_on_server(sessions, codec.hstore(), "hstore")
+            |> write_on_server(sessions, hstore(), "hstore")
             |> be_ok()
             |> be_some()
             |> be_equal("\"x\\\"y\"=>\"back\\\\slash\"")
@@ -1131,18 +1145,18 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("\"x\\\"y\"=>\"back\\\\slash\"")
             |> should
-            |> read_on_server(sessions, codec.hstore(), "hstore")
+            |> read_on_server(sessions, hstore(), "hstore")
             |> be_ok()
-            |> be_equal(dict.from_list([#("x\"y", Some("back\\slash"))]))
+            |> be_equal(from_list([#("x\"y", Some("back\\slash"))]))
             |> or_fail_with(
               "Expected the hstore \"x\\\"y\"=>\"back\\\\slash\" to read as its Gleam value",
             )
           }),
           it("writes hstore ", fn(sessions) {
             // Act and assert
-            dict.new()
+            new()
             |> should
-            |> write_on_server(sessions, codec.hstore(), "hstore")
+            |> write_on_server(sessions, hstore(), "hstore")
             |> be_ok()
             |> be_some()
             |> be_equal("")
@@ -1152,9 +1166,9 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("")
             |> should
-            |> read_on_server(sessions, codec.hstore(), "hstore")
+            |> read_on_server(sessions, hstore(), "hstore")
             |> be_ok()
-            |> be_equal(dict.new())
+            |> be_equal(new())
             |> or_fail_with(
               "Expected an empty hstore to read as its Gleam value",
             )
@@ -1163,7 +1177,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "top.science.astronomy"
             |> should
-            |> write_on_server(sessions, codec.label_path, "ltree")
+            |> write_on_server(sessions, label_path, "ltree")
             |> be_ok()
             |> be_some()
             |> be_equal("top.science.astronomy")
@@ -1175,7 +1189,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("top.science.astronomy")
             |> should
-            |> read_on_server(sessions, codec.label_path, "ltree")
+            |> read_on_server(sessions, label_path, "ltree")
             |> be_ok()
             |> be_equal("top.science.astronomy")
             |> or_fail_with(
@@ -1187,7 +1201,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Date(2024, February, 29)
             |> should
-            |> write_on_server(sessions, codec.date, "date")
+            |> write_on_server(sessions, date, "date")
             |> be_ok()
             |> be_some()
             |> be_equal("2024-02-29")
@@ -1197,7 +1211,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("2024-02-29")
             |> should
-            |> read_on_server(sessions, codec.date, "date")
+            |> read_on_server(sessions, date, "date")
             |> be_ok()
             |> be_equal(Date(2024, February, 29))
             |> or_fail_with(
@@ -1208,7 +1222,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Date(1, January, 1)
             |> should
-            |> write_on_server(sessions, codec.date, "date")
+            |> write_on_server(sessions, date, "date")
             |> be_ok()
             |> be_some()
             |> be_equal("0001-01-01")
@@ -1218,7 +1232,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("0001-01-01")
             |> should
-            |> read_on_server(sessions, codec.date, "date")
+            |> read_on_server(sessions, date, "date")
             |> be_ok()
             |> be_equal(Date(1, January, 1))
             |> or_fail_with(
@@ -1229,7 +1243,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Date(-43, March, 15)
             |> should
-            |> write_on_server(sessions, codec.date, "date")
+            |> write_on_server(sessions, date, "date")
             |> be_ok()
             |> be_some()
             |> be_equal("0044-03-15 BC")
@@ -1239,7 +1253,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("0044-03-15 BC")
             |> should
-            |> read_on_server(sessions, codec.date, "date")
+            |> read_on_server(sessions, date, "date")
             |> be_ok()
             |> be_equal(Date(-43, March, 15))
             |> or_fail_with(
@@ -1250,7 +1264,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Date(10_000, January, 1)
             |> should
-            |> write_on_server(sessions, codec.date, "date")
+            |> write_on_server(sessions, date, "date")
             |> be_ok()
             |> be_some()
             |> be_equal("10000-01-01")
@@ -1260,7 +1274,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("10000-01-01")
             |> should
-            |> read_on_server(sessions, codec.date, "date")
+            |> read_on_server(sessions, date, "date")
             |> be_ok()
             |> be_equal(Date(10_000, January, 1))
             |> or_fail_with(
@@ -1271,7 +1285,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("infinity")
             |> should
-            |> read_on_server(sessions, codec.date, "date")
+            |> read_on_server(sessions, date, "date")
             |> be_error()
             |> be_equal(ReadDecodeFailed(OutOfRange("infinity")))
             |> or_fail_with("Expected the codec to refuse the date infinity")
@@ -1280,7 +1294,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Finite(Date(2000, January, 1))
             |> should
-            |> write_on_server(sessions, codec.date_or_infinite, "date")
+            |> write_on_server(sessions, date_or_infinite, "date")
             |> be_ok()
             |> be_some()
             |> be_equal("2000-01-01")
@@ -1290,7 +1304,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("2000-01-01")
             |> should
-            |> read_on_server(sessions, codec.date_or_infinite, "date")
+            |> read_on_server(sessions, date_or_infinite, "date")
             |> be_ok()
             |> be_equal(Finite(Date(2000, January, 1)))
             |> or_fail_with(
@@ -1301,7 +1315,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             PositiveInfinity
             |> should
-            |> write_on_server(sessions, codec.date_or_infinite, "date")
+            |> write_on_server(sessions, date_or_infinite, "date")
             |> be_ok()
             |> be_some()
             |> be_equal("infinity")
@@ -1311,7 +1325,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("infinity")
             |> should
-            |> read_on_server(sessions, codec.date_or_infinite, "date")
+            |> read_on_server(sessions, date_or_infinite, "date")
             |> be_ok()
             |> be_equal(PositiveInfinity)
             |> or_fail_with(
@@ -1322,7 +1336,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             NegativeInfinity
             |> should
-            |> write_on_server(sessions, codec.date_or_infinite, "date")
+            |> write_on_server(sessions, date_or_infinite, "date")
             |> be_ok()
             |> be_some()
             |> be_equal("-infinity")
@@ -1332,7 +1346,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("-infinity")
             |> should
-            |> read_on_server(sessions, codec.date_or_infinite, "date")
+            |> read_on_server(sessions, date_or_infinite, "date")
             |> be_ok()
             |> be_equal(NegativeInfinity)
             |> or_fail_with(
@@ -1427,7 +1441,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             TimeWithOffset(TimeOfDay(13, 45, 30, 0), 7200)
             |> should
-            |> write_on_server(sessions, codec.time_with_offset, "timetz")
+            |> write_on_server(sessions, time_with_offset, "timetz")
             |> be_ok()
             |> be_some()
             |> be_equal("13:45:30+02")
@@ -1437,7 +1451,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("13:45:30+02")
             |> should
-            |> read_on_server(sessions, codec.time_with_offset, "timetz")
+            |> read_on_server(sessions, time_with_offset, "timetz")
             |> be_ok()
             |> be_equal(TimeWithOffset(TimeOfDay(13, 45, 30, 0), 7200))
             |> or_fail_with(
@@ -1448,7 +1462,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             TimeWithOffset(TimeOfDay(1, 2, 3, 4000), -19_800)
             |> should
-            |> write_on_server(sessions, codec.time_with_offset, "timetz")
+            |> write_on_server(sessions, time_with_offset, "timetz")
             |> be_ok()
             |> be_some()
             |> be_equal("01:02:03.000004-05:30")
@@ -1460,7 +1474,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("01:02:03.000004-05:30")
             |> should
-            |> read_on_server(sessions, codec.time_with_offset, "timetz")
+            |> read_on_server(sessions, time_with_offset, "timetz")
             |> be_ok()
             |> be_equal(TimeWithOffset(TimeOfDay(1, 2, 3, 4000), -19_800))
             |> or_fail_with(
@@ -1469,10 +1483,10 @@ pub fn tests() -> TestSuite {
           }),
           it("writes timestamp 2024-02-29 13:45:30.123456", fn(sessions) {
             // Act and assert
-            timestamp.from_calendar(
+            from_calendar(
               date: Date(2024, February, 29),
               time: TimeOfDay(13, 45, 30, 123_456_000),
-              offset: duration.seconds(0),
+              offset: seconds(0),
             )
             |> should
             |> write_on_server(sessions, codec.timestamp, "timestamp")
@@ -1489,10 +1503,10 @@ pub fn tests() -> TestSuite {
             |> should
             |> read_on_server(sessions, codec.timestamp, "timestamp")
             |> be_ok()
-            |> be_equal(timestamp.from_calendar(
+            |> be_equal(from_calendar(
               date: Date(2024, February, 29),
               time: TimeOfDay(13, 45, 30, 123_456_000),
-              offset: duration.seconds(0),
+              offset: seconds(0),
             ))
             |> or_fail_with(
               "Expected the timestamp 2024-02-29 13:45:30.123456 to read as its Gleam value",
@@ -1500,10 +1514,10 @@ pub fn tests() -> TestSuite {
           }),
           it("writes timestamp 1970-01-01 00:00:00", fn(sessions) {
             // Act and assert
-            timestamp.from_calendar(
+            from_calendar(
               date: Date(1970, January, 1),
               time: TimeOfDay(0, 0, 0, 0),
-              offset: duration.seconds(0),
+              offset: seconds(0),
             )
             |> should
             |> write_on_server(sessions, codec.timestamp, "timestamp")
@@ -1520,10 +1534,10 @@ pub fn tests() -> TestSuite {
             |> should
             |> read_on_server(sessions, codec.timestamp, "timestamp")
             |> be_ok()
-            |> be_equal(timestamp.from_calendar(
+            |> be_equal(from_calendar(
               date: Date(1970, January, 1),
               time: TimeOfDay(0, 0, 0, 0),
-              offset: duration.seconds(0),
+              offset: seconds(0),
             ))
             |> or_fail_with(
               "Expected the timestamp 1970-01-01 00:00:00 to read as its Gleam value",
@@ -1531,10 +1545,10 @@ pub fn tests() -> TestSuite {
           }),
           it("writes timestamp 1900-01-01 00:00:00.000001", fn(sessions) {
             // Act and assert
-            timestamp.from_calendar(
+            from_calendar(
               date: Date(1900, January, 1),
               time: TimeOfDay(0, 0, 0, 1000),
-              offset: duration.seconds(0),
+              offset: seconds(0),
             )
             |> should
             |> write_on_server(sessions, codec.timestamp, "timestamp")
@@ -1551,10 +1565,10 @@ pub fn tests() -> TestSuite {
             |> should
             |> read_on_server(sessions, codec.timestamp, "timestamp")
             |> be_ok()
-            |> be_equal(timestamp.from_calendar(
+            |> be_equal(from_calendar(
               date: Date(1900, January, 1),
               time: TimeOfDay(0, 0, 0, 1000),
-              offset: duration.seconds(0),
+              offset: seconds(0),
             ))
             |> or_fail_with(
               "Expected the timestamp 1900-01-01 00:00:00.000001 to read as its Gleam value",
@@ -1564,11 +1578,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             PositiveInfinity
             |> should
-            |> write_on_server(
-              sessions,
-              codec.timestamp_or_infinite,
-              "timestamp",
-            )
+            |> write_on_server(sessions, timestamp_or_infinite, "timestamp")
             |> be_ok()
             |> be_some()
             |> be_equal("infinity")
@@ -1578,11 +1588,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("infinity")
             |> should
-            |> read_on_server(
-              sessions,
-              codec.timestamp_or_infinite,
-              "timestamp",
-            )
+            |> read_on_server(sessions, timestamp_or_infinite, "timestamp")
             |> be_ok()
             |> be_equal(PositiveInfinity)
             |> or_fail_with(
@@ -1593,11 +1599,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             NegativeInfinity
             |> should
-            |> write_on_server(
-              sessions,
-              codec.timestamp_or_infinite,
-              "timestamp",
-            )
+            |> write_on_server(sessions, timestamp_or_infinite, "timestamp")
             |> be_ok()
             |> be_some()
             |> be_equal("-infinity")
@@ -1607,11 +1609,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("-infinity")
             |> should
-            |> read_on_server(
-              sessions,
-              codec.timestamp_or_infinite,
-              "timestamp",
-            )
+            |> read_on_server(sessions, timestamp_or_infinite, "timestamp")
             |> be_ok()
             |> be_equal(NegativeInfinity)
             |> or_fail_with(
@@ -1620,15 +1618,15 @@ pub fn tests() -> TestSuite {
           }),
           it("writes timestamptz 2024-02-29 13:45:30.123456+00", fn(sessions) {
             // Act and assert
-            timestamp.from_calendar(
+            from_calendar(
               date: Date(2024, February, 29),
               time: TimeOfDay(13, 45, 30, 123_456_000),
-              offset: duration.seconds(0),
+              offset: seconds(0),
             )
             |> should
             |> write_on_server(
               sessions,
-              codec.timestamp_with_time_zone,
+              timestamp_with_time_zone,
               "timestamptz",
             )
             |> be_ok()
@@ -1642,16 +1640,12 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("2024-02-29 13:45:30.123456+00")
             |> should
-            |> read_on_server(
-              sessions,
-              codec.timestamp_with_time_zone,
-              "timestamptz",
-            )
+            |> read_on_server(sessions, timestamp_with_time_zone, "timestamptz")
             |> be_ok()
-            |> be_equal(timestamp.from_calendar(
+            |> be_equal(from_calendar(
               date: Date(2024, February, 29),
               time: TimeOfDay(13, 45, 30, 123_456_000),
-              offset: duration.seconds(0),
+              offset: seconds(0),
             ))
             |> or_fail_with(
               "Expected the timestamptz 2024-02-29 13:45:30.123456+00 to read as its Gleam value",
@@ -1663,7 +1657,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> write_on_server(
               sessions,
-              codec.timestamp_with_time_zone_or_infinite,
+              timestamp_with_time_zone_or_infinite,
               "timestamptz",
             )
             |> be_ok()
@@ -1677,7 +1671,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> read_on_server(
               sessions,
-              codec.timestamp_with_time_zone_or_infinite,
+              timestamp_with_time_zone_or_infinite,
               "timestamptz",
             )
             |> be_ok()
@@ -1692,7 +1686,7 @@ pub fn tests() -> TestSuite {
               // Act and assert
               Interval(14, 3, 3_723_000_004)
               |> should
-              |> write_on_server(sessions, codec.interval, "interval")
+              |> write_on_server(sessions, interval, "interval")
               |> be_ok()
               |> be_some()
               |> be_equal("1 year 2 mons 3 days 01:02:03.000004")
@@ -1707,7 +1701,7 @@ pub fn tests() -> TestSuite {
               // Act and assert
               Some("1 year 2 mons 3 days 01:02:03.000004")
               |> should
-              |> read_on_server(sessions, codec.interval, "interval")
+              |> read_on_server(sessions, interval, "interval")
               |> be_ok()
               |> be_equal(Interval(14, 3, 3_723_000_004))
               |> or_fail_with(
@@ -1719,7 +1713,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Interval(-1, -2, -3_000_000)
             |> should
-            |> write_on_server(sessions, codec.interval, "interval")
+            |> write_on_server(sessions, interval, "interval")
             |> be_ok()
             |> be_some()
             |> be_equal("-1 mons -2 days -00:00:03")
@@ -1731,7 +1725,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("-1 mons -2 days -00:00:03")
             |> should
-            |> read_on_server(sessions, codec.interval, "interval")
+            |> read_on_server(sessions, interval, "interval")
             |> be_ok()
             |> be_equal(Interval(-1, -2, -3_000_000))
             |> or_fail_with(
@@ -1742,7 +1736,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Interval(0, 0, 0)
             |> should
-            |> write_on_server(sessions, codec.interval, "interval")
+            |> write_on_server(sessions, interval, "interval")
             |> be_ok()
             |> be_some()
             |> be_equal("00:00:00")
@@ -1752,7 +1746,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("00:00:00")
             |> should
-            |> read_on_server(sessions, codec.interval, "interval")
+            |> read_on_server(sessions, interval, "interval")
             |> be_ok()
             |> be_equal(Interval(0, 0, 0))
             |> or_fail_with(
@@ -1765,11 +1759,7 @@ pub fn tests() -> TestSuite {
               // Act and assert
               Finite(Interval(14, 3, 3_723_000_004))
               |> should
-              |> write_on_server(
-                sessions,
-                codec.interval_or_infinite,
-                "interval",
-              )
+              |> write_on_server(sessions, interval_or_infinite, "interval")
               |> be_ok()
               |> be_some()
               |> be_equal("1 year 2 mons 3 days 01:02:03.000004")
@@ -1784,11 +1774,7 @@ pub fn tests() -> TestSuite {
               // Act and assert
               Some("1 year 2 mons 3 days 01:02:03.000004")
               |> should
-              |> read_on_server(
-                sessions,
-                codec.interval_or_infinite,
-                "interval",
-              )
+              |> read_on_server(sessions, interval_or_infinite, "interval")
               |> be_ok()
               |> be_equal(Finite(Interval(14, 3, 3_723_000_004)))
               |> or_fail_with(
@@ -1801,7 +1787,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             IpNetwork(Ipv4(192, 168, 0, 1), 32)
             |> should
-            |> write_on_server(sessions, codec.ip_network, "inet")
+            |> write_on_server(sessions, ip_network, "inet")
             |> be_ok()
             |> be_some()
             |> be_equal("192.168.0.1/32")
@@ -1811,7 +1797,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("192.168.0.1/32")
             |> should
-            |> read_on_server(sessions, codec.ip_network, "inet")
+            |> read_on_server(sessions, ip_network, "inet")
             |> be_ok()
             |> be_equal(IpNetwork(Ipv4(192, 168, 0, 1), 32))
             |> or_fail_with(
@@ -1822,7 +1808,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             IpNetwork(Ipv4(10, 1, 2, 3), 8)
             |> should
-            |> write_on_server(sessions, codec.ip_network, "inet")
+            |> write_on_server(sessions, ip_network, "inet")
             |> be_ok()
             |> be_some()
             |> be_equal("10.1.2.3/8")
@@ -1832,7 +1818,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("10.1.2.3/8")
             |> should
-            |> read_on_server(sessions, codec.ip_network, "inet")
+            |> read_on_server(sessions, ip_network, "inet")
             |> be_ok()
             |> be_equal(IpNetwork(Ipv4(10, 1, 2, 3), 8))
             |> or_fail_with(
@@ -1843,7 +1829,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             IpNetwork(Ipv6(0, 0, 0, 0, 0, 0, 0, 1), 128)
             |> should
-            |> write_on_server(sessions, codec.ip_network, "inet")
+            |> write_on_server(sessions, ip_network, "inet")
             |> be_ok()
             |> be_some()
             |> be_equal("::1/128")
@@ -1853,7 +1839,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("::1/128")
             |> should
-            |> read_on_server(sessions, codec.ip_network, "inet")
+            |> read_on_server(sessions, ip_network, "inet")
             |> be_ok()
             |> be_equal(IpNetwork(Ipv6(0, 0, 0, 0, 0, 0, 0, 1), 128))
             |> or_fail_with(
@@ -1864,7 +1850,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             IpNetwork(Ipv6(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1), 64)
             |> should
-            |> write_on_server(sessions, codec.ip_network, "inet")
+            |> write_on_server(sessions, ip_network, "inet")
             |> be_ok()
             |> be_some()
             |> be_equal("2001:db8::1/64")
@@ -1874,7 +1860,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("2001:db8::1/64")
             |> should
-            |> read_on_server(sessions, codec.ip_network, "inet")
+            |> read_on_server(sessions, ip_network, "inet")
             |> be_ok()
             |> be_equal(IpNetwork(Ipv6(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1), 64))
             |> or_fail_with(
@@ -1885,7 +1871,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             IpNetwork(Ipv4(10, 0, 0, 0), 8)
             |> should
-            |> write_on_server(sessions, codec.ip_network, "cidr")
+            |> write_on_server(sessions, ip_network, "cidr")
             |> be_ok()
             |> be_some()
             |> be_equal("10.0.0.0/8")
@@ -1895,7 +1881,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("10.0.0.0/8")
             |> should
-            |> read_on_server(sessions, codec.ip_network, "cidr")
+            |> read_on_server(sessions, ip_network, "cidr")
             |> be_ok()
             |> be_equal(IpNetwork(Ipv4(10, 0, 0, 0), 8))
             |> or_fail_with(
@@ -1906,7 +1892,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             IpNetwork(Ipv4(192, 168, 0, 1), 32)
             |> should
-            |> write_on_server(sessions, codec.ip_network, "cidr")
+            |> write_on_server(sessions, ip_network, "cidr")
             |> be_ok()
             |> be_some()
             |> be_equal("192.168.0.1/32")
@@ -1916,7 +1902,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("192.168.0.1/32")
             |> should
-            |> read_on_server(sessions, codec.ip_network, "cidr")
+            |> read_on_server(sessions, ip_network, "cidr")
             |> be_ok()
             |> be_equal(IpNetwork(Ipv4(192, 168, 0, 1), 32))
             |> or_fail_with(
@@ -1927,7 +1913,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             IpNetwork(Ipv6(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0), 32)
             |> should
-            |> write_on_server(sessions, codec.ip_network, "cidr")
+            |> write_on_server(sessions, ip_network, "cidr")
             |> be_ok()
             |> be_some()
             |> be_equal("2001:db8::/32")
@@ -1937,7 +1923,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("2001:db8::/32")
             |> should
-            |> read_on_server(sessions, codec.ip_network, "cidr")
+            |> read_on_server(sessions, ip_network, "cidr")
             |> be_ok()
             |> be_equal(IpNetwork(Ipv6(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0), 32))
             |> or_fail_with(
@@ -1946,10 +1932,10 @@ pub fn tests() -> TestSuite {
           }),
           it("writes macaddr 08:00:2b:01:02:03", fn(sessions) {
             // Act and assert
-            network.parse_mac_address("08:00:2b:01:02:03")
+            parse_mac_address("08:00:2b:01:02:03")
             |> should
             |> be_ok()
-            |> write_on_server(sessions, codec.mac_address, "macaddr")
+            |> write_on_server(sessions, mac_address, "macaddr")
             |> be_ok()
             |> be_some()
             |> be_equal("08:00:2b:01:02:03")
@@ -1961,7 +1947,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("08:00:2b:01:02:03")
             |> should
-            |> read_on_server(sessions, codec.mac_address, "macaddr")
+            |> read_on_server(sessions, mac_address, "macaddr")
             |> be_ok()
             |> have_mac_address_text()
             |> be_equal("08:00:2b:01:02:03")
@@ -1971,10 +1957,10 @@ pub fn tests() -> TestSuite {
           }),
           it("writes macaddr8 08:00:2b:01:02:03:04:05", fn(sessions) {
             // Act and assert
-            network.parse_mac_address("08:00:2b:01:02:03:04:05")
+            parse_mac_address("08:00:2b:01:02:03:04:05")
             |> should
             |> be_ok()
-            |> write_on_server(sessions, codec.mac_address, "macaddr8")
+            |> write_on_server(sessions, mac_address, "macaddr8")
             |> be_ok()
             |> be_some()
             |> be_equal("08:00:2b:01:02:03:04:05")
@@ -1986,7 +1972,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("08:00:2b:01:02:03:04:05")
             |> should
-            |> read_on_server(sessions, codec.mac_address, "macaddr8")
+            |> read_on_server(sessions, mac_address, "macaddr8")
             |> be_ok()
             |> have_mac_address_text()
             |> be_equal("08:00:2b:01:02:03:04:05")
@@ -1998,7 +1984,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             <<0b10101010>>
             |> should
-            |> write_on_server(sessions, codec.bit_string, "bit(8)")
+            |> write_on_server(sessions, bit_string, "bit(8)")
             |> be_ok()
             |> be_some()
             |> be_equal("10101010")
@@ -2008,7 +1994,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("10101010")
             |> should
-            |> read_on_server(sessions, codec.bit_string, "bit(8)")
+            |> read_on_server(sessions, bit_string, "bit(8)")
             |> be_ok()
             |> be_equal(<<0b10101010>>)
             |> or_fail_with(
@@ -2019,7 +2005,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             <<5:size(3)>>
             |> should
-            |> write_on_server(sessions, codec.bit_string, "bit(3)")
+            |> write_on_server(sessions, bit_string, "bit(3)")
             |> be_ok()
             |> be_some()
             |> be_equal("101")
@@ -2029,7 +2015,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("101")
             |> should
-            |> read_on_server(sessions, codec.bit_string, "bit(3)")
+            |> read_on_server(sessions, bit_string, "bit(3)")
             |> be_ok()
             |> be_equal(<<5:size(3)>>)
             |> or_fail_with(
@@ -2040,7 +2026,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             <<1:size(1), 0:size(10)>>
             |> should
-            |> write_on_server(sessions, codec.bit_string, "varbit")
+            |> write_on_server(sessions, bit_string, "varbit")
             |> be_ok()
             |> be_some()
             |> be_equal("10000000000")
@@ -2050,7 +2036,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("10000000000")
             |> should
-            |> read_on_server(sessions, codec.bit_string, "varbit")
+            |> read_on_server(sessions, bit_string, "varbit")
             |> be_ok()
             |> be_equal(<<1:size(1), 0:size(10)>>)
             |> or_fail_with(
@@ -2061,7 +2047,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             <<>>
             |> should
-            |> write_on_server(sessions, codec.bit_string, "varbit")
+            |> write_on_server(sessions, bit_string, "varbit")
             |> be_ok()
             |> be_some()
             |> be_equal("")
@@ -2071,7 +2057,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("")
             |> should
-            |> read_on_server(sessions, codec.bit_string, "varbit")
+            |> read_on_server(sessions, bit_string, "varbit")
             |> be_ok()
             |> be_equal(<<>>)
             |> or_fail_with(
@@ -2125,7 +2111,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Point(1.5, -2.0)
             |> should
-            |> write_on_server(sessions, codec.point, "point")
+            |> write_on_server(sessions, point, "point")
             |> be_ok()
             |> be_some()
             |> be_equal("(1.5,-2)")
@@ -2135,7 +2121,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("(1.5,-2)")
             |> should
-            |> read_on_server(sessions, codec.point, "point")
+            |> read_on_server(sessions, point, "point")
             |> be_ok()
             |> be_equal(Point(1.5, -2.0))
             |> or_fail_with(
@@ -2146,7 +2132,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Line(1.0, -1.0, 0.0)
             |> should
-            |> write_on_server(sessions, codec.line, "line")
+            |> write_on_server(sessions, line, "line")
             |> be_ok()
             |> be_some()
             |> be_equal("{1,-1,0}")
@@ -2156,7 +2142,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("{1,-1,0}")
             |> should
-            |> read_on_server(sessions, codec.line, "line")
+            |> read_on_server(sessions, line, "line")
             |> be_ok()
             |> be_equal(Line(1.0, -1.0, 0.0))
             |> or_fail_with(
@@ -2167,7 +2153,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             LineSegment(Point(0.0, 0.0), Point(1.0, 1.0))
             |> should
-            |> write_on_server(sessions, codec.line_segment, "lseg")
+            |> write_on_server(sessions, line_segment, "lseg")
             |> be_ok()
             |> be_some()
             |> be_equal("[(0,0),(1,1)]")
@@ -2177,7 +2163,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("[(0,0),(1,1)]")
             |> should
-            |> read_on_server(sessions, codec.line_segment, "lseg")
+            |> read_on_server(sessions, line_segment, "lseg")
             |> be_ok()
             |> be_equal(LineSegment(Point(0.0, 0.0), Point(1.0, 1.0)))
             |> or_fail_with(
@@ -2188,7 +2174,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Box(Point(2.0, 3.0), Point(0.0, 1.0))
             |> should
-            |> write_on_server(sessions, codec.box, "box")
+            |> write_on_server(sessions, box, "box")
             |> be_ok()
             |> be_some()
             |> be_equal("(2,3),(0,1)")
@@ -2198,7 +2184,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("(2,3),(0,1)")
             |> should
-            |> read_on_server(sessions, codec.box, "box")
+            |> read_on_server(sessions, box, "box")
             |> be_ok()
             |> be_equal(Box(Point(2.0, 3.0), Point(0.0, 1.0)))
             |> or_fail_with(
@@ -2209,7 +2195,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Box(Point(0.0, 1.0), Point(2.0, 3.0))
             |> should
-            |> write_on_server(sessions, codec.box, "box")
+            |> write_on_server(sessions, box, "box")
             |> be_ok()
             |> be_some()
             |> be_equal("(2,3),(0,1)")
@@ -2219,7 +2205,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("(2,3),(0,1)")
             |> should
-            |> read_on_server(sessions, codec.box, "box")
+            |> read_on_server(sessions, box, "box")
             |> be_ok()
             |> be_equal(Box(Point(2.0, 3.0), Point(0.0, 1.0)))
             |> or_fail_with(
@@ -2230,7 +2216,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Path(True, [Point(0.0, 0.0), Point(1.0, 1.0), Point(2.0, 0.0)])
             |> should
-            |> write_on_server(sessions, codec.path, "path")
+            |> write_on_server(sessions, path, "path")
             |> be_ok()
             |> be_some()
             |> be_equal("[(0,0),(1,1),(2,0)]")
@@ -2242,7 +2228,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("[(0,0),(1,1),(2,0)]")
             |> should
-            |> read_on_server(sessions, codec.path, "path")
+            |> read_on_server(sessions, path, "path")
             |> be_ok()
             |> be_equal(
               Path(True, [Point(0.0, 0.0), Point(1.0, 1.0), Point(2.0, 0.0)]),
@@ -2255,7 +2241,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Path(False, [Point(0.0, 0.0), Point(1.0, 1.0), Point(2.0, 0.0)])
             |> should
-            |> write_on_server(sessions, codec.path, "path")
+            |> write_on_server(sessions, path, "path")
             |> be_ok()
             |> be_some()
             |> be_equal("((0,0),(1,1),(2,0))")
@@ -2267,7 +2253,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("((0,0),(1,1),(2,0))")
             |> should
-            |> read_on_server(sessions, codec.path, "path")
+            |> read_on_server(sessions, path, "path")
             |> be_ok()
             |> be_equal(
               Path(False, [Point(0.0, 0.0), Point(1.0, 1.0), Point(2.0, 0.0)]),
@@ -2280,7 +2266,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Polygon([Point(0.0, 0.0), Point(1.0, 1.0), Point(1.0, 0.0)])
             |> should
-            |> write_on_server(sessions, codec.polygon, "polygon")
+            |> write_on_server(sessions, polygon, "polygon")
             |> be_ok()
             |> be_some()
             |> be_equal("((0,0),(1,1),(1,0))")
@@ -2292,7 +2278,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("((0,0),(1,1),(1,0))")
             |> should
-            |> read_on_server(sessions, codec.polygon, "polygon")
+            |> read_on_server(sessions, polygon, "polygon")
             |> be_ok()
             |> be_equal(
               Polygon([Point(0.0, 0.0), Point(1.0, 1.0), Point(1.0, 0.0)]),
@@ -2305,7 +2291,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Circle(Point(0.5, 0.0), 1.5)
             |> should
-            |> write_on_server(sessions, codec.circle, "circle")
+            |> write_on_server(sessions, circle, "circle")
             |> be_ok()
             |> be_some()
             |> be_equal("<(0.5,0),1.5>")
@@ -2315,7 +2301,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("<(0.5,0),1.5>")
             |> should
-            |> read_on_server(sessions, codec.circle, "circle")
+            |> read_on_server(sessions, circle, "circle")
             |> be_ok()
             |> be_equal(Circle(Point(0.5, 0.0), 1.5))
             |> or_fail_with(
@@ -2325,9 +2311,9 @@ pub fn tests() -> TestSuite {
           // The ranges and multiranges.
           it("writes int4range [1,10)", fn(sessions) {
             // Act and assert
-            range.Range(Inclusive(1), Exclusive(10))
+            Range(Inclusive(1), Exclusive(10))
             |> should
-            |> write_on_server(sessions, codec.range(codec.int), "int4range")
+            |> write_on_server(sessions, codec.range(int), "int4range")
             |> be_ok()
             |> be_some()
             |> be_equal("[1,10)")
@@ -2337,18 +2323,18 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("[1,10)")
             |> should
-            |> read_on_server(sessions, codec.range(codec.int), "int4range")
+            |> read_on_server(sessions, codec.range(int), "int4range")
             |> be_ok()
-            |> be_equal(range.Range(Inclusive(1), Exclusive(10)))
+            |> be_equal(Range(Inclusive(1), Exclusive(10)))
             |> or_fail_with(
               "Expected the int4range [1,10) to read as its Gleam value",
             )
           }),
           it("writes int4range [1,6)", fn(sessions) {
             // Act and assert
-            range.Range(Exclusive(0), Inclusive(5))
+            Range(Exclusive(0), Inclusive(5))
             |> should
-            |> write_on_server(sessions, codec.range(codec.int), "int4range")
+            |> write_on_server(sessions, codec.range(int), "int4range")
             |> be_ok()
             |> be_some()
             |> be_equal("[1,6)")
@@ -2358,18 +2344,18 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("[1,6)")
             |> should
-            |> read_on_server(sessions, codec.range(codec.int), "int4range")
+            |> read_on_server(sessions, codec.range(int), "int4range")
             |> be_ok()
-            |> be_equal(range.Range(Inclusive(1), Exclusive(6)))
+            |> be_equal(Range(Inclusive(1), Exclusive(6)))
             |> or_fail_with(
               "Expected the int4range [1,6) to read as its Gleam value",
             )
           }),
           it("writes int4range (,5)", fn(sessions) {
             // Act and assert
-            range.Range(Unbounded, Exclusive(5))
+            Range(Unbounded, Exclusive(5))
             |> should
-            |> write_on_server(sessions, codec.range(codec.int), "int4range")
+            |> write_on_server(sessions, codec.range(int), "int4range")
             |> be_ok()
             |> be_some()
             |> be_equal("(,5)")
@@ -2379,18 +2365,18 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("(,5)")
             |> should
-            |> read_on_server(sessions, codec.range(codec.int), "int4range")
+            |> read_on_server(sessions, codec.range(int), "int4range")
             |> be_ok()
-            |> be_equal(range.Range(Unbounded, Exclusive(5)))
+            |> be_equal(Range(Unbounded, Exclusive(5)))
             |> or_fail_with(
               "Expected the int4range (,5) to read as its Gleam value",
             )
           }),
           it("writes int8range [-3,)", fn(sessions) {
             // Act and assert
-            range.Range(Inclusive(-3), Unbounded)
+            Range(Inclusive(-3), Unbounded)
             |> should
-            |> write_on_server(sessions, codec.range(codec.int), "int8range")
+            |> write_on_server(sessions, codec.range(int), "int8range")
             |> be_ok()
             |> be_some()
             |> be_equal("[-3,)")
@@ -2400,9 +2386,9 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("[-3,)")
             |> should
-            |> read_on_server(sessions, codec.range(codec.int), "int8range")
+            |> read_on_server(sessions, codec.range(int), "int8range")
             |> be_ok()
-            |> be_equal(range.Range(Inclusive(-3), Unbounded))
+            |> be_equal(Range(Inclusive(-3), Unbounded))
             |> or_fail_with(
               "Expected the int8range [-3,) to read as its Gleam value",
             )
@@ -2411,7 +2397,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             EmptyRange
             |> should
-            |> write_on_server(sessions, codec.range(codec.int), "int4range")
+            |> write_on_server(sessions, codec.range(int), "int4range")
             |> be_ok()
             |> be_some()
             |> be_equal("empty")
@@ -2421,7 +2407,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("empty")
             |> should
-            |> read_on_server(sessions, codec.range(codec.int), "int4range")
+            |> read_on_server(sessions, codec.range(int), "int4range")
             |> be_ok()
             |> be_equal(EmptyRange)
             |> or_fail_with(
@@ -2430,9 +2416,9 @@ pub fn tests() -> TestSuite {
           }),
           it("writes numrange [1.5,2.50]", fn(sessions) {
             // Act and assert
-            range.Range(Inclusive("1.5"), Inclusive("2.50"))
+            Range(Inclusive("1.5"), Inclusive("2.50"))
             |> should
-            |> write_on_server(sessions, codec.range(codec.numeric), "numrange")
+            |> write_on_server(sessions, codec.range(numeric), "numrange")
             |> be_ok()
             |> be_some()
             |> be_equal("[1.5,2.50]")
@@ -2442,9 +2428,9 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("[1.5,2.50]")
             |> should
-            |> read_on_server(sessions, codec.range(codec.numeric), "numrange")
+            |> read_on_server(sessions, codec.range(numeric), "numrange")
             |> be_ok()
-            |> be_equal(range.Range(Inclusive("1.5"), Inclusive("2.50")))
+            |> be_equal(Range(Inclusive("1.5"), Inclusive("2.50")))
             |> or_fail_with(
               "Expected the numrange [1.5,2.50] to read as its Gleam value",
             )
@@ -2453,16 +2439,16 @@ pub fn tests() -> TestSuite {
             "writes tsrange [\"2024-01-01 00:00:00\",\"2024-01-02 12:00:00\")",
             fn(sessions) {
               // Act and assert
-              range.Range(
-                Inclusive(timestamp.from_calendar(
+              Range(
+                Inclusive(from_calendar(
                   date: Date(2024, January, 1),
                   time: TimeOfDay(0, 0, 0, 0),
-                  offset: duration.seconds(0),
+                  offset: seconds(0),
                 )),
-                Exclusive(timestamp.from_calendar(
+                Exclusive(from_calendar(
                   date: Date(2024, January, 2),
                   time: TimeOfDay(12, 0, 0, 0),
-                  offset: duration.seconds(0),
+                  offset: seconds(0),
                 )),
               )
               |> should
@@ -2491,16 +2477,16 @@ pub fn tests() -> TestSuite {
                 "tsrange",
               )
               |> be_ok()
-              |> be_equal(range.Range(
-                Inclusive(timestamp.from_calendar(
+              |> be_equal(Range(
+                Inclusive(from_calendar(
                   date: Date(2024, January, 1),
                   time: TimeOfDay(0, 0, 0, 0),
-                  offset: duration.seconds(0),
+                  offset: seconds(0),
                 )),
-                Exclusive(timestamp.from_calendar(
+                Exclusive(from_calendar(
                   date: Date(2024, January, 2),
                   time: TimeOfDay(12, 0, 0, 0),
-                  offset: duration.seconds(0),
+                  offset: seconds(0),
                 )),
               ))
               |> or_fail_with(
@@ -2510,18 +2496,18 @@ pub fn tests() -> TestSuite {
           ),
           it("writes tstzrange [\"2024-01-01 00:00:00+00\",)", fn(sessions) {
             // Act and assert
-            range.Range(
-              Inclusive(timestamp.from_calendar(
+            Range(
+              Inclusive(from_calendar(
                 date: Date(2024, January, 1),
                 time: TimeOfDay(0, 0, 0, 0),
-                offset: duration.seconds(0),
+                offset: seconds(0),
               )),
               Unbounded,
             )
             |> should
             |> write_on_server(
               sessions,
-              codec.range(codec.timestamp_with_time_zone),
+              codec.range(timestamp_with_time_zone),
               "tstzrange",
             )
             |> be_ok()
@@ -2537,15 +2523,15 @@ pub fn tests() -> TestSuite {
             |> should
             |> read_on_server(
               sessions,
-              codec.range(codec.timestamp_with_time_zone),
+              codec.range(timestamp_with_time_zone),
               "tstzrange",
             )
             |> be_ok()
-            |> be_equal(range.Range(
-              Inclusive(timestamp.from_calendar(
+            |> be_equal(Range(
+              Inclusive(from_calendar(
                 date: Date(2024, January, 1),
                 time: TimeOfDay(0, 0, 0, 0),
-                offset: duration.seconds(0),
+                offset: seconds(0),
               )),
               Unbounded,
             ))
@@ -2555,12 +2541,12 @@ pub fn tests() -> TestSuite {
           }),
           it("writes daterange [2024-01-01,2024-02-01)", fn(sessions) {
             // Act and assert
-            range.Range(
+            Range(
               Inclusive(Date(2024, January, 1)),
               Exclusive(Date(2024, February, 1)),
             )
             |> should
-            |> write_on_server(sessions, codec.range(codec.date), "daterange")
+            |> write_on_server(sessions, codec.range(date), "daterange")
             |> be_ok()
             |> be_some()
             |> be_equal("[2024-01-01,2024-02-01)")
@@ -2572,9 +2558,9 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("[2024-01-01,2024-02-01)")
             |> should
-            |> read_on_server(sessions, codec.range(codec.date), "daterange")
+            |> read_on_server(sessions, codec.range(date), "daterange")
             |> be_ok()
-            |> be_equal(range.Range(
+            |> be_equal(Range(
               Inclusive(Date(2024, January, 1)),
               Exclusive(Date(2024, February, 1)),
             ))
@@ -2585,15 +2571,11 @@ pub fn tests() -> TestSuite {
           it("writes int4multirange {[1,3),[5,7)}", fn(sessions) {
             // Act and assert
             [
-              range.Range(Inclusive(1), Exclusive(3)),
-              range.Range(Inclusive(5), Exclusive(7)),
+              Range(Inclusive(1), Exclusive(3)),
+              Range(Inclusive(5), Exclusive(7)),
             ]
             |> should
-            |> write_on_server(
-              sessions,
-              codec.multirange(codec.int),
-              "int4multirange",
-            )
+            |> write_on_server(sessions, multirange(int), "int4multirange")
             |> be_ok()
             |> be_some()
             |> be_equal("{[1,3),[5,7)}")
@@ -2605,15 +2587,11 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("{[1,3),[5,7)}")
             |> should
-            |> read_on_server(
-              sessions,
-              codec.multirange(codec.int),
-              "int4multirange",
-            )
+            |> read_on_server(sessions, multirange(int), "int4multirange")
             |> be_ok()
             |> be_equal([
-              range.Range(Inclusive(1), Exclusive(3)),
-              range.Range(Inclusive(5), Exclusive(7)),
+              Range(Inclusive(1), Exclusive(3)),
+              Range(Inclusive(5), Exclusive(7)),
             ])
             |> or_fail_with(
               "Expected the int4multirange {[1,3),[5,7)} to read as its Gleam value",
@@ -2622,15 +2600,11 @@ pub fn tests() -> TestSuite {
           it("writes int4multirange {[1,7)}", fn(sessions) {
             // Act and assert
             [
-              range.Range(Inclusive(5), Exclusive(7)),
-              range.Range(Inclusive(1), Exclusive(5)),
+              Range(Inclusive(5), Exclusive(7)),
+              Range(Inclusive(1), Exclusive(5)),
             ]
             |> should
-            |> write_on_server(
-              sessions,
-              codec.multirange(codec.int),
-              "int4multirange",
-            )
+            |> write_on_server(sessions, multirange(int), "int4multirange")
             |> be_ok()
             |> be_some()
             |> be_equal("{[1,7)}")
@@ -2642,13 +2616,9 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("{[1,7)}")
             |> should
-            |> read_on_server(
-              sessions,
-              codec.multirange(codec.int),
-              "int4multirange",
-            )
+            |> read_on_server(sessions, multirange(int), "int4multirange")
             |> be_ok()
-            |> be_equal([range.Range(Inclusive(1), Exclusive(7))])
+            |> be_equal([Range(Inclusive(1), Exclusive(7))])
             |> or_fail_with(
               "Expected the int4multirange {[1,7)} to read as its Gleam value",
             )
@@ -2657,11 +2627,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             []
             |> should
-            |> write_on_server(
-              sessions,
-              codec.multirange(codec.int),
-              "int4multirange",
-            )
+            |> write_on_server(sessions, multirange(int), "int4multirange")
             |> be_ok()
             |> be_some()
             |> be_equal("{}")
@@ -2671,11 +2637,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("{}")
             |> should
-            |> read_on_server(
-              sessions,
-              codec.multirange(codec.int),
-              "int4multirange",
-            )
+            |> read_on_server(sessions, multirange(int), "int4multirange")
             |> be_ok()
             |> be_equal([])
             |> or_fail_with(
@@ -2685,17 +2647,13 @@ pub fn tests() -> TestSuite {
           it("writes datemultirange {[2024-01-01,2024-01-05)}", fn(sessions) {
             // Act and assert
             [
-              range.Range(
+              Range(
                 Inclusive(Date(2024, January, 1)),
                 Exclusive(Date(2024, January, 5)),
               ),
             ]
             |> should
-            |> write_on_server(
-              sessions,
-              codec.multirange(codec.date),
-              "datemultirange",
-            )
+            |> write_on_server(sessions, multirange(date), "datemultirange")
             |> be_ok()
             |> be_some()
             |> be_equal("{[2024-01-01,2024-01-05)}")
@@ -2707,14 +2665,10 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("{[2024-01-01,2024-01-05)}")
             |> should
-            |> read_on_server(
-              sessions,
-              codec.multirange(codec.date),
-              "datemultirange",
-            )
+            |> read_on_server(sessions, multirange(date), "datemultirange")
             |> be_ok()
             |> be_equal([
-              range.Range(
+              Range(
                 Inclusive(Date(2024, January, 1)),
                 Exclusive(Date(2024, January, 5)),
               ),
@@ -2732,7 +2686,7 @@ pub fn tests() -> TestSuite {
               Lexeme("fat", [#(2, WeightD), #(3, WeightD)]),
             ]
             |> should
-            |> write_on_server(sessions, codec.text_search_vector, "tsvector")
+            |> write_on_server(sessions, text_search_vector, "tsvector")
             |> be_ok()
             |> be_some()
             |> be_equal("'a':1A 'cat' 'fat':2,3")
@@ -2744,7 +2698,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("'a':1A 'cat' 'fat':2,3")
             |> should
-            |> read_on_server(sessions, codec.text_search_vector, "tsvector")
+            |> read_on_server(sessions, text_search_vector, "tsvector")
             |> be_ok()
             |> be_equal([
               Lexeme("a", [#(1, WeightA)]),
@@ -2759,7 +2713,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             [Lexeme("it's", [#(16_383, WeightB)])]
             |> should
-            |> write_on_server(sessions, codec.text_search_vector, "tsvector")
+            |> write_on_server(sessions, text_search_vector, "tsvector")
             |> be_ok()
             |> be_some()
             |> be_equal("'it''s':16383B")
@@ -2771,7 +2725,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("'it''s':16383B")
             |> should
-            |> read_on_server(sessions, codec.text_search_vector, "tsvector")
+            |> read_on_server(sessions, text_search_vector, "tsvector")
             |> be_ok()
             |> be_equal([Lexeme("it's", [#(16_383, WeightB)])])
             |> or_fail_with(
@@ -2782,7 +2736,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             []
             |> should
-            |> write_on_server(sessions, codec.text_search_vector, "tsvector")
+            |> write_on_server(sessions, text_search_vector, "tsvector")
             |> be_ok()
             |> be_some()
             |> be_equal("")
@@ -2792,7 +2746,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("")
             |> should
-            |> read_on_server(sessions, codec.text_search_vector, "tsvector")
+            |> read_on_server(sessions, text_search_vector, "tsvector")
             |> be_ok()
             |> be_equal([])
             |> or_fail_with(
@@ -2806,7 +2760,7 @@ pub fn tests() -> TestSuite {
               Or(Term("rat", [], False), Term("cat", [], False)),
             )
             |> should
-            |> write_on_server(sessions, codec.text_search_query, "tsquery")
+            |> write_on_server(sessions, text_search_query, "tsquery")
             |> be_ok()
             |> be_some()
             |> be_equal("'fat' & ( 'rat' | 'cat' )")
@@ -2818,7 +2772,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("'fat' & ( 'rat' | 'cat' )")
             |> should
-            |> read_on_server(sessions, codec.text_search_query, "tsquery")
+            |> read_on_server(sessions, text_search_query, "tsquery")
             |> be_ok()
             |> be_equal(And(
               Term("fat", [], False),
@@ -2832,7 +2786,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Term("sup", [WeightA, WeightB], True)
             |> should
-            |> write_on_server(sessions, codec.text_search_query, "tsquery")
+            |> write_on_server(sessions, text_search_query, "tsquery")
             |> be_ok()
             |> be_some()
             |> be_equal("'sup':*AB")
@@ -2842,7 +2796,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("'sup':*AB")
             |> should
-            |> read_on_server(sessions, codec.text_search_query, "tsquery")
+            |> read_on_server(sessions, text_search_query, "tsquery")
             |> be_ok()
             |> be_equal(Term("sup", [WeightA, WeightB], True))
             |> or_fail_with(
@@ -2853,7 +2807,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Not(Term("a", [], False))
             |> should
-            |> write_on_server(sessions, codec.text_search_query, "tsquery")
+            |> write_on_server(sessions, text_search_query, "tsquery")
             |> be_ok()
             |> be_some()
             |> be_equal("!'a'")
@@ -2863,7 +2817,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("!'a'")
             |> should
-            |> read_on_server(sessions, codec.text_search_query, "tsquery")
+            |> read_on_server(sessions, text_search_query, "tsquery")
             |> be_ok()
             |> be_equal(Not(Term("a", [], False)))
             |> or_fail_with(
@@ -2874,7 +2828,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Phrase(1, Term("a", [], False), Term("b", [], False))
             |> should
-            |> write_on_server(sessions, codec.text_search_query, "tsquery")
+            |> write_on_server(sessions, text_search_query, "tsquery")
             |> be_ok()
             |> be_some()
             |> be_equal("'a' <-> 'b'")
@@ -2884,7 +2838,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("'a' <-> 'b'")
             |> should
-            |> read_on_server(sessions, codec.text_search_query, "tsquery")
+            |> read_on_server(sessions, text_search_query, "tsquery")
             |> be_ok()
             |> be_equal(Phrase(1, Term("a", [], False), Term("b", [], False)))
             |> or_fail_with(
@@ -2895,7 +2849,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Phrase(3, Term("a", [], False), Term("b", [], False))
             |> should
-            |> write_on_server(sessions, codec.text_search_query, "tsquery")
+            |> write_on_server(sessions, text_search_query, "tsquery")
             |> be_ok()
             |> be_some()
             |> be_equal("'a' <3> 'b'")
@@ -2905,7 +2859,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("'a' <3> 'b'")
             |> should
-            |> read_on_server(sessions, codec.text_search_query, "tsquery")
+            |> read_on_server(sessions, text_search_query, "tsquery")
             |> be_ok()
             |> be_equal(Phrase(3, Term("a", [], False), Term("b", [], False)))
             |> or_fail_with(
@@ -2914,7 +2868,7 @@ pub fn tests() -> TestSuite {
           }),
           it("writes vector [1,2.5,-3]", fn(sessions) {
             // Act and assert
-            vector.list_to_vector([1.0, 2.5, -3.0])
+            list_to_vector([1.0, 2.5, -3.0])
             |> should
             |> be_ok()
             |> write_on_server(sessions, codec.vector, "vector")
@@ -2937,7 +2891,7 @@ pub fn tests() -> TestSuite {
           }),
           it("writes vector [0.1]", fn(sessions) {
             // Act and assert
-            vector.list_to_vector([0.1])
+            list_to_vector([0.1])
             |> should
             |> be_ok()
             |> write_on_server(sessions, codec.vector, "vector")
@@ -2960,10 +2914,10 @@ pub fn tests() -> TestSuite {
           }),
           it("writes halfvec [1,2.5,-3]", fn(sessions) {
             // Act and assert
-            vector.list_to_half_vector([1.0, 2.5, -3.0])
+            list_to_half_vector([1.0, 2.5, -3.0])
             |> should
             |> be_ok()
-            |> write_on_server(sessions, codec.half_vector, "halfvec")
+            |> write_on_server(sessions, half_vector, "halfvec")
             |> be_ok()
             |> be_some()
             |> be_equal("[1,2.5,-3]")
@@ -2973,7 +2927,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("[1,2.5,-3]")
             |> should
-            |> read_on_server(sessions, codec.half_vector, "halfvec")
+            |> read_on_server(sessions, half_vector, "halfvec")
             |> be_ok()
             |> have_half_vector_floats()
             |> be_equal([1.0, 2.5, -3.0])
@@ -2983,10 +2937,10 @@ pub fn tests() -> TestSuite {
           }),
           it("writes halfvec [65504]", fn(sessions) {
             // Act and assert
-            vector.list_to_half_vector([65_504.0])
+            list_to_half_vector([65_504.0])
             |> should
             |> be_ok()
-            |> write_on_server(sessions, codec.half_vector, "halfvec")
+            |> write_on_server(sessions, half_vector, "halfvec")
             |> be_ok()
             |> be_some()
             |> be_equal("[65504]")
@@ -2996,7 +2950,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("[65504]")
             |> should
-            |> read_on_server(sessions, codec.half_vector, "halfvec")
+            |> read_on_server(sessions, half_vector, "halfvec")
             |> be_ok()
             |> have_half_vector_floats()
             |> be_equal([65_504.0])
@@ -3006,13 +2960,10 @@ pub fn tests() -> TestSuite {
           }),
           it("writes sparsevec {1:1.5,3:-2}/5", fn(sessions) {
             // Act and assert
-            vector.dict_to_sparse_vector(
-              5,
-              dict.from_list([#(0, 1.5), #(2, -2.0)]),
-            )
+            dict_to_sparse_vector(5, from_list([#(0, 1.5), #(2, -2.0)]))
             |> should
             |> be_ok()
-            |> write_on_server(sessions, codec.sparse_vector, "sparsevec")
+            |> write_on_server(sessions, sparse_vector, "sparsevec")
             |> be_ok()
             |> be_some()
             |> be_equal("{1:1.5,3:-2}/5")
@@ -3024,20 +2975,20 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("{1:1.5,3:-2}/5")
             |> should
-            |> read_on_server(sessions, codec.sparse_vector, "sparsevec")
+            |> read_on_server(sessions, sparse_vector, "sparsevec")
             |> be_ok()
             |> have_sparse_vector_parts()
-            |> be_equal(#(5, dict.from_list([#(0, 1.5), #(2, -2.0)])))
+            |> be_equal(#(5, from_list([#(0, 1.5), #(2, -2.0)])))
             |> or_fail_with(
               "Expected the sparsevec {1:1.5,3:-2}/5 to read as its Gleam value",
             )
           }),
           it("writes sparsevec {}/3", fn(sessions) {
             // Act and assert
-            vector.dict_to_sparse_vector(3, dict.from_list([]))
+            dict_to_sparse_vector(3, from_list([]))
             |> should
             |> be_ok()
-            |> write_on_server(sessions, codec.sparse_vector, "sparsevec")
+            |> write_on_server(sessions, sparse_vector, "sparsevec")
             |> be_ok()
             |> be_some()
             |> be_equal("{}/3")
@@ -3047,10 +2998,10 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("{}/3")
             |> should
-            |> read_on_server(sessions, codec.sparse_vector, "sparsevec")
+            |> read_on_server(sessions, sparse_vector, "sparsevec")
             |> be_ok()
             |> have_sparse_vector_parts()
-            |> be_equal(#(3, dict.from_list([])))
+            |> be_equal(#(3, from_list([])))
             |> or_fail_with(
               "Expected the sparsevec {}/3 to read as its Gleam value",
             )
@@ -3060,11 +3011,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Happy
             |> should
-            |> write_on_server(
-              sessions,
-              probe_types.mood_codec(),
-              "pg_temp.probe_mood",
-            )
+            |> write_on_server(sessions, mood_codec(), "pg_temp.probe_mood")
             |> be_ok()
             |> be_some()
             |> be_equal("happy")
@@ -3076,11 +3023,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("happy")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.mood_codec(),
-              "pg_temp.probe_mood",
-            )
+            |> read_on_server(sessions, mood_codec(), "pg_temp.probe_mood")
             |> be_ok()
             |> be_equal(Happy)
             |> or_fail_with(
@@ -3091,11 +3034,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Okay
             |> should
-            |> write_on_server(
-              sessions,
-              probe_types.mood_codec(),
-              "pg_temp.probe_mood",
-            )
+            |> write_on_server(sessions, mood_codec(), "pg_temp.probe_mood")
             |> be_ok()
             |> be_some()
             |> be_equal("ok")
@@ -3105,11 +3044,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("ok")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.mood_codec(),
-              "pg_temp.probe_mood",
-            )
+            |> read_on_server(sessions, mood_codec(), "pg_temp.probe_mood")
             |> be_ok()
             |> be_equal(Okay)
             |> or_fail_with(
@@ -3122,7 +3057,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> write_on_server(
               sessions,
-              probe_types.address_codec(),
+              address_codec(),
               "pg_temp.probe_address",
             )
             |> be_ok()
@@ -3138,7 +3073,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> read_on_server(
               sessions,
-              probe_types.address_codec(),
+              address_codec(),
               "pg_temp.probe_address",
             )
             |> be_ok()
@@ -3155,7 +3090,7 @@ pub fn tests() -> TestSuite {
               |> should
               |> write_on_server(
                 sessions,
-                probe_types.address_codec(),
+                address_codec(),
                 "pg_temp.probe_address",
               )
               |> be_ok()
@@ -3172,7 +3107,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> read_on_server(
               sessions,
-              probe_types.address_codec(),
+              address_codec(),
               "pg_temp.probe_address",
             )
             |> be_ok()
@@ -3185,7 +3120,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             7
             |> should
-            |> write_on_server(sessions, codec.int, "pg_temp.probe_positive")
+            |> write_on_server(sessions, int, "pg_temp.probe_positive")
             |> be_ok()
             |> be_some()
             |> be_equal("7")
@@ -3197,7 +3132,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("7")
             |> should
-            |> read_on_server(sessions, codec.int, "pg_temp.probe_positive")
+            |> read_on_server(sessions, int, "pg_temp.probe_positive")
             |> be_ok()
             |> be_equal(7)
             |> or_fail_with(
@@ -3209,11 +3144,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             [Some(1), None, Some(3)]
             |> should
-            |> write_on_server(
-              sessions,
-              codec.array(codec.nullable(codec.int)),
-              "int4[]",
-            )
+            |> write_on_server(sessions, array(nullable(int)), "int4[]")
             |> be_ok()
             |> be_some()
             |> be_equal("{1,NULL,3}")
@@ -3223,11 +3154,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("{1,NULL,3}")
             |> should
-            |> read_on_server(
-              sessions,
-              codec.array(codec.nullable(codec.int)),
-              "int4[]",
-            )
+            |> read_on_server(sessions, array(nullable(int)), "int4[]")
             |> be_ok()
             |> be_equal([Some(1), None, Some(3)])
             |> or_fail_with(
@@ -3238,7 +3165,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             []
             |> should
-            |> write_on_server(sessions, codec.array(codec.int), "int8[]")
+            |> write_on_server(sessions, array(int), "int8[]")
             |> be_ok()
             |> be_some()
             |> be_equal("{}")
@@ -3248,7 +3175,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("{}")
             |> should
-            |> read_on_server(sessions, codec.array(codec.int), "int8[]")
+            |> read_on_server(sessions, array(int), "int8[]")
             |> be_ok()
             |> be_equal([])
             |> or_fail_with("Expected the int8[] {} to read as its Gleam value")
@@ -3259,7 +3186,7 @@ pub fn tests() -> TestSuite {
               // Act and assert
               ["a b", "c\"d", "", "NULL", "e\\f"]
               |> should
-              |> write_on_server(sessions, codec.array(codec.text), "text[]")
+              |> write_on_server(sessions, array(text), "text[]")
               |> be_ok()
               |> be_some()
               |> be_equal("{\"a b\",\"c\\\"d\",\"\",\"NULL\",\"e\\\\f\"}")
@@ -3274,7 +3201,7 @@ pub fn tests() -> TestSuite {
               // Act and assert
               Some("{\"a b\",\"c\\\"d\",\"\",\"NULL\",\"e\\\\f\"}")
               |> should
-              |> read_on_server(sessions, codec.array(codec.text), "text[]")
+              |> read_on_server(sessions, array(text), "text[]")
               |> be_ok()
               |> be_equal(["a b", "c\"d", "", "NULL", "e\\f"])
               |> or_fail_with(
@@ -3286,11 +3213,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             [Some("1.50"), None, Some("NaN")]
             |> should
-            |> write_on_server(
-              sessions,
-              codec.array(codec.nullable(codec.numeric)),
-              "numeric[]",
-            )
+            |> write_on_server(sessions, array(nullable(numeric)), "numeric[]")
             |> be_ok()
             |> be_some()
             |> be_equal("{1.50,NULL,NaN}")
@@ -3302,11 +3225,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("{1.50,NULL,NaN}")
             |> should
-            |> read_on_server(
-              sessions,
-              codec.array(codec.nullable(codec.numeric)),
-              "numeric[]",
-            )
+            |> read_on_server(sessions, array(nullable(numeric)), "numeric[]")
             |> be_ok()
             |> be_equal([Some("1.50"), None, Some("NaN")])
             |> or_fail_with(
@@ -3317,7 +3236,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             [Date(2024, January, 1), Date(2024, February, 29)]
             |> should
-            |> write_on_server(sessions, codec.array(codec.date), "date[]")
+            |> write_on_server(sessions, array(date), "date[]")
             |> be_ok()
             |> be_some()
             |> be_equal("{2024-01-01,2024-02-29}")
@@ -3329,7 +3248,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("{2024-01-01,2024-02-29}")
             |> should
-            |> read_on_server(sessions, codec.array(codec.date), "date[]")
+            |> read_on_server(sessions, array(date), "date[]")
             |> be_ok()
             |> be_equal([Date(2024, January, 1), Date(2024, February, 29)])
             |> or_fail_with(
@@ -3342,7 +3261,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> write_on_server(
               sessions,
-              codec.array(probe_types.mood_codec()),
+              array(mood_codec()),
               "pg_temp.probe_mood[]",
             )
             |> be_ok()
@@ -3358,7 +3277,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> read_on_server(
               sessions,
-              codec.array(probe_types.mood_codec()),
+              array(mood_codec()),
               "pg_temp.probe_mood[]",
             )
             |> be_ok()
@@ -3373,7 +3292,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> write_on_server(
               sessions,
-              codec.array(probe_types.address_codec()),
+              array(address_codec()),
               "pg_temp.probe_address[]",
             )
             |> be_ok()
@@ -3389,7 +3308,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> read_on_server(
               sessions,
-              codec.array(probe_types.address_codec()),
+              array(address_codec()),
               "pg_temp.probe_address[]",
             )
             |> be_ok()
@@ -3400,13 +3319,9 @@ pub fn tests() -> TestSuite {
           }),
           it("writes int4range[] {\"[1,2)\",empty}", fn(sessions) {
             // Act and assert
-            [range.Range(Inclusive(1), Exclusive(2)), EmptyRange]
+            [Range(Inclusive(1), Exclusive(2)), EmptyRange]
             |> should
-            |> write_on_server(
-              sessions,
-              codec.array(codec.range(codec.int)),
-              "int4range[]",
-            )
+            |> write_on_server(sessions, array(codec.range(int)), "int4range[]")
             |> be_ok()
             |> be_some()
             |> be_equal("{\"[1,2)\",empty}")
@@ -3418,13 +3333,9 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("{\"[1,2)\",empty}")
             |> should
-            |> read_on_server(
-              sessions,
-              codec.array(codec.range(codec.int)),
-              "int4range[]",
-            )
+            |> read_on_server(sessions, array(codec.range(int)), "int4range[]")
             |> be_ok()
-            |> be_equal([range.Range(Inclusive(1), Exclusive(2)), EmptyRange])
+            |> be_equal([Range(Inclusive(1), Exclusive(2)), EmptyRange])
             |> or_fail_with(
               "Expected the int4range[] {\"[1,2)\",empty} to read as its Gleam value",
             )
@@ -3433,11 +3344,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             [Some("a.b"), None, Some("c")]
             |> should
-            |> write_on_server(
-              sessions,
-              codec.array(codec.nullable(codec.label_path)),
-              "ltree[]",
-            )
+            |> write_on_server(sessions, array(nullable(label_path)), "ltree[]")
             |> be_ok()
             |> be_some()
             |> be_equal("{a.b,NULL,c}")
@@ -3447,11 +3354,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("{a.b,NULL,c}")
             |> should
-            |> read_on_server(
-              sessions,
-              codec.array(codec.nullable(codec.label_path)),
-              "ltree[]",
-            )
+            |> read_on_server(sessions, array(nullable(label_path)), "ltree[]")
             |> be_ok()
             |> be_equal([Some("a.b"), None, Some("c")])
             |> or_fail_with(
@@ -3462,11 +3365,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             []
             |> should
-            |> write_on_server(
-              sessions,
-              codec.array(codec.label_path),
-              "ltree[]",
-            )
+            |> write_on_server(sessions, array(label_path), "ltree[]")
             |> be_ok()
             |> be_some()
             |> be_equal("{}")
@@ -3476,11 +3375,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("{}")
             |> should
-            |> read_on_server(
-              sessions,
-              codec.array(codec.label_path),
-              "ltree[]",
-            )
+            |> read_on_server(sessions, array(label_path), "ltree[]")
             |> be_ok()
             |> be_equal([])
             |> or_fail_with(
@@ -3492,7 +3387,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "top.*"
             |> should
-            |> write_on_server(sessions, codec.label_path_query, "lquery")
+            |> write_on_server(sessions, label_path_query, "lquery")
             |> be_ok()
             |> be_some()
             |> be_equal("top.*")
@@ -3502,7 +3397,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("top.*")
             |> should
-            |> read_on_server(sessions, codec.label_path_query, "lquery")
+            |> read_on_server(sessions, label_path_query, "lquery")
             |> be_ok()
             |> be_equal("top.*")
             |> or_fail_with(
@@ -3513,11 +3408,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "top & sci"
             |> should
-            |> write_on_server(
-              sessions,
-              codec.label_path_text_query,
-              "ltxtquery",
-            )
+            |> write_on_server(sessions, label_path_text_query, "ltxtquery")
             |> be_ok()
             |> be_some()
             |> be_equal("top & sci")
@@ -3527,11 +3418,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("top & sci")
             |> should
-            |> read_on_server(
-              sessions,
-              codec.label_path_text_query,
-              "ltxtquery",
-            )
+            |> read_on_server(sessions, label_path_text_query, "ltxtquery")
             |> be_ok()
             |> be_equal("top & sci")
             |> or_fail_with(
@@ -3542,11 +3429,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "dream=r/dream"
             |> should
-            |> write_on_server(
-              sessions,
-              probe_types.text_form_codec("aclitem"),
-              "aclitem",
-            )
+            |> write_on_server(sessions, text_form_codec("aclitem"), "aclitem")
             |> be_ok()
             |> be_some()
             |> be_equal("dream=r/dream")
@@ -3556,11 +3439,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("dream=r/dream")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.text_form_codec("aclitem"),
-              "aclitem",
-            )
+            |> read_on_server(sessions, text_form_codec("aclitem"), "aclitem")
             |> be_ok()
             |> be_equal("dream=r/dream")
             |> or_fail_with(
@@ -3573,7 +3452,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> write_on_server(
               sessions,
-              codec.array(probe_types.text_form_codec("aclitem")),
+              array(text_form_codec("aclitem")),
               "aclitem[]",
             )
             |> be_ok()
@@ -3589,7 +3468,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> read_on_server(
               sessions,
-              codec.array(probe_types.text_form_codec("aclitem")),
+              array(text_form_codec("aclitem")),
               "aclitem[]",
             )
             |> be_ok()
@@ -3602,7 +3481,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             1250
             |> should
-            |> write_on_server(sessions, codec.money, "money")
+            |> write_on_server(sessions, money, "money")
             |> be_ok()
             |> be_some()
             |> be_equal("$12.50")
@@ -3612,7 +3491,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("$12.50")
             |> should
-            |> read_on_server(sessions, codec.money, "money")
+            |> read_on_server(sessions, money, "money")
             |> be_ok()
             |> be_equal(1250)
             |> or_fail_with(
@@ -3623,7 +3502,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "<a>b</a>"
             |> should
-            |> write_on_server(sessions, codec.xml, "xml")
+            |> write_on_server(sessions, xml, "xml")
             |> be_ok()
             |> be_some()
             |> be_equal("<a>b</a>")
@@ -3633,7 +3512,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("<a>b</a>")
             |> should
-            |> read_on_server(sessions, codec.xml, "xml")
+            |> read_on_server(sessions, xml, "xml")
             |> be_ok()
             |> be_equal("<a>b</a>")
             |> or_fail_with(
@@ -3644,7 +3523,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "$.a"
             |> should
-            |> write_on_server(sessions, codec.json_path, "jsonpath")
+            |> write_on_server(sessions, json_path, "jsonpath")
             |> be_ok()
             |> be_some()
             |> be_equal("$.\"a\"")
@@ -3654,7 +3533,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("$.\"a\"")
             |> should
-            |> read_on_server(sessions, codec.json_path, "jsonpath")
+            |> read_on_server(sessions, json_path, "jsonpath")
             |> be_ok()
             |> be_equal("$.\"a\"")
             |> or_fail_with(
@@ -3665,7 +3544,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             0x16B374D848
             |> should
-            |> write_on_server(sessions, codec.log_sequence_number, "pg_lsn")
+            |> write_on_server(sessions, log_sequence_number, "pg_lsn")
             |> be_ok()
             |> be_some()
             |> be_equal("16/B374D848")
@@ -3675,7 +3554,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("16/B374D848")
             |> should
-            |> read_on_server(sessions, codec.log_sequence_number, "pg_lsn")
+            |> read_on_server(sessions, log_sequence_number, "pg_lsn")
             |> be_ok()
             |> be_equal(0x16B374D848)
             |> or_fail_with(
@@ -3686,11 +3565,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "42"
             |> should
-            |> write_on_server(
-              sessions,
-              probe_types.text_form_codec("xid"),
-              "xid",
-            )
+            |> write_on_server(sessions, text_form_codec("xid"), "xid")
             |> be_ok()
             |> be_some()
             |> be_equal("42")
@@ -3700,11 +3575,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("42")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.text_form_codec("xid"),
-              "xid",
-            )
+            |> read_on_server(sessions, text_form_codec("xid"), "xid")
             |> be_ok()
             |> be_equal("42")
             |> or_fail_with("Expected the xid 42 to read as its Gleam value")
@@ -3713,11 +3584,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "7"
             |> should
-            |> write_on_server(
-              sessions,
-              probe_types.text_form_codec("cid"),
-              "cid",
-            )
+            |> write_on_server(sessions, text_form_codec("cid"), "cid")
             |> be_ok()
             |> be_some()
             |> be_equal("7")
@@ -3727,11 +3594,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("7")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.text_form_codec("cid"),
-              "cid",
-            )
+            |> read_on_server(sessions, text_form_codec("cid"), "cid")
             |> be_ok()
             |> be_equal("7")
             |> or_fail_with("Expected the cid 7 to read as its Gleam value")
@@ -3740,7 +3603,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             42
             |> should
-            |> write_on_server(sessions, codec.transaction_id, "xid8")
+            |> write_on_server(sessions, transaction_id, "xid8")
             |> be_ok()
             |> be_some()
             |> be_equal("42")
@@ -3750,7 +3613,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("42")
             |> should
-            |> read_on_server(sessions, codec.transaction_id, "xid8")
+            |> read_on_server(sessions, transaction_id, "xid8")
             |> be_ok()
             |> be_equal(42)
             |> or_fail_with("Expected the xid8 42 to read as its Gleam value")
@@ -3761,7 +3624,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> write_on_server(
               sessions,
-              probe_types.text_form_codec("pg_snapshot"),
+              text_form_codec("pg_snapshot"),
               "pg_snapshot",
             )
             |> be_ok()
@@ -3777,7 +3640,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> read_on_server(
               sessions,
-              probe_types.text_form_codec("pg_snapshot"),
+              text_form_codec("pg_snapshot"),
               "pg_snapshot",
             )
             |> be_ok()
@@ -3792,7 +3655,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> write_on_server(
               sessions,
-              probe_types.text_form_codec("txid_snapshot"),
+              text_form_codec("txid_snapshot"),
               "txid_snapshot",
             )
             |> be_ok()
@@ -3808,7 +3671,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> read_on_server(
               sessions,
-              probe_types.text_form_codec("txid_snapshot"),
+              text_form_codec("txid_snapshot"),
               "txid_snapshot",
             )
             |> be_ok()
@@ -3823,7 +3686,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> write_on_server(
               sessions,
-              probe_types.text_form_codec("regclass"),
+              text_form_codec("regclass"),
               "regclass",
             )
             |> be_ok()
@@ -3835,11 +3698,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("pg_class")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.text_form_codec("regclass"),
-              "regclass",
-            )
+            |> read_on_server(sessions, text_form_codec("regclass"), "regclass")
             |> be_ok()
             |> be_equal("pg_class")
             |> or_fail_with(
@@ -3850,11 +3709,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "int4"
             |> should
-            |> write_on_server(
-              sessions,
-              probe_types.text_form_codec("regtype"),
-              "regtype",
-            )
+            |> write_on_server(sessions, text_form_codec("regtype"), "regtype")
             |> be_ok()
             |> be_some()
             |> be_equal("integer")
@@ -3864,11 +3719,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("integer")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.text_form_codec("regtype"),
-              "regtype",
-            )
+            |> read_on_server(sessions, text_form_codec("regtype"), "regtype")
             |> be_ok()
             |> be_equal("integer")
             |> or_fail_with(
@@ -3879,11 +3730,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "now"
             |> should
-            |> write_on_server(
-              sessions,
-              probe_types.text_form_codec("regproc"),
-              "regproc",
-            )
+            |> write_on_server(sessions, text_form_codec("regproc"), "regproc")
             |> be_ok()
             |> be_some()
             |> be_equal("now")
@@ -3893,11 +3740,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("now")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.text_form_codec("regproc"),
-              "regproc",
-            )
+            |> read_on_server(sessions, text_form_codec("regproc"), "regproc")
             |> be_ok()
             |> be_equal("now")
             |> or_fail_with(
@@ -3910,7 +3753,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> write_on_server(
               sessions,
-              probe_types.text_form_codec("regnamespace"),
+              text_form_codec("regnamespace"),
               "regnamespace",
             )
             |> be_ok()
@@ -3926,7 +3769,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> read_on_server(
               sessions,
-              probe_types.text_form_codec("regnamespace"),
+              text_form_codec("regnamespace"),
               "regnamespace",
             )
             |> be_ok()
@@ -3939,11 +3782,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "dream"
             |> should
-            |> write_on_server(
-              sessions,
-              probe_types.text_form_codec("regrole"),
-              "regrole",
-            )
+            |> write_on_server(sessions, text_form_codec("regrole"), "regrole")
             |> be_ok()
             |> be_some()
             |> be_equal("dream")
@@ -3953,11 +3792,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("dream")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.text_form_codec("regrole"),
-              "regrole",
-            )
+            |> read_on_server(sessions, text_form_codec("regrole"), "regrole")
             |> be_ok()
             |> be_equal("dream")
             |> or_fail_with(
@@ -3970,7 +3805,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> write_on_server(
               sessions,
-              probe_types.text_form_codec("regconfig"),
+              text_form_codec("regconfig"),
               "regconfig",
             )
             |> be_ok()
@@ -3984,7 +3819,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> read_on_server(
               sessions,
-              probe_types.text_form_codec("regconfig"),
+              text_form_codec("regconfig"),
               "regconfig",
             )
             |> be_ok()
@@ -3997,11 +3832,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "abc"
             |> should
-            |> write_on_server(
-              sessions,
-              probe_types.text_form_codec("cstring"),
-              "cstring",
-            )
+            |> write_on_server(sessions, text_form_codec("cstring"), "cstring")
             |> be_ok()
             |> be_some()
             |> be_equal("abc")
@@ -4011,11 +3842,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("abc")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.text_form_codec("cstring"),
-              "cstring",
-            )
+            |> read_on_server(sessions, text_form_codec("cstring"), "cstring")
             |> be_ok()
             |> be_equal("abc")
             |> or_fail_with(
@@ -4026,11 +3853,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             ""
             |> should
-            |> write_on_server(
-              sessions,
-              probe_types.text_form_codec("void"),
-              "void",
-            )
+            |> write_on_server(sessions, text_form_codec("void"), "void")
             |> be_ok()
             |> be_some()
             |> be_equal("")
@@ -4040,11 +3863,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.text_form_codec("void"),
-              "void",
-            )
+            |> read_on_server(sessions, text_form_codec("void"), "void")
             |> be_ok()
             |> be_equal("")
             |> or_fail_with("Expected an empty void to read as its Gleam value")
@@ -4053,7 +3872,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             [1, 2]
             |> should
-            |> write_on_server(sessions, codec.array(codec.int), "int2vector")
+            |> write_on_server(sessions, array(int), "int2vector")
             |> be_ok()
             |> be_some()
             |> be_equal("1 2")
@@ -4063,7 +3882,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("1 2")
             |> should
-            |> read_on_server(sessions, codec.array(codec.int), "int2vector")
+            |> read_on_server(sessions, array(int), "int2vector")
             |> be_ok()
             |> be_equal([1, 2])
             |> or_fail_with(
@@ -4074,7 +3893,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             [1, 2]
             |> should
-            |> write_on_server(sessions, codec.array(codec.int), "oidvector")
+            |> write_on_server(sessions, array(int), "oidvector")
             |> be_ok()
             |> be_some()
             |> be_equal("1 2")
@@ -4084,7 +3903,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("1 2")
             |> should
-            |> read_on_server(sessions, codec.array(codec.int), "oidvector")
+            |> read_on_server(sessions, array(int), "oidvector")
             |> be_ok()
             |> be_equal([1, 2])
             |> or_fail_with(
@@ -4095,10 +3914,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "ROW(1.5::numeric, 'a')"
             |> should
-            |> read_expression_on_server(
-              sessions,
-              probe_types.text_form_codec("record"),
-            )
+            |> read_expression_on_server(sessions, text_form_codec("record"))
             |> be_ok()
             |> be_equal("(1.5,a)")
             |> or_fail_with("Expected the text form of ROW(1.5::numeric, 'a')")
@@ -4107,10 +3923,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "ROW(1, 'dream=r/dream'::aclitem)"
             |> should
-            |> read_expression_on_server(
-              sessions,
-              probe_types.text_form_codec("record"),
-            )
+            |> read_expression_on_server(sessions, text_form_codec("record"))
             |> be_ok()
             |> be_equal("(1,dream=r/dream)")
             |> or_fail_with(
@@ -4125,7 +3938,7 @@ pub fn tests() -> TestSuite {
               |> should
               |> read_expression_on_server(
                 sessions,
-                probe_types.text_form_codec("anyarray"),
+                text_form_codec("anyarray"),
               )
               |> be_ok()
               |> be_equal("{1,2,3,4,5}")
@@ -4138,7 +3951,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             TimeWithOffset(TimeOfDay(24, 0, 0, 0), 0)
             |> should
-            |> write_on_server(sessions, codec.time_with_offset, "timetz")
+            |> write_on_server(sessions, time_with_offset, "timetz")
             |> be_ok()
             |> be_some()
             |> be_equal("24:00:00+00")
@@ -4148,7 +3961,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("24:00:00+00")
             |> should
-            |> read_on_server(sessions, codec.time_with_offset, "timetz")
+            |> read_on_server(sessions, time_with_offset, "timetz")
             |> be_ok()
             |> be_equal(TimeWithOffset(TimeOfDay(24, 0, 0, 0), 0))
             |> or_fail_with(
@@ -4159,11 +3972,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             [TimeWithOffset(TimeOfDay(13, 45, 30, 0), 7200)]
             |> should
-            |> write_on_server(
-              sessions,
-              codec.array(codec.time_with_offset),
-              "timetz[]",
-            )
+            |> write_on_server(sessions, array(time_with_offset), "timetz[]")
             |> be_ok()
             |> be_some()
             |> be_equal("{13:45:30+02}")
@@ -4175,11 +3984,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("{13:45:30+02}")
             |> should
-            |> read_on_server(
-              sessions,
-              codec.array(codec.time_with_offset),
-              "timetz[]",
-            )
+            |> read_on_server(sessions, array(time_with_offset), "timetz[]")
             |> be_ok()
             |> be_equal([TimeWithOffset(TimeOfDay(13, 45, 30, 0), 7200)])
             |> or_fail_with(
@@ -4190,7 +3995,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Interval(0, 0, 90_000_000_000)
             |> should
-            |> write_on_server(sessions, codec.interval, "interval")
+            |> write_on_server(sessions, interval, "interval")
             |> be_ok()
             |> be_some()
             |> be_equal("25:00:00")
@@ -4200,7 +4005,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("25:00:00")
             |> should
-            |> read_on_server(sessions, codec.interval, "interval")
+            |> read_on_server(sessions, interval, "interval")
             |> be_ok()
             |> be_equal(Interval(0, 0, 90_000_000_000))
             |> or_fail_with(
@@ -4210,15 +4015,11 @@ pub fn tests() -> TestSuite {
           it("writes nummultirange {[1.5,2),[3,4)}", fn(sessions) {
             // Act and assert
             [
-              range.Range(Inclusive("1.5"), Exclusive("2")),
-              range.Range(Inclusive("3"), Exclusive("4")),
+              Range(Inclusive("1.5"), Exclusive("2")),
+              Range(Inclusive("3"), Exclusive("4")),
             ]
             |> should
-            |> write_on_server(
-              sessions,
-              codec.multirange(codec.numeric),
-              "nummultirange",
-            )
+            |> write_on_server(sessions, multirange(numeric), "nummultirange")
             |> be_ok()
             |> be_some()
             |> be_equal("{[1.5,2),[3,4)}")
@@ -4230,15 +4031,11 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("{[1.5,2),[3,4)}")
             |> should
-            |> read_on_server(
-              sessions,
-              codec.multirange(codec.numeric),
-              "nummultirange",
-            )
+            |> read_on_server(sessions, multirange(numeric), "nummultirange")
             |> be_ok()
             |> be_equal([
-              range.Range(Inclusive("1.5"), Exclusive("2")),
-              range.Range(Inclusive("3"), Exclusive("4")),
+              Range(Inclusive("1.5"), Exclusive("2")),
+              Range(Inclusive("3"), Exclusive("4")),
             ])
             |> or_fail_with(
               "Expected the nummultirange {[1.5,2),[3,4)} to read as its Gleam value",
@@ -4246,11 +4043,11 @@ pub fn tests() -> TestSuite {
           }),
           it("writes numrange[] {\"[1.5,2)\",empty}", fn(sessions) {
             // Act and assert
-            [range.Range(Inclusive("1.5"), Exclusive("2")), EmptyRange]
+            [Range(Inclusive("1.5"), Exclusive("2")), EmptyRange]
             |> should
             |> write_on_server(
               sessions,
-              codec.array(codec.range(codec.numeric)),
+              array(codec.range(numeric)),
               "numrange[]",
             )
             |> be_ok()
@@ -4266,12 +4063,12 @@ pub fn tests() -> TestSuite {
             |> should
             |> read_on_server(
               sessions,
-              codec.array(codec.range(codec.numeric)),
+              array(codec.range(numeric)),
               "numrange[]",
             )
             |> be_ok()
             |> be_equal([
-              range.Range(Inclusive("1.5"), Exclusive("2")),
+              Range(Inclusive("1.5"), Exclusive("2")),
               EmptyRange,
             ])
             |> or_fail_with(
@@ -4282,7 +4079,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             "3.10"
             |> should
-            |> write_on_server(sessions, codec.numeric, "pg_temp.probe_price")
+            |> write_on_server(sessions, numeric, "pg_temp.probe_price")
             |> be_ok()
             |> be_some()
             |> be_equal("3.10")
@@ -4294,7 +4091,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("3.10")
             |> should
-            |> read_on_server(sessions, codec.numeric, "pg_temp.probe_price")
+            |> read_on_server(sessions, numeric, "pg_temp.probe_price")
             |> be_ok()
             |> be_equal("3.10")
             |> or_fail_with(
@@ -4303,11 +4100,11 @@ pub fn tests() -> TestSuite {
           }),
           it("writes pg_temp.probe_span [1.5,2.5)", fn(sessions) {
             // Act and assert
-            range.Range(Inclusive("1.5"), Exclusive("2.5"))
+            Range(Inclusive("1.5"), Exclusive("2.5"))
             |> should
             |> write_on_server(
               sessions,
-              codec.range(codec.numeric),
+              codec.range(numeric),
               "pg_temp.probe_span",
             )
             |> be_ok()
@@ -4323,18 +4120,18 @@ pub fn tests() -> TestSuite {
             |> should
             |> read_on_server(
               sessions,
-              codec.range(codec.numeric),
+              codec.range(numeric),
               "pg_temp.probe_span",
             )
             |> be_ok()
-            |> be_equal(range.Range(Inclusive("1.5"), Exclusive("2.5")))
+            |> be_equal(Range(Inclusive("1.5"), Exclusive("2.5")))
             |> or_fail_with(
               "Expected the pg_temp.probe_span [1.5,2.5) to read as its Gleam value",
             )
           }),
           it("writes pg_temp.probe_embedding [1,2,3]", fn(sessions) {
             // Act and assert
-            vector.list_to_vector([1.0, 2.0, 3.0])
+            list_to_vector([1.0, 2.0, 3.0])
             |> should
             |> be_ok()
             |> write_on_server(
@@ -4365,11 +4162,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Happy
             |> should
-            |> write_on_server(
-              sessions,
-              probe_types.mood_codec(),
-              "pg_temp.probe_feeling",
-            )
+            |> write_on_server(sessions, mood_codec(), "pg_temp.probe_feeling")
             |> be_ok()
             |> be_some()
             |> be_equal("happy")
@@ -4381,11 +4174,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("happy")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.mood_codec(),
-              "pg_temp.probe_feeling",
-            )
+            |> read_on_server(sessions, mood_codec(), "pg_temp.probe_feeling")
             |> be_ok()
             |> be_equal(Happy)
             |> or_fail_with(
@@ -4396,11 +4185,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Address("Main St", 12, None)
             |> should
-            |> write_on_server(
-              sessions,
-              probe_types.address_codec(),
-              "pg_temp.probe_home",
-            )
+            |> write_on_server(sessions, address_codec(), "pg_temp.probe_home")
             |> be_ok()
             |> be_some()
             |> be_equal("(\"Main St\",12,)")
@@ -4412,11 +4197,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("(\"Main St\",12,)")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.address_codec(),
-              "pg_temp.probe_home",
-            )
+            |> read_on_server(sessions, address_codec(), "pg_temp.probe_home")
             |> be_ok()
             |> be_equal(Address("Main St", 12, None))
             |> or_fail_with(
@@ -4429,7 +4210,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> write_on_server(
               sessions,
-              probe_types.line_item_codec(),
+              line_item_codec(),
               "pg_temp.probe_line_item",
             )
             |> be_ok()
@@ -4445,7 +4226,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> read_on_server(
               sessions,
-              probe_types.line_item_codec(),
+              line_item_codec(),
               "pg_temp.probe_line_item",
             )
             |> be_ok()
@@ -4458,11 +4239,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Order(LineItem("0.10", 1), Some("gift"))
             |> should
-            |> write_on_server(
-              sessions,
-              probe_types.order_codec(),
-              "pg_temp.probe_order",
-            )
+            |> write_on_server(sessions, order_codec(), "pg_temp.probe_order")
             |> be_ok()
             |> be_some()
             |> be_equal("(\"(0.10,1)\",gift)")
@@ -4474,11 +4251,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("(\"(0.10,1)\",gift)")
             |> should
-            |> read_on_server(
-              sessions,
-              probe_types.order_codec(),
-              "pg_temp.probe_order",
-            )
+            |> read_on_server(sessions, order_codec(), "pg_temp.probe_order")
             |> be_ok()
             |> be_equal(Order(LineItem("0.10", 1), Some("gift")))
             |> or_fail_with(
@@ -4493,7 +4266,7 @@ pub fn tests() -> TestSuite {
               |> should
               |> write_on_server(
                 sessions,
-                codec.array(probe_types.line_item_codec()),
+                array(line_item_codec()),
                 "pg_temp.probe_line_item[]",
               )
               |> be_ok()
@@ -4512,7 +4285,7 @@ pub fn tests() -> TestSuite {
               |> should
               |> read_on_server(
                 sessions,
-                codec.array(probe_types.line_item_codec()),
+                array(line_item_codec()),
                 "pg_temp.probe_line_item[]",
               )
               |> be_ok()
@@ -4524,13 +4297,10 @@ pub fn tests() -> TestSuite {
           ),
           it("writes vector[] {\"[1,2,3]\",\"[4,5,6]\"}", fn(sessions) {
             // Act and assert
-            list.try_map(
-              [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]],
-              vector.list_to_vector,
-            )
+            try_map([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], list_to_vector)
             |> should
             |> be_ok()
-            |> write_on_server(sessions, codec.array(codec.vector), "vector[]")
+            |> write_on_server(sessions, array(codec.vector), "vector[]")
             |> be_ok()
             |> be_some()
             |> be_equal("{\"[1,2,3]\",\"[4,5,6]\"}")
@@ -4542,7 +4312,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("{\"[1,2,3]\",\"[4,5,6]\"}")
             |> should
-            |> read_on_server(sessions, codec.array(codec.vector), "vector[]")
+            |> read_on_server(sessions, array(codec.vector), "vector[]")
             |> be_ok()
             |> have_each_vector_floats()
             |> be_equal([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
@@ -4554,15 +4324,15 @@ pub fn tests() -> TestSuite {
       }),
       // PostgreSQL 17 added the infinite intervals, so each server from 17
       // on has a second group of the same name with those probes.
-      list.map(server_versions.from(17), fn(version) {
-        group(server_versions.group_name(version), [
-          before_all(probe_sessions.choose_version(version)),
+      map(from(17), fn(version) {
+        group(group_name(version), [
+          before_all(choose_version(version)),
           // PostgreSQL 17 added the infinite intervals.
           it("writes interval infinity", fn(sessions) {
             // Act and assert
             PositiveInfinity
             |> should
-            |> write_on_server(sessions, codec.interval_or_infinite, "interval")
+            |> write_on_server(sessions, interval_or_infinite, "interval")
             |> be_ok()
             |> be_some()
             |> be_equal("infinity")
@@ -4572,7 +4342,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("infinity")
             |> should
-            |> read_on_server(sessions, codec.interval_or_infinite, "interval")
+            |> read_on_server(sessions, interval_or_infinite, "interval")
             |> be_ok()
             |> be_equal(PositiveInfinity)
             |> or_fail_with(
@@ -4583,7 +4353,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             NegativeInfinity
             |> should
-            |> write_on_server(sessions, codec.interval_or_infinite, "interval")
+            |> write_on_server(sessions, interval_or_infinite, "interval")
             |> be_ok()
             |> be_some()
             |> be_equal("-infinity")
@@ -4593,7 +4363,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("-infinity")
             |> should
-            |> read_on_server(sessions, codec.interval_or_infinite, "interval")
+            |> read_on_server(sessions, interval_or_infinite, "interval")
             |> be_ok()
             |> be_equal(NegativeInfinity)
             |> or_fail_with(
@@ -4604,7 +4374,7 @@ pub fn tests() -> TestSuite {
             // Act and assert
             Some("infinity")
             |> should
-            |> read_on_server(sessions, codec.interval, "interval")
+            |> read_on_server(sessions, interval, "interval")
             |> be_error()
             |> be_equal(ReadDecodeFailed(OutOfRange("infinity")))
             |> or_fail_with(

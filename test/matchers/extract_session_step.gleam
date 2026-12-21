@@ -4,7 +4,9 @@ import dream_postgres/internal/driver/query/step.{type Start}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import driver/server_query.{type Session, type StepFunction, run_step}
+import driver/server_query.{
+  type QueryFailure, type Session, type StepFunction, run_step,
+}
 import gleam/option.{Some}
 import gleam/string.{inspect}
 
@@ -37,7 +39,7 @@ pub fn extract_session_step(
 }
 
 fn finished(
-  stepped: Result(#(outcome, Session), server_query.QueryFailure),
+  stepped: Result(#(outcome, Session), QueryFailure),
 ) -> MatchResult(#(outcome, Session)) {
   case stepped {
     Ok(outcome_and_session) -> MatchOk(outcome_and_session)

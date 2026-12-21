@@ -97,12 +97,18 @@ import dream_postgres/internal/driver/listener/session.{start as start_session}
 import dream_postgres/internal/driver/sink.{type Sink}
 import gleam/bit_array.{byte_size}
 import gleam/erlang/process.{
-  type Down, type Monitor, type Name, type Pid, type Subject, subject_owner,
+  type Down, type ExitReason, type Monitor, type Name, type Pid, type Subject,
+  demonitor_process, named, named_subject, new_selector, new_subject, select_map,
+  select_specific_monitor, selector_receive_forever, subject_owner,
 }
-import gleam/otp/actor
-import gleam/otp/static_supervisor.{AnySignificant, RestForOne}
-import gleam/otp/supervision.{type ChildSpecification, Transient}
-import gleam/result.{map_error, replace_error, try}
+import gleam/otp/actor.{type Started, InitExited, InitFailed, Started}
+import gleam/otp/static_supervisor.{
+  type Supervisor, AnySignificant, RestForOne, add, auto_shutdown, new,
+}
+import gleam/otp/supervision.{
+  type ChildSpecification, Transient, restart, significant, supervisor, worker,
+}
+import gleam/result.{flatten, map, map_error, replace_error, try, unwrap}
 
 // Types -----------------------------------------------------------------------
 
@@ -130,7 +136,7 @@ pub opaque type Listener {
 /// What the starter of `start` waits for.
 type Opening {
   Opened(result: Result(Nil, ConnectError(String)))
-  ListenerDown(reason: process.ExitReason)
+  ListenerDown(reason: ExitReason)
 }
 
 /// The longest channel name, in bytes: PostgreSQL's NAMEDATALEN less one.
@@ -153,7 +159,7 @@ const longest_channel_bytes = 63
 /// - `Error(StartError)`: the connect, the login or the start failed. No
 ///   process stays.
 pub fn start(config: ListenerConfig) -> Result(Listener, StartError) {
-  let opened = process.new_subject()
+  let opened = new_subject()
   use started <- try(
     start_registry(config, Linked(opened)) |> map_error(ListenerNotStarted),
   )
@@ -166,24 +172,24 @@ pub fn start(config: ListenerConfig) -> Result(Listener, StartError) {
 /// end of the registry, which stops at once after its session, so no
 /// process stays.
 fn wait_until_opened(
-  started: actor.Started(Subject(ListenerProcessMessage)),
+  started: Started(Subject(ListenerProcessMessage)),
   opened: Subject(Result(Nil, ConnectError(String))),
 ) -> Result(Listener, StartError) {
   let monitor = process.monitor(started.pid)
   let opening =
-    process.new_selector()
-    |> process.select_map(opened, Opened)
-    |> process.select_specific_monitor(monitor, listener_down)
-  case process.selector_receive_forever(opening) {
+    new_selector()
+    |> select_map(opened, Opened)
+    |> select_specific_monitor(monitor, listener_down)
+  case selector_receive_forever(opening) {
     Opened(Ok(Nil)) -> {
-      process.demonitor_process(monitor)
+      demonitor_process(monitor)
       Ok(Listener(started.data))
     }
     Opened(Error(error)) -> {
-      process.selector_receive_forever(opening)
+      selector_receive_forever(opening)
       Error(ConnectFailed(error))
     }
-    ListenerDown(reason) -> Error(ListenerNotStarted(actor.InitExited(reason)))
+    ListenerDown(reason) -> Error(ListenerNotStarted(InitExited(reason)))
   }
 }
 
@@ -226,8 +232,8 @@ pub fn supervised(
   config: ListenerConfig,
   name: Name(ListenerProcessMessage),
 ) -> ChildSpecification(Listener) {
-  supervision.supervisor(fn() { start_supervisor(config, name) })
-  |> supervision.restart(Transient)
+  supervisor(fn() { start_supervisor(config, name) })
+  |> restart(Transient)
 }
 
 /// The registry is significant: its normal end after `stop` shuts the
@@ -236,27 +242,27 @@ pub fn supervised(
 fn start_supervisor(
   config: ListenerConfig,
   name: Name(ListenerProcessMessage),
-) -> Result(actor.Started(Listener), actor.StartError) {
+) -> Result(Started(Listener), actor.StartError) {
   let registry =
-    supervision.worker(fn() { start_registry(config, Named(name)) })
-    |> supervision.restart(Transient)
-    |> supervision.significant(True)
+    worker(fn() { start_registry(config, Named(name)) })
+    |> restart(Transient)
+    |> significant(True)
   let session =
-    supervision.worker(fn() { start_named_session(config, name) })
-    |> supervision.restart(Transient)
-  static_supervisor.new(RestForOne)
-  |> static_supervisor.auto_shutdown(AnySignificant)
-  |> static_supervisor.add(registry)
-  |> static_supervisor.add(session)
+    worker(fn() { start_named_session(config, name) })
+    |> restart(Transient)
+  new(RestForOne)
+  |> auto_shutdown(AnySignificant)
+  |> add(registry)
+  |> add(session)
   |> static_supervisor.start
-  |> result.map(started_listener(_, name))
+  |> map(started_listener(_, name))
 }
 
 fn started_listener(
-  started: actor.Started(static_supervisor.Supervisor),
+  started: Started(Supervisor),
   name: Name(ListenerProcessMessage),
-) -> actor.Started(Listener) {
-  actor.Started(pid: started.pid, data: from_name(name))
+) -> Started(Listener) {
+  Started(pid: started.pid, data: from_name(name))
 }
 
 /// The listener that runs, or will run, under a name. It makes the handle
@@ -273,7 +279,7 @@ fn started_listener(
 /// A handle of the listener. While no registry has the name, each call
 /// with it gives `ListenerProcessDown`, and `stop` gives `Nil`.
 pub fn from_name(name: Name(ListenerProcessMessage)) -> Listener {
-  Listener(subject: process.named_subject(name))
+  Listener(subject: named_subject(name))
 }
 
 /// A monitor of the listener's registry: the process that keeps the
@@ -299,7 +305,7 @@ pub fn from_name(name: Name(ListenerProcessMessage)) -> Listener {
 /// - `Error(ListenerProcessDown)`: no registry runs
 pub fn monitor_registry(listener: Listener) -> Result(Monitor, ListenerError) {
   subject_owner(listener.subject)
-  |> result.map(process.monitor)
+  |> map(process.monitor)
   |> replace_error(ListenerProcessDown)
 }
 
@@ -309,9 +315,9 @@ pub fn monitor_registry(listener: Listener) -> Result(Monitor, ListenerError) {
 fn start_named_session(
   config: ListenerConfig,
   name: Name(ListenerProcessMessage),
-) -> Result(actor.Started(Subject(SessionMessage)), actor.StartError) {
-  process.named(name)
-  |> replace_error(actor.InitFailed("the registry of the listener is gone"))
+) -> Result(Started(Subject(SessionMessage)), actor.StartError) {
+  named(name)
+  |> replace_error(InitFailed("the registry of the listener is gone"))
   |> try(start_session(config, _))
 }
 
@@ -327,7 +333,7 @@ fn start_named_session(
 /// already. Its subscribers get no message. A supervised listener's
 /// supervisor then stops, and is not started again.
 pub fn stop(listener: Listener) -> Nil {
-  call(listener, StopRequest) |> result.unwrap(Nil)
+  call(listener, StopRequest) |> unwrap(Nil)
 }
 
 // Subscribing -----------------------------------------------------------------
@@ -364,7 +370,7 @@ pub fn subscribe(
   )
   call(listener, SubscribeRequest(channel, subscriber, owner, _))
   |> replace_error(ListenerProcessDown)
-  |> result.flatten
+  |> flatten
 }
 
 fn check_channel(channel: String) -> Result(Nil, ListenerError) {

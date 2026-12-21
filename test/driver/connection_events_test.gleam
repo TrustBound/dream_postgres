@@ -9,7 +9,7 @@ import driver/server_connection.{
   watched_config,
 }
 import driver/servers.{first_driver_server}
-import gleam/erlang/process
+import gleam/erlang/process.{new_subject}
 import gleam/result.{map_error, try}
 
 /// The tests of the events of a connection process.
@@ -18,7 +18,7 @@ pub fn tests() -> TestSuite {
     it("tells Connected first, once the process logged in", fn() {
       // Act
       let first_event = {
-        let events = process.new_subject()
+        let events = new_subject()
         use config <- try(connection_config(first_driver_server.port))
         use connection <- try(
           start_configured(watched_config(config, events, 10)),

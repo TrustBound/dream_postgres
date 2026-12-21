@@ -2,9 +2,9 @@
 //// lets a query run until the server answers, and a timeout below 1 ms is
 //// refused before anything starts.
 
-import dream_postgres/codec
+import dream_postgres/codec.{int}
 import dream_postgres/config.{NoTimeout, TimeoutAfter, query_timeout}
-import dream_postgres/error
+import dream_postgres/error.{InvalidConfig, InvalidQueryTimeout, QueryTimeout}
 import dream_postgres/listener.{listen}
 import dream_postgres/pool.{create_pool_name, start_pool, supervised_pool}
 import dream_postgres/query.{one, query, run_sql}
@@ -15,9 +15,9 @@ import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import driver/servers.{first_driver_server}
 import fixtures/server_pools
-import gleam/erlang/process
-import gleam/function
-import gleam/result
+import gleam/erlang/process.{new_subject}
+import gleam/function.{identity}
+import gleam/result.{try}
 import matchers/collect_with_listener_of.{collect_with_listener_of}
 import matchers/extract_listen_payloads.{extract_listen_payloads}
 import matchers/have_cause.{have_cause}
@@ -41,12 +41,12 @@ fn on_a_server_tests() {
       |> should
       |> run_on_started_pool(fn(connection) {
         query("SELECT 1 FROM pg_sleep(0.5)")
-        |> one(single(codec.int), connection)
+        |> one(single(int), connection)
       })
       |> be_error()
       |> have_cause()
       |> have_reason()
-      |> be_equal(error.QueryTimeout(stopped_on_server: True))
+      |> be_equal(QueryTimeout(stopped_on_server: True))
       |> or_fail_with("Expected QueryTimeout after 200 ms")
     }),
     it("a query with no timeout runs past the old limit", fn() {
@@ -57,7 +57,7 @@ fn on_a_server_tests() {
       |> should
       |> run_on_started_pool(fn(connection) {
         query("SELECT 1 FROM pg_sleep(0.5)")
-        |> one(single(codec.int), connection)
+        |> one(single(int), connection)
       })
       |> be_ok()
       |> be_equal(1)
@@ -83,12 +83,12 @@ fn on_a_server_tests() {
       |> run_on_started_pool(fn(connection) {
         transaction(
           connection,
-          database: function.identity,
+          database: identity,
           rollback_also_failed: keep_both_errors,
         )
         |> step(fn(transaction_connection) {
           query("SELECT 1 FROM pg_sleep(0.5)")
-          |> one(single(codec.int), transaction_connection)
+          |> one(single(int), transaction_connection)
         })
         |> commit
       })
@@ -98,7 +98,7 @@ fn on_a_server_tests() {
     }),
     it("a listener with no timeout gets a notification", fn() {
       // Arrange
-      let messages = process.new_subject()
+      let messages = new_subject()
 
       // Act and assert
       server_pools.config(first_driver_server.port)
@@ -108,7 +108,7 @@ fn on_a_server_tests() {
         messages,
         within: 500,
         work: fn(started_listener, connection) {
-          use _subscription <- result.try(listen(
+          use _subscription <- try(listen(
             started_listener,
             "untimed_jobs",
             messages,
@@ -134,7 +134,7 @@ fn refused_timeout_tests() {
       |> be_error()
       |> have_cause()
       |> have_reason()
-      |> be_equal(error.InvalidConfig(error.InvalidQueryTimeout(0)))
+      |> be_equal(InvalidConfig(InvalidQueryTimeout(0)))
       |> or_fail_with("Expected InvalidQueryTimeout(0) at start")
     }),
     it("a negative query timeout is InvalidConfig at start", fn() {
@@ -146,7 +146,7 @@ fn refused_timeout_tests() {
       |> be_error()
       |> have_cause()
       |> have_reason()
-      |> be_equal(error.InvalidConfig(error.InvalidQueryTimeout(-5)))
+      |> be_equal(InvalidConfig(InvalidQueryTimeout(-5)))
       |> or_fail_with("Expected InvalidQueryTimeout(-5) at start")
     }),
     it("a query timeout of 0 ms is InvalidConfig at supervised_pool", fn() {
@@ -158,7 +158,7 @@ fn refused_timeout_tests() {
       |> be_error()
       |> have_cause()
       |> have_reason()
-      |> be_equal(error.InvalidConfig(error.InvalidQueryTimeout(0)))
+      |> be_equal(InvalidConfig(InvalidQueryTimeout(0)))
       |> or_fail_with("Expected InvalidQueryTimeout(0) at supervised_pool")
     }),
   ])

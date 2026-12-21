@@ -9,7 +9,9 @@ import dream_postgres/internal/driver/message.{
   InFailedTransaction, NoticeResponse, Parse, ParseComplete, ReadyForQuery, Sync,
   TextFormat,
 }
-import dream_postgres/internal/driver/query/copy_step as query_copy_step
+import dream_postgres/internal/driver/query/copy_step.{
+  accepts_copy_data, copy_data, finish_copy, start_copy, stop_at_deadline,
+}
 import dream_postgres/internal/driver/query/step.{
   AwaitingParseComplete, CopyCompleted, CopyFrom, CopyNotSupported, CopyTo,
   CopyingIn, NoCopyStarted, Notice, Outcome, ServerError,
@@ -40,7 +42,7 @@ pub fn tests() -> TestSuite {
 fn copy_in_tests() {
   [
     it("sends Parse, Bind, Execute and Sync", fn() {
-      query_copy_step.start_copy("COPY t FROM STDIN", CopyFrom).messages
+      start_copy("COPY t FROM STDIN", CopyFrom).messages
       |> should
       |> be_equal([
         Parse(statement: "", query: "COPY t FROM STDIN", parameter_type_ids: []),
@@ -129,8 +131,8 @@ fn copy_in_tests() {
       let started = started_copy_in()
 
       // Act
-      let #(state, _bytes) = query_copy_step.stop_at_deadline(started)
-      let accepts = query_copy_step.accepts_copy_data(state)
+      let #(state, _bytes) = stop_at_deadline(started)
+      let accepts = accepts_copy_data(state)
 
       // Assert
       accepts
@@ -143,7 +145,7 @@ fn copy_in_tests() {
       let started = started_copy_in()
 
       // Act
-      let #(_state, bytes) = query_copy_step.stop_at_deadline(started)
+      let #(_state, bytes) = stop_at_deadline(started)
 
       // Assert
       bytes
@@ -153,8 +155,8 @@ fn copy_in_tests() {
     }),
     it("takes no data before the start of a COPY FROM STDIN", fn() {
       // Act
-      let start = query_copy_step.start_copy("COPY t FROM STDIN", CopyFrom)
-      let accepts = query_copy_step.accepts_copy_data(start.state)
+      let start = start_copy("COPY t FROM STDIN", CopyFrom)
+      let accepts = accepts_copy_data(start.state)
 
       // Assert
       accepts
@@ -167,7 +169,7 @@ fn copy_in_tests() {
       let started = started_copy_in()
 
       // Act
-      let accepts = query_copy_step.accepts_copy_data(started)
+      let accepts = accepts_copy_data(started)
 
       // Assert
       accepts
@@ -180,8 +182,8 @@ fn copy_in_tests() {
       let started = started_copy_in()
 
       // Act
-      let #(finished_state, _bytes) = query_copy_step.finish_copy(started)
-      let accepts = query_copy_step.accepts_copy_data(finished_state)
+      let #(finished_state, _bytes) = finish_copy(started)
+      let accepts = accepts_copy_data(finished_state)
 
       // Assert
       accepts
@@ -190,13 +192,13 @@ fn copy_in_tests() {
       |> or_fail_with("Expected no data after the end")
     }),
     it("frames a chunk as CopyData", fn() {
-      query_copy_step.copy_data(<<"1\n":utf8>>)
+      copy_data(<<"1\n":utf8>>)
       |> should
       |> be_equal(<<"d", 6:32, "1\n":utf8>>)
       |> or_fail_with("Expected one CopyData")
     }),
     it("frames a chunk longer than the piece limit as two CopyData", fn() {
-      query_copy_step.copy_data(<<repeated_byte(65_536):bits, "x":utf8>>)
+      copy_data(<<repeated_byte(65_536):bits, "x":utf8>>)
       |> should
       |> be_equal(<<
         "d",
@@ -209,7 +211,7 @@ fn copy_in_tests() {
       |> or_fail_with("Expected a full piece, then the rest")
     }),
     it("frames an empty chunk as no message", fn() {
-      query_copy_step.copy_data(<<>>)
+      copy_data(<<>>)
       |> should
       |> be_equal(<<>>)
       |> or_fail_with("Expected no bytes")

@@ -2,7 +2,7 @@ import dream_errors.{type Error}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/transaction.{commit, keep_both_errors, step, transaction}
-import gleam/function
+import gleam/function.{identity}
 import snippets/create_user.{create_user}
 
 /// A wrong transaction: its step drops the error of a failed statement.
@@ -15,7 +15,7 @@ pub fn create_user_and_drop_error(
 ) -> Result(Nil, Error(PostgresError)) {
   transaction(
     connection,
-    database: function.identity,
+    database: identity,
     rollback_also_failed: keep_both_errors,
   )
   |> step(insert_and_drop_error(_, email, name))

@@ -23,9 +23,9 @@ import dream_postgres/internal/driver/message.{type Format}
 import dream_postgres/internal/driver/session_text.{type SessionText}
 import dream_postgres/internal/driver/trace.{type SpanTarget}
 import dream_postgres/raw.{type Cell}
-import gleam/erlang/process.{type Pid, type Subject}
+import gleam/erlang/process.{type Pid, type Subject, send}
 import gleam/option.{None}
-import gleam/result.{map_error}
+import gleam/result.{flatten, map_error}
 
 /// A connection process.
 pub type Connection(text) {
@@ -67,7 +67,7 @@ pub fn send_request(
   make: fn(ReplyTo(reply)) -> Message(text),
   reply_to: ReplyTo(reply),
 ) -> Nil {
-  process.send(connection.subject, make(reply_to))
+  send(connection.subject, make(reply_to))
 }
 
 /// Sends a request and waits for its answer: the deadline and the reply
@@ -83,7 +83,7 @@ pub fn request(
   let wait = extend(deadline, by: connection.reply_margin_milliseconds)
   call(connection, request_message(make, deadline, _), wait)
   |> map_error(failed)
-  |> result.flatten
+  |> flatten
 }
 
 pub fn request_message(
@@ -92,13 +92,6 @@ pub fn request_message(
   reply_to: ReplyTo(reply),
 ) -> Message(text) {
   Request(make(reply_to), deadline)
-}
-
-fn state_error(failure: CallFailure) -> ConnectionStateError {
-  case failure {
-    CallProcessDown -> ProcessGone
-    CallDeadlinePassed -> NoAnswerInTime
-  }
 }
 
 /// Reads the state of the process. Only the process can fail it: it is
@@ -133,4 +126,11 @@ pub fn run_request(
   StatementRequest(
     RunStatement(RunDetails(sql, parameters, result_formats, reply_to, None)),
   )
+}
+
+fn state_error(failure: CallFailure) -> ConnectionStateError {
+  case failure {
+    CallProcessDown -> ProcessGone
+    CallDeadlinePassed -> NoAnswerInTime
+  }
 }

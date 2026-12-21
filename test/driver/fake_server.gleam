@@ -3,8 +3,8 @@
 //// listener.
 
 import gleam/dynamic.{type Dynamic}
-import gleam/erlang/process
-import gleam/result
+import gleam/erlang/process.{new_selector, select_other, selector_receive}
+import gleam/result.{replace_error}
 
 /// A running fake server.
 pub type FakeServer
@@ -21,6 +21,10 @@ pub type FakeBehavior {
   /// Answers `S` and does a TLS handshake with this certificate and key.
   Tls(String, String)
 }
+
+/// A server that answers `S`, does a TLS handshake with this certificate
+/// and key, and waits for `send_bad_record`.
+pub type BadRecordServer
 
 /// Starts a fake server, and gives its port. Gives the reason when the
 /// server cannot listen.
@@ -59,10 +63,6 @@ pub fn next_socket_message() -> Result(Dynamic, String)
 @external(erlang, "driver_fake_server_ffi", "start_deaf_then_reset")
 pub fn start_deaf_then_reset_server(bytes: BitArray) -> Result(Int, String)
 
-/// A server that answers `S`, does a TLS handshake with this certificate
-/// and key, and waits for `send_bad_record`.
-pub type BadRecordServer
-
 /// Starts a server that does a TLS handshake and then waits, and gives its
 /// port.
 @external(erlang, "driver_fake_server_ffi", "start_tls_then_bad_record")
@@ -79,10 +79,10 @@ pub fn send_bad_record(server: BadRecordServer) -> Result(Nil, String)
 /// The next message of the calling process, of any kind, for a test that
 /// reads a socket message itself.
 pub fn next_message() -> Result(Dynamic, String) {
-  process.new_selector()
-  |> process.select_other(fn(message) { message })
-  |> process.selector_receive(5000)
-  |> result.replace_error("no message within 5 seconds")
+  new_selector()
+  |> select_other(fn(message) { message })
+  |> selector_receive(5000)
+  |> replace_error("no message within 5 seconds")
 }
 
 /// A port on localhost with no listener.

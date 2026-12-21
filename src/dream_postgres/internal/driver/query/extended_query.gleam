@@ -1,7 +1,9 @@
 //// The Extended Query protocol: Parse and Describe to prepare a statement, Bind
 //// and Execute to run it, and both in one round trip.
 
-import dream_postgres/internal/driver/fixed_statement.{type FixedStatement}
+import dream_postgres/internal/driver/fixed_statement.{
+  type FixedStatement, prepare_and_run_messages,
+}
 import dream_postgres/internal/driver/message.{
   type BackendMessage, type Format, type FrontendMessage, type ServerReport,
   type TransactionStatus, Bind, Close, Describe, Execute, Parse, Portal,
@@ -22,7 +24,7 @@ import dream_postgres/internal/driver/query/step.{
 import dream_postgres/raw.{
   type Cell, type CommandResult, type StatementDescription, StatementDescription,
 }
-import gleam/list.{map, reverse}
+import gleam/list.{append, map, reverse}
 import gleam/option.{None, Some}
 import gleam/result
 
@@ -93,7 +95,7 @@ pub fn start_prepare_closing(
     ])
     [_first, ..others] -> #(
       AwaitingCloseComplete,
-      list.append(map(others, close_phase), [
+      append(map(others, close_phase), [
         AwaitingParseComplete,
         AwaitingParameterDescription,
         AwaitingStatementColumns,
@@ -104,21 +106,13 @@ pub fn start_prepare_closing(
   let machine =
     new_machine(ExtendedProtocol, first_phase, next_phases, BoundFormats([]))
   Start(
-    messages: list.append(closes, [
+    messages: append(closes, [
       Parse(statement:, query:, parameter_type_ids:),
       Describe(Statement(statement)),
       Sync,
     ]),
     state: PrepareState(machine),
   )
-}
-
-fn close_phase(_name: String) -> Phase {
-  AwaitingCloseComplete
-}
-
-fn close_message(name: String) -> FrontendMessage(text) {
-  Close(Statement(name))
 }
 
 /// Reads one message from the server in a prepare step.
@@ -260,26 +254,9 @@ pub fn start_fixed_statement_run(
   parameters: List(Int),
 ) -> FixedStatementStart(PrepareAndRunState(text)) {
   FixedStatementStart(
-    bytes: fixed_statement.prepare_and_run_messages(sql, parameters),
+    bytes: prepare_and_run_messages(sql, parameters),
     state: prepare_and_run_state([]),
   )
-}
-
-fn prepare_and_run_state(
-  result_formats: List(Format),
-) -> PrepareAndRunState(text) {
-  let next_phases = [
-    AwaitingBindComplete,
-    AwaitingPortalColumns,
-    ReadingExecuteRows,
-  ]
-  new_machine(
-    ExtendedProtocol,
-    AwaitingParseComplete,
-    next_phases,
-    BoundFormats(result_formats),
-  )
-  |> PrepareAndRunState
 }
 
 /// Reads one message from the server in a step that prepares and runs in
@@ -324,6 +301,31 @@ pub fn to_step(
     Ended(report:, machine:) ->
       ConnectionEnded(report, reverse(machine.messages))
   }
+}
+
+fn close_phase(_name: String) -> Phase {
+  AwaitingCloseComplete
+}
+
+fn close_message(name: String) -> FrontendMessage(text) {
+  Close(Statement(name))
+}
+
+fn prepare_and_run_state(
+  result_formats: List(Format),
+) -> PrepareAndRunState(text) {
+  let next_phases = [
+    AwaitingBindComplete,
+    AwaitingPortalColumns,
+    ReadingExecuteRows,
+  ]
+  new_machine(
+    ExtendedProtocol,
+    AwaitingParseComplete,
+    next_phases,
+    BoundFormats(result_formats),
+  )
+  |> PrepareAndRunState
 }
 
 /// A prepare step fails only with the server's error: none of its phases

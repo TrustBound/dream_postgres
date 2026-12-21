@@ -9,7 +9,7 @@ import dream_postgres/internal/codec/value_reading.{
   utf8_bytes,
 }
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
-import gleam/result
+import gleam/result.{try}
 
 pub fn accepts_json_path(
   description: TypeDescription,
@@ -52,7 +52,7 @@ pub fn decode_versioned_text(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(String, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case bytes {
     <<1, text:bytes>> -> utf8_bytes(text)
     _ ->

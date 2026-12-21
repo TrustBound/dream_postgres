@@ -8,10 +8,10 @@ import dream_postgres/raw.{
   type Cell, type TypeDescription, Array, Base, Binary, Composite, Domain, Enum,
   Multirange, Null, Pseudo, Range, Text,
 }
-import gleam/bit_array
+import gleam/bit_array.{byte_size}
 import gleam/int
-import gleam/list
-import gleam/result
+import gleam/list.{contains}
+import gleam/result.{replace_error, try}
 
 /// Finds what a type OID is. Dream Postgres gives each codec a lookup on
 /// the type catalog of the connection, so a codec of an array, a range or a
@@ -32,7 +32,7 @@ pub type DecodeIssue {
 
 pub fn is_base(description: TypeDescription, names: List(String)) -> Bool {
   case description.kind {
-    Base -> list.contains(names, description.name)
+    Base -> contains(names, description.name)
     Enum(..)
     | Composite(..)
     | Domain(..)
@@ -51,13 +51,13 @@ pub fn binary_bytes(value: Cell) -> Result(BitArray, DecodeIssue) {
 }
 
 pub fn utf8_text(value: Cell) -> Result(String, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   utf8_bytes(bytes)
 }
 
 pub fn utf8_bytes(bytes: BitArray) -> Result(String, DecodeIssue) {
   bit_array.to_string(bytes)
-  |> result.replace_error(Malformed("the text is not UTF-8"))
+  |> replace_error(Malformed("the text is not UTF-8"))
 }
 
 pub fn wrong_size(
@@ -65,7 +65,7 @@ pub fn wrong_size(
   bytes: BitArray,
 ) -> DecodeIssue {
   Malformed(
-    int.to_string(bit_array.byte_size(bytes))
+    int.to_string(byte_size(bytes))
     <> " bytes are not a "
     <> description.name
     <> " value",

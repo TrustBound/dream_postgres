@@ -43,14 +43,14 @@ import dream_postgres/internal/driver/session_text.{
   type SessionText, client_encoding, read, read_report,
 }
 import dream_postgres/raw.{type ParameterDescription, ColumnDescription}
-import gleam/bit_array.{from_string, to_string}
+import gleam/bit_array.{byte_size, from_string, to_string}
 import gleam/bool.{guard}
 import gleam/int.{parse}
 import gleam/list.{contains, fold, key_find, reverse, try_map}
-import gleam/option.{type Option, None, Some}
+import gleam/option.{type Option, None, Some, from_result}
 import gleam/pair
 import gleam/result.{map, replace_error, try}
-import gleam/set.{type Set}
+import gleam/set.{type Set, insert}
 
 /// The request codes of the Authentication messages that the protocol
 /// defines.
@@ -295,7 +295,7 @@ fn secret_key_message(
   process_id: Int,
   secret_key: BitArray,
 ) -> Result(BackendMessage(text), ProtocolError) {
-  let length = bit_array.byte_size(secret_key)
+  let length = byte_size(secret_key)
   use <- guard(length < 4 || length > 256, {
     Error(InvalidSecretKeyLength(length))
   })
@@ -666,7 +666,7 @@ fn required_string(
 }
 
 fn optional_field(fields: List(#(Int, value)), code: Int) -> Option(value) {
-  key_find(fields, code) |> option.from_result
+  key_find(fields, code) |> from_result
 }
 
 fn number_field(
@@ -708,7 +708,7 @@ fn keep_other_field(
   let #(code, _value) = field
   let first_named =
     contains(named_report_fields, code) && !set.contains(seen, code)
-  use <- guard(first_named, #(set.insert(seen, code), kept))
+  use <- guard(first_named, #(insert(seen, code), kept))
   #(seen, [field, ..kept])
 }
 

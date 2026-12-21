@@ -12,7 +12,7 @@ import dream_postgres/internal/driver/listener/process_message.{
 }
 import dream_postgres/internal/driver/message.{type ServerReport}
 import dream_postgres/internal/driver/pool
-import dream_postgres/internal/driver/pool/holds as pool_holds
+import dream_postgres/internal/driver/pool/holds.{hold, status}
 import dream_postgres/internal/driver/pool/pool_event.{
   type PoolEvent, MemberFree, MemberHeld, MemberReplacing,
 }
@@ -26,9 +26,9 @@ import driver/server_pool.{
   kill_connection, pool_config, start_pool, wait_for_pool_event,
 }
 import fixtures/identity_sink.{identity_sink}
-import gleam/erlang/process.{type Subject}
+import gleam/erlang/process.{type Subject, new_subject, receive}
 import gleam/option.{type Option, Some}
-import gleam/result.{map_error, try}
+import gleam/result.{flatten, map_error, try}
 import gleam/string.{inspect}
 
 /// The sinks of one connection.
@@ -37,6 +37,20 @@ pub type ConnectionSinks {
     events: Option(Sink(ConnectionEvent(String))),
     notices: Option(Sink(ServerReport(String))),
     notifications: Option(Sink(Notification(String))),
+  )
+}
+
+/// What a pool of two connections did when one of its connection sinks
+/// crashed in its first connection, and the pool replaced that
+/// connection.
+pub type ReplacedRun(called) {
+  ReplacedRun(
+    /// The next call of the crashed map after its first one, taken at
+    /// once after a `pool_holds.status`: `Error(Nil)` when there was none.
+    later_call: Result(called, Nil),
+    /// The answers of the two connections after the replacement: the new
+    /// one and the other one.
+    answers: #(String, String),
   )
 }
 
@@ -68,20 +82,6 @@ pub fn start_sunk_pool(
   |> start_pool(1)
 }
 
-/// What a pool of two connections did when one of its connection sinks
-/// crashed in its first connection, and the pool replaced that
-/// connection.
-pub type ReplacedRun(called) {
-  ReplacedRun(
-    /// The next call of the crashed map after its first one, taken at
-    /// once after a `pool_holds.status`: `Error(Nil)` when there was none.
-    later_call: Result(called, Nil),
-    /// The answers of the two connections after the replacement: the new
-    /// one and the other one.
-    answers: #(String, String),
-  )
-}
-
 /// Starts a pool of two connections to localhost on `port` with the
 /// connection sinks, and runs `raise` on one connection, so that its map
 /// crashes once and tells `witness`. Kills that connection, and waits for
@@ -98,7 +98,7 @@ pub fn raise_across_replacement(
   raise: fn(Connection(String)) -> Result(String, String),
 ) -> Result(ReplacedRun(called), String) {
   use config <- try(connection_config(port))
-  let pool_events = process.new_subject()
+  let pool_events = new_subject()
   let connection =
     ConnectionConfig(
       ..config,
@@ -129,10 +129,8 @@ pub fn raise_across_replacement(
         Ok(#(first_answer, second_answer))
       }),
     )
-    use _status <- try(
-      pool_holds.status(pool) |> map_error(fn(error) { inspect(error) }),
-    )
-    Ok(ReplacedRun(later_call: process.receive(witness, 0), answers:))
+    use _status <- try(status(pool) |> map_error(fn(error) { inspect(error) }))
+    Ok(ReplacedRun(later_call: receive(witness, 0), answers:))
   }
   pool.stop(pool, 1000)
   run
@@ -153,7 +151,7 @@ pub fn replace_after_events_crash(
   witness: Subject(called),
 ) -> Result(Result(called, Nil), String) {
   use config <- try(connection_config(port))
-  let pool_events = process.new_subject()
+  let pool_events = new_subject()
   let connection = ConnectionConfig(..config, events: Some(events))
   use pool <- try(
     PoolConfig(
@@ -165,48 +163,21 @@ pub fn replace_after_events_crash(
   let run = {
     use _first_call <- try(receive_sent(witness))
     use _replaced <- try(
-      pool_holds.hold(pool, 5000, fn(held) {
+      hold(pool, 5000, fn(held) {
         kill_connection(held)
         wait_for_replacing(pool_events)
       })
       |> map_error(fn(error) { "the hold failed: " <> inspect(error) })
-      |> result.flatten,
+      |> flatten,
     )
     use _answer <- try(hold_text(pool, "SELECT 'held'"))
     use _held <- try(wait_for_pool_event(pool_events, MemberHeld(0)))
     use _free <- try(wait_for_pool_event(pool_events, MemberFree(0)))
-    use _status <- try(
-      pool_holds.status(pool) |> map_error(fn(error) { inspect(error) }),
-    )
-    Ok(process.receive(witness, 0))
+    use _status <- try(status(pool) |> map_error(fn(error) { inspect(error) }))
+    Ok(receive(witness, 0))
   }
   pool.stop(pool, 1000)
   run
-}
-
-/// Holds both connections of a pool of two at once, and runs `use_both`
-/// on them.
-fn hold_both(
-  pool: Pool(Nil),
-  use_both: fn(Connection(String), Connection(String)) -> Result(value, String),
-) -> Result(value, String) {
-  pool_holds.hold(pool, 5000, fn(first) {
-    pool_holds.hold(pool, 5000, use_both(first, _))
-    |> map_error(fn(error) { "the second hold failed: " <> inspect(error) })
-    |> result.flatten
-  })
-  |> map_error(fn(error) { "the first hold failed: " <> inspect(error) })
-  |> result.flatten
-}
-
-/// Waits for the next `MemberReplacing` of the pool, and drops the other
-/// events.
-fn wait_for_replacing(pool_events: Subject(PoolEvent)) -> Result(Nil, String) {
-  case process.receive(pool_events, 5000) {
-    Ok(MemberReplacing(_slot)) -> Ok(Nil)
-    Ok(_other) -> wait_for_replacing(pool_events)
-    Error(Nil) -> Error("no MemberReplacing within 5 seconds")
-  }
 }
 
 /// Runs a statement that makes the server send a warning notice, then
@@ -231,9 +202,9 @@ pub fn raise_notification(
 /// Runs `sql` on a connection of the pool, and gives the one text value of
 /// its result.
 pub fn hold_text(pool: Pool(Nil), sql: String) -> Result(String, String) {
-  pool_holds.hold(pool, 5000, query_text(_, sql))
+  hold(pool, 5000, query_text(_, sql))
   |> map_error(fn(error) { "the hold failed: " <> inspect(error) })
-  |> result.flatten
+  |> flatten
 }
 
 /// Makes the connection's session listen on `channel`, then notify it with
@@ -251,7 +222,7 @@ pub fn notify_self(
 
 /// The next message of `subject`, or an error after 5 seconds.
 pub fn receive_sent(subject: Subject(message)) -> Result(message, String) {
-  process.receive(subject, 5000)
+  receive(subject, 5000)
   |> map_error(fn(_timeout) { "no message within 5 seconds" })
 }
 
@@ -265,4 +236,29 @@ pub fn subscribe_sink(
   |> map_error(fn(error) {
     "could not subscribe to " <> channel <> ": " <> inspect(error)
   })
+}
+
+/// Holds both connections of a pool of two at once, and runs `use_both`
+/// on them.
+fn hold_both(
+  pool: Pool(Nil),
+  use_both: fn(Connection(String), Connection(String)) -> Result(value, String),
+) -> Result(value, String) {
+  hold(pool, 5000, fn(first) {
+    hold(pool, 5000, use_both(first, _))
+    |> map_error(fn(error) { "the second hold failed: " <> inspect(error) })
+    |> flatten
+  })
+  |> map_error(fn(error) { "the first hold failed: " <> inspect(error) })
+  |> flatten
+}
+
+/// Waits for the next `MemberReplacing` of the pool, and drops the other
+/// events.
+fn wait_for_replacing(pool_events: Subject(PoolEvent)) -> Result(Nil, String) {
+  case receive(pool_events, 5000) {
+    Ok(MemberReplacing(_slot)) -> Ok(Nil)
+    Ok(_other) -> wait_for_replacing(pool_events)
+    Error(Nil) -> Error("no MemberReplacing within 5 seconds")
+  }
 }

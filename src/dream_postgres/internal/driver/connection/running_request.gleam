@@ -68,47 +68,39 @@ import dream_postgres/internal/driver/message.{
 }
 import dream_postgres/internal/driver/query/copy_step.{
   type CopyState, type CopyStep, CopyConnectionEnded, CopyFinished, CopyRow,
-  CopySend, CopyStarted, CopyWait,
-} as query_copy_step
+  CopySend, CopyStarted, CopyWait, start_copy, step_copy,
+}
 import dream_postgres/internal/driver/query/extended_query.{
   type PrepareAndRunState, type PrepareState, type RunState,
-} as query_extended_query
-import dream_postgres/internal/driver/query/simple_query.{type SimpleQueryState} as query_simple_query
+  start_fixed_statement_run, start_prepare, start_prepare_and_run,
+  start_prepare_closing, start_run, step_prepare, step_prepare_and_run, step_run,
+}
+import dream_postgres/internal/driver/query/simple_query.{
+  type SimpleQueryState, start_fixed_statement_simple_query, start_simple_query,
+  step_simple_query,
+}
 import dream_postgres/internal/driver/query/step.{
   type AsynchronousMessage, type CopyDirection, type CopyResult, type Failure,
   type FixedStatementStart, type Start, type Step, type UnexpectedMessage,
-  CopyNotSupported, Finished, Send, ServerError, Wait,
+  ConnectionEnded, CopyNotSupported, Finished, Send, ServerError, Wait,
 } as query_step
 import dream_postgres/internal/driver/statement_cache.{
-  type CachedStatement, CachedStatement,
+  type CachedStatement, CachedStatement, forget, insert, lookup, make_room,
+  new_name, take_stale,
 }
 import dream_postgres/internal/driver/transaction.{
   track_step, transaction_status as tracked_status,
 }
-import dream_postgres/internal/driver/transport.{type SendError}
+import dream_postgres/internal/driver/transport.{
+  type Connection, type SendError, received_bytes, send,
+}
 import dream_postgres/raw.{type CommandResult, type StatementDescription}
 import gleam/bool.{guard}
-import gleam/erlang/process.{type Pid}
+import gleam/erlang/process.{type Pid, demonitor_process, monitor}
 import gleam/erlang/reference.{type Reference}
-import gleam/list.{fold, reverse}
-import gleam/option.{None, Some}
+import gleam/list.{filter, fold, reverse}
+import gleam/option.{None, Some, is_some, map}
 import gleam/result.{map_error}
-
-/// The server ended the COPY. Its caller gets the result now: with its
-/// start, or as a push. After a deadline the result is `DeadlinePassed`.
-fn copy_finished(
-  state: State(text),
-  session: CopySession(text),
-  outcome: query_step.Outcome(CopyResult, Failure(text), text),
-) -> State(text) {
-  let state = after_step(state, outcome.asynchronous_messages)
-  let tracker = track_step(state.tracker, outcome)
-  let warning_code = state.warning_code
-  let #(state, ended) = copy_result(state, outcome)
-  let ended = deadline_result(state, ended)
-  State(..state, tracker:, copy: settle_copy(session, ended, warning_code))
-  |> next_request
-}
 
 /// Decodes and handles each whole message of the buffer.
 pub fn read_messages(state: State(text)) -> State(text) {
@@ -143,7 +135,7 @@ pub fn accept_request(state: State(text), ticket: Ticket(text)) -> State(text) {
       State(
         ..state,
         current: Some(current),
-        pending: list.filter(state.pending, is_notification),
+        pending: filter(state.pending, is_notification),
         warning_code: None,
       )
       |> begin(socket, ticket.request)
@@ -157,9 +149,70 @@ pub fn accept_request(state: State(text), ticket: Ticket(text)) -> State(text) {
   }
 }
 
+/// A socket call that failed loses the connection.
+pub fn lose_on_error(
+  state: State(text),
+  socket: Connection,
+  called: Result(Nil, LossReason),
+) -> State(text) {
+  case called {
+    Ok(Nil) -> state
+    Error(reason) -> write_failed(state, socket, reason)
+  }
+}
+
+/// When no step runs, and no cancel of it is under way, the current
+/// request is done: its timer stops, and the oldest waiting request
+/// starts, if one waits.
+pub fn next_request(state: State(text)) -> State(text) {
+  use <- guard(is_some(state.copy), state)
+  case state.running, state.current {
+    Some(_running), _ -> state
+    None, Some(Current(deadline_passed: True, cancel_done: False, ..)) -> state
+    None, _ -> start_waiting(end_current(state))
+  }
+}
+
+pub fn sent(
+  state: State(text),
+  socket: Connection,
+  sent: Result(Nil, SendError),
+) -> State(text) {
+  lose_on_error(state, socket, sent |> map_error(send_loss))
+}
+
+/// A write failed. The server may have sent its last messages before the
+/// failure, for example the FATAL error of a session that it ends, and
+/// then closed: the process reads them first, so that error wins. If
+/// they do not end the connection, the failure of the write does.
+pub fn write_failed(
+  state: State(text),
+  socket: Connection,
+  reason: LossReason,
+) -> State(text) {
+  read_messages_with(state, received_bytes(socket))
+  |> lose_if_connected(socket, ConnectionLost(reason))
+}
+
+/// The server ended the COPY. Its caller gets the result now: with its
+/// start, or as a push. After a deadline the result is `DeadlinePassed`.
+fn copy_finished(
+  state: State(text),
+  session: CopySession(text),
+  outcome: query_step.Outcome(CopyResult, Failure(text), text),
+) -> State(text) {
+  let state = after_step(state, outcome.asynchronous_messages)
+  let tracker = track_step(state.tracker, outcome)
+  let warning_code = state.warning_code
+  let #(state, ended) = copy_result(state, outcome)
+  let ended = deadline_result(state, ended)
+  State(..state, tracker:, copy: settle_copy(session, ended, warning_code))
+  |> next_request
+}
+
 fn advance(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   running: Running(text),
   message: BackendMessage(text),
 ) -> State(text) {
@@ -213,7 +266,7 @@ fn advance(
       follow_copy(
         state,
         socket,
-        query_copy_step.step_copy(step_state, message),
+        step_copy(step_state, message),
         session,
         running,
       )
@@ -222,7 +275,7 @@ fn advance(
 
 fn advance_prepare(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   running: Running(text),
   step_state: PrepareState(text),
   reply_to: ReplyTo(Result(Prepared(text), PrepareError(text))),
@@ -231,7 +284,7 @@ fn advance_prepare(
   follow(
     state,
     socket,
-    query_extended_query.step_prepare(step_state, message),
+    step_prepare(step_state, message),
     RunningPrepare(_, reply_to),
     prepare_finisher(reply_to),
     running,
@@ -240,7 +293,7 @@ fn advance_prepare(
 
 fn advance_run(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   running: Running(text),
   step_state: PrepareAndRunState(text),
   reply_to: ReplyTo(Result(Outcome(text), RunError(text))),
@@ -249,7 +302,7 @@ fn advance_run(
   follow(
     state,
     socket,
-    query_extended_query.step_prepare_and_run(step_state, message),
+    step_prepare_and_run(step_state, message),
     RunningRun(_, reply_to),
     run_finisher(reply_to),
     running,
@@ -258,7 +311,7 @@ fn advance_run(
 
 fn advance_query(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   running: Running(text),
   step_state: SimpleQueryState(text),
   reply_to: ReplyTo(Result(List(Outcome(text)), SimpleQueryError(text))),
@@ -267,7 +320,7 @@ fn advance_query(
   follow(
     state,
     socket,
-    query_simple_query.step_simple_query(step_state, message),
+    step_simple_query(step_state, message),
     RunningSimpleQuery(_, reply_to),
     simple_query_finisher(reply_to),
     running,
@@ -276,7 +329,7 @@ fn advance_query(
 
 fn advance_fixed_statement_run(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   running: Running(text),
   step_state: PrepareAndRunState(text),
   reply_to: ReplyTo(Result(Outcome(text), FixedStatementError(text))),
@@ -285,7 +338,7 @@ fn advance_fixed_statement_run(
   follow(
     state,
     socket,
-    query_extended_query.step_prepare_and_run(step_state, message),
+    step_prepare_and_run(step_state, message),
     RunningFixedStatementRun(_, reply_to),
     fixed_statement_run_finisher(reply_to),
     running,
@@ -294,7 +347,7 @@ fn advance_fixed_statement_run(
 
 fn advance_fixed_statement_query(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   running: Running(text),
   step_state: SimpleQueryState(text),
   reply_to: ReplyTo(Result(List(Outcome(text)), FixedStatementError(text))),
@@ -303,7 +356,7 @@ fn advance_fixed_statement_query(
   follow(
     state,
     socket,
-    query_simple_query.step_simple_query(step_state, message),
+    step_simple_query(step_state, message),
     RunningFixedStatementSimpleQuery(_, reply_to),
     fixed_statement_simple_query_finisher(reply_to),
     running,
@@ -312,7 +365,7 @@ fn advance_fixed_statement_query(
 
 fn advance_named_prepare(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   running: Running(text),
   step_state: PrepareState(text),
   request: StatementRequest(text),
@@ -322,7 +375,7 @@ fn advance_named_prepare(
   follow(
     state,
     socket,
-    query_extended_query.step_prepare(step_state, message),
+    step_prepare(step_state, message),
     RunningNamedPrepare(_, request, name),
     named_prepare_finisher(request, name),
     running,
@@ -331,7 +384,7 @@ fn advance_named_prepare(
 
 fn advance_cached_run(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   running: Running(text),
   step_state: RunState(text),
   details: RunDetails(text),
@@ -341,7 +394,7 @@ fn advance_cached_run(
   follow(
     state,
     socket,
-    query_extended_query.step_run(step_state, message),
+    step_run(step_state, message),
     RunningCachedRun(_, details, statement),
     cached_run_finisher(details, statement),
     running,
@@ -350,7 +403,7 @@ fn advance_cached_run(
 
 fn begin(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   request: Request(text),
 ) -> State(text) {
   case request {
@@ -379,14 +432,14 @@ fn begin(
 
 fn begin_simple_query(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   sql: text,
   reply_to: ReplyTo(Result(List(Outcome(text)), SimpleQueryError(text))),
 ) -> State(text) {
   start_step(
     state,
     socket,
-    query_simple_query.start_simple_query(sql),
+    start_simple_query(sql),
     RunningSimpleQuery(_, reply_to),
     simple_query_unencodable(reply_to, _),
   )
@@ -394,7 +447,7 @@ fn begin_simple_query(
 
 fn begin_fixed_statement_run(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   sql: FixedStatement,
   parameters: List(Int),
   reply_to: ReplyTo(Result(Outcome(text), FixedStatementError(text))),
@@ -402,21 +455,21 @@ fn begin_fixed_statement_run(
   start_fixed_statement_step(
     state,
     socket,
-    query_extended_query.start_fixed_statement_run(sql, parameters),
+    start_fixed_statement_run(sql, parameters),
     RunningFixedStatementRun(_, reply_to),
   )
 }
 
 fn begin_fixed_statement_simple_query(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   sql: FixedStatement,
   reply_to: ReplyTo(Result(List(Outcome(text)), FixedStatementError(text))),
 ) -> State(text) {
   start_fixed_statement_step(
     state,
     socket,
-    query_simple_query.start_fixed_statement_simple_query(sql),
+    start_fixed_statement_simple_query(sql),
     RunningFixedStatementSimpleQuery(_, reply_to),
   )
 }
@@ -431,7 +484,7 @@ fn answer_settled_status(
 
 fn begin_copy_request(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   id: Reference,
   direction: CopyDirection,
   sql: text,
@@ -442,31 +495,31 @@ fn begin_copy_request(
   let session =
     CopySession(
       id:,
-      monitor: process.monitor(caller),
+      monitor: monitor(caller),
       start: Some(reply_to),
       pushes:,
       waiting_chunks: [],
       finished: False,
       row_pushed: False,
     )
-  begin_copy(state, socket, query_copy_step.start_copy(sql, direction), session)
+  begin_copy(state, socket, start_copy(sql, direction), session)
 }
 
 /// Sends the first messages of a COPY. A message that cannot be written
 /// fails the request before any byte goes out.
 fn begin_copy(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   start: Start(CopyState(text), text),
   session: CopySession(text),
 ) -> State(text) {
   case encode_all(start.messages, session_text(state.config.login)) {
     Ok(bytes) ->
       running_copy(state, start.state, session)
-      |> sent(socket, transport.send(socket, bytes))
+      |> sent(socket, send(socket, bytes))
     Error(error) -> {
-      option.map(session.start, reply(_, Error(StartUnencodable(error))))
-      process.demonitor_process(session.monitor)
+      map(session.start, reply(_, Error(StartUnencodable(error))))
+      demonitor_process(session.monitor)
       next_request(state)
     }
   }
@@ -474,7 +527,7 @@ fn begin_copy(
 
 fn begin_statement(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   statement: StatementRequest(text),
 ) -> State(text) {
   case state.config.statements {
@@ -485,7 +538,7 @@ fn begin_statement(
 
 fn begin_unnamed(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   statement: StatementRequest(text),
 ) -> State(text) {
   case statement {
@@ -493,7 +546,7 @@ fn begin_unnamed(
       start_step(
         state,
         socket,
-        query_extended_query.start_prepare("", sql, []),
+        start_prepare("", sql, []),
         RunningPrepare(_, reply_to),
         statement_unencodable(statement, _),
       )
@@ -501,7 +554,7 @@ fn begin_unnamed(
       start_step(
         state,
         socket,
-        query_extended_query.start_prepare_and_run(
+        start_prepare_and_run(
           details.sql,
           [],
           details.parameters,
@@ -529,7 +582,7 @@ fn cached_run_finisher(
 /// the caller, because the transaction failed.
 fn cached_run_refused(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   details: RunDetails(text),
   cached: CachedStatement(text),
   report: ServerReport(text),
@@ -537,8 +590,7 @@ fn cached_run_refused(
 ) -> State(text) {
   let stale = report.code == "0A000" || report.code == "26000"
   let state = case stale {
-    True ->
-      State(..state, cache: statement_cache.forget(state.cache, details.sql))
+    True -> State(..state, cache: forget(state.cache, details.sql))
     False -> state
   }
   case stale, details.previous, status {
@@ -557,7 +609,7 @@ fn cached_run_refused(
 
 fn finish_cached_run(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   outcome: query_step.Outcome(CommandResult, Failure(text), text),
   details: RunDetails(text),
   cached: CachedStatement(text),
@@ -583,7 +635,7 @@ fn finish_cached_run(
 
 fn finish_named_prepare(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   outcome: query_step.Outcome(
     StatementDescription(text),
     ServerReport(text),
@@ -597,7 +649,7 @@ fn finish_named_prepare(
   case outcome.result {
     Ok(description) -> {
       let sql = statement_sql(request)
-      let cache = statement_cache.insert(state.cache, sql, name, description)
+      let cache = insert(state.cache, sql, name, description)
       prepared(
         State(..state, cache:),
         socket,
@@ -615,7 +667,7 @@ fn finish_named_prepare(
 /// Goes on with a step: sends what it asks, waits, or finishes it.
 fn follow(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   step: Result(Step(step_state, outcome, text), UnexpectedMessage(text)),
   running: fn(step_state) -> Running(text),
   finish: Finisher(outcome, text),
@@ -625,12 +677,12 @@ fn follow(
     Ok(Wait(step_state)) -> State(..state, running: Some(running(step_state)))
     Ok(Send(bytes, step_state)) ->
       State(..state, running: Some(running(step_state)))
-      |> sent(socket, transport.send(socket, bytes))
+      |> sent(socket, send(socket, bytes))
     Ok(Finished(outcome)) ->
       answer_deadline(state, current)
       |> finish(socket, outcome)
       |> next_request
-    Ok(query_step.ConnectionEnded(report, messages)) ->
+    Ok(ConnectionEnded(report, messages)) ->
       ended(state, socket, current, report, messages)
     Error(unexpected) ->
       failed(
@@ -646,7 +698,7 @@ fn follow(
 /// sends what the step asks, waits, or ends it.
 fn follow_copy(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   step: Result(CopyStep(text), UnexpectedMessage(text)),
   session: CopySession(text),
   current: Running(text),
@@ -655,9 +707,9 @@ fn follow_copy(
     Ok(CopyWait(copy_state)) -> running_copy(state, copy_state, session)
     Ok(CopySend(bytes, copy_state)) ->
       running_copy(state, copy_state, session)
-      |> sent(socket, transport.send(socket, bytes))
+      |> sent(socket, send(socket, bytes))
     Ok(CopyStarted(copy_state)) -> {
-      option.map(session.start, reply(_, Ok(Nil)))
+      map(session.start, reply(_, Ok(Nil)))
       running_copy(state, copy_state, CopySession(..session, start: None))
     }
     Ok(CopyRow(row, copy_state)) -> copy_row(state, copy_state, session, row)
@@ -676,7 +728,7 @@ fn follow_copy(
 
 fn handle_server_message(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   message: BackendMessage(text),
 ) -> State(text) {
   case state.running {
@@ -693,27 +745,15 @@ fn handle_server_message(
 
 fn look_up(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   statement: StatementRequest(text),
 ) -> State(text) {
   let sql = statement_sql(statement)
-  let #(cache, found) = statement_cache.lookup(state.cache, sql)
+  let #(cache, found) = lookup(state.cache, sql)
   let state = State(..state, cache:)
   case found {
     Some(cached) -> serve_cached(state, socket, statement, cached)
     None -> prepare_named(state, socket, statement)
-  }
-}
-
-/// A socket call that failed loses the connection.
-pub fn lose_on_error(
-  state: State(text),
-  socket: transport.Connection,
-  called: Result(Nil, LossReason),
-) -> State(text) {
-  case called {
-    Ok(Nil) -> state
-    Error(reason) -> write_failed(state, socket, reason)
   }
 }
 
@@ -729,38 +769,21 @@ fn named_prepare_finisher(
   }
 }
 
-/// When no step runs, and no cancel of it is under way, the current
-/// request is done: its timer stops, and the oldest waiting request
-/// starts, if one waits.
-pub fn next_request(state: State(text)) -> State(text) {
-  use <- guard(option.is_some(state.copy), state)
-  case state.running, state.current {
-    Some(_running), _ -> state
-    None, Some(Current(deadline_passed: True, cancel_done: False, ..)) -> state
-    None, _ -> start_waiting(end_current(state))
-  }
-}
-
 /// Prepares the statement under a new name. On a full cache, the least
 /// recently used statement leaves it first, and each statement that left
 /// the cache is closed on the server in the same round trip.
 fn prepare_named(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   statement: StatementRequest(text),
 ) -> State(text) {
-  let cache = statement_cache.make_room(state.cache)
-  let #(cache, name) = statement_cache.new_name(cache)
-  let #(cache, closing) = statement_cache.take_stale(cache)
+  let cache = make_room(state.cache)
+  let #(cache, name) = new_name(cache)
+  let #(cache, closing) = take_stale(cache)
   start_step(
     State(..state, cache:),
     socket,
-    query_extended_query.start_prepare_closing(
-      closing,
-      name,
-      statement_sql(statement),
-      [],
-    ),
+    start_prepare_closing(closing, name, statement_sql(statement), []),
     RunningNamedPrepare(_, statement, name),
     statement_unencodable(statement, _),
   )
@@ -768,7 +791,7 @@ fn prepare_named(
 
 fn prepared(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   request: StatementRequest(text),
   cached: CachedStatement(text),
 ) -> State(text) {
@@ -785,7 +808,7 @@ fn prepared(
 
 fn read_message(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   bytes: BitArray,
 ) -> State(text) {
   case decode_backend(bytes, session_text(state.config.login)) {
@@ -812,18 +835,14 @@ fn read_messages_with(state: State(text), received: BitArray) -> State(text) {
 
 fn run_cached(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   details: RunDetails(text),
   cached: CachedStatement(text),
 ) -> State(text) {
   start_step(
     state,
     socket,
-    query_extended_query.start_run(
-      cached.name,
-      details.parameters,
-      details.result_formats,
-    ),
+    start_run(cached.name, details.parameters, details.result_formats),
     RunningCachedRun(_, details, cached),
     statement_unencodable(RunStatement(details), _),
   )
@@ -833,7 +852,7 @@ fn run_cached(
 /// prepare again and the description changed.
 fn run_prepared(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   details: RunDetails(text),
   cached: CachedStatement(text),
 ) -> State(text) {
@@ -847,14 +866,6 @@ fn run_prepared(
   }
 }
 
-pub fn sent(
-  state: State(text),
-  socket: transport.Connection,
-  sent: Result(Nil, SendError),
-) -> State(text) {
-  lose_on_error(state, socket, sent |> map_error(send_loss))
-}
-
 /// A run uses the statement of the cache. A prepare always asks the
 /// server, because its answer is the server's description now, which a
 /// A run uses the statement of the cache, and so does a prepare that
@@ -864,7 +875,7 @@ pub fn sent(
 /// server answered (see `describe_current`).
 fn serve_cached(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   statement: StatementRequest(text),
   cached: CachedStatement(text),
 ) -> State(text) {
@@ -874,7 +885,7 @@ fn serve_cached(
       next_request(state)
     }
     PrepareStatement(sql:, source: ServerDescription, ..) -> {
-      let cache = statement_cache.forget(state.cache, sql)
+      let cache = forget(state.cache, sql)
       prepare_named(State(..state, cache:), socket, statement)
     }
     RunStatement(details) -> run_cached(state, socket, details, cached)
@@ -885,19 +896,19 @@ fn serve_cached(
 /// bytes cannot fail to encode.
 fn start_fixed_statement_step(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   start: FixedStatementStart(step_state),
   running: fn(step_state) -> Running(text),
 ) -> State(text) {
   State(..state, running: Some(running(start.state)))
-  |> sent(socket, transport.send(socket, start.bytes))
+  |> sent(socket, send(socket, start.bytes))
 }
 
 /// Sends the first messages of a step. A message that cannot be written
 /// fails the request before any byte goes out.
 fn start_step(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   start: Start(step_state, text),
   running: fn(step_state) -> Running(text),
   fail: fn(EncodeError) -> Nil,
@@ -905,7 +916,7 @@ fn start_step(
   case encode_all(start.messages, session_text(state.config.login)) {
     Ok(bytes) ->
       State(..state, running: Some(running(start.state)))
-      |> sent(socket, transport.send(socket, bytes))
+      |> sent(socket, send(socket, bytes))
     Error(error) -> {
       fail(error)
       next_request(state)
@@ -921,22 +932,9 @@ fn start_waiting(state: State(text)) -> State(text) {
   }
 }
 
-/// A write failed. The server may have sent its last messages before the
-/// failure, for example the FATAL error of a session that it ends, and
-/// then closed: the process reads them first, so that error wins. If
-/// they do not end the connection, the failure of the write does.
-pub fn write_failed(
-  state: State(text),
-  socket: transport.Connection,
-  reason: LossReason,
-) -> State(text) {
-  read_messages_with(state, transport.received_bytes(socket))
-  |> lose_if_connected(socket, ConnectionLost(reason))
-}
-
 fn ended(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   current: Running(text),
   report: ServerReport(text),
   messages: List(AsynchronousMessage(text)),
@@ -949,7 +947,7 @@ fn ended(
 /// state: the caller gets the end, and the process connects again.
 fn failed(
   state: State(text),
-  socket: transport.Connection,
+  socket: Connection,
   current: Running(text),
   end: ConnectionEnd(text),
 ) -> State(text) {

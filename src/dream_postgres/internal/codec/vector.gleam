@@ -11,9 +11,13 @@ import dream_postgres/internal/codec/value_reading.{
   type DecodeIssue, type TypeLookup, Malformed, binary_bytes, is_base,
 }
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
-import dream_postgres/vector.{type HalfVector, type SparseVector, type Vector}
-import gleam/bit_array
-import gleam/result
+import dream_postgres/vector.{
+  type HalfVector, type SparseVector, type Vector, half_vector_bytes,
+  half_vector_of_bytes, sparse_vector_of_parts, sparse_vector_parts,
+  vector_bytes, vector_of_bytes,
+}
+import gleam/bit_array.{byte_size}
+import gleam/result.{replace_error, try}
 
 // --- accepts -------------------------------------------------------------------
 
@@ -47,10 +51,10 @@ pub fn encode_vector(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Cell, String) {
-  let floats = vector.vector_bytes(value)
+  let floats = vector_bytes(value)
   Ok(
     Binary(<<
-      { bit_array.byte_size(floats) / 4 }:size(16),
+      { byte_size(floats) / 4 }:size(16),
       0:size(16),
       floats:bits,
     >>),
@@ -62,10 +66,10 @@ pub fn encode_half_vector(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Cell, String) {
-  let floats = vector.half_vector_bytes(value)
+  let floats = half_vector_bytes(value)
   Ok(
     Binary(<<
-      { bit_array.byte_size(floats) / 2 }:size(16),
+      { byte_size(floats) / 2 }:size(16),
       0:size(16),
       floats:bits,
     >>),
@@ -77,11 +81,11 @@ pub fn encode_sparse_vector(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Cell, String) {
-  let #(dimensions, indices, floats) = vector.sparse_vector_parts(value)
+  let #(dimensions, indices, floats) = sparse_vector_parts(value)
   Ok(
     Binary(<<
       dimensions:size(32),
-      { bit_array.byte_size(floats) / 4 }:size(32),
+      { byte_size(floats) / 4 }:size(32),
       0:size(32),
       indices:bits,
       floats:bits,
@@ -96,15 +100,13 @@ pub fn decode_vector(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Vector, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case bytes {
     <<dimensions:size(16), _unused:size(16), floats:bytes-size(dimensions * 4)>>
       if dimensions > 0
     ->
-      vector.vector_of_bytes(floats)
-      |> result.replace_error(Malformed(
-        "the vector holds a float that is not finite",
-      ))
+      vector_of_bytes(floats)
+      |> replace_error(Malformed("the vector holds a float that is not finite"))
     _ -> Error(Malformed("the vector's dimensions do not match its floats"))
   }
 }
@@ -114,13 +116,13 @@ pub fn decode_half_vector(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(HalfVector, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case bytes {
     <<dimensions:size(16), _unused:size(16), floats:bytes-size(dimensions * 2)>>
       if dimensions > 0
     ->
-      vector.half_vector_of_bytes(floats)
-      |> result.replace_error(Malformed(
+      half_vector_of_bytes(floats)
+      |> replace_error(Malformed(
         "the half vector holds a float that is not finite",
       ))
     _ ->
@@ -133,7 +135,7 @@ pub fn decode_sparse_vector(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(SparseVector, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case bytes {
     <<
       dimensions:size(32),
@@ -144,8 +146,8 @@ pub fn decode_sparse_vector(
     >>
       if dimensions > 0
     ->
-      vector.sparse_vector_of_parts(dimensions, indices, floats)
-      |> result.replace_error(Malformed(
+      sparse_vector_of_parts(dimensions, indices, floats)
+      |> replace_error(Malformed(
         "the sparse vector holds an index out of order or out of range, or a float that is not finite",
       ))
     _ -> Error(Malformed("the sparse vector's sizes do not match its elements"))

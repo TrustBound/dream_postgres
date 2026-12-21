@@ -20,7 +20,7 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import gleam/erlang/process.{type Pid, type Subject}
+import gleam/erlang/process.{type Pid, type Subject, subject_owner}
 
 // Types -----------------------------------------------------------------------
 
@@ -71,7 +71,7 @@ pub fn to(subject: Subject(message), map: fn(event) -> message) -> Sink(event) {
     deliver: fn(event) {
       deliver_mapped(dropped, map, send_to(subject, _), event)
     },
-    owner: fn() { process.subject_owner(subject) },
+    owner: fn() { subject_owner(subject) },
   )
 }
 

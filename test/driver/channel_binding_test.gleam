@@ -30,6 +30,10 @@ import gleam/list.{map}
 import matchers/extract_base16.{extract_base16}
 import matchers/extract_server_end_point_hash.{extract_server_end_point_hash}
 
+type HashCase {
+  HashCase(name: String, file: String, expected_hash: String)
+}
+
 /// The tests of the channel binding data.
 pub fn tests() -> TestSuite {
   describe("dream_postgres/internal/driver/channel_binding", [
@@ -61,10 +65,6 @@ pub fn tests() -> TestSuite {
       }),
     ]),
   ])
-}
-
-type HashCase {
-  HashCase(name: String, file: String, expected_hash: String)
 }
 
 fn hash_test(test_case: HashCase) {

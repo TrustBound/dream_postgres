@@ -7,7 +7,7 @@ import dream_postgres/row.{single}
 import dream_postgres/transaction.{
   commit, keep_both_errors, step, step_with, transaction,
 }
-import gleam/function
+import gleam/function.{identity}
 import snippets/create_user.{create_user}
 import snippets/user_row.{type User}
 
@@ -20,7 +20,7 @@ pub fn sign_up(
 ) -> Result(Int, Error(PostgresError)) {
   transaction(
     connection,
-    database: function.identity,
+    database: identity,
     rollback_also_failed: keep_both_errors,
   )
   |> step(create_user(_, email, name))

@@ -1,9 +1,9 @@
 import dream_postgres/interceptor.{type Outcome, type Request, Request}
-import gleam/io
-import gleam/option
-import gleam/order
-import gleam/time/duration
-import gleam/time/timestamp
+import gleam/io.{println}
+import gleam/option.{unwrap}
+import gleam/order.{Eq, Gt, Lt}
+import gleam/time/duration.{compare, milliseconds}
+import gleam/time/timestamp.{difference, system_time}
 
 /// Puts a comment in front of the SQL, so that `pg_stat_activity` and the
 /// server log show which app sent it.
@@ -20,13 +20,12 @@ pub fn log_slow_queries(
   request: Request,
   next: fn(Request) -> Outcome,
 ) -> Outcome {
-  let started = timestamp.system_time()
+  let started = system_time()
   let outcome = next(request)
-  let elapsed = timestamp.difference(started, timestamp.system_time())
-  case duration.compare(elapsed, duration.milliseconds(500)) {
-    order.Gt ->
-      io.println("slow query: " <> option.unwrap(request.name, request.sql))
-    order.Lt | order.Eq -> Nil
+  let elapsed = difference(started, system_time())
+  case compare(elapsed, milliseconds(500)) {
+    Gt -> println("slow query: " <> unwrap(request.name, request.sql))
+    Lt | Eq -> Nil
   }
   outcome
 }

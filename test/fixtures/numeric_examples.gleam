@@ -1,6 +1,6 @@
 //// Numeric values in PostgreSQL's binary format.
 
-import gleam/list
+import gleam/list.{fold, length}
 
 /// The sign code of a positive numeric value.
 pub const positive_sign = 0x0000
@@ -23,9 +23,9 @@ pub fn numeric_value(
   display_scale: Int,
   digits: List(Int),
 ) -> BitArray {
-  list.fold(
+  fold(
     digits,
-    <<list.length(digits):16, weight:16, sign_code:16, display_scale:16>>,
+    <<length(digits):16, weight:16, sign_code:16, display_scale:16>>,
     fn(bytes, digit) { <<bytes:bits, digit:16>> },
   )
 }

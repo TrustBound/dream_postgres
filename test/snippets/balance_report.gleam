@@ -8,9 +8,9 @@ import dream_postgres/transaction.{
   RepeatableRead, commit, isolation, keep_both_errors, read_only, step,
   step_with, transaction,
 }
-import gleam/function
-import gleam/pair
-import gleam/result
+import gleam/function.{identity}
+import gleam/pair.{new}
+import gleam/result.{map}
 import snippets/count_users.{count_users}
 
 /// Gives the number of users and the sum of all balances. Both reads see
@@ -20,7 +20,7 @@ pub fn balance_report(
 ) -> Result(#(Int, Int), Error(PostgresError)) {
   transaction(
     connection,
-    database: function.identity,
+    database: identity,
     rollback_also_failed: keep_both_errors,
   )
   |> isolation(RepeatableRead)
@@ -37,5 +37,5 @@ fn add_total_balance(
   "SELECT coalesce(sum(balance), 0)::bigint FROM accounts"
   |> query
   |> one(single(int), connection)
-  |> result.map(pair.new(user_count, _))
+  |> map(new(user_count, _))
 }

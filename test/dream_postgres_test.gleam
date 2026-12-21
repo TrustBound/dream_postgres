@@ -45,8 +45,10 @@ import dream_postgres/verify_test
 import dream_test/coverage.{json_path, minimum_percent, show_missing}
 import dream_test/reporters/bdd
 import dream_test/reporters/progress
-import dream_test/runner.{exit_on_failure, progress_reporter, results_reporters}
-import driver/driver_test_main
+import dream_test/runner.{
+  exit_on_failure, progress_reporter, results_reporters, run,
+}
+import driver/driver_test_main.{suites}
 
 pub fn main() {
   runner.new([
@@ -104,7 +106,7 @@ pub fn main() {
     guide_snippets_test.tests(),
     advanced_guide_snippets_test.unit_tests(),
     advanced_guide_snippets_test.tests(),
-    ..driver_test_main.suites()
+    ..suites()
   ])
   |> progress_reporter(progress.new())
   |> results_reporters([bdd.new()])
@@ -115,5 +117,5 @@ pub fn main() {
     |> json_path("build/coverage/coverage.json"),
   )
   |> exit_on_failure()
-  |> runner.run()
+  |> run()
 }

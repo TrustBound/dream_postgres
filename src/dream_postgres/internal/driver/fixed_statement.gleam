@@ -19,9 +19,9 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import gleam/bit_array.{byte_size}
-import gleam/int
-import gleam/list
+import gleam/bit_array.{byte_size, concat}
+import gleam/int.{sum, to_string}
+import gleam/list.{length, map}
 
 /// A fixed statement: SQL whose text is written in the driver.
 pub opaque type FixedStatement {
@@ -94,8 +94,8 @@ pub fn prepare_and_run_messages(
   sql: FixedStatement,
   parameters: List(Int),
 ) -> BitArray {
-  let values = list.map(parameters, parameter_value)
-  let values_size = values |> list.map(byte_size) |> int.sum
+  let values = map(parameters, parameter_value)
+  let values_size = values |> map(byte_size) |> sum
   <<
     "P",
     { byte_size(<<sql.text:utf8>>) + 8 }:32,
@@ -108,8 +108,8 @@ pub fn prepare_and_run_messages(
     0,
     0,
     0:16,
-    { list.length(parameters) }:16,
-    bit_array.concat(values):bits,
+    { length(parameters) }:16,
+    concat(values):bits,
     0:16,
     "D",
     6:32,
@@ -126,6 +126,6 @@ pub fn prepare_and_run_messages(
 
 /// The length and the decimal text of one parameter, as Bind sends it.
 fn parameter_value(parameter: Int) -> BitArray {
-  let text = <<int.to_string(parameter):utf8>>
+  let text = <<to_string(parameter):utf8>>
   <<byte_size(text):32, text:bits>>
 }

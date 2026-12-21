@@ -16,8 +16,8 @@ import dream_postgres/internal/driver/connection/running_request.{read_messages}
 import dream_postgres/internal/driver/connection/session_state.{connected_state}
 import dream_postgres/internal/driver/connection/startup.{open_session}
 import dream_postgres/internal/driver/connection/state.{type State, Lost, State}
-import gleam/erlang/process
-import gleam/otp/actor
+import gleam/erlang/process.{send_after}
+import gleam/otp/actor.{type Next, continue, stop}
 
 /// A first open of a supervised process. A failed one leaves the process
 /// up, refusing requests as not connected, and tries again after the
@@ -38,7 +38,7 @@ pub fn attempt_first_open(
           attempt,
           previous_wait_milliseconds,
         )
-      process.send_after(state.subject, wait, OpenAttempt(attempt + 1, wait))
+      send_after(state.subject, wait, OpenAttempt(attempt + 1, wait))
       State(..state, link: Lost(RefusedNotConnected(error)))
     }
   }
@@ -49,16 +49,16 @@ pub fn attempt_first_open(
 pub fn open_first(
   state: State(text),
   reply_to: ReplyTo(Result(Nil, ConnectError(text))),
-) -> actor.Next(State(text), Message(text)) {
+) -> Next(State(text), Message(text)) {
   case open_session(state.config) {
     Ok(session) -> {
       let state = connected_state(state, session) |> tell(Connected)
       reply(reply_to, Ok(Nil))
-      actor.continue(read_messages(state))
+      continue(read_messages(state))
     }
     Error(error) -> {
       reply(reply_to, Error(error))
-      actor.stop()
+      stop()
     }
   }
 }

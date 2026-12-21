@@ -8,7 +8,7 @@ import dream_postgres/raw.{
   type TypeDescription, Array, Base, Composite, Domain, Enum, Multirange, Pseudo,
   Range, TypeDescription,
 }
-import gleam/list
+import gleam/list.{find}
 
 /// A base type of `pg_catalog` with this name. The codecs choose a base type
 /// by its name, so its id is 0, which no other type refers to.
@@ -268,7 +268,7 @@ pub fn all() -> List(TypeDescription) {
 /// // -> Ok(type_catalog.int4())
 /// ```
 pub fn lookup(id: Int) -> Result(TypeDescription, Nil) {
-  list.find(all(), fn(description) { description.id == id })
+  find(all(), fn(description) { description.id == id })
 }
 
 /// The composite type `address` of `public`, with the text fields `street`

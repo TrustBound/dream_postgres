@@ -4,7 +4,7 @@ import dream_postgres/codec.{type Codec}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import fixtures/probe_sessions.{type ProbeSessions, type ReadFailure}
 import gleam/option.{type Option, None, Some}
-import gleam/string
+import gleam/string.{replace}
 import matchers/read_expression_on_server.{read_expression_on_server}
 
 /// Run `SELECT <literal>::<type_sql>` on the server of the chosen version,
@@ -38,7 +38,7 @@ pub fn read_on_server(
 
 fn quoted_literal(literal: Option(String)) -> String {
   case literal {
-    Some(text) -> "'" <> string.replace(text, "'", "''") <> "'"
+    Some(text) -> "'" <> replace(text, "'", "''") <> "'"
     None -> "NULL"
   }
 }

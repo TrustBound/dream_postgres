@@ -5,7 +5,7 @@ import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{query}
 import dream_postgres/row.{single}
-import gleam/int
+import gleam/int.{add}
 
 /// The sum of the totals of all invoices. The rows come one at a time, and
 /// only the sum stays in memory.
@@ -17,6 +17,6 @@ pub fn sum_of_totals(
     query("SELECT total FROM billing.invoices"),
     read: single(int),
     from: 0,
-    with: int.add,
+    with: add,
   )
 }

@@ -8,16 +8,16 @@
 
 import dream_postgres/codec.{type Codec, codec_to_hidden}
 import dream_postgres/error.{type Reason, SecretColumnNotReplaced}
-import dream_postgres/internal/codec/codec_type
+import dream_postgres/internal/codec/codec_type.{encode}
 import dream_postgres/internal/codec/value_reading.{type TypeLookup}
 import dream_postgres/raw.{
   type Cell, type ColumnDescription, type StatementDescription,
   type TypeDescription, Binary, Null, Text,
 }
-import gleam/dict
-import gleam/list
-import gleam/result
-import gleam/string
+import gleam/dict.{from_list, get}
+import gleam/list.{append, filter, flatten, fold, index_map, try_map}
+import gleam/result.{all, map_error, replace_error, try}
+import gleam/string.{replace}
 
 /// The secrets of a config.
 pub opaque type Secrets {
@@ -51,7 +51,7 @@ pub fn text(
 ) -> Secrets {
   Secrets(
     ..declared,
-    texts: list.append(declared.texts, [SecretText(secret:, replacement:)]),
+    texts: append(declared.texts, [SecretText(secret:, replacement:)]),
   )
 }
 
@@ -73,21 +73,17 @@ pub fn column(
         codec_type.accepts(hidden_codec, description, lookup)
       },
       write: fn(description, lookup) {
-        codec_type.encode(hidden_codec, replacement, description, lookup)
+        encode(hidden_codec, replacement, description, lookup)
       },
     )
-  Secrets(..declared, columns: list.append(declared.columns, [secret_column]))
+  Secrets(..declared, columns: append(declared.columns, [secret_column]))
 }
 
 /// The text with each secret text replaced.
 @internal
 pub fn replace_text(declared: Secrets, sql: String) -> String {
-  list.fold(declared.texts, sql, fn(replaced, secret_text) {
-    string.replace(
-      replaced,
-      each: secret_text.secret,
-      with: secret_text.replacement,
-    )
+  fold(declared.texts, sql, fn(replaced, secret_text) {
+    replace(replaced, each: secret_text.secret, with: secret_text.replacement)
   })
 }
 
@@ -105,19 +101,19 @@ pub fn replace_columns(
     |> list.map(fn(type_description) {
       #(type_description.id, type_description)
     })
-    |> dict.from_list
-  let lookup = dict.get(by_id, _)
+    |> from_list
+  let lookup = get(by_id, _)
   use replacements <- result.map(
     description.columns
-    |> list.index_map(fn(answer_column, position) {
+    |> index_map(fn(answer_column, position) {
       column_replacements(declared, answer_column, position, lookup)
     })
-    |> result.all,
+    |> all,
   )
-  let by_position = dict.from_list(list.flatten(replacements))
+  let by_position = from_list(flatten(replacements))
   list.map(rows, fn(row) {
-    list.index_map(row, fn(row_cell, position) {
-      replaced_cell(row_cell, dict.get(by_position, position))
+    index_map(row, fn(row_cell, position) {
+      replaced_cell(row_cell, get(by_position, position))
     })
   })
 }
@@ -131,14 +127,14 @@ fn column_replacements(
   lookup: TypeLookup,
 ) -> Result(List(#(Int, Cell)), Reason) {
   declared.columns
-  |> list.filter(fn(secret_column) { secret_column.name == answer_column.name })
-  |> list.try_map(fn(secret_column) {
+  |> filter(fn(secret_column) { secret_column.name == answer_column.name })
+  |> try_map(fn(secret_column) {
     lookup(answer_column.type_id)
-    |> result.replace_error(SecretColumnNotReplaced(
+    |> replace_error(SecretColumnNotReplaced(
       column: secret_column.name,
       reason: "the answer has no type for the column",
     ))
-    |> result.try(replacement_cell(secret_column, _, lookup))
+    |> try(replacement_cell(secret_column, _, lookup))
     |> result.map(fn(cell) { #(position, cell) })
   })
 }
@@ -151,7 +147,7 @@ fn replacement_cell(
   case secret_column.accepts(type_description, lookup) {
     True ->
       secret_column.write(type_description, lookup)
-      |> result.map_error(SecretColumnNotReplaced(
+      |> map_error(SecretColumnNotReplaced(
         column: secret_column.name,
         reason: _,
       ))

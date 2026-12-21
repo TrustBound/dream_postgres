@@ -4,8 +4,8 @@
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import gleam/erlang/process.{type Subject}
-import gleam/int
+import gleam/erlang/process.{type Subject, receive}
+import gleam/int.{to_string}
 import gleam/option.{Some}
 
 /// Receive the next message of `subject` within `milliseconds`. The chain
@@ -38,7 +38,7 @@ fn receive_within(
   subject: Subject(message),
   milliseconds: Int,
 ) -> MatchResult(message) {
-  case process.receive(subject, milliseconds) {
+  case receive(subject, milliseconds) {
     Ok(message) -> MatchOk(message)
     Error(Nil) ->
       MatchFailed(AssertionFailure(
@@ -47,7 +47,7 @@ fn receive_within(
         payload: Some(CustomMatcherFailure(
           actual: "no message",
           description: "expected a message within "
-            <> int.to_string(milliseconds)
+            <> to_string(milliseconds)
             <> " milliseconds",
         )),
       ))

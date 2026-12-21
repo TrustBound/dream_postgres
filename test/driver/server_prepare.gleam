@@ -2,7 +2,7 @@
 //// `describe_current` or a prepare after it, on a connection of its own.
 
 import dream_postgres/internal/driver/connection.{stop}
-import dream_postgres/internal/driver/connection/call as connection_call
+import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/connection/extended_query.{
   describe_current, prepare, run,
 }
@@ -16,6 +16,15 @@ import dream_postgres/raw.{type StatementDescription}
 import driver/server_connection.{run_control_simple_query, start_connection}
 import gleam/result.{map_error, replace, try}
 import gleam/string.{inspect}
+
+/// What a prepare and a run of `select_all_sql` gave after a schema
+/// change, when the cache held the statement from before it.
+pub type StaleOutcome {
+  StaleOutcome(
+    prepared: StatementDescription(String),
+    ran: Result(Outcome(String), RunError(String)),
+  )
+}
 
 /// The table of the tests: a temporary table of three integer columns, so
 /// each connection has its own.
@@ -69,29 +78,6 @@ pub fn run_after_changed_prepare(
   ran
 }
 
-fn prepare_select_all(
-  connection: connection_call.Connection(String),
-) -> Result(StatementDescription(String), String) {
-  prepare(connection, statement(select_all_sql), Within(5000))
-  |> map_error(inspect)
-}
-
-fn describe_select_all(
-  connection: connection_call.Connection(String),
-) -> Result(StatementDescription(String), String) {
-  describe_current(connection, statement(select_all_sql), Within(5000))
-  |> map_error(inspect)
-}
-
-/// What a prepare and a run of `select_all_sql` gave after a schema
-/// change, when the cache held the statement from before it.
-pub type StaleOutcome {
-  StaleOutcome(
-    prepared: StatementDescription(String),
-    ran: Result(Outcome(String), RunError(String)),
-  )
-}
-
 /// Makes the table on a connection to `port`, prepares `select_all_sql`,
 /// runs `change_sql`, prepares the same SQL again, from the cache, and
 /// runs it.
@@ -120,4 +106,18 @@ pub fn describe_on_stopped_connection(
   use connection <- try(start_connection(port))
   stop(connection)
   Ok(describe_current(connection, statement(select_all_sql), Within(5000)))
+}
+
+fn prepare_select_all(
+  connection: Connection(String),
+) -> Result(StatementDescription(String), String) {
+  prepare(connection, statement(select_all_sql), Within(5000))
+  |> map_error(inspect)
+}
+
+fn describe_select_all(
+  connection: Connection(String),
+) -> Result(StatementDescription(String), String) {
+  describe_current(connection, statement(select_all_sql), Within(5000))
+  |> map_error(inspect)
 }

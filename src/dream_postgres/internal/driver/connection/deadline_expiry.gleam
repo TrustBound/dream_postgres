@@ -12,8 +12,10 @@ import dream_postgres/internal/driver/connection/running_request.{next_request}
 import dream_postgres/internal/driver/connection/state.{
   type Current, type State, Current, Open, State,
 }
-import dream_postgres/internal/driver/query/copy_step as query_copy_step
-import dream_postgres/internal/driver/transport
+import dream_postgres/internal/driver/query/copy_step.{
+  abandon_copy, stop_at_deadline,
+}
+import dream_postgres/internal/driver/transport.{type Connection}
 import gleam/option.{Some}
 
 /// The deadline of a waiting request ends it at once. The deadline of the
@@ -35,7 +37,7 @@ pub fn deadline_reached(state: State(text), id: Int) -> State(text) {
   case state.current, state.running, state.link {
     Some(current), Some(_running), Open(socket:, ..) if current.id == id ->
       start_cancel(state, socket, current)
-      |> end_running_copy(query_copy_step.stop_at_deadline)
+      |> end_running_copy(stop_at_deadline)
     _, _, _ -> end_waiting(state, id)
   }
 }
@@ -67,10 +69,10 @@ pub fn cancel_over(state: State(text), id: Int) -> State(text) {
 /// to stop the next statement.
 fn mark_cancel_done(
   state: State(text),
-  _socket: transport.Connection,
+  _socket: Connection,
   current: Current,
 ) -> State(text) {
   State(..state, current: Some(Current(..current, cancel_done: True)))
-  |> end_running_copy(query_copy_step.abandon_copy)
+  |> end_running_copy(abandon_copy)
   |> next_request
 }

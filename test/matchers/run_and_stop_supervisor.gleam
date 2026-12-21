@@ -2,7 +2,7 @@
 //// stops the supervisor and its children.
 
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
-import fixtures/supervisors
+import fixtures/supervisors.{stop_supervisor}
 import gleam/otp/actor.{type Started}
 import gleam/otp/static_supervisor.{type Supervisor}
 
@@ -30,7 +30,7 @@ pub fn run_and_stop_supervisor(
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(started) -> {
       let outcome = work()
-      supervisors.stop_supervisor(started.pid)
+      stop_supervisor(started.pid)
       MatchOk(outcome)
     }
   }

@@ -2,8 +2,8 @@
 //// the suites that have one group of tests for each server.
 
 import driver/servers.{driver_servers}
-import gleam/int
-import gleam/list
+import gleam/int.{to_string}
+import gleam/list.{filter, map}
 
 /// The version of each driver server, lowest first.
 ///
@@ -14,7 +14,7 @@ import gleam/list
 /// // -> [16, 17, 18, 19]
 /// ```
 pub fn all() -> List(Int) {
-  list.map(driver_servers(), fn(server) { server.version })
+  map(driver_servers(), fn(server) { server.version })
 }
 
 /// The versions of the driver servers that are `lowest` or later.
@@ -26,7 +26,7 @@ pub fn all() -> List(Int) {
 /// // -> [17, 18, 19]
 /// ```
 pub fn from(lowest: Int) -> List(Int) {
-  list.filter(all(), fn(version) { version >= lowest })
+  filter(all(), fn(version) { version >= lowest })
 }
 
 /// The name of the group of tests for one version.
@@ -38,5 +38,5 @@ pub fn from(lowest: Int) -> List(Int) {
 /// // -> "PostgreSQL 16"
 /// ```
 pub fn group_name(version: Int) -> String {
-  "PostgreSQL " <> int.to_string(version)
+  "PostgreSQL " <> to_string(version)
 }

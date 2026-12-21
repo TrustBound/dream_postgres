@@ -110,20 +110,6 @@ pub fn check_connection_works(
   run_fixed_statement_simple_query(connection, health_check, deadline)
 }
 
-/// Runs a fixed statement with the simple query protocol.
-fn run_fixed_statement_simple_query(
-  connection: Connection(text),
-  sql: FixedStatement,
-  deadline: RequestDeadline,
-) -> Result(List(Outcome(text)), FixedStatementError(text)) {
-  request(
-    connection,
-    FixedStatementSimpleQueryRequest(sql, _),
-    deadline,
-    FixedStatementFailed,
-  )
-}
-
 /// Runs a listener's LISTEN or UNLISTEN, from the listener's own process,
 /// with no span. The statement holds the caller's channel, so it is not a
 /// fixed statement of the closed set, and its encoding stays
@@ -145,6 +131,20 @@ pub fn run_listener_simple_query(
   deadline: RequestDeadline,
 ) -> Result(List(Outcome(text)), SimpleQueryError(text)) {
   run_simple_query_without_span(connection, sql, deadline)
+}
+
+/// Runs a fixed statement with the simple query protocol.
+fn run_fixed_statement_simple_query(
+  connection: Connection(text),
+  sql: FixedStatement,
+  deadline: RequestDeadline,
+) -> Result(List(Outcome(text)), FixedStatementError(text)) {
+  request(
+    connection,
+    FixedStatementSimpleQueryRequest(sql, _),
+    deadline,
+    FixedStatementFailed,
+  )
 }
 
 fn run_simple_query_without_span(

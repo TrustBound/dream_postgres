@@ -1,17 +1,19 @@
 //// A matcher that plays back one recording of the recorder tests on a
 //// connection with no database, and gives what the code under test gave.
 
-import dream_postgres/config
-import dream_postgres/pool.{type Connection}
-import dream_postgres/recorder
+import dream_postgres/config.{record}
+import dream_postgres/pool.{type Connection, start_pool, stop_pool}
+import dream_postgres/recorder.{Playback, mode, start_recorder}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import fixtures/recorded_scenarios.{type RecordedRuns, type ScenarioResult}
+import fixtures/recorded_scenarios.{
+  type RecordedRuns, type ScenarioResult, closed_port, copy_of, scenario_of,
+}
 import fixtures/server_pools
 import gleam/option.{Some}
 import gleam/result
-import gleam/string
+import gleam/string.{inspect}
 
 /// Start a recorder in playback mode on the recording `recording` of the
 /// first recorded run, with the settings of its scenario, connect with a
@@ -46,25 +48,25 @@ fn play_back_runs(
   recording: String,
   scenario: fn(Connection) -> ScenarioResult,
 ) -> MatchResult(ScenarioResult) {
-  let settings = recorded_scenarios.scenario_of(recording)
+  let settings = scenario_of(recording)
   let played = {
-    use path <- result.try(recorded_scenarios.copy_of(runs, recording))
+    use path <- result.try(copy_of(runs, recording))
     use test_recorder <- result.try(
       recorder.recorder(file: path)
-      |> recorder.mode(recorder.Playback)
+      |> mode(Playback)
       |> settings.recorder_settings
-      |> recorder.start_recorder
-      |> result.map_error(string.inspect),
+      |> start_recorder
+      |> result.map_error(inspect),
     )
     use connection <- result.try(
-      server_pools.config(recorded_scenarios.closed_port)
+      server_pools.config(closed_port)
       |> settings.app_settings
-      |> config.record(test_recorder)
-      |> pool.start_pool
-      |> result.map_error(string.inspect),
+      |> record(test_recorder)
+      |> start_pool
+      |> result.map_error(inspect),
     )
     let ran = scenario(connection)
-    pool.stop_pool(connection)
+    stop_pool(connection)
     Ok(ran)
   }
   case played {

@@ -3,7 +3,7 @@
 //// 1 MiB, so all the parameters share its bytes. 2048 values of 1 MiB
 //// are 2 GiB, more than the 2147483647 bytes that the field can count.
 
-import gleam/int
+import gleam/int.{to_string}
 import gleam/list.{index_map}
 import gleam/string.{repeat}
 
@@ -21,5 +21,5 @@ pub fn long_startup_parameters() -> List(#(String, String)) {
 }
 
 fn numbered_parameter(value: String, index: Int) -> #(String, String) {
-  #("p" <> int.to_string(index), value)
+  #("p" <> to_string(index), value)
 }

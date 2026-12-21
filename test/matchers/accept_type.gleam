@@ -2,10 +2,10 @@
 //// catalog (`fixtures/type_catalog`).
 
 import dream_postgres/codec.{type Codec, codec_to_hidden}
-import dream_postgres/internal/codec/codec_type
+import dream_postgres/internal/codec/codec_type.{accepts}
 import dream_postgres/raw.{type TypeDescription}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
-import fixtures/type_catalog
+import fixtures/type_catalog.{lookup}
 
 /// Tell if the codec takes the type `description`. The chain goes on with
 /// `True` or `False`.
@@ -26,10 +26,6 @@ pub fn accept_type(
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(codec) ->
-      MatchOk(codec_type.accepts(
-        codec_to_hidden(codec),
-        description,
-        type_catalog.lookup,
-      ))
+      MatchOk(accepts(codec_to_hidden(codec), description, lookup))
   }
 }

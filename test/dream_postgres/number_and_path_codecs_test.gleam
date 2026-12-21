@@ -3,7 +3,10 @@
 //// These tests need no server; `codec_probe_test` holds the same types
 //// against PostgreSQL 16 to 19.
 
-import dream_postgres/codec
+import dream_postgres/codec.{
+  json_path, label_path, label_path_query, label_path_text_query,
+  log_sequence_number, money, transaction_id, xml,
+}
 import dream_postgres/internal/codec/value_reading.{Malformed}
 import dream_postgres/raw.{Binary}
 import dream_test/matchers.{
@@ -11,7 +14,7 @@ import dream_test/matchers.{
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/type_catalog
+import fixtures/type_catalog.{base, ltree}
 import matchers/accept_type.{accept_type}
 import matchers/decode_as.{decode_as}
 import matchers/encode_as.{encode_as}
@@ -21,12 +24,12 @@ pub fn tests() -> TestSuite {
     group("money", [
       it("takes money", fn() {
         // Arrange
-        let subject = codec.money
+        let subject = money
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base("money"))
+        |> accept_type(base("money"))
         |> be_true()
         |> or_fail_with("Expected money to take the type money")
       }),
@@ -37,7 +40,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.money, type_catalog.base("money"))
+        |> encode_as(money, base("money"))
         |> be_ok()
         |> be_equal(Binary(<<1250:size(64)>>))
         |> or_fail_with("Expected the eight bytes of 1250")
@@ -49,7 +52,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.money, type_catalog.base("money"))
+        |> encode_as(money, base("money"))
         |> be_ok()
         |> be_equal(Binary(<<0x80, 0, 0, 0, 0, 0, 0, 0>>))
         |> or_fail_with("Expected the eight bytes of the least amount")
@@ -61,7 +64,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.money, type_catalog.base("money"))
+        |> encode_as(money, base("money"))
         |> be_error()
         |> be_equal("9223372036854775808 is out of range for money")
         |> or_fail_with("Expected an amount past 64 bits to be refused")
@@ -73,7 +76,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.money, type_catalog.base("money"))
+        |> decode_as(money, base("money"))
         |> be_ok()
         |> be_equal(-1250)
         |> or_fail_with("Expected the amount -1250")
@@ -85,7 +88,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.money, type_catalog.base("money"))
+        |> decode_as(money, base("money"))
         |> be_error()
         |> be_equal(Malformed("4 bytes are not a money value"))
         |> or_fail_with("Expected four bytes to be malformed")
@@ -94,12 +97,12 @@ pub fn tests() -> TestSuite {
     group("log_sequence_number", [
       it("takes pg_lsn", fn() {
         // Arrange
-        let subject = codec.log_sequence_number
+        let subject = log_sequence_number
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base("pg_lsn"))
+        |> accept_type(base("pg_lsn"))
         |> be_true()
         |> or_fail_with("Expected log_sequence_number to take the type pg_lsn")
       }),
@@ -110,7 +113,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.log_sequence_number, type_catalog.base("pg_lsn"))
+        |> encode_as(log_sequence_number, base("pg_lsn"))
         |> be_ok()
         |> be_equal(Binary(<<0, 0, 0, 0x16, 0xB3, 0x74, 0xD8, 0x48>>))
         |> or_fail_with("Expected the eight bytes of 16/B374D848")
@@ -122,7 +125,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.log_sequence_number, type_catalog.base("pg_lsn"))
+        |> encode_as(log_sequence_number, base("pg_lsn"))
         |> be_ok()
         |> be_equal(Binary(<<255, 255, 255, 255, 255, 255, 255, 255>>))
         |> or_fail_with("Expected eight bytes of ones")
@@ -134,7 +137,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.log_sequence_number, type_catalog.base("pg_lsn"))
+        |> encode_as(log_sequence_number, base("pg_lsn"))
         |> be_error()
         |> be_equal("-1 is out of range for pg_lsn")
         |> or_fail_with("Expected the position -1 to be refused")
@@ -146,7 +149,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.log_sequence_number, type_catalog.base("pg_lsn"))
+        |> decode_as(log_sequence_number, base("pg_lsn"))
         |> be_ok()
         |> be_equal(18_446_744_073_709_551_615)
         |> or_fail_with("Expected the position FFFFFFFF/FFFFFFFF")
@@ -158,7 +161,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.log_sequence_number, type_catalog.base("pg_lsn"))
+        |> decode_as(log_sequence_number, base("pg_lsn"))
         |> be_error()
         |> be_equal(Malformed("2 bytes are not a pg_lsn value"))
         |> or_fail_with("Expected two bytes to be malformed")
@@ -167,12 +170,12 @@ pub fn tests() -> TestSuite {
     group("transaction_id", [
       it("takes xid8", fn() {
         // Arrange
-        let subject = codec.transaction_id
+        let subject = transaction_id
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base("xid8"))
+        |> accept_type(base("xid8"))
         |> be_true()
         |> or_fail_with("Expected transaction_id to take the type xid8")
       }),
@@ -183,7 +186,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.transaction_id, type_catalog.base("xid8"))
+        |> encode_as(transaction_id, base("xid8"))
         |> be_ok()
         |> be_equal(Binary(<<42:size(64)>>))
         |> or_fail_with("Expected the eight bytes of 42")
@@ -195,7 +198,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.transaction_id, type_catalog.base("xid8"))
+        |> encode_as(transaction_id, base("xid8"))
         |> be_error()
         |> be_equal("18446744073709551616 is out of range for xid8")
         |> or_fail_with("Expected an identifier past 64 bits to be refused")
@@ -207,7 +210,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.transaction_id, type_catalog.base("xid8"))
+        |> decode_as(transaction_id, base("xid8"))
         |> be_ok()
         |> be_equal(42)
         |> or_fail_with("Expected the identifier 42")
@@ -216,12 +219,12 @@ pub fn tests() -> TestSuite {
     group("xml", [
       it("takes xml", fn() {
         // Arrange
-        let subject = codec.xml
+        let subject = xml
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base("xml"))
+        |> accept_type(base("xml"))
         |> be_true()
         |> or_fail_with("Expected xml to take the type xml")
       }),
@@ -232,7 +235,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.xml, type_catalog.base("xml"))
+        |> encode_as(xml, base("xml"))
         |> be_ok()
         |> be_equal(Binary(<<"<a>b</a>":utf8>>))
         |> or_fail_with("Expected the bytes of the text")
@@ -244,7 +247,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.xml, type_catalog.base("xml"))
+        |> decode_as(xml, base("xml"))
         |> be_ok()
         |> be_equal("<a>b</a>")
         |> or_fail_with("Expected the text of the document")
@@ -253,12 +256,12 @@ pub fn tests() -> TestSuite {
     group("json_path", [
       it("takes jsonpath", fn() {
         // Arrange
-        let subject = codec.json_path
+        let subject = json_path
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base("jsonpath"))
+        |> accept_type(base("jsonpath"))
         |> be_true()
         |> or_fail_with("Expected json_path to take the type jsonpath")
       }),
@@ -269,7 +272,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.json_path, type_catalog.base("jsonpath"))
+        |> encode_as(json_path, base("jsonpath"))
         |> be_ok()
         |> be_equal(Binary(<<1, "$.items[*]":utf8>>))
         |> or_fail_with("Expected the version 1 and the text of the path")
@@ -281,7 +284,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.json_path, type_catalog.base("jsonpath"))
+        |> decode_as(json_path, base("jsonpath"))
         |> be_ok()
         |> be_equal("$.items[*]")
         |> or_fail_with("Expected the text of the path")
@@ -293,7 +296,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.json_path, type_catalog.base("jsonpath"))
+        |> decode_as(json_path, base("jsonpath"))
         |> be_error()
         |> be_equal(Malformed(
           "the jsonpath value does not start with version 1",
@@ -304,12 +307,12 @@ pub fn tests() -> TestSuite {
     group("label paths", [
       it("takes ltree", fn() {
         // Arrange
-        let subject = codec.label_path
+        let subject = label_path
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.ltree())
+        |> accept_type(ltree())
         |> be_true()
         |> or_fail_with("Expected label_path to take the type ltree")
       }),
@@ -320,7 +323,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.label_path, type_catalog.ltree())
+        |> encode_as(label_path, ltree())
         |> be_ok()
         |> be_equal(Binary(<<1, "top.science":utf8>>))
         |> or_fail_with("Expected the version 1 and the text of the path")
@@ -332,7 +335,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.label_path, type_catalog.ltree())
+        |> decode_as(label_path, ltree())
         |> be_ok()
         |> be_equal("top.science")
         |> or_fail_with("Expected the text of the path")
@@ -344,19 +347,19 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.label_path, type_catalog.ltree())
+        |> decode_as(label_path, ltree())
         |> be_error()
         |> be_equal(Malformed("the ltree value does not start with version 1"))
         |> or_fail_with("Expected no bytes to be malformed")
       }),
       it("takes lquery", fn() {
         // Arrange
-        let subject = codec.label_path_query
+        let subject = label_path_query
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base("lquery"))
+        |> accept_type(base("lquery"))
         |> be_true()
         |> or_fail_with("Expected label_path_query to take the type lquery")
       }),
@@ -367,19 +370,19 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.label_path_query, type_catalog.base("lquery"))
+        |> decode_as(label_path_query, base("lquery"))
         |> be_ok()
         |> be_equal("top.*")
         |> or_fail_with("Expected the text of the pattern")
       }),
       it("takes ltxtquery", fn() {
         // Arrange
-        let subject = codec.label_path_text_query
+        let subject = label_path_text_query
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base("ltxtquery"))
+        |> accept_type(base("ltxtquery"))
         |> be_true()
         |> or_fail_with(
           "Expected label_path_text_query to take the type ltxtquery",
@@ -392,10 +395,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(
-          codec.label_path_text_query,
-          type_catalog.base("ltxtquery"),
-        )
+        |> decode_as(label_path_text_query, base("ltxtquery"))
         |> be_ok()
         |> be_equal("top & sci")
         |> or_fail_with("Expected the text of the pattern")

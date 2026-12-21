@@ -28,8 +28,8 @@ import dream_postgres/internal/driver/deadline.{type RequestDeadline, extend}
 import dream_postgres/internal/driver/query/step.{
   type CopyDirection, CopyFrom, CopyTo,
 }
-import gleam/erlang/process
-import gleam/erlang/reference.{type Reference}
+import gleam/erlang/process.{self, send}
+import gleam/erlang/reference.{type Reference, new}
 import gleam/result.{map_error, try}
 
 /// What the function of `copy_from` sends its chunks with, while its COPY
@@ -209,7 +209,7 @@ fn with_sender(
   let sender =
     CopySender(
       connection:,
-      id: reference.new(),
+      id: new(),
       wait: extend(deadline, by: connection.reply_margin_milliseconds),
       pushes: open_pushes(connection.pid),
     )
@@ -224,7 +224,7 @@ fn start_copy(
   sql: text,
   deadline: RequestDeadline,
 ) -> Result(Nil, CopyError(reason, text)) {
-  let caller = process.self()
+  let caller = self()
   call(
     sender.connection,
     request_message(
@@ -267,7 +267,7 @@ fn copy_fault_error(fault: CopyFault(text)) -> CopyError(reason, text) {
 /// Tells the connection process of the COPY of `sender`. A notice needs
 /// no answer.
 fn notify(sender: CopySender(text), notice: CopyNotice) -> Nil {
-  process.send(sender.connection.subject, CopyNotice(sender.id, notice))
+  send(sender.connection.subject, CopyNotice(sender.id, notice))
 }
 
 /// Waits for the next push of the COPY of `sender`. The wait ends with a

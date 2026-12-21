@@ -15,12 +15,12 @@ import dream_postgres/internal/driver/transport.{
   DnsLookupFailed, HostNameMismatch, InvalidHost, InvalidPort,
   NoCertificateCheck, NoTls, OtherReason, OtherTlsFailure, PostgresNegotiation,
   PreferTls, ReasonAtom, ReceiveFailed, ReceiveTimedOut, RequireTls, SendFailed,
-  ServerRefusedTls, SocketClosed, SystemAuthorities, TlsAlert, TlsAlertRaised,
-  TlsFailed, TlsRequestAnsweredWithError, TransportConfig, UnexpectedTlsAnswer,
-  UnknownAuthority, Unlisted, address, close, connect_error, server_certificate,
-  socket_error,
+  ServerRefusedTls, SocketClosed, SocketFailed, SystemAuthorities, TlsAlert,
+  TlsAlertRaised, TlsFailed, TlsRequestAnsweredWithError, TransportConfig,
+  UnexpectedTlsAnswer, UnknownAuthority, Unlisted, address, close, connect_error,
+  receive_next, send, server_certificate, socket_error, socket_event,
 }
-import dream_test/context
+import dream_test/context.{setup}
 import dream_test/matchers.{
   be_equal, be_error, be_ok, be_true, or_fail_with, should,
 }
@@ -43,8 +43,8 @@ import fixtures/driver_tls.{
 import fixtures/transport_connect.{
   type StartupAnswer, connect_and_answer, connect_with_minute_deadline,
 }
-import gleam/dynamic
-import gleam/erlang/atom
+import gleam/dynamic.{array}
+import gleam/erlang/atom.{create, to_dynamic}
 import gleam/int.{to_string}
 import gleam/list.{map}
 import gleam/option.{None, Some}
@@ -326,10 +326,9 @@ fn login_test(
   }
   unit_context.describe(
     name,
-    context.setup(
-      setup: fn() { connect_and_answer(config()) },
-      teardown: fn(_closed) { Ok(Nil) },
-    ),
+    setup(setup: fn() { connect_and_answer(config()) }, teardown: fn(_closed) {
+      Ok(Nil)
+    }),
     [
       unit_context.it(
         "gets " <> inspect(answer) <> " first",
@@ -675,17 +674,17 @@ fn socket_tests() {
           |> try(connect_with_minute_deadline)
           |> map_error(inspect),
         )
-        use Nil <- try(transport.receive_next(connection) |> map_error(inspect))
+        use Nil <- try(receive_next(connection) |> map_error(inspect))
         use Nil <- try(send_bad_record(server))
         use message <- try(next_message())
-        Ok(transport.socket_event(connection, message))
+        Ok(socket_event(connection, message))
       }
 
       // Assert
       event
       |> should
       |> be_ok
-      |> be_equal(transport.SocketFailed(TlsAlertRaised("bad_record_mac")))
+      |> be_equal(SocketFailed(TlsAlertRaised("bad_record_mac")))
       |> or_fail_with("Expected the TLS alert as a typed error")
     }),
     it("gives a reset of the server after receive_next as a message", fn() {
@@ -697,20 +696,18 @@ fn socket_tests() {
           |> try(connect_with_minute_deadline)
           |> map_error(inspect),
         )
-        use Nil <- try(transport.receive_next(connection) |> map_error(inspect))
+        use Nil <- try(receive_next(connection) |> map_error(inspect))
         // The fake server resets once it read 8 bytes.
-        use Nil <- try(
-          transport.send(connection, <<8:32, 0:32>>) |> map_error(inspect),
-        )
+        use Nil <- try(send(connection, <<8:32, 0:32>>) |> map_error(inspect))
         use message <- try(next_socket_message())
-        Ok(transport.socket_event(connection, message))
+        Ok(socket_event(connection, message))
       }
 
       // Assert
       event
       |> should
       |> be_ok
-      |> be_equal(transport.SocketFailed(ConnectionReset))
+      |> be_equal(SocketFailed(ConnectionReset))
       |> or_fail_with("Expected the reset as SocketFailed(ConnectionReset)")
     }),
     it("gives SocketClosed for a receive on a closed TLS connection", fn() {
@@ -740,7 +737,7 @@ fn reason_tests() {
   [
     it("names a reason tuple by its first element", fn() {
       // Arrange
-      let reason = #(atom.create("revoked"), atom.create("keyCompromise"))
+      let reason = #(create("revoked"), create("keyCompromise"))
 
       // Act
       let name = reason_name(reason)
@@ -748,16 +745,16 @@ fn reason_tests() {
       // Assert
       name
       |> should
-      |> be_equal(atom.create("revoked"))
+      |> be_equal(create("revoked"))
       |> or_fail_with("Expected the name revoked")
     }),
     it("reads a TLS alert of the ssl application by its name", fn() {
       // Arrange
       let reason =
-        dynamic.array([
-          atom.to_dynamic(atom.create("tls_alert")),
-          dynamic.array([
-            atom.to_dynamic(atom.create("bad_record_mac")),
+        array([
+          to_dynamic(create("tls_alert")),
+          array([
+            to_dynamic(create("bad_record_mac")),
             dynamic.string("TLS client: Bad Record MAC"),
           ]),
         ])
@@ -768,12 +765,12 @@ fn reason_tests() {
       // Assert
       failure
       |> should
-      |> be_equal(TlsAlert(atom.create("bad_record_mac")))
+      |> be_equal(TlsAlert(create("bad_record_mac")))
       |> or_fail_with("Expected the alert's name")
     }),
     it("keeps the printed form of a reason of another shape", fn() {
       // Arrange
-      let reason = dynamic.array([dynamic.int(1), dynamic.int(2)])
+      let reason = array([dynamic.int(1), dynamic.int(2)])
 
       // Act
       let failure = socket_failure(reason)
@@ -784,33 +781,30 @@ fn reason_tests() {
       |> be_equal(OtherReason("{1,2}"))
       |> or_fail_with("Expected the printed reason")
     }),
+    connect_reason_test(ReasonAtom(create("nxdomain")), DnsLookupFailed("db")),
     connect_reason_test(
-      ReasonAtom(atom.create("nxdomain")),
-      DnsLookupFailed("db"),
-    ),
-    connect_reason_test(
-      TlsAlert(atom.create("bad_record_mac")),
+      TlsAlert(create("bad_record_mac")),
       ConnectUnlisted("bad_record_mac"),
     ),
     connect_reason_test(
       OtherReason("{some,reason}"),
       ConnectUnlisted("{some,reason}"),
     ),
-    connect_reason_test(ReasonAtom(atom.create("enotconn")), ConnectClosed),
-    connect_reason_test(ReasonAtom(atom.create("einval")), ConnectClosed),
+    connect_reason_test(ReasonAtom(create("enotconn")), ConnectClosed),
+    connect_reason_test(ReasonAtom(create("einval")), ConnectClosed),
     connect_reason_test(
-      ReasonAtom(atom.create("ehostunreach")),
+      ReasonAtom(create("ehostunreach")),
       ConnectUnlisted("ehostunreach"),
     ),
-    socket_reason_test(ReasonAtom(atom.create("einval")), SocketClosed),
+    socket_reason_test(ReasonAtom(create("einval")), SocketClosed),
     socket_reason_test(OtherReason("{some,reason}"), Unlisted("{some,reason}")),
-    connect_reason_test(ReasonAtom(atom.create("timeout")), ConnectTimedOut),
-    connect_reason_test(ReasonAtom(atom.create("econnrefused")), ConnectRefused),
-    socket_reason_test(ReasonAtom(atom.create("closed")), SocketClosed),
-    socket_reason_test(ReasonAtom(atom.create("enotconn")), SocketClosed),
-    socket_reason_test(ReasonAtom(atom.create("econnreset")), ConnectionReset),
+    connect_reason_test(ReasonAtom(create("timeout")), ConnectTimedOut),
+    connect_reason_test(ReasonAtom(create("econnrefused")), ConnectRefused),
+    socket_reason_test(ReasonAtom(create("closed")), SocketClosed),
+    socket_reason_test(ReasonAtom(create("enotconn")), SocketClosed),
+    socket_reason_test(ReasonAtom(create("econnreset")), ConnectionReset),
     socket_reason_test(
-      ReasonAtom(atom.create("ehostunreach")),
+      ReasonAtom(create("ehostunreach")),
       Unlisted("ehostunreach"),
     ),
   ]

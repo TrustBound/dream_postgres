@@ -22,8 +22,77 @@ import dream_postgres/internal/driver/saslprep.{saslprep}
 import gleam/bit_array.{base64_decode, base64_encode, byte_size, to_string}
 import gleam/bool.{guard}
 import gleam/int.{parse}
-import gleam/result.{replace_error, try}
+import gleam/result.{map, replace_error, try}
 import gleam/string.{replace, split, starts_with}
+
+/// The channel binding of an exchange: the gs2-header of RFC 5802 section
+/// 7.
+pub type ChannelBinding {
+  /// `n`: the client does not use channel binding, because it has no TLS
+  /// or the caller turned channel binding off.
+  ClientWithoutChannelBinding
+  /// `y`: the client can bind to the channel, but the server did not offer
+  /// a mechanism that does.
+  ServerWithoutChannelBinding
+  /// `p=tls-server-end-point`: the exchange binds to the TLS connection,
+  /// with the hash of the server's certificate (RFC 5929 section 4.1).
+  ServerEndPoint(certificate_hash: BitArray)
+}
+
+/// Why `client_final` refuses the server-first-message.
+pub type ServerFirstError {
+  /// The server nonce has `length` bytes, more than
+  /// `longest_server_nonce`, so the client-final-message would not fit in
+  /// `longest_sasl_message`.
+  ServerNonceTooLong(length: Int)
+  /// The server-first-message does not have the form
+  /// `r=<nonce>,s=<salt>,i=<iteration count>`, with optional extensions
+  /// after it (RFC 5802 section 7).
+  InvalidServerFirstMessage(message: BitArray)
+  /// The server-first-message starts with the reserved attribute `m=`. RFC
+  /// 5802 section 5.1 says that a client must then fail the exchange.
+  MandatoryExtension(attribute: String)
+  /// The server's nonce does not start with the client's nonce, or adds
+  /// nothing to it.
+  ServerNonceMismatch(server_nonce: String)
+  /// The salt is not base64.
+  InvalidSalt(salt: String)
+  /// The iteration count is not a whole number of 1 or more.
+  InvalidIterationCount(iteration_count: String)
+}
+
+/// Why `verify_server_final` refuses the server-final-message.
+pub type ServerFinalError {
+  /// The server-final-message is not `v=<signature>` or `e=<error>`, with
+  /// optional extensions after it.
+  InvalidServerFinalMessage(message: BitArray)
+  /// The server ended the exchange with an error (`e=`), for example
+  /// `invalid-proof`.
+  ServerReportedError(error: String)
+  /// The server's signature is not the one that the password's key gives,
+  /// so the server does not know the key.
+  ServerSignatureMismatch
+}
+
+/// The client-first-message, and what the next step needs from it.
+pub opaque type ClientFirst {
+  ClientFirst(
+    gs2_header: String,
+    bare_message: String,
+    client_nonce: String,
+    channel_binding: ChannelBinding,
+  )
+}
+
+/// The client-final-message, and the server signature that it expects.
+pub opaque type ClientFinal {
+  ClientFinal(message: String, server_signature: BitArray)
+}
+
+/// The values of a server-first-message.
+type ServerChallenge {
+  ServerChallenge(nonce: String, salt: BitArray, iteration_count: Int)
+}
 
 /// The length in bytes of a SHA-256 key and of each SCRAM-SHA-256 proof.
 const key_length = 32
@@ -150,75 +219,6 @@ pub fn bare_message_before_nonce(user_name: String) -> String {
   "n=" <> sasl_name(user_name) <> ",r="
 }
 
-/// The channel binding of an exchange: the gs2-header of RFC 5802 section
-/// 7.
-pub type ChannelBinding {
-  /// `n`: the client does not use channel binding, because it has no TLS
-  /// or the caller turned channel binding off.
-  ClientWithoutChannelBinding
-  /// `y`: the client can bind to the channel, but the server did not offer
-  /// a mechanism that does.
-  ServerWithoutChannelBinding
-  /// `p=tls-server-end-point`: the exchange binds to the TLS connection,
-  /// with the hash of the server's certificate (RFC 5929 section 4.1).
-  ServerEndPoint(certificate_hash: BitArray)
-}
-
-/// Why `client_final` refuses the server-first-message.
-pub type ServerFirstError {
-  /// The server nonce has `length` bytes, more than
-  /// `longest_server_nonce`, so the client-final-message would not fit in
-  /// `longest_sasl_message`.
-  ServerNonceTooLong(length: Int)
-  /// The server-first-message does not have the form
-  /// `r=<nonce>,s=<salt>,i=<iteration count>`, with optional extensions
-  /// after it (RFC 5802 section 7).
-  InvalidServerFirstMessage(message: BitArray)
-  /// The server-first-message starts with the reserved attribute `m=`. RFC
-  /// 5802 section 5.1 says that a client must then fail the exchange.
-  MandatoryExtension(attribute: String)
-  /// The server's nonce does not start with the client's nonce, or adds
-  /// nothing to it.
-  ServerNonceMismatch(server_nonce: String)
-  /// The salt is not base64.
-  InvalidSalt(salt: String)
-  /// The iteration count is not a whole number of 1 or more.
-  InvalidIterationCount(iteration_count: String)
-}
-
-/// Why `verify_server_final` refuses the server-final-message.
-pub type ServerFinalError {
-  /// The server-final-message is not `v=<signature>` or `e=<error>`, with
-  /// optional extensions after it.
-  InvalidServerFinalMessage(message: BitArray)
-  /// The server ended the exchange with an error (`e=`), for example
-  /// `invalid-proof`.
-  ServerReportedError(error: String)
-  /// The server's signature is not the one that the password's key gives,
-  /// so the server does not know the key.
-  ServerSignatureMismatch
-}
-
-/// The client-first-message, and what the next step needs from it.
-pub opaque type ClientFirst {
-  ClientFirst(
-    gs2_header: String,
-    bare_message: String,
-    client_nonce: String,
-    channel_binding: ChannelBinding,
-  )
-}
-
-/// The client-final-message, and the server signature that it expects.
-pub opaque type ClientFinal {
-  ClientFinal(message: String, server_signature: BitArray)
-}
-
-/// The values of a server-first-message.
-type ServerChallenge {
-  ServerChallenge(nonce: String, salt: BitArray, iteration_count: Int)
-}
-
 /// Starts an exchange.
 ///
 /// ## Parameters
@@ -336,7 +336,7 @@ pub fn verify_server_final(
   final: ClientFinal,
   server_final_message: BitArray,
 ) -> Result(Nil, ServerFinalError) {
-  let attributes = to_string(server_final_message) |> result.map(split(_, ","))
+  let attributes = to_string(server_final_message) |> map(split(_, ","))
   case attributes {
     Ok(["v=" <> signature, ..]) ->
       check_signature(final, signature, server_final_message)

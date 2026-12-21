@@ -16,7 +16,15 @@ import dream_postgres/raw.{Binary, Null, Text}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import gleam/list.{map, repeat}
+import gleam/list.{flatten, map, repeat}
+
+type MessageCase {
+  MessageCase(name: String, message: FrontendMessage(String), bytes: BitArray)
+}
+
+type ErrorCase {
+  ErrorCase(name: String, message: FrontendMessage(String), error: EncodeError)
+}
 
 /// The tests of the encoder.
 pub fn tests() -> TestSuite {
@@ -28,14 +36,6 @@ pub fn tests() -> TestSuite {
     group("values that a layout cannot hold", map(error_cases(), error_test)),
     group("the 32-bit length field", length_field_tests()),
   ])
-}
-
-type MessageCase {
-  MessageCase(name: String, message: FrontendMessage(String), bytes: BitArray)
-}
-
-type ErrorCase {
-  ErrorCase(name: String, message: FrontendMessage(String), error: EncodeError)
 }
 
 fn bytes_test(test_case: MessageCase) {
@@ -67,7 +67,7 @@ fn error_test(test_case: ErrorCase) {
 }
 
 fn message_cases() -> List(MessageCase) {
-  list.flatten([startup_cases(), login_cases(), query_cases(), copy_cases()])
+  flatten([startup_cases(), login_cases(), query_cases(), copy_cases()])
 }
 
 fn startup_cases() -> List(MessageCase) {

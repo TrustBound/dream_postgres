@@ -33,11 +33,69 @@ import dream_postgres/internal/driver/session_text.{type SessionText}
 import gleam/bit_array.{concat}
 import gleam/list.{try_map}
 import gleam/option.{None}
-import gleam/result
+import gleam/result.{map}
 
 pub fn refuse_ticket(ticket: Ticket(text), refusal: Refusal(text)) -> Nil {
   stop_timer(ticket.timer)
   refuse(ticket.request, refusal)
+}
+
+/// Fails the request that runs: the connection broke, or its deadline
+/// passed.
+pub fn refuse_running(
+  running: Running(text),
+  failure: RequestFailure(text),
+) -> Nil {
+  case running {
+    RunningPrepare(reply: reply_to, ..) ->
+      reply(reply_to, Error(PrepareFailed(failure)))
+    RunningRun(reply: reply_to, ..) ->
+      reply(reply_to, Error(RunFailed(failure)))
+    RunningSimpleQuery(reply: reply_to, ..) ->
+      reply(reply_to, Error(SimpleQueryRequestFailed(failure)))
+    RunningFixedStatementRun(reply: reply_to, ..) ->
+      reply(reply_to, Error(FixedStatementFailed(failure)))
+    RunningFixedStatementSimpleQuery(reply: reply_to, ..) ->
+      reply(reply_to, Error(FixedStatementFailed(failure)))
+    RunningNamedPrepare(request:, ..) ->
+      refuse_statement(request, RefusedWithFailure(failure))
+    RunningCachedRun(details:, ..) ->
+      reply(details.reply, Error(RunFailed(failure)))
+    RunningCopy(session:, ..) ->
+      answer_session(session, Error(CopyFaultFailed(failure)), None)
+  }
+}
+
+pub fn simple_query_unencodable(
+  reply_to: ReplyTo(Result(List(Outcome(text)), SimpleQueryError(text))),
+  error: EncodeError,
+) -> Nil {
+  reply(reply_to, Error(SimpleQueryUnencodable(error)))
+}
+
+pub fn statement_unencodable(
+  statement: StatementRequest(text),
+  error: EncodeError,
+) -> Nil {
+  case statement {
+    PrepareStatement(reply: reply_to, ..) ->
+      reply(reply_to, Error(PrepareUnencodable(error)))
+    RunStatement(details) -> reply(details.reply, Error(RunUnencodable(error)))
+  }
+}
+
+pub fn encode_all(
+  messages: List(FrontendMessage(text)),
+  session_text: SessionText(text),
+) -> Result(BitArray, EncodeError) {
+  try_map(messages, encode(_, session_text)) |> map(concat)
+}
+
+pub fn statement_sql(statement: StatementRequest(text)) -> text {
+  case statement {
+    PrepareStatement(sql:, ..) -> sql
+    RunStatement(details) -> details.sql
+  }
 }
 
 /// Refuses a request that the process does not run, with the request's
@@ -66,32 +124,6 @@ fn refuse_statement(
     PrepareStatement(reply: reply_to, ..) ->
       reply(reply_to, Error(prepare_refusal(refusal)))
     RunStatement(details) -> reply(details.reply, Error(run_refusal(refusal)))
-  }
-}
-
-/// Fails the request that runs: the connection broke, or its deadline
-/// passed.
-pub fn refuse_running(
-  running: Running(text),
-  failure: RequestFailure(text),
-) -> Nil {
-  case running {
-    RunningPrepare(reply: reply_to, ..) ->
-      reply(reply_to, Error(PrepareFailed(failure)))
-    RunningRun(reply: reply_to, ..) ->
-      reply(reply_to, Error(RunFailed(failure)))
-    RunningSimpleQuery(reply: reply_to, ..) ->
-      reply(reply_to, Error(SimpleQueryRequestFailed(failure)))
-    RunningFixedStatementRun(reply: reply_to, ..) ->
-      reply(reply_to, Error(FixedStatementFailed(failure)))
-    RunningFixedStatementSimpleQuery(reply: reply_to, ..) ->
-      reply(reply_to, Error(FixedStatementFailed(failure)))
-    RunningNamedPrepare(request:, ..) ->
-      refuse_statement(request, RefusedWithFailure(failure))
-    RunningCachedRun(details:, ..) ->
-      reply(details.reply, Error(RunFailed(failure)))
-    RunningCopy(session:, ..) ->
-      answer_session(session, Error(CopyFaultFailed(failure)), None)
   }
 }
 
@@ -129,37 +161,5 @@ fn run_refusal(refusal: Refusal(text)) -> RunError(text) {
   case refusal {
     RefusedWithFailure(failure) -> RunFailed(failure)
     RefusedNotConnected(error) -> RunNotConnected(error)
-  }
-}
-
-pub fn simple_query_unencodable(
-  reply_to: ReplyTo(Result(List(Outcome(text)), SimpleQueryError(text))),
-  error: EncodeError,
-) -> Nil {
-  reply(reply_to, Error(SimpleQueryUnencodable(error)))
-}
-
-pub fn statement_unencodable(
-  statement: StatementRequest(text),
-  error: EncodeError,
-) -> Nil {
-  case statement {
-    PrepareStatement(reply: reply_to, ..) ->
-      reply(reply_to, Error(PrepareUnencodable(error)))
-    RunStatement(details) -> reply(details.reply, Error(RunUnencodable(error)))
-  }
-}
-
-pub fn encode_all(
-  messages: List(FrontendMessage(text)),
-  session_text: SessionText(text),
-) -> Result(BitArray, EncodeError) {
-  try_map(messages, encode(_, session_text)) |> result.map(concat)
-}
-
-pub fn statement_sql(statement: StatementRequest(text)) -> text {
-  case statement {
-    PrepareStatement(sql:, ..) -> sql
-    RunStatement(details) -> details.sql
   }
 }

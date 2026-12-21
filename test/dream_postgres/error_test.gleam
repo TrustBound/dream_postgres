@@ -3,33 +3,101 @@
 import dream_errors.{
   Conflict, Failed, Invalid, NotFound, Retry, Timeout, Unavailable,
 }
-import dream_postgres/error.{PostgresError, ServerError}
-import dream_postgres/posix
-import dream_postgres/raw
-import dream_postgres/sql_state
-import dream_postgres/transaction
+import dream_postgres/error.{
+  AmbiguousColumnName, AuthenticationCleartextPassword, AuthenticationGss,
+  AuthenticationGssContinue, AuthenticationKerberosV5, AuthenticationMd5Password,
+  AuthenticationOk, AuthenticationSasl, AuthenticationSaslContinue,
+  AuthenticationSaslFinal, AuthenticationSspi, AuthorityFileEmpty,
+  AuthorityFileUnreadable, AwaitingBindComplete, AwaitingCloseComplete,
+  AwaitingCopyComplete, AwaitingParameterDescription, AwaitingParseComplete,
+  AwaitingPortalColumns, AwaitingReadyForQuery, AwaitingReadyForQueryAfterError,
+  AwaitingStatementColumns, AwaitingStatementResult, BackendKeyData,
+  BindComplete, BytesAfterCopyTrailer, BytesBeforeTlsHandshake,
+  CatalogProcessDown, CertificateExpired, CertificateHashFailed,
+  CertificateHostMismatch, ChannelBindingNotOffered,
+  ChannelBindingOfferedWithoutTls, ChannelBindingRequiresTls, ChannelTooLong,
+  CircularDomain, CloseComplete, ClosedAfterDeadline, ClosedByServer,
+  ColumnCountMismatch, ColumnReadTwice, ColumnTypeMismatch, CommandComplete,
+  CommitRolledBack, ConnectClosed, ConnectFailed, ConnectReset, ConnectTimedOut,
+  ConnectionBroke, ConnectionLost, ConnectionProcessDown, ConnectionRefused,
+  CopyBothResponse, CopyData, CopyDone, CopyInResponse, CopyNeedsBinaryCodec,
+  CopyNotRunning, CopyNotStarted, CopyOutResponse, CopyQueryHasParameters,
+  CopyStatementRefused, CopyStreamCutShort, CopyingIn, DataRow, DebugSeverity,
+  DecodeFailed, DuplicateParameter, EmptyParameterName, EmptyQueryResponse,
+  EmptyUser, EncodeFailed, ErrorResponse, ErrorSeverity, FatalSeverity,
+  FunctionCallResponse, HostNotFound, InfoSeverity, InterceptorFailed,
+  InvalidCancelTimeout, InvalidCertificate, InvalidCheckoutTimeout,
+  InvalidConfig, InvalidConnectTimeout, InvalidCopyFieldCount,
+  InvalidCopyFieldLength, InvalidCopySignature, InvalidHealthCheckInterval,
+  InvalidHost, InvalidIterationCount, InvalidMessageBody, InvalidMessageLength,
+  InvalidPoolSize, InvalidPort, InvalidQueryTimeout, InvalidReconnectDelays,
+  InvalidReportNumber, InvalidReturnRollbackTimeout, InvalidSalt,
+  InvalidSecretKeyLength, InvalidServerFinalMessage, InvalidServerFirstMessage,
+  InvalidSetupTimeout, InvalidStatementCacheLimit, InvalidUtf8,
+  ListenerInitFailed, ListenerProcessExited, ListenerStartFailed,
+  ListenerStartTimedOut, ListenerStopped, LogSeverity, LoginRefused,
+  LoginSendFailed, MalformedCopyStream, MandatoryExtension, MessageTooLong,
+  MissingPart, MissingReportField, MixedColumnReaders, NegotiateProtocolVersion,
+  NoColumnAtPosition, NoColumnNamed, NoConnection, NoData, NoDatabaseToVerify,
+  NoRows, NoticeResponse, NoticeSeverity, NotificationResponse, NumberOutOfRange,
+  OptionsInNestedTransaction, OsError, OsRefused, PanicSeverity,
+  ParameterCountMismatch, ParameterDescription, ParameterStatus,
+  ParameterTypeMismatch, ParseComplete, PasswordHasZeroByte, PasswordRequired,
+  PasswordTooLong, PoolHasNoDatabase, PoolInitFailed, PoolProcessExited,
+  PoolStartFailed, PoolStartTimedOut, PoolStopped, PortalSuspended,
+  PostgresError, ProtocolViolation, QueryTimeout, ReaderDependsOnValue,
+  ReadingCopyOut, ReadingExecuteRows, ReadingSqlRows, ReadyForQuery,
+  RecorderNotStarted, RecorderStopped, RecordingInUse, RecordingNotDecoded,
+  RecordingNotFound, RecordingNotRead, RecordingNotWritten, RequestNotMatched,
+  RequestNotRecorded, RequestNotWritable, Reset, RollbackAlsoFailed,
+  RowDescription, ScramFailed, SecretColumnNotReplaced,
+  SecretKeyLengthOutOfRange, SendTimedOut, Server, ServerError, ServerHasNoTls,
+  ServerNonceMismatch, ServerNonceTooLong, ServerReportedError,
+  ServerSignatureMismatch, SetupProcessExited, SetupTimedOut, SqlStatementFailed,
+  StartupMessageTooLong, StatementChangedDuringRun, SubscriberHasNoProcess,
+  TlsAlert, TlsAlertRaised, TlsFailed, TlsRequestAnsweredWithError, TooManyItems,
+  TooManyRows, UndecodableLoginMessage, UndecodableServerMessage,
+  UnexpectedCatalogAnswer, UnexpectedCommitAnswer, UnexpectedIdleMessage,
+  UnexpectedListenAnswer, UnexpectedLoginMessage, UnexpectedNull,
+  UnexpectedServerMessage, UnexpectedTlsAnswer, UnknownAuthenticationRequest,
+  UnknownAuthority, UnknownFormatCode, UnknownMessageType,
+  UnknownTransactionStatus, UnknownType, UnknownTypeKind, UnlistedSeverity,
+  UnreadableCatalog, UnreadableRow, UnsupportedClientEncoding,
+  UnsupportedCopyFlags, UnsupportedLoginMethod, UnsupportedProtocolVersion,
+  UnsupportedSignatureAlgorithm, ValueOutOfRange, WarningSeverity,
+  ZeroByteInParameter, ZeroByteInPassword, ZeroByteInString, describe_error,
+  get_column_name, get_constraint_name, get_server_error, get_sql_state,
+  get_table_name, postgres_error_to_dream_error, report_to_server_error,
+}
+import dream_postgres/posix.{Eacces, Econnrefused, Ehostunreach}
+import dream_postgres/raw.{Null, Text}
+import dream_postgres/sql_state.{
+  AdminShutdown, CheckViolation, DeadlockDetected, FeatureNotSupported,
+  InsufficientPrivilege, InvalidPassword, InvalidTextRepresentation,
+  LockNotAvailable, NotNullViolation, ObjectInUse, QueryCanceled,
+  SerializationFailure, StatementCompletionUnknown, SuccessfulCompletion,
+  TooManyConnections, UniqueViolation, Unlisted,
+}
+import dream_postgres/transaction.{keep_both_errors}
 import dream_test/matchers.{be_equal, be_none, be_some, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/postgres_failure
-import fixtures/server_error
-import fixtures/server_reports
-import gleam/json
+import fixtures/postgres_failure.{with_reason, without_query}
+import fixtures/server_error.{with_sql_state}
+import fixtures/server_reports.{unique_violation}
+import gleam/json.{UnexpectedEndOfInput}
 import gleam/option.{None, Some}
-import gleam/otp/actor
+import gleam/otp/actor.{InitTimeout}
 
 pub fn tests() -> TestSuite {
   describe("error", [
     group("to_dream_error of each reason", [
       it("a host that is not found is Unavailable", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.ConnectFailed(error.HostNotFound("db.example")),
-          )
+        let failure = with_reason(ConnectFailed(HostNotFound("db.example")))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -42,12 +110,10 @@ pub fn tests() -> TestSuite {
       it("a refused connection is Unavailable", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.ConnectFailed(error.ConnectionRefused("localhost", 5432)),
-          )
+          with_reason(ConnectFailed(ConnectionRefused("localhost", 5432)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -63,12 +129,10 @@ pub fn tests() -> TestSuite {
       it("a connect timeout is Unavailable", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.ConnectFailed(error.ConnectTimedOut("localhost", 5432)),
-          )
+          with_reason(ConnectFailed(ConnectTimedOut("localhost", 5432)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -83,13 +147,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a server with no TLS is Unavailable", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.ConnectFailed(error.TlsFailed(error.ServerHasNoTls)),
-          )
+        let failure = with_reason(ConnectFailed(TlsFailed(ServerHasNoTls)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -104,13 +165,10 @@ pub fn tests() -> TestSuite {
       }),
       it("an unknown authority is Unavailable", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.ConnectFailed(error.TlsFailed(error.UnknownAuthority)),
-          )
+        let failure = with_reason(ConnectFailed(TlsFailed(UnknownAuthority)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -125,13 +183,10 @@ pub fn tests() -> TestSuite {
       }),
       it("an expired certificate is Unavailable", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.ConnectFailed(error.TlsFailed(error.CertificateExpired)),
-          )
+        let failure = with_reason(ConnectFailed(TlsFailed(CertificateExpired)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -147,14 +202,10 @@ pub fn tests() -> TestSuite {
       it("another TLS alert is Unavailable", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.ConnectFailed(
-              error.TlsFailed(error.TlsAlert("bad record mac")),
-            ),
-          )
+          with_reason(ConnectFailed(TlsFailed(TlsAlert("bad record mac"))))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -170,17 +221,12 @@ pub fn tests() -> TestSuite {
       it("a refused login is Unavailable", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.ConnectFailed(
-              error.LoginRefused(server_error.with_sql_state(
-                sql_state.InvalidPassword,
-                None,
-              )),
-            ),
+          with_reason(
+            ConnectFailed(LoginRefused(with_sql_state(InvalidPassword, None))),
           )
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -195,13 +241,10 @@ pub fn tests() -> TestSuite {
       }),
       it("an unsupported login method is Unavailable", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.ConnectFailed(error.UnsupportedLoginMethod("gss")),
-          )
+        let failure = with_reason(ConnectFailed(UnsupportedLoginMethod("gss")))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -216,13 +259,10 @@ pub fn tests() -> TestSuite {
       }),
       it("an OS error at connect is Unavailable", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.ConnectFailed(error.OsRefused(posix.Econnrefused)),
-          )
+        let failure = with_reason(ConnectFailed(OsRefused(Econnrefused)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -237,13 +277,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a connection closed after a deadline is Unavailable", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.ConnectionLost(
-            error.ClosedAfterDeadline,
-          ))
+        let failure = with_reason(ConnectionLost(ClosedAfterDeadline))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -258,13 +295,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a connection the server closed is Unavailable", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.ConnectionLost(
-            error.ClosedByServer,
-          ))
+        let failure = with_reason(ConnectionLost(ClosedByServer))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -276,11 +310,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a reset connection is Unavailable", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.ConnectionLost(error.Reset))
+        let failure = with_reason(ConnectionLost(Reset))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -292,13 +325,10 @@ pub fn tests() -> TestSuite {
       }),
       it("an OS error on the socket is Unavailable", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.ConnectionLost(error.OsError(posix.Ehostunreach)),
-          )
+        let failure = with_reason(ConnectionLost(OsError(Ehostunreach)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -310,10 +340,10 @@ pub fn tests() -> TestSuite {
       }),
       it("no free connection is Unavailable", fn() {
         // Arrange
-        let failure = postgres_failure.with_reason(error.NoConnection)
+        let failure = with_reason(NoConnection)
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -328,13 +358,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a query timeout is Timeout", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.QueryTimeout(
-            stopped_on_server: True,
-          ))
+        let failure = with_reason(QueryTimeout(stopped_on_server: True))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -346,13 +373,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a protocol violation is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.ProtocolViolation(
-            "unknown message type 33",
-          ))
+        let failure = with_reason(ProtocolViolation("unknown message type 33"))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -367,11 +391,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a parameter count mismatch is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.ParameterCountMismatch(2, 1))
+        let failure = with_reason(ParameterCountMismatch(2, 1))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -386,15 +409,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a parameter type mismatch is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.ParameterTypeMismatch(
-            1,
-            "int4",
-            "text",
-          ))
+        let failure = with_reason(ParameterTypeMismatch(1, "int4", "text"))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -409,11 +427,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a column count mismatch is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.ColumnCountMismatch(2, 3))
+        let failure = with_reason(ColumnCountMismatch(2, 3))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -429,15 +446,10 @@ pub fn tests() -> TestSuite {
       it("a column type mismatch is Failed", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(error.ColumnTypeMismatch(
-            3,
-            "published",
-            "bool",
-            "int",
-          ))
+          with_reason(ColumnTypeMismatch(3, "published", "bool", "int"))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -452,11 +464,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a column position out of range is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.NoColumnAtPosition(4, 3))
+        let failure = with_reason(NoColumnAtPosition(4, 3))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -471,10 +482,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a missing column name is Failed", fn() {
         // Arrange
-        let failure = postgres_failure.with_reason(error.NoColumnNamed("title"))
+        let failure = with_reason(NoColumnNamed("title"))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -486,11 +497,10 @@ pub fn tests() -> TestSuite {
       }),
       it("an ambiguous column name is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.AmbiguousColumnName("id", 2))
+        let failure = with_reason(AmbiguousColumnName("id", 2))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -505,11 +515,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a column read twice is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.ColumnReadTwice(1, "id"))
+        let failure = with_reason(ColumnReadTwice(1, "id"))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -524,10 +533,10 @@ pub fn tests() -> TestSuite {
       }),
       it("mixed column readers are Failed", fn() {
         // Arrange
-        let failure = postgres_failure.with_reason(error.MixedColumnReaders)
+        let failure = with_reason(MixedColumnReaders)
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -542,11 +551,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a statement that changes two times is Retry", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.StatementChangedDuringRun)
+        let failure = with_reason(StatementChangedDuringRun)
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -562,11 +570,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a reader that depends on a value is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.ReaderDependsOnValue(2))
+        let failure = with_reason(ReaderDependsOnValue(2))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -581,14 +588,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a parameter that cannot be written is Invalid", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.EncodeFailed(
-            2,
-            "out of range for int2",
-          ))
+        let failure = with_reason(EncodeFailed(2, "out of range for int2"))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -603,11 +606,10 @@ pub fn tests() -> TestSuite {
       }),
       it("an unexpected NULL is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.UnexpectedNull(1, "total"))
+        let failure = with_reason(UnexpectedNull(1, "total"))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -622,15 +624,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a value out of range is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.ValueOutOfRange(
-            2,
-            "starts_at",
-            "infinity",
-          ))
+        let failure = with_reason(ValueOutOfRange(2, "starts_at", "infinity"))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -645,15 +642,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a value that cannot be read is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.DecodeFailed(
-            1,
-            "path",
-            "not an ltree",
-          ))
+        let failure = with_reason(DecodeFailed(1, "path", "not an ltree"))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -668,10 +660,10 @@ pub fn tests() -> TestSuite {
       }),
       it("too many rows is Failed", fn() {
         // Arrange
-        let failure = postgres_failure.with_reason(error.TooManyRows(2))
+        let failure = with_reason(TooManyRows(2))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -686,10 +678,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a commit that rolled back is Failed", fn() {
         // Arrange
-        let failure = postgres_failure.with_reason(error.CommitRolledBack(None))
+        let failure = with_reason(CommitRolledBack(None))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -704,11 +696,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a request with no recording is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.RequestNotRecorded("SELECT 1"))
+        let failure = with_reason(RequestNotRecorded("SELECT 1"))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -724,13 +715,10 @@ pub fn tests() -> TestSuite {
       it("a recording that could not be written is Failed", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(error.RecordingNotWritten(
-            "test/recordings/users.json",
-            posix.Eacces,
-          ))
+          with_reason(RecordingNotWritten("test/recordings/users.json", Eacces))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -745,10 +733,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a stopped recorder is Unavailable", fn() {
         // Arrange
-        let failure = postgres_failure.with_reason(error.RecorderStopped)
+        let failure = with_reason(RecorderStopped)
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -760,14 +748,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a request that is not the next recorded one is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.RequestNotMatched(
-            "SELECT 1",
-            "SELECT 2",
-          ))
+        let failure = with_reason(RequestNotMatched("SELECT 1", "SELECT 2"))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -783,12 +767,10 @@ pub fn tests() -> TestSuite {
       it("a missing recording is Failed", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(error.RecordingNotFound(
-            "test/recordings/users.json",
-          ))
+          with_reason(RecordingNotFound("test/recordings/users.json"))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -804,13 +786,10 @@ pub fn tests() -> TestSuite {
       it("a recording that could not be read is Failed", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(error.RecordingNotRead(
-            "test/recordings/users.json",
-            posix.Eacces,
-          ))
+          with_reason(RecordingNotRead("test/recordings/users.json", Eacces))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -826,13 +805,13 @@ pub fn tests() -> TestSuite {
       it("a file that is not a recording is Failed", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(error.RecordingNotDecoded(
+          with_reason(RecordingNotDecoded(
             "test/recordings/users.json",
-            json.UnexpectedEndOfInput,
+            UnexpectedEndOfInput,
           ))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -847,13 +826,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a recording that another recorder holds is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.RecordingInUse(
-            "test/recordings/users.json",
-          ))
+        let failure = with_reason(RecordingInUse("test/recordings/users.json"))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -868,13 +844,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a recorder process that did not start is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.RecorderNotStarted(
-            actor.InitTimeout,
-          ))
+        let failure = with_reason(RecorderNotStarted(InitTimeout))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -886,10 +859,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a pool with no database is Failed", fn() {
         // Arrange
-        let failure = postgres_failure.with_reason(error.PoolHasNoDatabase)
+        let failure = with_reason(PoolHasNoDatabase)
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -905,13 +878,13 @@ pub fn tests() -> TestSuite {
       it("a secret column that could not be replaced is Failed", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(error.SecretColumnNotReplaced(
+          with_reason(SecretColumnNotReplaced(
             "token",
             "the codec int does not take the type text",
           ))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -926,11 +899,10 @@ pub fn tests() -> TestSuite {
       }),
       it("an interceptor refusal is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.InterceptorFailed("read only"))
+        let failure = with_reason(InterceptorFailed("read only"))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -948,15 +920,12 @@ pub fn tests() -> TestSuite {
       it("a unique violation is Conflict", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.Server(server_error.with_sql_state(
-              sql_state.UniqueViolation,
-              Some("users_email_key"),
-            )),
+          with_reason(
+            Server(with_sql_state(UniqueViolation, Some("users_email_key"))),
           )
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -972,15 +941,10 @@ pub fn tests() -> TestSuite {
       it("a NOT NULL violation is Invalid", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.Server(server_error.with_sql_state(
-              sql_state.NotNullViolation,
-              None,
-            )),
-          )
+          with_reason(Server(with_sql_state(NotNullViolation, None)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -993,15 +957,12 @@ pub fn tests() -> TestSuite {
       it("a check violation is Invalid", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.Server(server_error.with_sql_state(
-              sql_state.CheckViolation,
-              Some("price_positive"),
-            )),
+          with_reason(
+            Server(with_sql_state(CheckViolation, Some("price_positive"))),
           )
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1017,15 +978,10 @@ pub fn tests() -> TestSuite {
       it("a deadlock is Retry", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.Server(server_error.with_sql_state(
-              sql_state.DeadlockDetected,
-              None,
-            )),
-          )
+          with_reason(Server(with_sql_state(DeadlockDetected, None)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1036,15 +992,10 @@ pub fn tests() -> TestSuite {
       it("a serialization failure is Retry", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.Server(server_error.with_sql_state(
-              sql_state.SerializationFailure,
-              None,
-            )),
-          )
+          with_reason(Server(with_sql_state(SerializationFailure, None)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1055,15 +1006,10 @@ pub fn tests() -> TestSuite {
       it("an unknown statement completion is Failed", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.Server(server_error.with_sql_state(
-              sql_state.StatementCompletionUnknown,
-              None,
-            )),
-          )
+          with_reason(Server(with_sql_state(StatementCompletionUnknown, None)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1073,16 +1019,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a cancelled query is Timeout", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.Server(server_error.with_sql_state(
-              sql_state.QueryCanceled,
-              None,
-            )),
-          )
+        let failure = with_reason(Server(with_sql_state(QueryCanceled, None)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1094,16 +1034,10 @@ pub fn tests() -> TestSuite {
       }),
       it("another operator intervention is Unavailable", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.Server(server_error.with_sql_state(
-              sql_state.AdminShutdown,
-              None,
-            )),
-          )
+        let failure = with_reason(Server(with_sql_state(AdminShutdown, None)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1116,15 +1050,10 @@ pub fn tests() -> TestSuite {
       it("a lock that is not free is Timeout", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.Server(server_error.with_sql_state(
-              sql_state.LockNotAvailable,
-              None,
-            )),
-          )
+          with_reason(Server(with_sql_state(LockNotAvailable, None)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1136,16 +1065,10 @@ pub fn tests() -> TestSuite {
       }),
       it("another object state error is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.Server(server_error.with_sql_state(
-              sql_state.ObjectInUse,
-              None,
-            )),
-          )
+        let failure = with_reason(Server(with_sql_state(ObjectInUse, None)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1156,15 +1079,10 @@ pub fn tests() -> TestSuite {
       it("a data exception is Invalid", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.Server(server_error.with_sql_state(
-              sql_state.InvalidTextRepresentation,
-              None,
-            )),
-          )
+          with_reason(Server(with_sql_state(InvalidTextRepresentation, None)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1177,15 +1095,10 @@ pub fn tests() -> TestSuite {
       it("too many connections is Unavailable", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.Server(server_error.with_sql_state(
-              sql_state.TooManyConnections,
-              None,
-            )),
-          )
+          with_reason(Server(with_sql_state(TooManyConnections, None)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1198,15 +1111,10 @@ pub fn tests() -> TestSuite {
       it("a missing privilege is Failed", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.Server(server_error.with_sql_state(
-              sql_state.InsufficientPrivilege,
-              None,
-            )),
-          )
+          with_reason(Server(with_sql_state(InsufficientPrivilege, None)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1217,15 +1125,10 @@ pub fn tests() -> TestSuite {
       it("a feature that is not supported is Failed", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.Server(server_error.with_sql_state(
-              sql_state.FeatureNotSupported,
-              None,
-            )),
-          )
+          with_reason(Server(with_sql_state(FeatureNotSupported, None)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1236,15 +1139,10 @@ pub fn tests() -> TestSuite {
       it("a successful completion code is Failed", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.Server(server_error.with_sql_state(
-              sql_state.SuccessfulCompletion,
-              None,
-            )),
-          )
+          with_reason(Server(with_sql_state(SuccessfulCompletion, None)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1255,15 +1153,10 @@ pub fn tests() -> TestSuite {
       it("a code of an unlisted class is Failed", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.Server(server_error.with_sql_state(
-              sql_state.Unlisted("99X99"),
-              None,
-            )),
-          )
+          with_reason(Server(with_sql_state(Unlisted("99X99"), None)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1275,13 +1168,10 @@ pub fn tests() -> TestSuite {
     group("to_dream_error of each driver reason", [
       it("SQL that starts no COPY of the direction is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.CopyNotStarted(
-            statement_ran: False,
-          ))
+        let failure = with_reason(CopyNotStarted(statement_ran: False))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1296,10 +1186,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a chunk for a COPY that ended is Failed", fn() {
         // Arrange
-        let failure = postgres_failure.with_reason(error.CopyNotRunning)
+        let failure = with_reason(CopyNotRunning)
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1311,11 +1201,10 @@ pub fn tests() -> TestSuite {
       }),
       it("SQL that ran to its end and starts no COPY is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.CopyNotStarted(statement_ran: True))
+        let failure = with_reason(CopyNotStarted(statement_ran: True))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1332,13 +1221,10 @@ pub fn tests() -> TestSuite {
         "a COPY statement after two statements of a `run_sql` call is Failed",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.CopyStatementRefused(
-              statements_run: 2,
-            ))
+          let failure = with_reason(CopyStatementRefused(statements_run: 2))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -1354,13 +1240,10 @@ pub fn tests() -> TestSuite {
       ),
       it("a query timeout with no confirmed stop is Timeout", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.QueryTimeout(
-            stopped_on_server: False,
-          ))
+        let failure = with_reason(QueryTimeout(stopped_on_server: False))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1378,16 +1261,16 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.SqlStatementFailed(
+            with_reason(SqlStatementFailed(
               statements_run: 1,
-              server_error: server_error.with_sql_state(
-                sql_state.UniqueViolation,
+              server_error: with_sql_state(
+                UniqueViolation,
                 Some("users_email_key"),
               ),
             ))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -1403,13 +1286,10 @@ pub fn tests() -> TestSuite {
       ),
       it("a COPY statement is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.CopyStatementRefused(
-            statements_run: 0,
-          ))
+        let failure = with_reason(CopyStatementRefused(statements_run: 0))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1421,13 +1301,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a request that cannot be written is Invalid", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.RequestNotWritable(error.ZeroByteInString("query")),
-          )
+        let failure = with_reason(RequestNotWritable(ZeroByteInString("query")))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1442,10 +1319,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a connection process that is down is Unavailable", fn() {
         // Arrange
-        let failure = postgres_failure.with_reason(error.ConnectionProcessDown)
+        let failure = with_reason(ConnectionProcessDown)
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1457,10 +1334,10 @@ pub fn tests() -> TestSuite {
       }),
       it("an unknown type is Failed", fn() {
         // Arrange
-        let failure = postgres_failure.with_reason(error.UnknownType(90_000))
+        let failure = with_reason(UnknownType(90_000))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1472,13 +1349,10 @@ pub fn tests() -> TestSuite {
       }),
       it("an unreadable catalog is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.UnreadableCatalog(error.CircularDomain(90_000)),
-          )
+        let failure = with_reason(UnreadableCatalog(CircularDomain(90_000)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1493,10 +1367,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a catalog process that is down is Unavailable", fn() {
         // Arrange
-        let failure = postgres_failure.with_reason(error.CatalogProcessDown)
+        let failure = with_reason(CatalogProcessDown)
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1509,12 +1383,10 @@ pub fn tests() -> TestSuite {
       it("an undecodable server message is Failed", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.UndecodableServerMessage(error.UnknownMessageType(33)),
-          )
+          with_reason(UndecodableServerMessage(UnknownMessageType(33)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1530,13 +1402,10 @@ pub fn tests() -> TestSuite {
       it("an unexpected server message is Failed", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(error.UnexpectedServerMessage(
-            error.DataRow,
-            error.AwaitingBindComplete,
-          ))
+          with_reason(UnexpectedServerMessage(DataRow, AwaitingBindComplete))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1551,13 +1420,10 @@ pub fn tests() -> TestSuite {
       }),
       it("an unexpected message between requests is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.UnexpectedIdleMessage(
-            error.DataRow,
-          ))
+        let failure = with_reason(UnexpectedIdleMessage(DataRow))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1576,13 +1442,10 @@ pub fn tests() -> TestSuite {
         "the database read nothing within the send timeout, so the connection was closed",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.ConnectionLost(
-              error.SendTimedOut,
-            ))
+          let failure = with_reason(ConnectionLost(SendTimedOut))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -1603,12 +1466,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(error.TlsFailed(error.CertificateHostMismatch)),
-            )
+            with_reason(ConnectFailed(TlsFailed(CertificateHostMismatch)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -1627,17 +1488,14 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(
-                error.TlsFailed(error.AuthorityFileUnreadable(
-                  "ca.pem",
-                  "enoent",
-                )),
+            with_reason(
+              ConnectFailed(
+                TlsFailed(AuthorityFileUnreadable("ca.pem", "enoent")),
               ),
             )
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -1656,14 +1514,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(
-                error.TlsFailed(error.AuthorityFileEmpty("ca.pem")),
-              ),
-            )
+            with_reason(ConnectFailed(TlsFailed(AuthorityFileEmpty("ca.pem"))))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -1682,14 +1536,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(error.TlsFailed(
-                error.TlsRequestAnsweredWithError,
-              )),
-            )
+            with_reason(ConnectFailed(TlsFailed(TlsRequestAnsweredWithError)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -1708,14 +1558,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(
-                error.TlsFailed(error.UnexpectedTlsAnswer(88)),
-              ),
-            )
+            with_reason(ConnectFailed(TlsFailed(UnexpectedTlsAnswer(88))))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -1734,12 +1580,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(error.TlsFailed(error.BytesBeforeTlsHandshake)),
-            )
+            with_reason(ConnectFailed(TlsFailed(BytesBeforeTlsHandshake)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -1757,13 +1601,10 @@ pub fn tests() -> TestSuite {
     group("each request fault", [
       it("the request could not be written: the query holds a zero byte", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.RequestNotWritable(error.ZeroByteInString("query")),
-          )
+        let failure = with_reason(RequestNotWritable(ZeroByteInString("query")))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -1781,12 +1622,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.RequestNotWritable(error.TooManyItems("parameters", 70_000)),
-            )
+            with_reason(RequestNotWritable(TooManyItems("parameters", 70_000)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -1805,12 +1644,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.RequestNotWritable(error.NumberOutOfRange("type OID", -1)),
-            )
+            with_reason(RequestNotWritable(NumberOutOfRange("type OID", -1)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -1829,12 +1666,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.RequestNotWritable(error.SecretKeyLengthOutOfRange(2)),
-            )
+            with_reason(RequestNotWritable(SecretKeyLengthOutOfRange(2)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -1853,12 +1688,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.RequestNotWritable(error.MessageTooLong(5_000_000_000)),
-            )
+            with_reason(RequestNotWritable(MessageTooLong(5_000_000_000)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -1879,14 +1712,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.UnreadableCatalog(
-                error.UnreadableRow([raw.Text(<<"x">>), raw.Null]),
-              ),
-            )
+            with_reason(UnreadableCatalog(UnreadableRow([Text(<<"x">>), Null])))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -1905,12 +1734,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.UnreadableCatalog(error.UnknownTypeKind(90_000, "x")),
-            )
+            with_reason(UnreadableCatalog(UnknownTypeKind(90_000, "x")))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -1929,12 +1756,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.UnreadableCatalog(error.MissingPart(90_000, 90_001)),
-            )
+            with_reason(UnreadableCatalog(MissingPart(90_000, 90_001)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -1952,13 +1777,10 @@ pub fn tests() -> TestSuite {
         "the type catalog could not be read: the base types of domain 90000 come back to a domain of the chain",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(
-              error.UnreadableCatalog(error.CircularDomain(90_000)),
-            )
+          let failure = with_reason(UnreadableCatalog(CircularDomain(90_000)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -1977,12 +1799,10 @@ pub fn tests() -> TestSuite {
       it("the server broke the protocol: unknown message type 33", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.UndecodableServerMessage(error.UnknownMessageType(33)),
-          )
+          with_reason(UndecodableServerMessage(UnknownMessageType(33)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -2000,12 +1820,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.UndecodableServerMessage(error.InvalidMessageLength(68, 2)),
-            )
+            with_reason(UndecodableServerMessage(InvalidMessageLength(68, 2)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2024,12 +1842,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.UndecodableServerMessage(error.InvalidMessageBody(68)),
-            )
+            with_reason(UndecodableServerMessage(InvalidMessageBody(68)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2047,13 +1863,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: message type 84 holds text that is not UTF-8",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(
-              error.UndecodableServerMessage(error.InvalidUtf8(84)),
-            )
+          let failure = with_reason(UndecodableServerMessage(InvalidUtf8(84)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2072,14 +1885,12 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.UndecodableServerMessage(error.UnknownAuthenticationRequest(
-                99,
-              )),
+            with_reason(
+              UndecodableServerMessage(UnknownAuthenticationRequest(99)),
             )
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2096,12 +1907,10 @@ pub fn tests() -> TestSuite {
       it("the server broke the protocol: unknown transaction status 88", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.UndecodableServerMessage(error.UnknownTransactionStatus(88)),
-          )
+          with_reason(UndecodableServerMessage(UnknownTransactionStatus(88)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -2119,12 +1928,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.UndecodableServerMessage(error.UnknownFormatCode(84, 2)),
-            )
+            with_reason(UndecodableServerMessage(UnknownFormatCode(84, 2)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2143,12 +1950,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.UndecodableServerMessage(error.InvalidSecretKeyLength(2)),
-            )
+            with_reason(UndecodableServerMessage(InvalidSecretKeyLength(2)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2165,12 +1970,10 @@ pub fn tests() -> TestSuite {
       it("the server broke the protocol: message type 69 has no field 67", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.UndecodableServerMessage(error.MissingReportField(69, 67)),
-          )
+          with_reason(UndecodableServerMessage(MissingReportField(69, 67)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -2188,16 +1991,12 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.UndecodableServerMessage(error.InvalidReportNumber(
-                69,
-                80,
-                "x",
-              )),
+            with_reason(
+              UndecodableServerMessage(InvalidReportNumber(69, 80, "x")),
             )
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2217,13 +2016,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent AuthenticationOk between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.AuthenticationOk,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(AuthenticationOk))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2242,12 +2038,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.AuthenticationKerberosV5,
-            ))
+            with_reason(UnexpectedIdleMessage(AuthenticationKerberosV5))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2266,12 +2060,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.AuthenticationCleartextPassword,
-            ))
+            with_reason(UnexpectedIdleMessage(AuthenticationCleartextPassword))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2290,12 +2082,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.AuthenticationMd5Password,
-            ))
+            with_reason(UnexpectedIdleMessage(AuthenticationMd5Password))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2313,13 +2103,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent AuthenticationGSS between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.AuthenticationGss,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(AuthenticationGss))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2338,12 +2125,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.AuthenticationGssContinue,
-            ))
+            with_reason(UnexpectedIdleMessage(AuthenticationGssContinue))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2361,13 +2146,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent AuthenticationSSPI between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.AuthenticationSspi,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(AuthenticationSspi))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2385,13 +2167,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent AuthenticationSASL between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.AuthenticationSasl,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(AuthenticationSasl))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2410,12 +2189,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.AuthenticationSaslContinue,
-            ))
+            with_reason(UnexpectedIdleMessage(AuthenticationSaslContinue))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2434,12 +2211,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.AuthenticationSaslFinal,
-            ))
+            with_reason(UnexpectedIdleMessage(AuthenticationSaslFinal))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2457,13 +2232,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent BackendKeyData between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.BackendKeyData,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(BackendKeyData))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2481,13 +2253,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent BindComplete between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.BindComplete,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(BindComplete))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2505,13 +2274,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent CloseComplete between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.CloseComplete,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(CloseComplete))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2529,13 +2295,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent CommandComplete between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.CommandComplete,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(CommandComplete))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2553,13 +2316,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent CopyData between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.CopyData,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(CopyData))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2577,13 +2337,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent CopyDone between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.CopyDone,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(CopyDone))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2601,13 +2358,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent CopyInResponse between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.CopyInResponse,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(CopyInResponse))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2625,13 +2379,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent CopyOutResponse between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.CopyOutResponse,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(CopyOutResponse))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2649,13 +2400,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent CopyBothResponse between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.CopyBothResponse,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(CopyBothResponse))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2673,13 +2421,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent DataRow between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.DataRow,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(DataRow))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2697,13 +2442,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent EmptyQueryResponse between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.EmptyQueryResponse,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(EmptyQueryResponse))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2721,13 +2463,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent ErrorResponse between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.ErrorResponse,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(ErrorResponse))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2745,13 +2484,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent FunctionCallResponse between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.FunctionCallResponse,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(FunctionCallResponse))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2770,12 +2506,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.NegotiateProtocolVersion,
-            ))
+            with_reason(UnexpectedIdleMessage(NegotiateProtocolVersion))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2791,11 +2525,10 @@ pub fn tests() -> TestSuite {
       ),
       it("the server broke the protocol: it sent NoData between requests", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.UnexpectedIdleMessage(error.NoData))
+        let failure = with_reason(UnexpectedIdleMessage(NoData))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -2812,13 +2545,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent NoticeResponse between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.NoticeResponse,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(NoticeResponse))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2836,13 +2566,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent NotificationResponse between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.NotificationResponse,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(NotificationResponse))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2860,13 +2587,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent ParameterDescription between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.ParameterDescription,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(ParameterDescription))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2884,13 +2608,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent ParameterStatus between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.ParameterStatus,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(ParameterStatus))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2908,13 +2629,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent ParseComplete between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.ParseComplete,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(ParseComplete))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2932,13 +2650,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent PortalSuspended between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.PortalSuspended,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(PortalSuspended))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2956,13 +2671,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent ReadyForQuery between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.ReadyForQuery,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(ReadyForQuery))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -2980,13 +2692,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent RowDescription between requests",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedIdleMessage(
-              error.RowDescription,
-            ))
+          let failure = with_reason(UnexpectedIdleMessage(RowDescription))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3007,13 +2716,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.UnexpectedServerMessage(
-              error.NoData,
-              error.AwaitingParseComplete,
-            ))
+            with_reason(UnexpectedServerMessage(NoData, AwaitingParseComplete))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3032,13 +2738,13 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.UnexpectedServerMessage(
-              error.NoData,
-              error.AwaitingParameterDescription,
+            with_reason(UnexpectedServerMessage(
+              NoData,
+              AwaitingParameterDescription,
             ))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3057,13 +2763,13 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.UnexpectedServerMessage(
-              error.NoData,
-              error.AwaitingStatementColumns,
+            with_reason(UnexpectedServerMessage(
+              NoData,
+              AwaitingStatementColumns,
             ))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3082,13 +2788,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.UnexpectedServerMessage(
-              error.NoData,
-              error.AwaitingBindComplete,
-            ))
+            with_reason(UnexpectedServerMessage(NoData, AwaitingBindComplete))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3107,13 +2810,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.UnexpectedServerMessage(
-              error.NoData,
-              error.AwaitingPortalColumns,
-            ))
+            with_reason(UnexpectedServerMessage(NoData, AwaitingPortalColumns))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3132,13 +2832,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.UnexpectedServerMessage(
-              error.NoData,
-              error.ReadingExecuteRows,
-            ))
+            with_reason(UnexpectedServerMessage(NoData, ReadingExecuteRows))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3157,13 +2854,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.UnexpectedServerMessage(
-              error.NoData,
-              error.AwaitingStatementResult,
-            ))
+            with_reason(UnexpectedServerMessage(NoData, AwaitingStatementResult))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3182,13 +2876,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.UnexpectedServerMessage(
-              error.NoData,
-              error.ReadingSqlRows,
-            ))
+            with_reason(UnexpectedServerMessage(NoData, ReadingSqlRows))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3207,13 +2898,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.UnexpectedServerMessage(
-              error.NoData,
-              error.ReadingCopyOut,
-            ))
+            with_reason(UnexpectedServerMessage(NoData, ReadingCopyOut))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3232,13 +2920,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.UnexpectedServerMessage(
-              error.NoData,
-              error.AwaitingCopyComplete,
-            ))
+            with_reason(UnexpectedServerMessage(NoData, AwaitingCopyComplete))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3257,13 +2942,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.UnexpectedServerMessage(
-              error.NoData,
-              error.AwaitingReadyForQuery,
-            ))
+            with_reason(UnexpectedServerMessage(NoData, AwaitingReadyForQuery))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3282,13 +2964,13 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.UnexpectedServerMessage(
-              error.NoData,
-              error.AwaitingReadyForQueryAfterError,
+            with_reason(UnexpectedServerMessage(
+              NoData,
+              AwaitingReadyForQueryAfterError,
             ))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3307,13 +2989,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.UnexpectedServerMessage(
-              error.NoData,
-              error.AwaitingCloseComplete,
-            ))
+            with_reason(UnexpectedServerMessage(NoData, AwaitingCloseComplete))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3331,14 +3010,10 @@ pub fn tests() -> TestSuite {
         "the server broke the protocol: it sent NoData while the client waited for the end of a COPY FROM STDIN",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnexpectedServerMessage(
-              error.NoData,
-              error.CopyingIn,
-            ))
+          let failure = with_reason(UnexpectedServerMessage(NoData, CopyingIn))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3356,13 +3031,10 @@ pub fn tests() -> TestSuite {
     group("each config fault", [
       it("the config is not valid: the host \"a b\" is not a valid host", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.InvalidConfig(error.InvalidHost("a b")),
-          )
+        let failure = with_reason(InvalidConfig(InvalidHost("a b")))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -3377,13 +3049,10 @@ pub fn tests() -> TestSuite {
       }),
       it("the config is not valid: the port 0 is not in 1 to 65535", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.InvalidConfig(error.InvalidPort(0)),
-          )
+        let failure = with_reason(InvalidConfig(InvalidPort(0)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -3398,13 +3067,10 @@ pub fn tests() -> TestSuite {
       }),
       it("the config is not valid: the pool size 0 is below 1", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.InvalidConfig(error.InvalidPoolSize(0)),
-          )
+        let failure = with_reason(InvalidConfig(InvalidPoolSize(0)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -3422,12 +3088,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.InvalidConfig(error.InvalidHealthCheckInterval(0)),
-            )
+            with_reason(InvalidConfig(InvalidHealthCheckInterval(0)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3445,13 +3109,10 @@ pub fn tests() -> TestSuite {
         "the config is not valid: the connect timeout of 0 milliseconds is below 1",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(
-              error.InvalidConfig(error.InvalidConnectTimeout(0)),
-            )
+          let failure = with_reason(InvalidConfig(InvalidConnectTimeout(0)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3469,13 +3130,10 @@ pub fn tests() -> TestSuite {
         "the config is not valid: the setup timeout of 0 milliseconds is below 1",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(
-              error.InvalidConfig(error.InvalidSetupTimeout(0)),
-            )
+          let failure = with_reason(InvalidConfig(InvalidSetupTimeout(0)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3493,13 +3151,10 @@ pub fn tests() -> TestSuite {
         "the config is not valid: the cancel timeout of 0 milliseconds is below 1",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(
-              error.InvalidConfig(error.InvalidCancelTimeout(0)),
-            )
+          let failure = with_reason(InvalidConfig(InvalidCancelTimeout(0)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3517,13 +3172,10 @@ pub fn tests() -> TestSuite {
         "the config is not valid: the checkout timeout of 0 milliseconds is below 1",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(
-              error.InvalidConfig(error.InvalidCheckoutTimeout(0)),
-            )
+          let failure = with_reason(InvalidConfig(InvalidCheckoutTimeout(0)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3542,12 +3194,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.InvalidConfig(error.InvalidReturnRollbackTimeout(0)),
-            )
+            with_reason(InvalidConfig(InvalidReturnRollbackTimeout(0)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3565,13 +3215,10 @@ pub fn tests() -> TestSuite {
         "the config is not valid: the query timeout of 0 milliseconds is below 1",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(
-              error.InvalidConfig(error.InvalidQueryTimeout(0)),
-            )
+          let failure = with_reason(InvalidConfig(InvalidQueryTimeout(0)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3590,12 +3237,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.InvalidConfig(error.InvalidReconnectDelays(0, 10_000)),
-            )
+            with_reason(InvalidConfig(InvalidReconnectDelays(0, 10_000)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3614,12 +3259,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.InvalidConfig(error.InvalidStatementCacheLimit(0)),
-            )
+            with_reason(InvalidConfig(InvalidStatementCacheLimit(0)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3635,11 +3278,10 @@ pub fn tests() -> TestSuite {
       ),
       it("the config is not valid: the user is empty", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.InvalidConfig(error.EmptyUser))
+        let failure = with_reason(InvalidConfig(EmptyUser))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -3654,13 +3296,10 @@ pub fn tests() -> TestSuite {
       }),
       it("the config is not valid: the password holds a zero byte", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.InvalidConfig(
-            error.ZeroByteInPassword,
-          ))
+        let failure = with_reason(InvalidConfig(ZeroByteInPassword))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -3678,12 +3317,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.InvalidConfig(error.ZeroByteInParameter("application_name")),
-            )
+            with_reason(InvalidConfig(ZeroByteInParameter("application_name")))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3699,13 +3336,10 @@ pub fn tests() -> TestSuite {
       ),
       it("the config is not valid: a startup parameter has an empty name", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.InvalidConfig(
-            error.EmptyParameterName,
-          ))
+        let failure = with_reason(InvalidConfig(EmptyParameterName))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -3723,12 +3357,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.InvalidConfig(error.DuplicateParameter("timezone")),
-            )
+            with_reason(InvalidConfig(DuplicateParameter("timezone")))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3747,12 +3379,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.InvalidConfig(error.UnsupportedClientEncoding("LATIN1")),
-            )
+            with_reason(InvalidConfig(UnsupportedClientEncoding("LATIN1")))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3770,13 +3400,10 @@ pub fn tests() -> TestSuite {
     group("each pool and transaction reason", [
       it("the pool did not start: the pool process did not start in time", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.PoolStartFailed(
-            error.PoolStartTimedOut,
-          ))
+        let failure = with_reason(PoolStartFailed(PoolStartTimedOut))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -3794,12 +3421,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.PoolStartFailed(error.PoolInitFailed("no supervisor")),
-            )
+            with_reason(PoolStartFailed(PoolInitFailed("no supervisor")))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3818,12 +3443,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.PoolStartFailed(error.PoolProcessExited("killed")),
-            )
+            with_reason(PoolStartFailed(PoolProcessExited("killed")))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3841,11 +3464,10 @@ pub fn tests() -> TestSuite {
         "a transaction inside a transaction runs as a savepoint, so it cannot set an isolation level or read only",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.OptionsInNestedTransaction)
+          let failure = with_reason(OptionsInNestedTransaction)
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3864,15 +3486,15 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(error.RollbackAlsoFailed(
-              step_error: error.postgres_error_to_dream_error(
-                postgres_failure.with_reason(error.NoConnection),
-              ),
-              rollback_error: postgres_failure.with_reason(error.PoolStopped),
+            with_reason(RollbackAlsoFailed(
+              step_error: postgres_error_to_dream_error(with_reason(
+                NoConnection,
+              )),
+              rollback_error: with_reason(PoolStopped),
             ))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -3888,13 +3510,10 @@ pub fn tests() -> TestSuite {
       ),
       it("the server answered the commit with the tags [COMMIT, COMMIT]", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.UnexpectedCommitAnswer(["COMMIT", "COMMIT"]),
-          )
+        let failure = with_reason(UnexpectedCommitAnswer(["COMMIT", "COMMIT"]))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -3909,15 +3528,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a field with a codec in the text format is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.CopyNeedsBinaryCodec(
-            1,
-            "id",
-            "ltree",
-          ))
+        let failure = with_reason(CopyNeedsBinaryCodec(1, "id", "ltree"))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -3932,11 +3546,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a COPY query with parameters is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.CopyQueryHasParameters(2))
+        let failure = with_reason(CopyQueryHasParameters(2))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -3951,13 +3564,10 @@ pub fn tests() -> TestSuite {
       }),
       it("COPY data with another signature is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.MalformedCopyStream(
-            error.InvalidCopySignature,
-          ))
+        let failure = with_reason(MalformedCopyStream(InvalidCopySignature))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -3973,12 +3583,10 @@ pub fn tests() -> TestSuite {
       it("COPY flags that the client cannot read are Failed", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.MalformedCopyStream(error.UnsupportedCopyFlags(65_536)),
-          )
+          with_reason(MalformedCopyStream(UnsupportedCopyFlags(65_536)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -3994,12 +3602,10 @@ pub fn tests() -> TestSuite {
       it("a COPY field count below -1 is Failed", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.MalformedCopyStream(error.InvalidCopyFieldCount(-2)),
-          )
+          with_reason(MalformedCopyStream(InvalidCopyFieldCount(-2)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4015,12 +3621,10 @@ pub fn tests() -> TestSuite {
       it("a COPY field length below -1 is Failed", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.MalformedCopyStream(error.InvalidCopyFieldLength(-2)),
-          )
+          with_reason(MalformedCopyStream(InvalidCopyFieldLength(-2)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4035,13 +3639,10 @@ pub fn tests() -> TestSuite {
       }),
       it("COPY data with no trailer is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.MalformedCopyStream(
-            error.CopyStreamCutShort,
-          ))
+        let failure = with_reason(MalformedCopyStream(CopyStreamCutShort))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4056,13 +3657,10 @@ pub fn tests() -> TestSuite {
       }),
       it("COPY data after the trailer is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.MalformedCopyStream(
-            error.BytesAfterCopyTrailer,
-          ))
+        let failure = with_reason(MalformedCopyStream(BytesAfterCopyTrailer))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4077,10 +3675,10 @@ pub fn tests() -> TestSuite {
       }),
       it("the pool is stopped", fn() {
         // Arrange
-        let failure = postgres_failure.with_reason(error.PoolStopped)
+        let failure = with_reason(PoolStopped)
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4092,10 +3690,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a connection with no database to verify is Failed", fn() {
         // Arrange
-        let failure = postgres_failure.with_reason(error.NoDatabaseToVerify)
+        let failure = with_reason(NoDatabaseToVerify)
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4110,10 +3708,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a channel name that is too long is Invalid", fn() {
         // Arrange
-        let failure = postgres_failure.with_reason(error.ChannelTooLong("jobs"))
+        let failure = with_reason(ChannelTooLong("jobs"))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4128,10 +3726,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a subject with no process is Invalid", fn() {
         // Arrange
-        let failure = postgres_failure.with_reason(error.SubscriberHasNoProcess)
+        let failure = with_reason(SubscriberHasNoProcess)
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4146,10 +3744,10 @@ pub fn tests() -> TestSuite {
       }),
       it("an unexpected answer to LISTEN is Failed", fn() {
         // Arrange
-        let failure = postgres_failure.with_reason(error.UnexpectedListenAnswer)
+        let failure = with_reason(UnexpectedListenAnswer)
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4164,10 +3762,10 @@ pub fn tests() -> TestSuite {
       }),
       it("the listener is stopped", fn() {
         // Arrange
-        let failure = postgres_failure.with_reason(error.ListenerStopped)
+        let failure = with_reason(ListenerStopped)
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4179,13 +3777,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a listener that did not start in time is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.ListenerStartFailed(
-            error.ListenerStartTimedOut,
-          ))
+        let failure = with_reason(ListenerStartFailed(ListenerStartTimedOut))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4200,13 +3795,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a listener that refused to start is Failed", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.ListenerStartFailed(error.ListenerInitFailed("no")),
-          )
+        let failure = with_reason(ListenerStartFailed(ListenerInitFailed("no")))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4222,12 +3814,10 @@ pub fn tests() -> TestSuite {
       it("a listener that exited during its start is Failed", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.ListenerStartFailed(error.ListenerProcessExited("killed")),
-          )
+          with_reason(ListenerStartFailed(ListenerProcessExited("killed")))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4246,13 +3836,10 @@ pub fn tests() -> TestSuite {
         "the password has 5000 bytes, which is too long to send as a cleartext password",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(error.PasswordTooLong(5000)),
-            )
+          let failure = with_reason(ConnectFailed(PasswordTooLong(5000)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4271,14 +3858,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(
-                error.ScramFailed(error.ServerNonceTooLong(5000)),
-              ),
-            )
+            with_reason(ConnectFailed(ScramFailed(ServerNonceTooLong(5000))))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4297,12 +3880,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.InvalidConfig(error.StartupMessageTooLong(2_147_483_648)),
-            )
+            with_reason(InvalidConfig(StartupMessageTooLong(2_147_483_648)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4320,13 +3901,10 @@ pub fn tests() -> TestSuite {
         "the type catalog could not be read: the server answered the catalog query with a COPY or with an error after a result",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.UnreadableCatalog(
-              error.UnexpectedCatalogAnswer,
-            ))
+          let failure = with_reason(UnreadableCatalog(UnexpectedCatalogAnswer))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4342,13 +3920,10 @@ pub fn tests() -> TestSuite {
       ),
       it("db:5432 closed the connection during the connect", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.ConnectFailed(error.ConnectClosed("db", 5432)),
-          )
+        let failure = with_reason(ConnectFailed(ConnectClosed("db", 5432)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4363,13 +3938,10 @@ pub fn tests() -> TestSuite {
       }),
       it("the connection to db:5432 was reset during the connect", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.ConnectFailed(error.ConnectReset("db", 5432)),
-          )
+        let failure = with_reason(ConnectFailed(ConnectReset("db", 5432)))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4387,12 +3959,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(error.LoginSendFailed(error.SendTimedOut)),
-            )
+            with_reason(ConnectFailed(LoginSendFailed(SendTimedOut)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4409,12 +3979,10 @@ pub fn tests() -> TestSuite {
       it("the TLS layer raised the alert bad_record_mac", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.ConnectionLost(error.TlsAlertRaised("bad_record_mac")),
-          )
+          with_reason(ConnectionLost(TlsAlertRaised("bad_record_mac")))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4431,13 +3999,10 @@ pub fn tests() -> TestSuite {
         "the connection broke during the login: the connection was reset",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(error.ConnectionBroke(error.Reset)),
-            )
+          let failure = with_reason(ConnectFailed(ConnectionBroke(Reset)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4455,13 +4020,10 @@ pub fn tests() -> TestSuite {
         "the server asks for a password with the login method MD5, and the config has none",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(error.PasswordRequired("MD5")),
-            )
+          let failure = with_reason(ConnectFailed(PasswordRequired("MD5")))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4480,12 +4042,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(error.UnexpectedLoginMessage(error.DataRow)),
-            )
+            with_reason(ConnectFailed(UnexpectedLoginMessage(DataRow)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4504,14 +4064,12 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(
-                error.UndecodableLoginMessage(error.UnknownMessageType(1)),
-              ),
+            with_reason(
+              ConnectFailed(UndecodableLoginMessage(UnknownMessageType(1))),
             )
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4527,11 +4085,10 @@ pub fn tests() -> TestSuite {
       ),
       it("the connect and the login did not finish in time", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.ConnectFailed(error.SetupTimedOut))
+        let failure = with_reason(ConnectFailed(SetupTimedOut))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4546,13 +4103,10 @@ pub fn tests() -> TestSuite {
       }),
       it("the connection process exited while it connected", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(error.ConnectFailed(
-            error.SetupProcessExited,
-          ))
+        let failure = with_reason(ConnectFailed(SetupProcessExited))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4569,13 +4123,10 @@ pub fn tests() -> TestSuite {
         "the login settings are not valid: the password holds a zero byte",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.ConnectFailed(
-              error.PasswordHasZeroByte,
-            ))
+          let failure = with_reason(ConnectFailed(PasswordHasZeroByte))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4593,13 +4144,10 @@ pub fn tests() -> TestSuite {
         "the login requires channel binding, and the connection has no TLS",
         fn() {
           // Arrange
-          let failure =
-            postgres_failure.with_reason(error.ConnectFailed(
-              error.ChannelBindingRequiresTls,
-            ))
+          let failure = with_reason(ConnectFailed(ChannelBindingRequiresTls))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4618,12 +4166,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(error.ChannelBindingNotOffered("MD5")),
-            )
+            with_reason(ConnectFailed(ChannelBindingNotOffered("MD5")))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4640,12 +4186,10 @@ pub fn tests() -> TestSuite {
       it("the server offers channel binding on a connection with no TLS", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(error.ConnectFailed(
-            error.ChannelBindingOfferedWithoutTls,
-          ))
+          with_reason(ConnectFailed(ChannelBindingOfferedWithoutTls))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4663,12 +4207,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(error.UnsupportedProtocolVersion(3, 9)),
-            )
+            with_reason(ConnectFailed(UnsupportedProtocolVersion(3, 9)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4689,14 +4231,12 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(error.CertificateHashFailed(
-                error.InvalidCertificate,
-              )),
+            with_reason(
+              ConnectFailed(CertificateHashFailed(InvalidCertificate)),
             )
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4715,16 +4255,16 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(
-                error.CertificateHashFailed(
-                  error.UnsupportedSignatureAlgorithm([1, 3, 101, 112]),
+            with_reason(
+              ConnectFailed(
+                CertificateHashFailed(
+                  UnsupportedSignatureAlgorithm([1, 3, 101, 112]),
                 ),
               ),
             )
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4745,14 +4285,12 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(
-                error.ScramFailed(error.InvalidServerFirstMessage(<<"x">>)),
-              ),
+            with_reason(
+              ConnectFailed(ScramFailed(InvalidServerFirstMessage(<<"x">>))),
             )
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4771,14 +4309,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(
-                error.ScramFailed(error.MandatoryExtension("m=ext")),
-              ),
-            )
+            with_reason(ConnectFailed(ScramFailed(MandatoryExtension("m=ext"))))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4797,14 +4331,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(
-                error.ScramFailed(error.ServerNonceMismatch("abc")),
-              ),
-            )
+            with_reason(ConnectFailed(ScramFailed(ServerNonceMismatch("abc"))))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4820,13 +4350,10 @@ pub fn tests() -> TestSuite {
       ),
       it("the SCRAM login failed: the salt is not base64", fn() {
         // Arrange
-        let failure =
-          postgres_failure.with_reason(
-            error.ConnectFailed(error.ScramFailed(error.InvalidSalt("!"))),
-          )
+        let failure = with_reason(ConnectFailed(ScramFailed(InvalidSalt("!"))))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4842,14 +4369,10 @@ pub fn tests() -> TestSuite {
       it("the SCRAM login failed: the iteration count 0 is not 1 or more", fn() {
         // Arrange
         let failure =
-          postgres_failure.with_reason(
-            error.ConnectFailed(
-              error.ScramFailed(error.InvalidIterationCount("0")),
-            ),
-          )
+          with_reason(ConnectFailed(ScramFailed(InvalidIterationCount("0"))))
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4867,14 +4390,12 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(
-                error.ScramFailed(error.InvalidServerFinalMessage(<<"x">>)),
-              ),
+            with_reason(
+              ConnectFailed(ScramFailed(InvalidServerFinalMessage(<<"x">>))),
             )
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4893,14 +4414,12 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(
-                error.ScramFailed(error.ServerReportedError("invalid-proof")),
-              ),
+            with_reason(
+              ConnectFailed(ScramFailed(ServerReportedError("invalid-proof"))),
             )
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4919,14 +4438,10 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           let failure =
-            postgres_failure.with_reason(
-              error.ConnectFailed(error.ScramFailed(
-                error.ServerSignatureMismatch,
-              )),
-            )
+            with_reason(ConnectFailed(ScramFailed(ServerSignatureMismatch)))
 
           // Act
-          let found = error.postgres_error_to_dream_error(failure)
+          let found = postgres_error_to_dream_error(failure)
 
           // Assert
           found
@@ -4948,14 +4463,14 @@ pub fn tests() -> TestSuite {
           PostgresError(
             query_name: Some("user.create"),
             sql: Some("insert into users"),
-            reason: error.Server(server_error.with_sql_state(
-              sql_state.UniqueViolation,
+            reason: Server(with_sql_state(
+              UniqueViolation,
               Some("users_email_key"),
             )),
           )
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4976,11 +4491,11 @@ pub fn tests() -> TestSuite {
           PostgresError(
             query_name: Some("user.find"),
             sql: Some("select 1"),
-            reason: error.NoRows,
+            reason: NoRows,
           )
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -4990,10 +4505,10 @@ pub fn tests() -> TestSuite {
       }),
       it("is NotFound with no name", fn() {
         // Arrange
-        let failure = postgres_failure.with_reason(error.NoRows)
+        let failure = with_reason(NoRows)
 
         // Act
-        let found = error.postgres_error_to_dream_error(failure)
+        let found = postgres_error_to_dream_error(failure)
 
         // Assert
         found
@@ -5005,18 +4520,18 @@ pub fn tests() -> TestSuite {
     group("server_error_from_report", [
       it("keeps every field of the report", fn() {
         // Arrange
-        let report = server_reports.unique_violation("ERROR")
+        let report = unique_violation("ERROR")
 
         // Act
-        let found = error.report_to_server_error(report)
+        let found = report_to_server_error(report)
 
         // Assert
         found
         |> should
         |> be_equal(
           ServerError(
-            severity: error.ErrorSeverity,
-            sql_state: sql_state.UniqueViolation,
+            severity: ErrorSeverity,
+            sql_state: UniqueViolation,
             message: "duplicate key value violates unique constraint",
             detail: Some("Key (email)=(a@b) already exists."),
             hint: Some("a hint"),
@@ -5042,119 +4557,119 @@ pub fn tests() -> TestSuite {
       }),
       it("reads the severity ERROR", fn() {
         // Arrange
-        let report = server_reports.unique_violation("ERROR")
+        let report = unique_violation("ERROR")
 
         // Act
-        let found = error.report_to_server_error(report)
+        let found = report_to_server_error(report)
 
         // Assert
         found.severity
         |> should
-        |> be_equal(error.ErrorSeverity)
+        |> be_equal(ErrorSeverity)
         |> or_fail_with("Expected ErrorSeverity for the severity ERROR")
       }),
       it("reads the severity FATAL", fn() {
         // Arrange
-        let report = server_reports.unique_violation("FATAL")
+        let report = unique_violation("FATAL")
 
         // Act
-        let found = error.report_to_server_error(report)
+        let found = report_to_server_error(report)
 
         // Assert
         found.severity
         |> should
-        |> be_equal(error.FatalSeverity)
+        |> be_equal(FatalSeverity)
         |> or_fail_with("Expected FatalSeverity for the severity FATAL")
       }),
       it("reads the severity PANIC", fn() {
         // Arrange
-        let report = server_reports.unique_violation("PANIC")
+        let report = unique_violation("PANIC")
 
         // Act
-        let found = error.report_to_server_error(report)
+        let found = report_to_server_error(report)
 
         // Assert
         found.severity
         |> should
-        |> be_equal(error.PanicSeverity)
+        |> be_equal(PanicSeverity)
         |> or_fail_with("Expected PanicSeverity for the severity PANIC")
       }),
       it("reads the severity WARNING", fn() {
         // Arrange
-        let report = server_reports.unique_violation("WARNING")
+        let report = unique_violation("WARNING")
 
         // Act
-        let found = error.report_to_server_error(report)
+        let found = report_to_server_error(report)
 
         // Assert
         found.severity
         |> should
-        |> be_equal(error.WarningSeverity)
+        |> be_equal(WarningSeverity)
         |> or_fail_with("Expected WarningSeverity for the severity WARNING")
       }),
       it("reads the severity NOTICE", fn() {
         // Arrange
-        let report = server_reports.unique_violation("NOTICE")
+        let report = unique_violation("NOTICE")
 
         // Act
-        let found = error.report_to_server_error(report)
+        let found = report_to_server_error(report)
 
         // Assert
         found.severity
         |> should
-        |> be_equal(error.NoticeSeverity)
+        |> be_equal(NoticeSeverity)
         |> or_fail_with("Expected NoticeSeverity for the severity NOTICE")
       }),
       it("reads the severity DEBUG", fn() {
         // Arrange
-        let report = server_reports.unique_violation("DEBUG")
+        let report = unique_violation("DEBUG")
 
         // Act
-        let found = error.report_to_server_error(report)
+        let found = report_to_server_error(report)
 
         // Assert
         found.severity
         |> should
-        |> be_equal(error.DebugSeverity)
+        |> be_equal(DebugSeverity)
         |> or_fail_with("Expected DebugSeverity for the severity DEBUG")
       }),
       it("reads the severity INFO", fn() {
         // Arrange
-        let report = server_reports.unique_violation("INFO")
+        let report = unique_violation("INFO")
 
         // Act
-        let found = error.report_to_server_error(report)
+        let found = report_to_server_error(report)
 
         // Assert
         found.severity
         |> should
-        |> be_equal(error.InfoSeverity)
+        |> be_equal(InfoSeverity)
         |> or_fail_with("Expected InfoSeverity for the severity INFO")
       }),
       it("reads the severity LOG", fn() {
         // Arrange
-        let report = server_reports.unique_violation("LOG")
+        let report = unique_violation("LOG")
 
         // Act
-        let found = error.report_to_server_error(report)
+        let found = report_to_server_error(report)
 
         // Assert
         found.severity
         |> should
-        |> be_equal(error.LogSeverity)
+        |> be_equal(LogSeverity)
         |> or_fail_with("Expected LogSeverity for the severity LOG")
       }),
       it("reads the severity SHOUT", fn() {
         // Arrange
-        let report = server_reports.unique_violation("SHOUT")
+        let report = unique_violation("SHOUT")
 
         // Act
-        let found = error.report_to_server_error(report)
+        let found = report_to_server_error(report)
 
         // Assert
         found.severity
         |> should
-        |> be_equal(error.UnlistedSeverity("SHOUT"))
+        |> be_equal(UnlistedSeverity("SHOUT"))
         |> or_fail_with(
           "Expected UnlistedSeverity(\"SHOUT\") for the severity SHOUT",
         )
@@ -5164,36 +4679,30 @@ pub fn tests() -> TestSuite {
       it("reads the server error of a server failure", fn() {
         // Arrange
         let failure =
-          error.postgres_error_to_dream_error(
-            postgres_failure.with_reason(
-              error.Server(server_error.with_sql_state(
-                sql_state.UniqueViolation,
-                Some("users_email_key"),
-              )),
+          postgres_error_to_dream_error(
+            with_reason(
+              Server(with_sql_state(UniqueViolation, Some("users_email_key"))),
             ),
           )
 
         // Act
-        let found = error.get_server_error(failure)
+        let found = get_server_error(failure)
 
         // Assert
         found
         |> should
         |> be_some()
-        |> be_equal(server_error.with_sql_state(
-          sql_state.UniqueViolation,
-          Some("users_email_key"),
-        ))
+        |> be_equal(with_sql_state(UniqueViolation, Some("users_email_key")))
         |> or_fail_with("Expected the unique violation of the server failure")
       }),
       it("reads the server error of a refused login", fn() {
         // Arrange
         let failure =
-          error.postgres_error_to_dream_error(
-            postgres_failure.with_reason(
-              error.ConnectFailed(
-                error.LoginRefused(server_error.with_sql_state(
-                  sql_state.UniqueViolation,
+          postgres_error_to_dream_error(
+            with_reason(
+              ConnectFailed(
+                LoginRefused(with_sql_state(
+                  UniqueViolation,
                   Some("users_email_key"),
                 )),
               ),
@@ -5201,73 +4710,58 @@ pub fn tests() -> TestSuite {
           )
 
         // Act
-        let found = error.get_server_error(failure)
+        let found = get_server_error(failure)
 
         // Assert
         found
         |> should
         |> be_some()
-        |> be_equal(server_error.with_sql_state(
-          sql_state.UniqueViolation,
-          Some("users_email_key"),
-        ))
+        |> be_equal(with_sql_state(UniqueViolation, Some("users_email_key")))
         |> or_fail_with("Expected the unique violation of the refused login")
       }),
       it("reads the server error of the step of a failed rollback", fn() {
         // Arrange
         let step_error =
-          error.postgres_error_to_dream_error(
-            postgres_failure.with_reason(
-              error.Server(server_error.with_sql_state(
-                sql_state.UniqueViolation,
-                Some("users_email_key"),
-              )),
+          postgres_error_to_dream_error(
+            with_reason(
+              Server(with_sql_state(UniqueViolation, Some("users_email_key"))),
             ),
           )
         let failure =
-          error.postgres_error_to_dream_error(transaction.keep_both_errors(
+          postgres_error_to_dream_error(keep_both_errors(
             step_error,
-            postgres_failure.with_reason(error.PoolStopped),
+            with_reason(PoolStopped),
           ))
 
         // Act
-        let found = error.get_server_error(failure)
+        let found = get_server_error(failure)
 
         // Assert
         found
         |> should
         |> be_some()
-        |> be_equal(server_error.with_sql_state(
-          sql_state.UniqueViolation,
-          Some("users_email_key"),
-        ))
+        |> be_equal(with_sql_state(UniqueViolation, Some("users_email_key")))
         |> or_fail_with("Expected the unique violation of the failed step")
       }),
       it("reads the server error of a commit that rolled back", fn() {
         // Arrange
         let failure =
-          error.postgres_error_to_dream_error(
-            postgres_failure.with_reason(
-              error.CommitRolledBack(
-                Some(server_error.with_sql_state(
-                  sql_state.UniqueViolation,
-                  Some("users_email_key"),
-                )),
+          postgres_error_to_dream_error(
+            with_reason(
+              CommitRolledBack(
+                Some(with_sql_state(UniqueViolation, Some("users_email_key"))),
               ),
             ),
           )
 
         // Act
-        let found = error.get_server_error(failure)
+        let found = get_server_error(failure)
 
         // Assert
         found
         |> should
         |> be_some()
-        |> be_equal(server_error.with_sql_state(
-          sql_state.UniqueViolation,
-          Some("users_email_key"),
-        ))
+        |> be_equal(with_sql_state(UniqueViolation, Some("users_email_key")))
         |> or_fail_with(
           "Expected the unique violation of the commit that rolled back",
         )
@@ -5275,27 +4769,24 @@ pub fn tests() -> TestSuite {
       it("has the server error of a later statement of a `run_sql` call", fn() {
         // Arrange
         let failure =
-          error.postgres_error_to_dream_error(
-            postgres_failure.with_reason(error.SqlStatementFailed(
+          postgres_error_to_dream_error(
+            with_reason(SqlStatementFailed(
               statements_run: 1,
-              server_error: server_error.with_sql_state(
-                sql_state.UniqueViolation,
+              server_error: with_sql_state(
+                UniqueViolation,
                 Some("users_email_key"),
               ),
             )),
           )
 
         // Act
-        let found = error.get_server_error(failure)
+        let found = get_server_error(failure)
 
         // Assert
         found
         |> should
         |> be_some()
-        |> be_equal(server_error.with_sql_state(
-          sql_state.UniqueViolation,
-          Some("users_email_key"),
-        ))
+        |> be_equal(with_sql_state(UniqueViolation, Some("users_email_key")))
         |> or_fail_with(
           "Expected the unique violation of the `run_sql` call statement",
         )
@@ -5303,14 +4794,12 @@ pub fn tests() -> TestSuite {
       it("has no server error for a timeout", fn() {
         // Arrange
         let failure =
-          error.postgres_error_to_dream_error(
-            postgres_failure.with_reason(error.QueryTimeout(
-              stopped_on_server: True,
-            )),
+          postgres_error_to_dream_error(
+            with_reason(QueryTimeout(stopped_on_server: True)),
           )
 
         // Act
-        let found = error.get_server_error(failure)
+        let found = get_server_error(failure)
 
         // Assert
         found
@@ -5320,10 +4809,10 @@ pub fn tests() -> TestSuite {
       }),
       it("has no server error for NotFound", fn() {
         // Arrange
-        let failure = postgres_failure.without_query(error.NoRows)
+        let failure = without_query(NoRows)
 
         // Act
-        let found = error.get_server_error(failure)
+        let found = get_server_error(failure)
 
         // Assert
         found
@@ -5334,39 +4823,33 @@ pub fn tests() -> TestSuite {
       it("reads the SQLSTATE", fn() {
         // Arrange
         let failure =
-          error.postgres_error_to_dream_error(
-            postgres_failure.with_reason(
-              error.Server(server_error.with_sql_state(
-                sql_state.UniqueViolation,
-                Some("users_email_key"),
-              )),
+          postgres_error_to_dream_error(
+            with_reason(
+              Server(with_sql_state(UniqueViolation, Some("users_email_key"))),
             ),
           )
 
         // Act
-        let found = error.get_sql_state(failure)
+        let found = get_sql_state(failure)
 
         // Assert
         found
         |> should
         |> be_some()
-        |> be_equal(sql_state.UniqueViolation)
+        |> be_equal(UniqueViolation)
         |> or_fail_with("Expected the SQLSTATE UniqueViolation")
       }),
       it("reads the constraint name", fn() {
         // Arrange
         let failure =
-          error.postgres_error_to_dream_error(
-            postgres_failure.with_reason(
-              error.Server(server_error.with_sql_state(
-                sql_state.UniqueViolation,
-                Some("users_email_key"),
-              )),
+          postgres_error_to_dream_error(
+            with_reason(
+              Server(with_sql_state(UniqueViolation, Some("users_email_key"))),
             ),
           )
 
         // Act
-        let found = error.get_constraint_name(failure)
+        let found = get_constraint_name(failure)
 
         // Assert
         found
@@ -5378,17 +4861,14 @@ pub fn tests() -> TestSuite {
       it("reads the table name", fn() {
         // Arrange
         let failure =
-          error.postgres_error_to_dream_error(
-            postgres_failure.with_reason(
-              error.Server(server_error.with_sql_state(
-                sql_state.UniqueViolation,
-                Some("users_email_key"),
-              )),
+          postgres_error_to_dream_error(
+            with_reason(
+              Server(with_sql_state(UniqueViolation, Some("users_email_key"))),
             ),
           )
 
         // Act
-        let found = error.get_table_name(failure)
+        let found = get_table_name(failure)
 
         // Assert
         found
@@ -5400,17 +4880,14 @@ pub fn tests() -> TestSuite {
       it("reads the column name", fn() {
         // Arrange
         let failure =
-          error.postgres_error_to_dream_error(
-            postgres_failure.with_reason(
-              error.Server(server_error.with_sql_state(
-                sql_state.UniqueViolation,
-                Some("users_email_key"),
-              )),
+          postgres_error_to_dream_error(
+            with_reason(
+              Server(with_sql_state(UniqueViolation, Some("users_email_key"))),
             ),
           )
 
         // Act
-        let found = error.get_column_name(failure)
+        let found = get_column_name(failure)
 
         // Assert
         found
@@ -5422,14 +4899,12 @@ pub fn tests() -> TestSuite {
       it("describes a failure for a log line", fn() {
         // Arrange
         let failure =
-          error.postgres_error_to_dream_error(
-            postgres_failure.with_reason(error.QueryTimeout(
-              stopped_on_server: True,
-            )),
+          postgres_error_to_dream_error(
+            with_reason(QueryTimeout(stopped_on_server: True)),
           )
 
         // Act
-        let found = error.describe_error(failure)
+        let found = describe_error(failure)
 
         // Assert
         found

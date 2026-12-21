@@ -8,14 +8,14 @@ import dream_postgres/error.{type Reason}
 import dream_postgres/interceptor.{
   type Interceptor, type Outcome, type Request, type RowFeed, CopyFrom,
   CopyFromAnswer, CopyTo, CopyToAnswer, Request, Sql, SqlAnswer, Statement,
-  StatementAnswer, next_copy_row,
+  StatementAnswer, next_copy_row, refuse,
 }
-import gleam/erlang/process.{type Subject}
-import gleam/int
-import gleam/list
+import gleam/erlang/process.{type Subject, send}
+import gleam/int.{to_string}
+import gleam/list.{length}
 import gleam/option.{None, Some}
 import gleam/result
-import gleam/string
+import gleam/string.{inspect, join, starts_with}
 
 /// An interceptor that refuses every request with `string.inspect` of the
 /// request as the reason, as a careless log line would print it.
@@ -27,7 +27,7 @@ import gleam/string
 /// ```
 pub fn refuse_with_request_text() -> Interceptor {
   fn(request: Request, _next: fn(Request) -> Outcome) {
-    Error(interceptor.refuse(string.inspect(request)))
+    Error(refuse(inspect(request)))
   }
 }
 
@@ -116,8 +116,8 @@ pub fn fail_named(name: String, reason: Reason) -> Interceptor {
 /// ```
 pub fn refuse_rollback() -> Interceptor {
   fn(request: Request, next: fn(Request) -> Outcome) {
-    case string.starts_with(request.sql, "ROLLBACK") {
-      True -> Error(interceptor.refuse("rollback refused"))
+    case starts_with(request.sql, "ROLLBACK") {
+      True -> Error(refuse("rollback refused"))
       False -> next(request)
     }
   }
@@ -136,7 +136,7 @@ pub fn refuse_rollback() -> Interceptor {
 pub fn send_tags_to(seen: Subject(Result(String, Reason))) -> Interceptor {
   fn(request: Request, next: fn(Request) -> Outcome) {
     let outcome = next(request)
-    process.send(
+    send(
       seen,
       result.map(outcome, fn(answer) {
         case answer {
@@ -144,8 +144,8 @@ pub fn send_tags_to(seen: Subject(Result(String, Reason))) -> Interceptor {
           SqlAnswer(results:) ->
             results
             |> list.map(fn(command_result) { command_result.tag })
-            |> string.join(", ")
-          CopyFromAnswer(count:) -> "COPY " <> int.to_string(count)
+            |> join(", ")
+          CopyFromAnswer(count:) -> "COPY " <> to_string(count)
           CopyToAnswer(..) -> "COPY"
         }
       }),
@@ -189,7 +189,7 @@ fn count_rows(rows: RowFeed, counted: Int) -> Int {
 
 fn first_row_size(rows: RowFeed) -> Int {
   case next_copy_row(rows) {
-    Some(#(fields, _rest)) -> list.length(fields)
+    Some(#(fields, _rest)) -> length(fields)
     None -> 0
   }
 }

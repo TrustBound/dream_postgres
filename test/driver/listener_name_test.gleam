@@ -10,9 +10,9 @@ import dream_postgres/internal/driver/listener.{
 import dream_postgres/internal/driver/listener/process_message.{
   ListenerProcessDown, Listening, NotListening,
 }
-import dream_test/context
+import dream_test/context.{setup}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
-import dream_test/suite.{type TestSuite}
+import dream_test/suite.{type TestSuite, group}
 import dream_test/unit
 import dream_test/unit_context.{describe, it}
 import driver/server_named_listener.{
@@ -24,7 +24,7 @@ import driver/server_named_listener.{
 }
 import driver/servers.{first_driver_server}
 import fixtures/identity_sink.{identity_sink}
-import gleam/erlang/process
+import gleam/erlang/process.{Killed, new_name, new_subject}
 import gleam/result.{map_error, replace, try}
 import gleam/string.{inspect}
 import matchers/extract_arrived_notification.{extract_arrived_notification}
@@ -32,7 +32,7 @@ import matchers/extract_channel_and_payload.{extract_channel_and_payload}
 
 /// The tests of a listener under a name.
 pub fn tests() -> TestSuite {
-  suite.group("a listener under a name", [
+  group("a listener under a name", [
     named_tests(),
     restarted_tests(),
     session_crash_tests(),
@@ -42,11 +42,11 @@ pub fn tests() -> TestSuite {
     unit.describe("with no listener under the name", [
       unit.it("gives ListenerProcessDown for a subscribe", fn() {
         // Arrange
-        let handle = from_name(process.new_name("listener_test_unused"))
+        let handle = from_name(new_name("listener_test_unused"))
 
         // Act
         let answer =
-          subscribe(handle, "svc_unused", identity_sink(process.new_subject()))
+          subscribe(handle, "svc_unused", identity_sink(new_subject()))
           |> replace(Nil)
 
         // Assert
@@ -58,7 +58,7 @@ pub fn tests() -> TestSuite {
       }),
       unit.it("gives ListenerProcessDown for a monitor of the registry", fn() {
         // Arrange
-        let handle = from_name(process.new_name("listener_test_unmonitored"))
+        let handle = from_name(new_name("listener_test_unmonitored"))
 
         // Act
         let answer = monitor_registry(handle) |> replace(Nil)
@@ -77,7 +77,7 @@ pub fn tests() -> TestSuite {
 fn named_tests() -> TestSuite {
   describe(
     "under a supervisor",
-    context.setup(
+    setup(
       setup: fn() { start_named_listener(first_driver_server) },
       teardown: stop_named_listener,
     ),
@@ -88,7 +88,7 @@ fn named_tests() -> TestSuite {
           subscribe(
             named.handle,
             "svc_named_first",
-            identity_sink(process.new_subject()),
+            identity_sink(new_subject()),
           )
           |> replace(Nil)
           |> map_error(inspect)
@@ -119,7 +119,7 @@ fn named_tests() -> TestSuite {
 fn restarted_tests() -> TestSuite {
   describe(
     "started again by its supervisor",
-    context.setup(
+    setup(
       setup: fn() { start_named_listener(first_driver_server) },
       teardown: stop_named_listener,
     ),
@@ -133,7 +133,7 @@ fn restarted_tests() -> TestSuite {
             subscribe(
               named.handle,
               "svc_named_again",
-              identity_sink(process.new_subject()),
+              identity_sink(new_subject()),
             )
             |> replace(Nil)
             |> map_error(inspect)
@@ -193,7 +193,7 @@ fn session_crash_tests() -> TestSuite {
 fn registry_crash_tests() -> TestSuite {
   describe(
     "with a registry that crashes",
-    context.setup(
+    setup(
       setup: fn() { start_named_listener(first_driver_server) },
       teardown: stop_named_listener,
     ),
@@ -206,7 +206,7 @@ fn registry_crash_tests() -> TestSuite {
         reason
         |> should
         |> be_ok
-        |> be_equal(process.Killed)
+        |> be_equal(Killed)
         |> or_fail_with("Expected the Down of the killed registry")
       }),
     ],
@@ -219,7 +219,7 @@ fn registry_crash_tests() -> TestSuite {
 fn up_rule_tests() -> TestSuite {
   describe(
     "a subscribe that the registry handles before the report of the login",
-    context.setup(
+    setup(
       setup: fn() { start_gated_named_listener(first_driver_server) },
       teardown: stop_gated_named_listener,
     ),
@@ -239,7 +239,7 @@ fn up_rule_tests() -> TestSuite {
 fn unreported_loss_tests() -> TestSuite {
   describe(
     "a subscribe whose LISTEN meets a loss that the registry has not handled",
-    context.setup(
+    setup(
       setup: fn() { start_gated_named_listener(first_driver_server) },
       teardown: stop_gated_named_listener,
     ),

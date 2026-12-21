@@ -2,7 +2,9 @@
 //// Dream errors.
 
 import dream_errors.{type Error}
-import dream_postgres/error.{type PostgresError, type Reason, PostgresError}
+import dream_postgres/error.{
+  type PostgresError, type Reason, PostgresError, postgres_error_to_dream_error,
+}
 import gleam/option.{None, Some}
 
 /// The failure of the unnamed query `select 1` for `reason`.
@@ -28,5 +30,5 @@ pub fn with_reason(reason: Reason) -> PostgresError {
 /// ```
 pub fn without_query(reason: Reason) -> Error(PostgresError) {
   PostgresError(query_name: None, sql: None, reason:)
-  |> error.postgres_error_to_dream_error
+  |> postgres_error_to_dream_error
 }

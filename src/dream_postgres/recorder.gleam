@@ -60,7 +60,9 @@ import dream_postgres/interceptor.{
 import dream_postgres/internal/copy/request.{
   type RowFeed, type RowWatcher, RecordedRows, RowWatcher, copy_rows,
 }
-import dream_postgres/internal/query/definition.{WrittenCell, WrittenSecret}
+import dream_postgres/internal/query/definition.{
+  type Value, WrittenCell, WrittenSecret, codec_name, written,
+}
 import dream_postgres/internal/recorder/recorder_process.{handle_message}
 import dream_postgres/internal/recorder/recorder_state.{
   type Message, type Session, type State, AbortedBy, OwnerDown, PassingThrough,
@@ -79,14 +81,21 @@ import dream_postgres/raw.{
   type Cell, type StatementDescription, type TypeDescription, Binary, Null, Text,
 }
 import dream_postgres/recording.{type RecordedEntry}
-import gleam/bit_array
-import gleam/erlang/process.{type Down, type Pid, type Subject}
-import gleam/int
-import gleam/list
+import gleam/bit_array.{base16_encode}
+import gleam/erlang/process.{
+  type Down, type Pid, type Subject, demonitor_process, new_selector,
+  new_subject, select, select_map, select_specific_monitor,
+  selector_receive_forever, self, send,
+}
+import gleam/int.{to_string}
+import gleam/list.{append, index_map, reverse}
 import gleam/option.{None, Some}
-import gleam/otp/actor
-import gleam/result
-import gleam/string
+import gleam/otp/actor.{
+  type Initialised, type Started, new_with_initialiser, on_message, returning,
+  selecting, start,
+}
+import gleam/result.{flatten, map_error, replace, try, unwrap}
+import gleam/string.{join}
 
 /// What a recorder does with the requests of its connection.
 pub type Mode {
@@ -266,7 +275,7 @@ pub fn intercept(
 ) -> RecorderBuilder {
   RecorderBuilder(
     ..builder,
-    interceptors: list.append(builder.interceptors, [added_interceptor]),
+    interceptors: append(builder.interceptors, [added_interceptor]),
   )
 }
 
@@ -303,19 +312,19 @@ pub fn intercept(
 pub fn start_recorder(
   builder: RecorderBuilder,
 ) -> Result(Recorder, Error(PostgresError)) {
-  let owner = process.self()
-  actor.new_with_initialiser(5000, fn(subject) {
+  let owner = self()
+  new_with_initialiser(5000, fn(subject) {
     Ok(initialised(builder, owner, subject))
   })
-  |> actor.on_message(handle_message)
-  |> actor.start
-  |> result.map_error(RecorderNotStarted)
-  |> result.try(started_recorder)
-  |> result.map_error(start_failure)
+  |> on_message(handle_message)
+  |> start
+  |> map_error(RecorderNotStarted)
+  |> try(started_recorder)
+  |> map_error(start_failure)
 }
 
 fn started_recorder(
-  started: actor.Started(#(Subject(Message), Result(Session, Reason))),
+  started: Started(#(Subject(Message), Result(Session, Reason))),
 ) -> Result(Recorder, Reason) {
   let #(subject, loaded) = started.data
   let new_recorder =
@@ -342,7 +351,7 @@ pub fn attachment(active_recorder: Recorder, secrets: Secrets) -> Attachment {
       NoPool(
         Replay(
           answer: fn(request) {
-            ask(active_recorder, Take(request, secrets, _)) |> result.flatten
+            ask(active_recorder, Take(request, secrets, _)) |> flatten
           },
           aborted_by: fn() { ask(active_recorder, AbortedBy) },
         ),
@@ -357,10 +366,10 @@ pub fn attachment(active_recorder: Recorder, secrets: Secrets) -> Attachment {
 @internal
 pub fn stop(active_recorder: Recorder) -> Nil {
   let monitor = process.monitor(active_recorder.pid)
-  process.send(active_recorder.subject, Stop)
-  process.new_selector()
-  |> process.select_specific_monitor(monitor, fn(_down: Down) { Nil })
-  |> process.selector_receive_forever
+  send(active_recorder.subject, Stop)
+  new_selector()
+  |> select_specific_monitor(monitor, fn(_down: Down) { Nil })
+  |> selector_receive_forever
 }
 
 // --- Request keys ----------------------------------------------------------------
@@ -400,24 +409,21 @@ pub fn stop(active_recorder: Recorder) -> Nil {
 /// ```
 pub fn sql_and_parameters(request: Request) -> String {
   let parameter_lines =
-    list.index_map(request.parameters, fn(parameter, position) {
-      "$" <> int.to_string(position + 1) <> " " <> field_text(parameter)
+    index_map(request.parameters, fn(parameter, position) {
+      "$" <> to_string(position + 1) <> " " <> field_text(parameter)
     })
   let row_lines = case request.kind {
     CopyFrom(rows:, ..) ->
       feed_rows(row_feed_to_hidden(rows), [])
-      |> list.index_map(fn(row, number) {
+      |> index_map(fn(row, number) {
         "row "
-        <> int.to_string(number + 1)
+        <> to_string(number + 1)
         <> " "
-        <> string.join(list.map(row, parameter_text), ", ")
+        <> join(list.map(row, parameter_text), ", ")
       })
     Statement | Sql | CopyTo -> []
   }
-  string.join(
-    [sql_only(request), ..list.append(parameter_lines, row_lines)],
-    "\n",
-  )
+  join([sql_only(request), ..append(parameter_lines, row_lines)], "\n")
 }
 
 /// The key of the kind and the SQL of the request: the parameters and the
@@ -462,30 +468,27 @@ fn field_text(field: Field) -> String {
   |> parameter_text
 }
 
-fn parameter_text(parameter: definition.Value) -> String {
-  case definition.written(parameter) {
+fn parameter_text(parameter: Value) -> String {
+  case written(parameter) {
     Some(WrittenCell(type_description:, cell:)) ->
       type_description.name <> " " <> cell_text(cell)
-    Some(WrittenSecret(..)) -> "secret " <> definition.codec_name(parameter)
-    None -> "not written " <> definition.codec_name(parameter)
+    Some(WrittenSecret(..)) -> "secret " <> codec_name(parameter)
+    None -> "not written " <> codec_name(parameter)
   }
 }
 
 fn cell_text(cell: Cell) -> String {
   case cell {
-    Binary(bytes:) -> "binary " <> bit_array.base16_encode(bytes)
-    Text(bytes:) -> "text " <> bit_array.base16_encode(bytes)
+    Binary(bytes:) -> "binary " <> base16_encode(bytes)
+    Text(bytes:) -> "text " <> base16_encode(bytes)
     Null -> "null"
   }
 }
 
-fn feed_rows(
-  rows: RowFeed,
-  read: List(List(definition.Value)),
-) -> List(List(definition.Value)) {
+fn feed_rows(rows: RowFeed, read: List(List(Value))) -> List(List(Value)) {
   case request.next_row(rows) {
     Some(#(values, rest)) -> feed_rows(rest, [values, ..read])
-    None -> list.reverse(read)
+    None -> reverse(read)
   }
 }
 
@@ -495,11 +498,7 @@ fn initialised(
   builder: RecorderBuilder,
   owner: Pid,
   subject: Subject(Message),
-) -> actor.Initialised(
-  State,
-  Message,
-  #(Subject(Message), Result(Session, Reason)),
-) {
+) -> Initialised(State, Message, #(Subject(Message), Result(Session, Reason))) {
   let owner_monitor = process.monitor(owner)
   let loaded = load(builder)
   actor.initialised(State(
@@ -508,17 +507,15 @@ fn initialised(
     interceptors: builder.interceptors,
     saved: [],
     waiting: result.map(loaded, fn(session) { session.1 })
-      |> result.unwrap([]),
+      |> unwrap([]),
     aborted_by: None,
   ))
-  |> actor.selecting(
-    process.new_selector()
-    |> process.select(subject)
-    |> process.select_specific_monitor(owner_monitor, fn(_down: Down) {
-      OwnerDown
-    }),
+  |> selecting(
+    new_selector()
+    |> select(subject)
+    |> select_specific_monitor(owner_monitor, fn(_down: Down) { OwnerDown }),
   )
-  |> actor.returning(#(subject, result.map(loaded, fn(session) { session.0 })))
+  |> returning(#(subject, result.map(loaded, fn(session) { session.0 })))
 }
 
 // Takes the path for this process, then makes the file or reads it.
@@ -526,15 +523,15 @@ fn load(
   builder: RecorderBuilder,
 ) -> Result(#(Session, List(RecordedEntry)), Reason) {
   let path = builder.path
-  use Nil <- result.try(case claim(path) {
+  use Nil <- try(case claim(path) {
     True -> Ok(Nil)
     False -> Error(RecordingInUse(path:))
   })
   case builder.mode, is_file(path) {
     Record, _ | RecordMissing, False ->
       write_recording(path, [])
-      |> result.replace(#(Saving, []))
-      |> result.map_error(RecordingNotWritten(path, _))
+      |> replace(#(Saving, []))
+      |> map_error(RecordingNotWritten(path, _))
     Playback, True | RecordMissing, True ->
       read_recording(path)
       |> result.map(fn(entries) { #(PlayingBack, entries) })
@@ -549,15 +546,15 @@ fn ask(
   active_recorder: Recorder,
   make: fn(Subject(answer)) -> Message,
 ) -> Result(answer, Reason) {
-  let reply_to = process.new_subject()
+  let reply_to = new_subject()
   let monitor = process.monitor(active_recorder.pid)
-  process.send(active_recorder.subject, make(reply_to))
+  send(active_recorder.subject, make(reply_to))
   let answer =
-    process.new_selector()
-    |> process.select_map(reply_to, Ok)
-    |> process.select_specific_monitor(monitor, recorder_down)
-    |> process.selector_receive_forever
-  process.demonitor_process(monitor)
+    new_selector()
+    |> select_map(reply_to, Ok)
+    |> select_specific_monitor(monitor, recorder_down)
+    |> selector_receive_forever
+  demonitor_process(monitor)
   answer
 }
 
@@ -575,7 +572,7 @@ fn record(
   request: Request,
   next: fn(Request) -> Outcome,
 ) -> Outcome {
-  let seen = process.new_subject()
+  let seen = new_subject()
   let outcome = next(watched_request(request, seen))
   let events = receive_all(seen, [])
   let copy = written_request(request, events)
@@ -605,8 +602,8 @@ fn save(
   types: List(TypeDescription),
 ) -> Outcome {
   ask(active_recorder, Save(copy, outcome, types, secrets, _))
-  |> result.flatten
-  |> result.try(fn(_saved) { outcome })
+  |> flatten
+  |> try(fn(_saved) { outcome })
 }
 
 // Sees each row of a `copy_to`, and saves the stream when it ends.
@@ -631,11 +628,11 @@ fn stream_watcher(
           description:,
           types:,
           rows: hidden_to_copy_rows(
-            copy_rows(RecordedRows(rows: list.reverse(rows), ending:), []),
+            copy_rows(RecordedRows(rows: reverse(rows), ending:), []),
           ),
         ))
       save(active_recorder, secrets, copy, outcome, every_type([], types))
-      |> result.replace(Nil)
+      |> replace(Nil)
     },
   )
 }

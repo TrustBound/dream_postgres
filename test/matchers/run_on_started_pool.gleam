@@ -2,8 +2,8 @@
 //// it, and stops it.
 
 import dream_postgres/config.{type Config}
-import dream_postgres/error
-import dream_postgres/pool.{type Connection}
+import dream_postgres/error.{describe_error}
+import dream_postgres/pool.{type Connection, start_pool, stop_pool}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
@@ -38,10 +38,10 @@ pub fn run_on_started_pool(
 }
 
 fn run_on_pool_of(config: Config, work: fn(Connection) -> a) -> MatchResult(a) {
-  case pool.start_pool(config) {
+  case start_pool(config) {
     Ok(connection) -> {
       let outcome = work(connection)
-      pool.stop_pool(connection)
+      stop_pool(connection)
       MatchOk(outcome)
     }
     Error(failure) ->
@@ -49,7 +49,7 @@ fn run_on_pool_of(config: Config, work: fn(Connection) -> a) -> MatchResult(a) {
         operator: "run_on_started_pool",
         message: "",
         payload: Some(CustomMatcherFailure(
-          actual: error.describe_error(failure),
+          actual: describe_error(failure),
           description: "expected the pool to start",
         )),
       ))

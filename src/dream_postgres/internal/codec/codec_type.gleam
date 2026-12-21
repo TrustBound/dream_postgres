@@ -7,37 +7,83 @@
 //// constant of the type. Each family module holds the functions that a
 //// built-in codec of its family points at.
 
-import dream_postgres/geometry as geometry_values
-import dream_postgres/internal/codec/bit_string as bit_string_codecs
-import dream_postgres/internal/codec/geometry as geometry_codecs
-import dream_postgres/internal/codec/json as json_codecs
-import dream_postgres/internal/codec/network as network_codecs
-import dream_postgres/internal/codec/numeric as numeric_codecs
-import dream_postgres/internal/codec/scalar as scalar_codecs
-import dream_postgres/internal/codec/text_search as text_search_codecs
-import dream_postgres/internal/codec/tid as tid_codecs
-import dream_postgres/internal/codec/time as time_codecs
+import dream_postgres/geometry.{
+  Box, Circle, Line, LineSegment, Path, Point, Polygon,
+} as _
+import dream_postgres/internal/codec/bit_string.{
+  accepts_bit_string, decode_bit_string, encode_bit_string,
+}
+import dream_postgres/internal/codec/geometry.{
+  accepts_box, accepts_circle, accepts_line, accepts_line_segment, accepts_path,
+  accepts_point, accepts_polygon, decode_box, decode_circle, decode_line,
+  decode_line_segment, decode_path, decode_point, decode_polygon, encode_box,
+  encode_circle, encode_line, encode_line_segment, encode_path, encode_point,
+  encode_polygon,
+} as _
+import dream_postgres/internal/codec/json.{
+  accepts_json, accepts_jsonb, decode_json, decode_jsonb, encode_json,
+  encode_jsonb,
+} as _
+import dream_postgres/internal/codec/network.{
+  accepts_ip_network, accepts_mac_address, decode_ip_network, decode_mac_address,
+  encode_ip_network, encode_mac_address,
+} as _
+import dream_postgres/internal/codec/numeric.{
+  accepts_numeric, decode_numeric, encode_numeric,
+}
+import dream_postgres/internal/codec/scalar.{
+  accepts_bool, accepts_bytea, accepts_float, accepts_int,
+  accepts_log_sequence_number, accepts_money, accepts_text,
+  accepts_transaction_id, accepts_uuid, accepts_xml, decode_bool, decode_bytea,
+  decode_float, decode_int, decode_money, decode_text, decode_unsigned_int8,
+  decode_uuid, encode_bool, encode_bytea, encode_float, encode_int, encode_money,
+  encode_text, encode_unsigned_int8, encode_uuid,
+}
+import dream_postgres/internal/codec/text_search.{
+  accepts_text_search_query, accepts_text_search_vector,
+  decode_text_search_query, decode_text_search_vector, encode_text_search_query,
+  encode_text_search_vector,
+} as _
+import dream_postgres/internal/codec/tid.{accepts_tid, decode_tid, encode_tid} as _
+import dream_postgres/internal/codec/time.{
+  accepts_date, accepts_interval, accepts_time, accepts_time_with_offset,
+  accepts_timestamp, accepts_timestamp_with_time_zone, decode_date,
+  decode_infinite_date, decode_infinite_interval, decode_infinite_timestamp,
+  decode_interval, decode_time, decode_time_with_offset, decode_timestamp,
+  encode_date, encode_infinite_date, encode_infinite_interval,
+  encode_infinite_timestamp, encode_interval, encode_time,
+  encode_time_with_offset, encode_timestamp,
+} as _
 import dream_postgres/internal/codec/value_reading.{
   type DecodeIssue, type TypeLookup,
 }
-import dream_postgres/internal/codec/vector as vector_codecs
-import dream_postgres/internal/codec/versioned_text as versioned_text_codecs
+import dream_postgres/internal/codec/vector.{
+  accepts_half_vector, accepts_sparse_vector, accepts_vector, decode_half_vector,
+  decode_sparse_vector, decode_vector, encode_half_vector, encode_sparse_vector,
+  encode_vector,
+} as _
+import dream_postgres/internal/codec/versioned_text.{
+  accepts_json_path, accepts_label_path, accepts_label_path_query,
+  accepts_label_path_text_query, decode_versioned_text, encode_versioned_text,
+}
 import dream_postgres/internal/driver/message.{type Format, BinaryFormat}
-import dream_postgres/json as json_values
-import dream_postgres/network as network_values
+import dream_postgres/json.{null} as _
+import dream_postgres/network.{IpNetwork, Ipv4, placeholder_mac_address} as _
 import dream_postgres/raw.{
   type Cell, type TypeDescription, Array, Base, Composite, Domain, Enum,
   Multirange, Pseudo, Range,
 }
-import dream_postgres/text_search as text_search_values
-import dream_postgres/tid as tid_values
-import dream_postgres/time as time_values
-import dream_postgres/vector as vector_values
-import dream_uuid
+import dream_postgres/text_search.{EmptyQuery} as _
+import dream_postgres/tid.{Tid} as _
+import dream_postgres/time.{Interval, PositiveInfinity, TimeWithOffset} as _
+import dream_postgres/vector.{
+  placeholder_half_vector, placeholder_sparse_vector, placeholder_vector,
+} as _
+import dream_uuid.{nil}
 import gleam/dynamic.{type Dynamic}
-import gleam/result
-import gleam/time/calendar
-import gleam/time/timestamp
+import gleam/result.{map_error, try}
+import gleam/time/calendar.{Date, January, TimeOfDay}
+import gleam/time/timestamp.{unix_epoch}
 
 /// A codec of the Gleam type `a`.
 pub opaque type Codec(a) {
@@ -174,8 +220,8 @@ fn read_through_text(
   case origin {
     TextOrigin(to_text:) ->
       to_text(content)
-      |> result.try(parse)
-      |> result.map_error(UnreadableText)
+      |> try(parse)
+      |> map_error(UnreadableText)
     TypedOrigin(..)
     | OptionOrigin(..)
     | ListOrigin(..)
@@ -322,9 +368,9 @@ pub const bit_string =
     name: "bit string",
     gleam_type: "BitArray",
     format: BinaryFormat,
-    accepts: bit_string_codecs.accepts_bit_string,
-    encode: bit_string_codecs.encode_bit_string,
-    decode: bit_string_codecs.decode_bit_string,
+    accepts: accepts_bit_string,
+    encode: encode_bit_string,
+    decode: decode_bit_string,
     placeholder: <<>>,
     reading: ReadByType,
   )
@@ -334,10 +380,10 @@ pub const point =
     name: "point",
     gleam_type: "Point",
     format: BinaryFormat,
-    accepts: geometry_codecs.accepts_point,
-    encode: geometry_codecs.encode_point,
-    decode: geometry_codecs.decode_point,
-    placeholder: geometry_values.Point(0.0, 0.0),
+    accepts: accepts_point,
+    encode: encode_point,
+    decode: decode_point,
+    placeholder: Point(0.0, 0.0),
     reading: ReadByType,
   )
 
@@ -346,10 +392,10 @@ pub const line =
     name: "line",
     gleam_type: "Line",
     format: BinaryFormat,
-    accepts: geometry_codecs.accepts_line,
-    encode: geometry_codecs.encode_line,
-    decode: geometry_codecs.decode_line,
-    placeholder: geometry_values.Line(0.0, 1.0, 0.0),
+    accepts: accepts_line,
+    encode: encode_line,
+    decode: decode_line,
+    placeholder: Line(0.0, 1.0, 0.0),
     reading: ReadByType,
   )
 
@@ -358,13 +404,10 @@ pub const line_segment =
     name: "line segment",
     gleam_type: "LineSegment",
     format: BinaryFormat,
-    accepts: geometry_codecs.accepts_line_segment,
-    encode: geometry_codecs.encode_line_segment,
-    decode: geometry_codecs.decode_line_segment,
-    placeholder: geometry_values.LineSegment(
-      geometry_values.Point(0.0, 0.0),
-      geometry_values.Point(0.0, 0.0),
-    ),
+    accepts: accepts_line_segment,
+    encode: encode_line_segment,
+    decode: decode_line_segment,
+    placeholder: LineSegment(Point(0.0, 0.0), Point(0.0, 0.0)),
     reading: ReadByType,
   )
 
@@ -373,13 +416,10 @@ pub const box =
     name: "box",
     gleam_type: "Box",
     format: BinaryFormat,
-    accepts: geometry_codecs.accepts_box,
-    encode: geometry_codecs.encode_box,
-    decode: geometry_codecs.decode_box,
-    placeholder: geometry_values.Box(
-      geometry_values.Point(0.0, 0.0),
-      geometry_values.Point(0.0, 0.0),
-    ),
+    accepts: accepts_box,
+    encode: encode_box,
+    decode: decode_box,
+    placeholder: Box(Point(0.0, 0.0), Point(0.0, 0.0)),
     reading: ReadByType,
   )
 
@@ -388,10 +428,10 @@ pub const path =
     name: "path",
     gleam_type: "Path",
     format: BinaryFormat,
-    accepts: geometry_codecs.accepts_path,
-    encode: geometry_codecs.encode_path,
-    decode: geometry_codecs.decode_path,
-    placeholder: geometry_values.Path(True, []),
+    accepts: accepts_path,
+    encode: encode_path,
+    decode: decode_path,
+    placeholder: Path(True, []),
     reading: ReadByType,
   )
 
@@ -400,10 +440,10 @@ pub const polygon =
     name: "polygon",
     gleam_type: "Polygon",
     format: BinaryFormat,
-    accepts: geometry_codecs.accepts_polygon,
-    encode: geometry_codecs.encode_polygon,
-    decode: geometry_codecs.decode_polygon,
-    placeholder: geometry_values.Polygon([]),
+    accepts: accepts_polygon,
+    encode: encode_polygon,
+    decode: decode_polygon,
+    placeholder: Polygon([]),
     reading: ReadByType,
   )
 
@@ -412,10 +452,10 @@ pub const circle =
     name: "circle",
     gleam_type: "Circle",
     format: BinaryFormat,
-    accepts: geometry_codecs.accepts_circle,
-    encode: geometry_codecs.encode_circle,
-    decode: geometry_codecs.decode_circle,
-    placeholder: geometry_values.Circle(geometry_values.Point(0.0, 0.0), 0.0),
+    accepts: accepts_circle,
+    encode: encode_circle,
+    decode: decode_circle,
+    placeholder: Circle(Point(0.0, 0.0), 0.0),
     reading: ReadByType,
   )
 
@@ -424,10 +464,10 @@ pub const json =
     name: "json",
     gleam_type: "Json",
     format: BinaryFormat,
-    accepts: json_codecs.accepts_json,
-    encode: json_codecs.encode_json,
-    decode: json_codecs.decode_json,
-    placeholder: json_values.null,
+    accepts: accepts_json,
+    encode: encode_json,
+    decode: decode_json,
+    placeholder: null,
     reading: ReadByType,
   )
 
@@ -436,10 +476,10 @@ pub const jsonb =
     name: "jsonb",
     gleam_type: "Json",
     format: BinaryFormat,
-    accepts: json_codecs.accepts_jsonb,
-    encode: json_codecs.encode_jsonb,
-    decode: json_codecs.decode_jsonb,
-    placeholder: json_values.null,
+    accepts: accepts_jsonb,
+    encode: encode_jsonb,
+    decode: decode_jsonb,
+    placeholder: null,
     reading: ReadByType,
   )
 
@@ -448,10 +488,10 @@ pub const ip_network =
     name: "ip network",
     gleam_type: "IpNetwork",
     format: BinaryFormat,
-    accepts: network_codecs.accepts_ip_network,
-    encode: network_codecs.encode_ip_network,
-    decode: network_codecs.decode_ip_network,
-    placeholder: network_values.IpNetwork(network_values.Ipv4(0, 0, 0, 0), 32),
+    accepts: accepts_ip_network,
+    encode: encode_ip_network,
+    decode: decode_ip_network,
+    placeholder: IpNetwork(Ipv4(0, 0, 0, 0), 32),
     reading: ReadByType,
   )
 
@@ -460,10 +500,10 @@ pub const mac_address =
     name: "mac address",
     gleam_type: "MacAddress",
     format: BinaryFormat,
-    accepts: network_codecs.accepts_mac_address,
-    encode: network_codecs.encode_mac_address,
-    decode: network_codecs.decode_mac_address,
-    placeholder: network_values.placeholder_mac_address,
+    accepts: accepts_mac_address,
+    encode: encode_mac_address,
+    decode: decode_mac_address,
+    placeholder: placeholder_mac_address,
     reading: ReadByType,
   )
 
@@ -473,9 +513,9 @@ pub const numeric =
     name: "numeric",
     gleam_type: "String",
     format: BinaryFormat,
-    accepts: numeric_codecs.accepts_numeric,
-    encode: numeric_codecs.encode_numeric,
-    decode: numeric_codecs.decode_numeric,
+    accepts: accepts_numeric,
+    encode: encode_numeric,
+    decode: decode_numeric,
     placeholder: "0",
     reading: ReadByType,
   )
@@ -485,9 +525,9 @@ pub const text_search_vector =
     name: "text search vector",
     gleam_type: "TsVector",
     format: BinaryFormat,
-    accepts: text_search_codecs.accepts_text_search_vector,
-    encode: text_search_codecs.encode_text_search_vector,
-    decode: text_search_codecs.decode_text_search_vector,
+    accepts: accepts_text_search_vector,
+    encode: encode_text_search_vector,
+    decode: decode_text_search_vector,
     placeholder: [],
     reading: ReadByType,
   )
@@ -497,10 +537,10 @@ pub const text_search_query =
     name: "text search query",
     gleam_type: "TsQuery",
     format: BinaryFormat,
-    accepts: text_search_codecs.accepts_text_search_query,
-    encode: text_search_codecs.encode_text_search_query,
-    decode: text_search_codecs.decode_text_search_query,
-    placeholder: text_search_values.EmptyQuery,
+    accepts: accepts_text_search_query,
+    encode: encode_text_search_query,
+    decode: decode_text_search_query,
+    placeholder: EmptyQuery,
     reading: ReadByType,
   )
 
@@ -509,10 +549,10 @@ pub const tid_codec =
     name: "tid",
     gleam_type: "Tid",
     format: BinaryFormat,
-    accepts: tid_codecs.accepts_tid,
-    encode: tid_codecs.encode_tid,
-    decode: tid_codecs.decode_tid,
-    placeholder: tid_values.Tid(0, 0),
+    accepts: accepts_tid,
+    encode: encode_tid,
+    decode: decode_tid,
+    placeholder: Tid(0, 0),
     reading: ReadByType,
   )
 
@@ -521,10 +561,10 @@ pub const date =
     name: "date",
     gleam_type: "Date",
     format: BinaryFormat,
-    accepts: time_codecs.accepts_date,
-    encode: time_codecs.encode_date,
-    decode: time_codecs.decode_date,
-    placeholder: calendar.Date(2000, calendar.January, 1),
+    accepts: accepts_date,
+    encode: encode_date,
+    decode: decode_date,
+    placeholder: Date(2000, January, 1),
     reading: ReadByType,
   )
 
@@ -533,10 +573,10 @@ pub const date_or_infinite =
     name: "date or infinite",
     gleam_type: "MaybeInfinite(Date)",
     format: BinaryFormat,
-    accepts: time_codecs.accepts_date,
-    encode: time_codecs.encode_infinite_date,
-    decode: time_codecs.decode_infinite_date,
-    placeholder: time_values.PositiveInfinity,
+    accepts: accepts_date,
+    encode: encode_infinite_date,
+    decode: decode_infinite_date,
+    placeholder: PositiveInfinity,
     reading: ReadByType,
   )
 
@@ -545,10 +585,10 @@ pub const time =
     name: "time",
     gleam_type: "TimeOfDay",
     format: BinaryFormat,
-    accepts: time_codecs.accepts_time,
-    encode: time_codecs.encode_time,
-    decode: time_codecs.decode_time,
-    placeholder: calendar.TimeOfDay(0, 0, 0, 0),
+    accepts: accepts_time,
+    encode: encode_time,
+    decode: decode_time,
+    placeholder: TimeOfDay(0, 0, 0, 0),
     reading: ReadByType,
   )
 
@@ -557,10 +597,10 @@ pub const time_with_offset =
     name: "time with offset",
     gleam_type: "TimeWithOffset",
     format: BinaryFormat,
-    accepts: time_codecs.accepts_time_with_offset,
-    encode: time_codecs.encode_time_with_offset,
-    decode: time_codecs.decode_time_with_offset,
-    placeholder: time_values.TimeWithOffset(calendar.TimeOfDay(0, 0, 0, 0), 0),
+    accepts: accepts_time_with_offset,
+    encode: encode_time_with_offset,
+    decode: decode_time_with_offset,
+    placeholder: TimeWithOffset(TimeOfDay(0, 0, 0, 0), 0),
     reading: ReadByType,
   )
 
@@ -569,10 +609,10 @@ pub const timestamp_codec =
     name: "timestamp",
     gleam_type: "Timestamp",
     format: BinaryFormat,
-    accepts: time_codecs.accepts_timestamp,
-    encode: time_codecs.encode_timestamp,
-    decode: time_codecs.decode_timestamp,
-    placeholder: timestamp.unix_epoch,
+    accepts: accepts_timestamp,
+    encode: encode_timestamp,
+    decode: decode_timestamp,
+    placeholder: unix_epoch,
     reading: ReadByType,
   )
 
@@ -581,10 +621,10 @@ pub const timestamp_or_infinite =
     name: "timestamp or infinite",
     gleam_type: "MaybeInfinite(Timestamp)",
     format: BinaryFormat,
-    accepts: time_codecs.accepts_timestamp,
-    encode: time_codecs.encode_infinite_timestamp,
-    decode: time_codecs.decode_infinite_timestamp,
-    placeholder: time_values.PositiveInfinity,
+    accepts: accepts_timestamp,
+    encode: encode_infinite_timestamp,
+    decode: decode_infinite_timestamp,
+    placeholder: PositiveInfinity,
     reading: ReadByType,
   )
 
@@ -593,10 +633,10 @@ pub const timestamp_with_time_zone =
     name: "timestamp with time zone",
     gleam_type: "Timestamp",
     format: BinaryFormat,
-    accepts: time_codecs.accepts_timestamp_with_time_zone,
-    encode: time_codecs.encode_timestamp,
-    decode: time_codecs.decode_timestamp,
-    placeholder: timestamp.unix_epoch,
+    accepts: accepts_timestamp_with_time_zone,
+    encode: encode_timestamp,
+    decode: decode_timestamp,
+    placeholder: unix_epoch,
     reading: ReadByType,
   )
 
@@ -605,10 +645,10 @@ pub const timestamp_with_time_zone_or_infinite =
     name: "timestamp with time zone or infinite",
     gleam_type: "MaybeInfinite(Timestamp)",
     format: BinaryFormat,
-    accepts: time_codecs.accepts_timestamp_with_time_zone,
-    encode: time_codecs.encode_infinite_timestamp,
-    decode: time_codecs.decode_infinite_timestamp,
-    placeholder: time_values.PositiveInfinity,
+    accepts: accepts_timestamp_with_time_zone,
+    encode: encode_infinite_timestamp,
+    decode: decode_infinite_timestamp,
+    placeholder: PositiveInfinity,
     reading: ReadByType,
   )
 
@@ -617,10 +657,10 @@ pub const interval =
     name: "interval",
     gleam_type: "Interval",
     format: BinaryFormat,
-    accepts: time_codecs.accepts_interval,
-    encode: time_codecs.encode_interval,
-    decode: time_codecs.decode_interval,
-    placeholder: time_values.Interval(0, 0, 0),
+    accepts: accepts_interval,
+    encode: encode_interval,
+    decode: decode_interval,
+    placeholder: Interval(0, 0, 0),
     reading: ReadByType,
   )
 
@@ -629,10 +669,10 @@ pub const interval_or_infinite =
     name: "interval or infinite",
     gleam_type: "MaybeInfinite(Interval)",
     format: BinaryFormat,
-    accepts: time_codecs.accepts_interval,
-    encode: time_codecs.encode_infinite_interval,
-    decode: time_codecs.decode_infinite_interval,
-    placeholder: time_values.PositiveInfinity,
+    accepts: accepts_interval,
+    encode: encode_infinite_interval,
+    decode: decode_infinite_interval,
+    placeholder: PositiveInfinity,
     reading: ReadByType,
   )
 
@@ -641,10 +681,10 @@ pub const vector =
     name: "vector",
     gleam_type: "Vector",
     format: BinaryFormat,
-    accepts: vector_codecs.accepts_vector,
-    encode: vector_codecs.encode_vector,
-    decode: vector_codecs.decode_vector,
-    placeholder: vector_values.placeholder_vector,
+    accepts: accepts_vector,
+    encode: encode_vector,
+    decode: decode_vector,
+    placeholder: placeholder_vector,
     reading: ReadByType,
   )
 
@@ -653,10 +693,10 @@ pub const half_vector =
     name: "half vector",
     gleam_type: "HalfVector",
     format: BinaryFormat,
-    accepts: vector_codecs.accepts_half_vector,
-    encode: vector_codecs.encode_half_vector,
-    decode: vector_codecs.decode_half_vector,
-    placeholder: vector_values.placeholder_half_vector,
+    accepts: accepts_half_vector,
+    encode: encode_half_vector,
+    decode: decode_half_vector,
+    placeholder: placeholder_half_vector,
     reading: ReadByType,
   )
 
@@ -665,10 +705,10 @@ pub const sparse_vector =
     name: "sparse vector",
     gleam_type: "SparseVector",
     format: BinaryFormat,
-    accepts: vector_codecs.accepts_sparse_vector,
-    encode: vector_codecs.encode_sparse_vector,
-    decode: vector_codecs.decode_sparse_vector,
-    placeholder: vector_values.placeholder_sparse_vector,
+    accepts: accepts_sparse_vector,
+    encode: encode_sparse_vector,
+    decode: decode_sparse_vector,
+    placeholder: placeholder_sparse_vector,
     reading: ReadByType,
   )
 
@@ -677,9 +717,9 @@ pub const int =
     name: "int",
     gleam_type: "Int",
     format: BinaryFormat,
-    accepts: scalar_codecs.accepts_int,
-    encode: scalar_codecs.encode_int,
-    decode: scalar_codecs.decode_int,
+    accepts: accepts_int,
+    encode: encode_int,
+    decode: decode_int,
     placeholder: 0,
     reading: ReadByType,
   )
@@ -689,9 +729,9 @@ pub const float =
     name: "float",
     gleam_type: "Float",
     format: BinaryFormat,
-    accepts: scalar_codecs.accepts_float,
-    encode: scalar_codecs.encode_float,
-    decode: scalar_codecs.decode_float,
+    accepts: accepts_float,
+    encode: encode_float,
+    decode: decode_float,
     placeholder: 0.0,
     reading: ReadByType,
   )
@@ -701,9 +741,9 @@ pub const bool =
     name: "bool",
     gleam_type: "Bool",
     format: BinaryFormat,
-    accepts: scalar_codecs.accepts_bool,
-    encode: scalar_codecs.encode_bool,
-    decode: scalar_codecs.decode_bool,
+    accepts: accepts_bool,
+    encode: encode_bool,
+    decode: decode_bool,
     placeholder: False,
     reading: ReadByType,
   )
@@ -713,9 +753,9 @@ pub const text =
     name: "text",
     gleam_type: "String",
     format: BinaryFormat,
-    accepts: scalar_codecs.accepts_text,
-    encode: scalar_codecs.encode_text,
-    decode: scalar_codecs.decode_text,
+    accepts: accepts_text,
+    encode: encode_text,
+    decode: decode_text,
     placeholder: "",
     reading: ReadByType,
   )
@@ -725,9 +765,9 @@ pub const bytea =
     name: "bytea",
     gleam_type: "BitArray",
     format: BinaryFormat,
-    accepts: scalar_codecs.accepts_bytea,
-    encode: scalar_codecs.encode_bytea,
-    decode: scalar_codecs.decode_bytea,
+    accepts: accepts_bytea,
+    encode: encode_bytea,
+    decode: decode_bytea,
     placeholder: <<>>,
     reading: ReadByType,
   )
@@ -737,10 +777,10 @@ pub const uuid =
     name: "uuid",
     gleam_type: "Uuid",
     format: BinaryFormat,
-    accepts: scalar_codecs.accepts_uuid,
-    encode: scalar_codecs.encode_uuid,
-    decode: scalar_codecs.decode_uuid,
-    placeholder: dream_uuid.nil,
+    accepts: accepts_uuid,
+    encode: encode_uuid,
+    decode: decode_uuid,
+    placeholder: nil,
     reading: ReadByType,
   )
 
@@ -749,9 +789,9 @@ pub const money =
     name: "money",
     gleam_type: "Int",
     format: BinaryFormat,
-    accepts: scalar_codecs.accepts_money,
-    encode: scalar_codecs.encode_money,
-    decode: scalar_codecs.decode_money,
+    accepts: accepts_money,
+    encode: encode_money,
+    decode: decode_money,
     placeholder: 0,
     reading: ReadByType,
   )
@@ -761,9 +801,9 @@ pub const log_sequence_number =
     name: "log sequence number",
     gleam_type: "Int",
     format: BinaryFormat,
-    accepts: scalar_codecs.accepts_log_sequence_number,
-    encode: scalar_codecs.encode_unsigned_int8,
-    decode: scalar_codecs.decode_unsigned_int8,
+    accepts: accepts_log_sequence_number,
+    encode: encode_unsigned_int8,
+    decode: decode_unsigned_int8,
     placeholder: 0,
     reading: ReadByType,
   )
@@ -773,9 +813,9 @@ pub const transaction_id =
     name: "transaction id",
     gleam_type: "Int",
     format: BinaryFormat,
-    accepts: scalar_codecs.accepts_transaction_id,
-    encode: scalar_codecs.encode_unsigned_int8,
-    decode: scalar_codecs.decode_unsigned_int8,
+    accepts: accepts_transaction_id,
+    encode: encode_unsigned_int8,
+    decode: decode_unsigned_int8,
     placeholder: 0,
     reading: ReadByType,
   )
@@ -785,9 +825,9 @@ pub const xml =
     name: "xml",
     gleam_type: "String",
     format: BinaryFormat,
-    accepts: scalar_codecs.accepts_xml,
-    encode: scalar_codecs.encode_text,
-    decode: scalar_codecs.decode_text,
+    accepts: accepts_xml,
+    encode: encode_text,
+    decode: decode_text,
     placeholder: "",
     reading: ReadByType,
   )
@@ -797,9 +837,9 @@ pub const json_path =
     name: "json path",
     gleam_type: "String",
     format: BinaryFormat,
-    accepts: versioned_text_codecs.accepts_json_path,
-    encode: versioned_text_codecs.encode_versioned_text,
-    decode: versioned_text_codecs.decode_versioned_text,
+    accepts: accepts_json_path,
+    encode: encode_versioned_text,
+    decode: decode_versioned_text,
     placeholder: "",
     reading: ReadByType,
   )
@@ -809,9 +849,9 @@ pub const label_path =
     name: "label path",
     gleam_type: "String",
     format: BinaryFormat,
-    accepts: versioned_text_codecs.accepts_label_path,
-    encode: versioned_text_codecs.encode_versioned_text,
-    decode: versioned_text_codecs.decode_versioned_text,
+    accepts: accepts_label_path,
+    encode: encode_versioned_text,
+    decode: decode_versioned_text,
     placeholder: "",
     reading: ReadByType,
   )
@@ -821,9 +861,9 @@ pub const label_path_query =
     name: "label path query",
     gleam_type: "String",
     format: BinaryFormat,
-    accepts: versioned_text_codecs.accepts_label_path_query,
-    encode: versioned_text_codecs.encode_versioned_text,
-    decode: versioned_text_codecs.decode_versioned_text,
+    accepts: accepts_label_path_query,
+    encode: encode_versioned_text,
+    decode: decode_versioned_text,
     placeholder: "",
     reading: ReadByType,
   )
@@ -833,9 +873,9 @@ pub const label_path_text_query =
     name: "label path text query",
     gleam_type: "String",
     format: BinaryFormat,
-    accepts: versioned_text_codecs.accepts_label_path_text_query,
-    encode: versioned_text_codecs.encode_versioned_text,
-    decode: versioned_text_codecs.decode_versioned_text,
+    accepts: accepts_label_path_text_query,
+    encode: encode_versioned_text,
+    decode: decode_versioned_text,
     placeholder: "",
     reading: ReadByType,
   )

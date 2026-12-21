@@ -30,7 +30,7 @@ import dream_postgres/internal/driver/connection/settings.{
   ConnectionConfig,
 }
 import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
-import dream_postgres/internal/driver/connection/statement as connection_statement
+import dream_postgres/internal/driver/connection/statement.{statement}
 import dream_postgres/internal/driver/connection/status.{
   server_parameter, transaction_status,
 }
@@ -53,12 +53,14 @@ import driver/servers.{type Server}
 import fixtures/backoff_strategies.{capped_delay}
 import fixtures/identity_sink.{identity_sink}
 import fixtures/now_milliseconds.{now_milliseconds}
-import gleam/bit_array
-import gleam/erlang/process.{type Pid, type Subject}
+import gleam/bit_array.{byte_size}
+import gleam/erlang/process.{
+  type Pid, type Subject, new_subject, receive, send, spawn_unlinked, trap_exits,
+}
 import gleam/int.{to_string}
 import gleam/option.{None, Some}
-import gleam/otp/static_supervisor
-import gleam/result.{map_error, replace, try}
+import gleam/otp/static_supervisor.{OneForOne, add, new}
+import gleam/result.{map, map_error, replace, try, try_recover}
 import gleam/string.{inspect}
 
 // Configs ---------------------------------------------------------------------
@@ -381,11 +383,7 @@ pub fn run_control_simple_query(
   connection: Connection(String),
   sql: String,
 ) -> Result(Nil, String) {
-  run_simple_query(
-    connection,
-    connection_statement.statement(sql),
-    Within(5000),
-  )
+  run_simple_query(connection, statement(sql), Within(5000))
   |> replace(Nil)
   |> map_error(fn(error) { "could not run " <> sql <> ": " <> inspect(error) })
 }
@@ -438,7 +436,7 @@ pub fn start_test_caching(
   caching: StatementCaching,
 ) -> fn(Connection(String)) -> Result(Connection(String), String) {
   start_test_configured(
-    connection_config(server.port) |> result.map(caching_config(_, caching)),
+    connection_config(server.port) |> map(caching_config(_, caching)),
   )
 }
 
@@ -463,7 +461,7 @@ pub fn run_setup_statement(
   sql: String,
 ) -> fn(Connection(String)) -> Result(Connection(String), String) {
   setup_step(fn(connection) {
-    run(connection, connection_statement.statement(sql), [], [], Within(5000))
+    run(connection, statement(sql), [], [], Within(5000))
     |> map_error(fn(error) { "could not run " <> sql <> ": " <> inspect(error) })
   })
 }
@@ -474,11 +472,7 @@ pub fn run_failing_simple_query(
   sql: String,
 ) -> fn(Connection(String)) -> Result(Connection(String), String) {
   fn(connection) {
-    run_simple_query(
-      connection,
-      connection_statement.statement(sql),
-      Within(5000),
-    )
+    run_simple_query(connection, statement(sql), Within(5000))
     |> require_failure(connection, sql)
   }
 }
@@ -499,13 +493,7 @@ pub fn run_failing_statement_within(
   deadline: Int,
 ) -> fn(Connection(String)) -> Result(Connection(String), String) {
   fn(connection) {
-    run(
-      connection,
-      connection_statement.statement(sql),
-      [],
-      [],
-      Within(deadline),
-    )
+    run(connection, statement(sql), [], [], Within(deadline))
     |> require_failure(connection, sql)
   }
 }
@@ -517,13 +505,7 @@ pub fn run_failing_statement_with_parameters(
   parameters: List(Cell),
 ) -> fn(Connection(String)) -> Result(Connection(String), String) {
   fn(connection) {
-    run(
-      connection,
-      connection_statement.statement(sql),
-      parameters,
-      [],
-      Within(5000),
-    )
+    run(connection, statement(sql), parameters, [], Within(5000))
     |> require_failure(connection, sql)
   }
 }
@@ -610,7 +592,7 @@ fn start_through_proxy(
   port: Int,
   proxy: Proxy,
 ) -> Result(ProxiedConnection, String) {
-  let events = process.new_subject()
+  let events = new_subject()
   use config <- try(connection_config(port))
   use connection <- try(start_watched(
     config
@@ -753,7 +735,7 @@ fn run_act(
   act: fn(ProxiedConnection) -> Result(outcome, String),
 ) -> Result(ProxiedOutcome(outcome), String) {
   act(proxied)
-  |> result.map(ProxiedOutcome(proxied, _))
+  |> map(ProxiedOutcome(proxied, _))
   |> map_error(fn(error) {
     stop_both(proxied)
     error
@@ -794,7 +776,7 @@ pub fn lock_request(
   fn() {
     run_simple_query(
       proxied.connection,
-      connection_statement.statement(advisory_lock_sql(proxied.lock_key)),
+      statement(advisory_lock_sql(proxied.lock_key)),
       Within(5000),
     )
   }
@@ -886,8 +868,8 @@ fn run_shared_act(
   act: fn(started) -> Result(outcome, String),
 ) -> Result(ActOutcome(started, outcome), String) {
   act(started)
-  |> result.map(ActOutcome(started, _))
-  |> result.try_recover(fn(error) {
+  |> map(ActOutcome(started, _))
+  |> try_recover(fn(error) {
     stop(started) |> try(fn(_stopped) { Error(error) })
   })
 }
@@ -933,8 +915,8 @@ pub fn short_wait_act_setup(
 /// timeout of 100 milliseconds each.
 pub fn start_short_wait(server: Server) -> Result(Connection(String), String) {
   connection_config(server.port)
-  |> result.map(setup_timeout_config(_, 100))
-  |> result.map(cancel_timeout_config(_, 100))
+  |> map(setup_timeout_config(_, 100))
+  |> map(cancel_timeout_config(_, 100))
   |> try(start_configured)
 }
 
@@ -1042,7 +1024,7 @@ pub fn controlled_act_setup(
 pub fn next_event(
   events: Subject(ConnectionEvent(String)),
 ) -> Result(ConnectionEvent(String), Nil) {
-  process.receive(events, 5000)
+  receive(events, 5000)
 }
 
 /// Waits for the event `Reconnected`, and drops the events before it.
@@ -1080,11 +1062,7 @@ pub fn query_text(
   connection: Connection(String),
   sql: String,
 ) -> Result(String, String) {
-  run_simple_query(
-    connection,
-    connection_statement.statement(sql),
-    Within(5000),
-  )
+  run_simple_query(connection, statement(sql), Within(5000))
   |> single_text
 }
 
@@ -1161,7 +1139,7 @@ pub fn fatal_error_bytes() -> BitArray {
     "SFATAL":utf8, 0, "VFATAL":utf8, 0, "C57P01":utf8, 0,
     "Mterminating connection due to administrator command":utf8, 0, 0,
   >>
-  <<"E", { bit_array.byte_size(body) + 4 }:32, body:bits>>
+  <<"E", { byte_size(body) + 4 }:32, body:bits>>
 }
 
 // Waiting without a sleep -----------------------------------------------------
@@ -1257,8 +1235,7 @@ fn wait_for_one(
   sql: String,
   deadline: Int,
 ) -> Result(Nil, String) {
-  let answer =
-    run_simple_query(control, connection_statement.statement(sql), Within(5000))
+  let answer = run_simple_query(control, statement(sql), Within(5000))
   let expired = now_milliseconds() > deadline
   case answer, expired {
     Ok([Outcome(result: CommandResult(rows: [[Text(<<"1">>)]], ..), ..)]), _ ->
@@ -1326,8 +1303,8 @@ pub type Caller(answer) {
 /// Starts a process, not linked to the test, that makes `call` and sends
 /// the answer back.
 pub fn start_caller(call: fn() -> answer) -> Caller(answer) {
-  let answers = process.new_subject()
-  let pid = process.spawn_unlinked(fn() { process.send(answers, call()) })
+  let answers = new_subject()
+  let pid = spawn_unlinked(fn() { send(answers, call()) })
   Caller(answers:, pid:)
 }
 
@@ -1337,21 +1314,21 @@ pub fn start_caller(call: fn() -> answer) -> Caller(answer) {
 pub fn start_announced_caller(
   call: fn() -> answer,
 ) -> Result(Caller(answer), String) {
-  let calling = process.new_subject()
+  let calling = new_subject()
   let caller = start_caller(fn() { announce_and_call(call, calling) })
-  process.receive(calling, 5000)
+  receive(calling, 5000)
   |> replace(caller)
   |> map_error(fn(_timeout) { "the caller did not start within 5 seconds" })
 }
 
 fn announce_and_call(call: fn() -> answer, calling: Subject(Nil)) -> answer {
-  process.send(calling, Nil)
+  send(calling, Nil)
   call()
 }
 
 /// The answer of the caller, or an error after 5 seconds.
 pub fn caller_answer(caller: Caller(answer)) -> Result(answer, String) {
-  process.receive(caller.answers, 5000)
+  receive(caller.answers, 5000)
   |> map_error(fn(_timeout) { "the caller gave no answer within 5 seconds" })
 }
 
@@ -1372,15 +1349,15 @@ pub fn caller_outcomes(
 /// process down before it answers, and what `start` linked to the process
 /// sees it end.
 pub fn start_in_ended_owner(start: fn() -> answer) -> Result(answer, String) {
-  let answers = process.new_subject()
-  process.spawn_unlinked(fn() { owner_body(start, answers) })
-  process.receive(answers, 5000)
+  let answers = new_subject()
+  spawn_unlinked(fn() { owner_body(start, answers) })
+  receive(answers, 5000)
   |> map_error(fn(_timeout) { "the owner gave no answer within 5 seconds" })
 }
 
 fn owner_body(start: fn() -> answer, answers: Subject(answer)) -> Nil {
-  process.trap_exits(True)
-  process.send(answers, start())
+  trap_exits(True)
+  send(answers, start())
 }
 
 // Supervised connections -------------------------------------------------------
@@ -1391,10 +1368,10 @@ pub fn start_supervised_connection(
   config: Result(ConnectionConfig(String), String),
 ) -> Result(Pid, String) {
   use settings <- try(config)
-  static_supervisor.new(static_supervisor.OneForOne)
-  |> static_supervisor.add(supervised(settings))
+  new(OneForOne)
+  |> add(supervised(settings))
   |> static_supervisor.start
-  |> result.map(fn(started) { started.pid })
+  |> map(fn(started) { started.pid })
   |> map_error(fn(error) { "could not start a supervisor: " <> inspect(error) })
 }
 

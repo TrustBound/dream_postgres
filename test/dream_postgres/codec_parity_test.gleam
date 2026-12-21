@@ -2,10 +2,13 @@
 //// against the exact bytes of PostgreSQL's binary formats. CODEC_PARITY.md
 //// maps each value case of the fork to its test.
 
-import dream_postgres/codec.{type Codec}
+import dream_postgres/codec.{
+  type Codec, array, box, circle, custom, field, int, line, line_segment, path,
+  polygon,
+}
 import dream_postgres/geometry.{type Point}
 import dream_postgres/internal/codec/value_reading.{OutOfRange}
-import dream_postgres/range.{Inclusive, Unbounded}
+import dream_postgres/range.{Inclusive, Range, Unbounded}
 import dream_postgres/raw.{Binary}
 import dream_postgres/row.{column, composite, row}
 import dream_test/matchers.{
@@ -16,7 +19,7 @@ import dream_test/unit.{describe, group, it}
 import fixtures/float_bytes.{
   float8_values, negative_infinity, not_a_number, positive_infinity,
 }
-import fixtures/type_catalog
+import fixtures/type_catalog.{base_with_id, numeric_range, point_array, pseudo}
 import matchers/accept_type.{accept_type}
 import matchers/decode_as.{decode_as}
 import matchers/encode_as.{encode_as}
@@ -56,7 +59,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.line, type_catalog.base_with_id(628, "line"))
+        |> decode_as(line, base_with_id(628, "line"))
         |> be_error()
         |> be_equal(OutOfRange("NaN"))
         |> or_fail_with("Expected a line with a NaN constant to be refused")
@@ -69,7 +72,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.line_segment, type_catalog.base_with_id(601, "lseg"))
+        |> decode_as(line_segment, base_with_id(601, "lseg"))
         |> be_error()
         |> be_equal(OutOfRange("NaN"))
         |> or_fail_with("Expected a line segment with a NaN y to be refused")
@@ -82,7 +85,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.box, type_catalog.base_with_id(603, "box"))
+        |> decode_as(box, base_with_id(603, "box"))
         |> be_error()
         |> be_equal(OutOfRange("NaN"))
         |> or_fail_with("Expected a box with a NaN x to be refused")
@@ -100,7 +103,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.path, type_catalog.base_with_id(602, "path"))
+        |> decode_as(path, base_with_id(602, "path"))
         |> be_error()
         |> be_equal(OutOfRange("NaN"))
         |> or_fail_with("Expected a path with a NaN y to be refused")
@@ -118,7 +121,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.polygon, type_catalog.base_with_id(604, "polygon"))
+        |> decode_as(polygon, base_with_id(604, "polygon"))
         |> be_error()
         |> be_equal(OutOfRange("Infinity"))
         |> or_fail_with("Expected a polygon with x at Infinity to be refused")
@@ -131,14 +134,14 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.circle, type_catalog.base_with_id(718, "circle"))
+        |> decode_as(circle, base_with_id(718, "circle"))
         |> be_error()
         |> be_equal(OutOfRange("Infinity"))
         |> or_fail_with("Expected a circle of radius Infinity to be refused")
       }),
       it("gives OutOfRange for a point array with a NaN coordinate", fn() {
         // Arrange
-        let points: Codec(List(Point)) = codec.array(codec.point)
+        let points: Codec(List(Point)) = array(codec.point)
         let cell =
           Binary(<<
             1:size(32),
@@ -154,7 +157,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(points, type_catalog.point_array())
+        |> decode_as(points, point_array())
         |> be_error()
         |> be_equal(OutOfRange("NaN"))
         |> or_fail_with("Expected a point array with a NaN x to be refused")
@@ -175,12 +178,12 @@ pub fn tests() -> TestSuite {
       }),
       it("refuses a numrange bound that is not a numeric value", fn() {
         // Arrange
-        let bounds = range.Range(Inclusive("abc"), Unbounded)
+        let bounds = Range(Inclusive("abc"), Unbounded)
 
         // Act and assert
         bounds
         |> should
-        |> encode_as(codec.range(codec.numeric), type_catalog.numeric_range())
+        |> encode_as(codec.range(codec.numeric), numeric_range())
         |> be_error()
         |> be_equal("\"abc\" is not a numeric value")
         |> or_fail_with("Expected the bound abc to be refused")
@@ -189,12 +192,12 @@ pub fn tests() -> TestSuite {
     group("types with no built-in codec", [
       it("int does not take aclitem", fn() {
         // Arrange
-        let subject = codec.int
+        let subject = int
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base_with_id(1033, "aclitem"))
+        |> accept_type(base_with_id(1033, "aclitem"))
         |> be_false()
         |> or_fail_with("Expected int to refuse aclitem")
       }),
@@ -205,14 +208,14 @@ pub fn tests() -> TestSuite {
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base_with_id(194, "pg_node_tree"))
+        |> accept_type(base_with_id(194, "pg_node_tree"))
         |> be_false()
         |> or_fail_with("Expected text to refuse pg_node_tree")
       }),
       it("a custom codec takes pg_node_tree", fn() {
         // Arrange
         let subject =
-          codec.custom(
+          custom(
             type_name: "pg_node_tree",
             to_text: fn(text) { text },
             from_text: Ok,
@@ -222,18 +225,18 @@ pub fn tests() -> TestSuite {
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base_with_id(194, "pg_node_tree"))
+        |> accept_type(base_with_id(194, "pg_node_tree"))
         |> be_true()
         |> or_fail_with("Expected a custom pg_node_tree codec to take it")
       }),
       it("an array does not take anyarray", fn() {
         // Arrange
-        let subject = codec.array(codec.int)
+        let subject = array(int)
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.pseudo(2277, "anyarray"))
+        |> accept_type(pseudo(2277, "anyarray"))
         |> be_false()
         |> or_fail_with("Expected an array of int to refuse anyarray")
       }),
@@ -243,17 +246,17 @@ pub fn tests() -> TestSuite {
           composite(
             "record",
             read: {
-              use first <- column(codec.int)
+              use first <- column(int)
               row(first)
             },
-            write: fn(first) { [codec.field(codec.int, first)] },
+            write: fn(first) { [field(int, first)] },
             placeholder: 0,
           )
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.pseudo(2249, "record"))
+        |> accept_type(pseudo(2249, "record"))
         |> be_false()
         |> or_fail_with("Expected a composite codec to refuse record")
       }),

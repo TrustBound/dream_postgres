@@ -5,14 +5,16 @@ import dream_postgres/error.{
   BytesAfterCopyTrailer, CopyStreamCutShort, InvalidCopyFieldCount,
   InvalidCopyFieldLength, InvalidCopySignature, UnsupportedCopyFlags,
 }
-import dream_postgres/internal/copy/binary_format
-import dream_postgres/internal/copy/executor
-import dream_postgres/internal/copy/request
+import dream_postgres/internal/copy/binary_format.{
+  encode_tuple, quote_identifier, trailer,
+}
+import dream_postgres/internal/copy/executor.{copy_from_sql, copy_to_sql}
+import dream_postgres/internal/copy/request.{table, table_in_schema}
 import dream_postgres/raw.{Binary}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/copy_streams
+import fixtures/copy_streams.{one_byte_chunks, stream, tuples}
 import gleam/option.{None, Some}
 import matchers/read_copy_stream.{read_copy_stream}
 
@@ -21,14 +23,14 @@ pub fn tests() -> TestSuite {
     group("identifiers and SQL", [
       it("an identifier is quoted with its double quotes doubled", fn() {
         // Act and assert
-        binary_format.quote_identifier("Odd \"Name\".x")
+        quote_identifier("Odd \"Name\".x")
         |> should
         |> be_equal("\"Odd \"\"Name\"\".x\"")
         |> or_fail_with("Expected the name in quotes, its quotes doubled")
       }),
       it("copy_from_sql quotes the table and each column", fn() {
         // Act and assert
-        executor.copy_from_sql(request.table("public.users"), ["id", "Email"])
+        copy_from_sql(table("public.users"), ["id", "Email"])
         |> should
         |> be_equal(
           "COPY \"public.users\" (\"id\", \"Email\") FROM STDIN (FORMAT binary)",
@@ -37,7 +39,7 @@ pub fn tests() -> TestSuite {
       }),
       it("copy_from_sql quotes the schema and the table on their own", fn() {
         // Act and assert
-        executor.copy_from_sql(request.table_in_schema("billing", "Invoices"), [
+        copy_from_sql(table_in_schema("billing", "Invoices"), [
           "id",
         ])
         |> should
@@ -48,7 +50,7 @@ pub fn tests() -> TestSuite {
       }),
       it("copy_to_sql puts the query in a binary COPY TO STDOUT", fn() {
         // Act and assert
-        executor.copy_to_sql("SELECT 1")
+        copy_to_sql("SELECT 1")
         |> should
         |> be_equal("COPY (SELECT 1) TO STDOUT (FORMAT binary)")
         |> or_fail_with("Expected the query inside COPY TO STDOUT")
@@ -59,20 +61,20 @@ pub fn tests() -> TestSuite {
         // Act and assert
         <<
           binary_format.header():bits,
-          binary_format.encode_tuple([
+          encode_tuple([
             Some(<<7:size(32)>>),
             Some(<<"Ada":utf8>>),
           ]):bits,
-          binary_format.encode_tuple([Some(<<8:size(32)>>), None]):bits,
-          binary_format.trailer():bits,
+          encode_tuple([Some(<<8:size(32)>>), None]):bits,
+          trailer():bits,
         >>
         |> should
-        |> be_equal(copy_streams.stream())
+        |> be_equal(stream())
         |> or_fail_with("Expected the bytes of the binary COPY format")
       }),
       it("a tuple of no fields is the field count 0", fn() {
         // Act and assert
-        binary_format.encode_tuple([])
+        encode_tuple([])
         |> should
         |> be_equal(<<0:size(16)>>)
         |> or_fail_with("Expected the field count 0 alone")
@@ -81,18 +83,18 @@ pub fn tests() -> TestSuite {
     group("the reader", [
       it("reads a stream in one chunk", fn() {
         // Act and assert
-        [copy_streams.stream()]
+        [stream()]
         |> should
         |> read_copy_stream()
-        |> be_equal(Ok(copy_streams.tuples()))
+        |> be_equal(Ok(tuples()))
         |> or_fail_with("Expected both tuples")
       }),
       it("reads a stream in chunks of one byte", fn() {
         // Act and assert
-        copy_streams.one_byte_chunks(copy_streams.stream())
+        one_byte_chunks(stream())
         |> should
         |> read_copy_stream()
-        |> be_equal(Ok(copy_streams.tuples()))
+        |> be_equal(Ok(tuples()))
         |> or_fail_with("Expected both tuples from chunks of one byte")
       }),
       it("skips a header extension", fn() {
@@ -175,7 +177,7 @@ pub fn tests() -> TestSuite {
       }),
       it("refuses bytes after the trailer in the same chunk", fn() {
         // Act and assert
-        [<<copy_streams.stream():bits, 0>>]
+        [<<stream():bits, 0>>]
         |> should
         |> read_copy_stream()
         |> be_equal(Error(BytesAfterCopyTrailer))
@@ -183,7 +185,7 @@ pub fn tests() -> TestSuite {
       }),
       it("refuses bytes after the trailer in a later chunk", fn() {
         // Act and assert
-        [copy_streams.stream(), <<0>>]
+        [stream(), <<0>>]
         |> should
         |> read_copy_stream()
         |> be_equal(Error(BytesAfterCopyTrailer))

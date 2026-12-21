@@ -5,9 +5,9 @@ import dream_postgres/error.{type PostgresError}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import gleam/list
+import gleam/list.{try_map}
 import gleam/option.{Some}
-import gleam/string
+import gleam/string.{inspect}
 import matchers/summarise_error.{summarise_error}
 
 /// Give the summary of the error of each outcome, in order, as
@@ -34,7 +34,7 @@ pub fn summarise_errors(
 fn summaries(
   outcomes: List(Result(a, Error(PostgresError))),
 ) -> MatchResult(List(String)) {
-  case list.try_map(outcomes, summary) {
+  case try_map(outcomes, summary) {
     Ok(texts) -> MatchOk(texts)
     Error(value) ->
       MatchFailed(AssertionFailure(
@@ -50,7 +50,7 @@ fn summaries(
 
 fn summary(outcome: Result(a, Error(PostgresError))) -> Result(String, String) {
   case outcome {
-    Ok(value) -> Error(string.inspect(value))
+    Ok(value) -> Error(inspect(value))
     Error(failure) -> summary_text(summarise_error(MatchOk(failure)))
   }
 }

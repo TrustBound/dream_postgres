@@ -1,7 +1,7 @@
 //// The bytes of `float8` values in PostgreSQL's binary format, for the
 //// geometric values that are built from them.
 
-import gleam/list
+import gleam/list.{fold}
 
 /// The `float8` NaN, as eight bytes.
 pub const not_a_number = <<0x7FF8000000000000:size(64)>>
@@ -21,7 +21,5 @@ pub const negative_infinity = <<0xFFF0000000000000:size(64)>>
 /// // -> <<1.0:float-size(64), -1.0:float-size(64)>>
 /// ```
 pub fn float8_values(values: List(Float)) -> BitArray {
-  list.fold(values, <<>>, fn(bytes, value) {
-    <<bytes:bits, value:float-size(64)>>
-  })
+  fold(values, <<>>, fn(bytes, value) { <<bytes:bits, value:float-size(64)>> })
 }

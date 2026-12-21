@@ -1,24 +1,29 @@
 //// The geometric, range and multirange codecs against the exact bytes and
 //// texts of PostgreSQL's formats.
 
-import dream_postgres/codec
+import dream_postgres/codec.{
+  box, circle, int, line, line_segment, multirange, nullable, polygon,
+}
 import dream_postgres/geometry.{
   Box, Circle, Line, LineSegment, Path, Point, Polygon,
 }
 import dream_postgres/internal/codec/value_reading.{
   Malformed, NullValue, OutOfRange,
 }
-import dream_postgres/range.{EmptyRange, Exclusive, Inclusive, Unbounded}
+import dream_postgres/range.{EmptyRange, Exclusive, Inclusive, Range, Unbounded}
 import dream_postgres/raw.{Binary, Null, Text}
 import dream_test/matchers.{
   be_equal, be_error, be_false, be_ok, be_true, or_fail_with, should,
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/float_bytes
+import fixtures/float_bytes.{float8_values}
 import fixtures/path_codec
-import fixtures/range_bytes
-import fixtures/type_catalog
+import fixtures/range_bytes.{int4_bound, two_int4_ranges}
+import fixtures/type_catalog.{
+  base, int4, int4_array, int4_multirange, int4_range, lost_multirange,
+  lost_range, multirange_of_int4, path_multirange, path_range,
+}
 import gleam/option.{None}
 import matchers/accept_type.{accept_type}
 import matchers/decode_as.{decode_as}
@@ -40,34 +45,34 @@ pub fn tests() -> TestSuite {
       }),
       it("takes line", fn() {
         // Arrange
-        let subject = codec.line
+        let subject = line
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base("line"))
+        |> accept_type(base("line"))
         |> be_true()
         |> or_fail_with("Expected line to take the type line")
       }),
       it("takes lseg", fn() {
         // Arrange
-        let subject = codec.line_segment
+        let subject = line_segment
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base("lseg"))
+        |> accept_type(base("lseg"))
         |> be_true()
         |> or_fail_with("Expected line_segment to take the type lseg")
       }),
       it("takes box", fn() {
         // Arrange
-        let subject = codec.box
+        let subject = box
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base("box"))
+        |> accept_type(base("box"))
         |> be_true()
         |> or_fail_with("Expected box to take the type box")
       }),
@@ -78,29 +83,29 @@ pub fn tests() -> TestSuite {
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base("path"))
+        |> accept_type(base("path"))
         |> be_true()
         |> or_fail_with("Expected path to take the type path")
       }),
       it("takes polygon", fn() {
         // Arrange
-        let subject = codec.polygon
+        let subject = polygon
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base("polygon"))
+        |> accept_type(base("polygon"))
         |> be_true()
         |> or_fail_with("Expected polygon to take the type polygon")
       }),
       it("takes circle", fn() {
         // Arrange
-        let subject = codec.circle
+        let subject = circle
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.base("circle"))
+        |> accept_type(base("circle"))
         |> be_true()
         |> or_fail_with("Expected circle to take the type circle")
       }),
@@ -113,12 +118,12 @@ pub fn tests() -> TestSuite {
         |> should
         |> encode_as(codec.point, type_catalog.point())
         |> be_ok()
-        |> be_equal(Binary(float_bytes.float8_values([1.0, 2.0])))
+        |> be_equal(Binary(float8_values([1.0, 2.0])))
         |> or_fail_with("Expected the point as the float8 values 1 and 2")
       }),
       it("reads a point", fn() {
         // Arrange
-        let cell = Binary(float_bytes.float8_values([1.0, 2.0]))
+        let cell = Binary(float8_values([1.0, 2.0]))
 
         // Act and assert
         cell
@@ -142,7 +147,7 @@ pub fn tests() -> TestSuite {
       }),
       it("refuses a point that is cut short", fn() {
         // Arrange
-        let cell = Binary(float_bytes.float8_values([1.0]))
+        let cell = Binary(float8_values([1.0]))
 
         // Act and assert
         cell
@@ -154,7 +159,7 @@ pub fn tests() -> TestSuite {
       }),
       it("refuses bytes after a point", fn() {
         // Arrange
-        let cell = Binary(float_bytes.float8_values([1.0, 2.0, 3.0]))
+        let cell = Binary(float8_values([1.0, 2.0, 3.0]))
 
         // Act and assert
         cell
@@ -173,9 +178,9 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.line, type_catalog.base("line"))
+        |> encode_as(line, base("line"))
         |> be_ok()
-        |> be_equal(Binary(float_bytes.float8_values([1.0, -1.0, 0.0])))
+        |> be_equal(Binary(float8_values([1.0, -1.0, 0.0])))
         |> or_fail_with("Expected the line as its a, b and c")
       }),
       it("refuses a line with a and b both 0", fn() {
@@ -185,19 +190,19 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.line, type_catalog.base("line"))
+        |> encode_as(line, base("line"))
         |> be_error()
         |> be_equal("a line with a and b both 0 is not a line")
         |> or_fail_with("Expected a line with a and b both 0 to be refused")
       }),
       it("reads a line", fn() {
         // Arrange
-        let cell = Binary(float_bytes.float8_values([1.0, -1.0, 0.0]))
+        let cell = Binary(float8_values([1.0, -1.0, 0.0]))
 
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.line, type_catalog.base("line"))
+        |> decode_as(line, base("line"))
         |> be_ok()
         |> be_equal(Line(1.0, -1.0, 0.0))
         |> or_fail_with("Expected the line {1,-1,0}")
@@ -209,19 +214,19 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.line_segment, type_catalog.base("lseg"))
+        |> encode_as(line_segment, base("lseg"))
         |> be_ok()
-        |> be_equal(Binary(float_bytes.float8_values([0.0, 0.0, 1.0, 1.0])))
+        |> be_equal(Binary(float8_values([0.0, 0.0, 1.0, 1.0])))
         |> or_fail_with("Expected the line segment as its two points")
       }),
       it("reads a line segment", fn() {
         // Arrange
-        let cell = Binary(float_bytes.float8_values([0.0, 0.0, 1.0, 1.0]))
+        let cell = Binary(float8_values([0.0, 0.0, 1.0, 1.0]))
 
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.line_segment, type_catalog.base("lseg"))
+        |> decode_as(line_segment, base("lseg"))
         |> be_ok()
         |> be_equal(LineSegment(Point(0.0, 0.0), Point(1.0, 1.0)))
         |> or_fail_with("Expected the line segment from (0,0) to (1,1)")
@@ -233,19 +238,19 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.box, type_catalog.base("box"))
+        |> encode_as(box, base("box"))
         |> be_ok()
-        |> be_equal(Binary(float_bytes.float8_values([2.0, 2.0, 0.0, 0.0])))
+        |> be_equal(Binary(float8_values([2.0, 2.0, 0.0, 0.0])))
         |> or_fail_with("Expected the box with the corner (2,2) first")
       }),
       it("reads a box", fn() {
         // Arrange
-        let cell = Binary(float_bytes.float8_values([2.0, 2.0, 0.0, 0.0]))
+        let cell = Binary(float8_values([2.0, 2.0, 0.0, 0.0]))
 
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.box, type_catalog.base("box"))
+        |> decode_as(box, base("box"))
         |> be_ok()
         |> be_equal(Box(Point(2.0, 2.0), Point(0.0, 0.0)))
         |> or_fail_with("Expected the box from (2,2) to (0,0)")
@@ -257,13 +262,13 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.path, type_catalog.base("path"))
+        |> encode_as(codec.path, base("path"))
         |> be_ok()
         |> be_equal(
           Binary(<<
             0,
             2:size(32),
-            float_bytes.float8_values([0.0, 0.0, 1.0, 1.0]):bits,
+            float8_values([0.0, 0.0, 1.0, 1.0]):bits,
           >>),
         )
         |> or_fail_with(
@@ -277,20 +282,19 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.path, type_catalog.base("path"))
+        |> encode_as(codec.path, base("path"))
         |> be_error()
         |> be_equal("a path needs at least one point")
         |> or_fail_with("Expected a path with no point to be refused")
       }),
       it("reads a closed path", fn() {
         // Arrange
-        let cell =
-          Binary(<<1, 1:size(32), float_bytes.float8_values([3.0, 4.0]):bits>>)
+        let cell = Binary(<<1, 1:size(32), float8_values([3.0, 4.0]):bits>>)
 
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.path, type_catalog.base("path"))
+        |> decode_as(codec.path, base("path"))
         |> be_ok()
         |> be_equal(Path(False, [Point(3.0, 4.0)]))
         |> or_fail_with("Expected the closed path of the point (3,4)")
@@ -302,20 +306,19 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.path, type_catalog.base("path"))
+        |> decode_as(codec.path, base("path"))
         |> be_error()
         |> be_equal(Malformed("the path's header is cut short"))
         |> or_fail_with("Expected a path of one byte to be malformed")
       }),
       it("refuses a path whose points are cut short", fn() {
         // Arrange
-        let cell =
-          Binary(<<1, 2:size(32), float_bytes.float8_values([3.0, 4.0]):bits>>)
+        let cell = Binary(<<1, 2:size(32), float8_values([3.0, 4.0]):bits>>)
 
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.path, type_catalog.base("path"))
+        |> decode_as(codec.path, base("path"))
         |> be_error()
         |> be_equal(Malformed("a float8 is cut short"))
         |> or_fail_with(
@@ -329,11 +332,9 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.polygon, type_catalog.base("polygon"))
+        |> encode_as(polygon, base("polygon"))
         |> be_ok()
-        |> be_equal(
-          Binary(<<1:size(32), float_bytes.float8_values([0.0, 0.0]):bits>>),
-        )
+        |> be_equal(Binary(<<1:size(32), float8_values([0.0, 0.0]):bits>>))
         |> or_fail_with("Expected the count 1 and the vertex (0,0)")
       }),
       it("refuses a polygon with no vertex", fn() {
@@ -343,20 +344,19 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.polygon, type_catalog.base("polygon"))
+        |> encode_as(polygon, base("polygon"))
         |> be_error()
         |> be_equal("a polygon needs at least one vertex")
         |> or_fail_with("Expected a polygon with no vertex to be refused")
       }),
       it("reads a polygon", fn() {
         // Arrange
-        let cell =
-          Binary(<<1:size(32), float_bytes.float8_values([5.0, 6.0]):bits>>)
+        let cell = Binary(<<1:size(32), float8_values([5.0, 6.0]):bits>>)
 
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.polygon, type_catalog.base("polygon"))
+        |> decode_as(polygon, base("polygon"))
         |> be_ok()
         |> be_equal(Polygon([Point(5.0, 6.0)]))
         |> or_fail_with("Expected the polygon of the vertex (5,6)")
@@ -368,7 +368,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.polygon, type_catalog.base("polygon"))
+        |> decode_as(polygon, base("polygon"))
         |> be_error()
         |> be_equal(Malformed("the polygon's header is cut short"))
         |> or_fail_with("Expected a polygon of two bytes to be malformed")
@@ -380,9 +380,9 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.circle, type_catalog.base("circle"))
+        |> encode_as(circle, base("circle"))
         |> be_ok()
-        |> be_equal(Binary(float_bytes.float8_values([1.0, 1.0, 2.0])))
+        |> be_equal(Binary(float8_values([1.0, 1.0, 2.0])))
         |> or_fail_with("Expected the circle as its center and radius")
       }),
       it("refuses a negative radius", fn() {
@@ -392,19 +392,19 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.circle, type_catalog.base("circle"))
+        |> encode_as(circle, base("circle"))
         |> be_error()
         |> be_equal("a circle cannot have a negative radius")
         |> or_fail_with("Expected the radius -2 to be refused")
       }),
       it("reads a circle", fn() {
         // Arrange
-        let cell = Binary(float_bytes.float8_values([1.0, 1.0, 2.0]))
+        let cell = Binary(float8_values([1.0, 1.0, 2.0]))
 
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.circle, type_catalog.base("circle"))
+        |> decode_as(circle, base("circle"))
         |> be_ok()
         |> be_equal(Circle(Point(1.0, 1.0), 2.0))
         |> or_fail_with("Expected the circle of center (1,1) and radius 2")
@@ -416,7 +416,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.circle, type_catalog.base("circle"))
+        |> decode_as(circle, base("circle"))
         |> be_error()
         |> be_equal(NullValue)
         |> or_fail_with("Expected NULL to be refused as a circle")
@@ -425,23 +425,23 @@ pub fn tests() -> TestSuite {
     group("binary ranges", [
       it("takes int4range", fn() {
         // Arrange
-        let subject = codec.range(codec.int)
+        let subject = codec.range(int)
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.int4_range())
+        |> accept_type(int4_range())
         |> be_true()
         |> or_fail_with("Expected a range of int to take int4range")
       }),
       it("refuses a range of an unknown element", fn() {
         // Arrange
-        let subject = codec.range(codec.int)
+        let subject = codec.range(int)
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.lost_range())
+        |> accept_type(lost_range())
         |> be_false()
         |> or_fail_with(
           "Expected a range of int to refuse a range of an unknown element",
@@ -449,73 +449,73 @@ pub fn tests() -> TestSuite {
       }),
       it("refuses a type that is not a range", fn() {
         // Arrange
-        let subject = codec.range(codec.int)
+        let subject = codec.range(int)
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.int4())
+        |> accept_type(int4())
         |> be_false()
         |> or_fail_with("Expected a range of int to refuse int4")
       }),
       it("writes [1,5)", fn() {
         // Arrange
-        let value = range.Range(Inclusive(1), Exclusive(5))
+        let value = Range(Inclusive(1), Exclusive(5))
 
         // Act and assert
         value
         |> should
-        |> encode_as(codec.range(codec.int), type_catalog.int4_range())
+        |> encode_as(codec.range(int), int4_range())
         |> be_ok()
         |> be_equal(
           Binary(<<
             2,
-            range_bytes.int4_bound(1):bits,
-            range_bytes.int4_bound(5):bits,
+            int4_bound(1):bits,
+            int4_bound(5):bits,
           >>),
         )
         |> or_fail_with("Expected the flags 2 and the bounds 1 and 5")
       }),
       it("writes (1,5]", fn() {
         // Arrange
-        let value = range.Range(Exclusive(1), Inclusive(5))
+        let value = Range(Exclusive(1), Inclusive(5))
 
         // Act and assert
         value
         |> should
-        |> encode_as(codec.range(codec.int), type_catalog.int4_range())
+        |> encode_as(codec.range(int), int4_range())
         |> be_ok()
         |> be_equal(
           Binary(<<
             4,
-            range_bytes.int4_bound(1):bits,
-            range_bytes.int4_bound(5):bits,
+            int4_bound(1):bits,
+            int4_bound(5):bits,
           >>),
         )
         |> or_fail_with("Expected the flags 4 and the bounds 1 and 5")
       }),
       it("writes [1,) with no upper bound", fn() {
         // Arrange
-        let value = range.Range(Inclusive(1), Unbounded)
+        let value = Range(Inclusive(1), Unbounded)
 
         // Act and assert
         value
         |> should
-        |> encode_as(codec.range(codec.int), type_catalog.int4_range())
+        |> encode_as(codec.range(int), int4_range())
         |> be_ok()
-        |> be_equal(Binary(<<18, range_bytes.int4_bound(1):bits>>))
+        |> be_equal(Binary(<<18, int4_bound(1):bits>>))
         |> or_fail_with("Expected the flags 18 and only the lower bound 1")
       }),
       it("writes (,5) with no lower bound", fn() {
         // Arrange
-        let value = range.Range(Unbounded, Exclusive(5))
+        let value = Range(Unbounded, Exclusive(5))
 
         // Act and assert
         value
         |> should
-        |> encode_as(codec.range(codec.int), type_catalog.int4_range())
+        |> encode_as(codec.range(int), int4_range())
         |> be_ok()
-        |> be_equal(Binary(<<8, range_bytes.int4_bound(5):bits>>))
+        |> be_equal(Binary(<<8, int4_bound(5):bits>>))
         |> or_fail_with("Expected the flags 8 and only the upper bound 5")
       }),
       it("writes empty", fn() {
@@ -525,19 +525,19 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.range(codec.int), type_catalog.int4_range())
+        |> encode_as(codec.range(int), int4_range())
         |> be_ok()
         |> be_equal(Binary(<<1>>))
         |> or_fail_with("Expected the empty range as the flags 1")
       }),
       it("refuses a bound out of range", fn() {
         // Arrange
-        let value = range.Range(Inclusive(1), Exclusive(9_999_999_999))
+        let value = Range(Inclusive(1), Exclusive(9_999_999_999))
 
         // Act and assert
         value
         |> should
-        |> encode_as(codec.range(codec.int), type_catalog.int4_range())
+        |> encode_as(codec.range(int), int4_range())
         |> be_error()
         |> be_equal("9999999999 is out of range for int4")
         |> or_fail_with(
@@ -546,15 +546,12 @@ pub fn tests() -> TestSuite {
       }),
       it("refuses a NULL bound", fn() {
         // Arrange
-        let value = range.Range(Inclusive(None), Unbounded)
+        let value = Range(Inclusive(None), Unbounded)
 
         // Act and assert
         value
         |> should
-        |> encode_as(
-          codec.range(codec.nullable(codec.int)),
-          type_catalog.int4_range(),
-        )
+        |> encode_as(codec.range(nullable(int)), int4_range())
         |> be_error()
         |> be_equal("a range bound cannot be NULL")
         |> or_fail_with("Expected a NULL bound to be refused")
@@ -566,7 +563,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.range(codec.int), type_catalog.int4())
+        |> encode_as(codec.range(int), int4())
         |> be_error()
         |> be_equal("int4 is not a range type")
         |> or_fail_with("Expected a range of int to refuse to write int4")
@@ -576,28 +573,28 @@ pub fn tests() -> TestSuite {
         let cell =
           Binary(<<
             2,
-            range_bytes.int4_bound(1):bits,
-            range_bytes.int4_bound(5):bits,
+            int4_bound(1):bits,
+            int4_bound(5):bits,
           >>)
 
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(codec.int), type_catalog.int4_range())
+        |> decode_as(codec.range(int), int4_range())
         |> be_ok()
-        |> be_equal(range.Range(Inclusive(1), Exclusive(5)))
+        |> be_equal(Range(Inclusive(1), Exclusive(5)))
         |> or_fail_with("Expected the range [1,5)")
       }),
       it("reads (,5]", fn() {
         // Arrange
-        let cell = Binary(<<12, range_bytes.int4_bound(5):bits>>)
+        let cell = Binary(<<12, int4_bound(5):bits>>)
 
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(codec.int), type_catalog.int4_range())
+        |> decode_as(codec.range(int), int4_range())
         |> be_ok()
-        |> be_equal(range.Range(Unbounded, Inclusive(5)))
+        |> be_equal(Range(Unbounded, Inclusive(5)))
         |> or_fail_with("Expected the range (,5]")
       }),
       it("reads empty", fn() {
@@ -607,7 +604,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(codec.int), type_catalog.int4_range())
+        |> decode_as(codec.range(int), int4_range())
         |> be_ok()
         |> be_equal(EmptyRange)
         |> or_fail_with("Expected the empty range")
@@ -619,7 +616,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(codec.int), type_catalog.int4_range())
+        |> decode_as(codec.range(int), int4_range())
         |> be_error()
         |> be_equal(Malformed("the range is empty bytes"))
         |> or_fail_with("Expected a range of no bytes to be malformed")
@@ -631,7 +628,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(codec.int), type_catalog.int4_range())
+        |> decode_as(codec.range(int), int4_range())
         |> be_error()
         |> be_equal(Malformed("a range bound is cut short"))
         |> or_fail_with("Expected a bound with no value bytes to be malformed")
@@ -643,7 +640,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(codec.int), type_catalog.int4_range())
+        |> decode_as(codec.range(int), int4_range())
         |> be_error()
         |> be_equal(Malformed("the range has bytes after its bounds"))
         |> or_fail_with(
@@ -657,7 +654,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(codec.int), type_catalog.int4_range())
+        |> decode_as(codec.range(int), int4_range())
         |> be_error()
         |> be_equal(NullValue)
         |> or_fail_with("Expected NULL to be refused as a range")
@@ -669,7 +666,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(codec.int), type_catalog.int4())
+        |> decode_as(codec.range(int), int4())
         |> be_error()
         |> be_equal(Malformed("int4 is not a range type"))
         |> or_fail_with("Expected a range of int to refuse to read int4")
@@ -678,23 +675,23 @@ pub fn tests() -> TestSuite {
     group("binary multiranges", [
       it("takes int4multirange", fn() {
         // Arrange
-        let subject = codec.multirange(codec.int)
+        let subject = multirange(int)
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.int4_multirange())
+        |> accept_type(int4_multirange())
         |> be_true()
         |> or_fail_with("Expected a multirange of int to take int4multirange")
       }),
       it("refuses a multirange of an unknown range", fn() {
         // Arrange
-        let subject = codec.multirange(codec.int)
+        let subject = multirange(int)
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.lost_multirange())
+        |> accept_type(lost_multirange())
         |> be_false()
         |> or_fail_with(
           "Expected a multirange of int to refuse a multirange of an unknown range",
@@ -702,46 +699,40 @@ pub fn tests() -> TestSuite {
       }),
       it("refuses a type that is not a multirange", fn() {
         // Arrange
-        let subject = codec.multirange(codec.int)
+        let subject = multirange(int)
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.int4_range())
+        |> accept_type(int4_range())
         |> be_false()
         |> or_fail_with("Expected a multirange of int to refuse int4range")
       }),
       it("writes two ranges", fn() {
         // Arrange
         let value = [
-          range.Range(Inclusive(1), Exclusive(3)),
-          range.Range(Inclusive(5), Exclusive(7)),
+          Range(Inclusive(1), Exclusive(3)),
+          Range(Inclusive(5), Exclusive(7)),
         ]
 
         // Act and assert
         value
         |> should
-        |> encode_as(
-          codec.multirange(codec.int),
-          type_catalog.int4_multirange(),
-        )
+        |> encode_as(multirange(int), int4_multirange())
         |> be_ok()
-        |> be_equal(Binary(range_bytes.two_int4_ranges()))
+        |> be_equal(Binary(two_int4_ranges()))
         |> or_fail_with(
           "Expected the count 2 and the two ranges, each with its length",
         )
       }),
       it("refuses a range out of range", fn() {
         // Arrange
-        let value = [range.Range(Inclusive(9_999_999_999), Unbounded)]
+        let value = [Range(Inclusive(9_999_999_999), Unbounded)]
 
         // Act and assert
         value
         |> should
-        |> encode_as(
-          codec.multirange(codec.int),
-          type_catalog.int4_multirange(),
-        )
+        |> encode_as(multirange(int), int4_multirange())
         |> be_error()
         |> be_equal("9999999999 is out of range for int4")
         |> or_fail_with(
@@ -755,7 +746,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.multirange(codec.int), type_catalog.int4_range())
+        |> encode_as(multirange(int), int4_range())
         |> be_error()
         |> be_equal("int4range is not a multirange type")
         |> or_fail_with(
@@ -764,19 +755,16 @@ pub fn tests() -> TestSuite {
       }),
       it("reads two ranges", fn() {
         // Arrange
-        let cell = Binary(range_bytes.two_int4_ranges())
+        let cell = Binary(two_int4_ranges())
 
         // Act and assert
         cell
         |> should
-        |> decode_as(
-          codec.multirange(codec.int),
-          type_catalog.int4_multirange(),
-        )
+        |> decode_as(multirange(int), int4_multirange())
         |> be_ok()
         |> be_equal([
-          range.Range(Inclusive(1), Exclusive(3)),
-          range.Range(Inclusive(5), Exclusive(7)),
+          Range(Inclusive(1), Exclusive(3)),
+          Range(Inclusive(5), Exclusive(7)),
         ])
         |> or_fail_with("Expected the ranges [1,3) and [5,7)")
       }),
@@ -787,10 +775,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(
-          codec.multirange(codec.int),
-          type_catalog.int4_multirange(),
-        )
+        |> decode_as(multirange(int), int4_multirange())
         |> be_ok()
         |> be_equal([])
         |> or_fail_with("Expected a multirange of no ranges")
@@ -802,10 +787,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(
-          codec.multirange(codec.int),
-          type_catalog.int4_multirange(),
-        )
+        |> decode_as(multirange(int), int4_multirange())
         |> be_error()
         |> be_equal(Malformed("the range is empty bytes"))
         |> or_fail_with("Expected a range of no bytes to be malformed")
@@ -817,10 +799,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(
-          codec.multirange(codec.int),
-          type_catalog.int4_multirange(),
-        )
+        |> decode_as(multirange(int), int4_multirange())
         |> be_error()
         |> be_equal(Malformed("the multirange has bytes after its last range"))
         |> or_fail_with("Expected a byte after the last range to be malformed")
@@ -832,10 +811,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(
-          codec.multirange(codec.int),
-          type_catalog.int4_multirange(),
-        )
+        |> decode_as(multirange(int), int4_multirange())
         |> be_error()
         |> be_equal(Malformed("the multirange's ranges are cut short"))
         |> or_fail_with(
@@ -849,10 +825,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(
-          codec.multirange(codec.int),
-          type_catalog.int4_multirange(),
-        )
+        |> decode_as(multirange(int), int4_multirange())
         |> be_error()
         |> be_equal(Malformed("the multirange's header is cut short"))
         |> or_fail_with("Expected a count of one byte to be malformed")
@@ -864,10 +837,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(
-          codec.multirange(codec.int),
-          type_catalog.int4_multirange(),
-        )
+        |> decode_as(multirange(int), int4_multirange())
         |> be_error()
         |> be_equal(NullValue)
         |> or_fail_with("Expected NULL to be refused as a multirange")
@@ -879,7 +849,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.multirange(codec.int), type_catalog.int4_range())
+        |> decode_as(multirange(int), int4_range())
         |> be_error()
         |> be_equal(Malformed("int4range is not a multirange type"))
         |> or_fail_with(
@@ -893,10 +863,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(
-          codec.multirange(codec.int),
-          type_catalog.multirange_of_int4(),
-        )
+        |> encode_as(multirange(int), multirange_of_int4())
         |> be_error()
         |> be_equal("int4 is not a range type")
         |> or_fail_with(
@@ -912,18 +879,18 @@ pub fn tests() -> TestSuite {
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.path_range())
+        |> accept_type(path_range())
         |> be_true()
         |> or_fail_with("Expected a range of the path codec to take pathrange")
       }),
       it("writes quoted bounds with escapes", fn() {
         // Arrange
-        let value = range.Range(Inclusive("a\"b"), Exclusive("c\\d"))
+        let value = Range(Inclusive("a\"b"), Exclusive("c\\d"))
 
         // Act and assert
         value
         |> should
-        |> encode_as(codec.range(path_codec.path()), type_catalog.path_range())
+        |> encode_as(codec.range(path_codec.path()), path_range())
         |> be_ok()
         |> be_equal(Text(<<"[\"a\\\"b\",\"c\\\\d\")":utf8>>))
         |> or_fail_with(
@@ -932,12 +899,12 @@ pub fn tests() -> TestSuite {
       }),
       it("writes unbounded sides", fn() {
         // Arrange
-        let value = range.Range(Unbounded, Inclusive("z"))
+        let value = Range(Unbounded, Inclusive("z"))
 
         // Act and assert
         value
         |> should
-        |> encode_as(codec.range(path_codec.path()), type_catalog.path_range())
+        |> encode_as(codec.range(path_codec.path()), path_range())
         |> be_ok()
         |> be_equal(Text(<<"(,\"z\"]":utf8>>))
         |> or_fail_with("Expected no lower bound and the quoted upper bound z")
@@ -949,22 +916,19 @@ pub fn tests() -> TestSuite {
         // Act and assert
         value
         |> should
-        |> encode_as(codec.range(path_codec.path()), type_catalog.path_range())
+        |> encode_as(codec.range(path_codec.path()), path_range())
         |> be_ok()
         |> be_equal(Text(<<"empty":utf8>>))
         |> or_fail_with("Expected the text empty")
       }),
       it("refuses a NULL bound", fn() {
         // Arrange
-        let value = range.Range(Inclusive(None), Unbounded)
+        let value = Range(Inclusive(None), Unbounded)
 
         // Act and assert
         value
         |> should
-        |> encode_as(
-          codec.range(codec.nullable(path_codec.path())),
-          type_catalog.path_range(),
-        )
+        |> encode_as(codec.range(nullable(path_codec.path())), path_range())
         |> be_error()
         |> be_equal("a range bound cannot be NULL")
         |> or_fail_with("Expected a NULL bound to be refused")
@@ -976,7 +940,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(path_codec.path()), type_catalog.path_range())
+        |> decode_as(codec.range(path_codec.path()), path_range())
         |> be_ok()
         |> be_equal(EmptyRange)
         |> or_fail_with("Expected the text empty to be the empty range")
@@ -988,7 +952,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(path_codec.path()), type_catalog.path_range())
+        |> decode_as(codec.range(path_codec.path()), path_range())
         |> be_ok()
         |> be_equal(EmptyRange)
         |> or_fail_with(
@@ -1002,9 +966,9 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(path_codec.path()), type_catalog.path_range())
+        |> decode_as(codec.range(path_codec.path()), path_range())
         |> be_ok()
-        |> be_equal(range.Range(Inclusive("a"), Exclusive("b")))
+        |> be_equal(Range(Inclusive("a"), Exclusive("b")))
         |> or_fail_with("Expected the range [a,b)")
       }),
       it("reads quoted bounds with escapes", fn() {
@@ -1014,9 +978,9 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(path_codec.path()), type_catalog.path_range())
+        |> decode_as(codec.range(path_codec.path()), path_range())
         |> be_ok()
-        |> be_equal(range.Range(Exclusive("a\"b"), Inclusive("c\"d")))
+        |> be_equal(Range(Exclusive("a\"b"), Inclusive("c\"d")))
         |> or_fail_with("Expected both escaped quotes to be read as quotes")
       }),
       it("reads unbounded sides", fn() {
@@ -1026,9 +990,9 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(path_codec.path()), type_catalog.path_range())
+        |> decode_as(codec.range(path_codec.path()), path_range())
         |> be_ok()
-        |> be_equal(range.Range(Unbounded, Inclusive("b")))
+        |> be_equal(Range(Unbounded, Inclusive("b")))
         |> or_fail_with("Expected no lower bound and the upper bound b")
       }),
       it("reads no upper bound", fn() {
@@ -1038,9 +1002,9 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(path_codec.path()), type_catalog.path_range())
+        |> decode_as(codec.range(path_codec.path()), path_range())
         |> be_ok()
-        |> be_equal(range.Range(Inclusive("a"), Unbounded))
+        |> be_equal(Range(Inclusive("a"), Unbounded))
         |> or_fail_with("Expected the lower bound a and no upper bound")
       }),
       it("reads an escape outside quotes", fn() {
@@ -1050,9 +1014,9 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(path_codec.path()), type_catalog.path_range())
+        |> decode_as(codec.range(path_codec.path()), path_range())
         |> be_ok()
-        |> be_equal(range.Range(Inclusive("a,b"), Exclusive("c")))
+        |> be_equal(Range(Inclusive("a,b"), Exclusive("c")))
         |> or_fail_with(
           "Expected the escaped comma to be a part of the bound a,b",
         )
@@ -1064,7 +1028,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(path_codec.path()), type_catalog.path_range())
+        |> decode_as(codec.range(path_codec.path()), path_range())
         |> be_error()
         |> be_equal(Malformed("not an ltree"))
         |> or_fail_with(
@@ -1078,7 +1042,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(path_codec.path()), type_catalog.path_range())
+        |> decode_as(codec.range(path_codec.path()), path_range())
         |> be_error()
         |> be_equal(Malformed("not an ltree"))
         |> or_fail_with(
@@ -1092,7 +1056,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(path_codec.path()), type_catalog.path_range())
+        |> decode_as(codec.range(path_codec.path()), path_range())
         |> be_error()
         |> be_equal(Malformed("the range text does not start with [ or ("))
         |> or_fail_with(
@@ -1106,7 +1070,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(path_codec.path()), type_catalog.path_range())
+        |> decode_as(codec.range(path_codec.path()), path_range())
         |> be_error()
         |> be_equal(Malformed("the range text has no comma between its bounds"))
         |> or_fail_with("Expected a range text with no comma to be malformed")
@@ -1118,7 +1082,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(path_codec.path()), type_catalog.path_range())
+        |> decode_as(codec.range(path_codec.path()), path_range())
         |> be_error()
         |> be_equal(Malformed("the range text does not end with ] or )"))
         |> or_fail_with(
@@ -1132,7 +1096,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(path_codec.path()), type_catalog.path_range())
+        |> decode_as(codec.range(path_codec.path()), path_range())
         |> be_error()
         |> be_equal(Malformed("the range text has characters after its end"))
         |> or_fail_with("Expected a character after the range to be malformed")
@@ -1144,7 +1108,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(path_codec.path()), type_catalog.path_range())
+        |> decode_as(codec.range(path_codec.path()), path_range())
         |> be_error()
         |> be_equal(Malformed("the range text has a quote that does not close"))
         |> or_fail_with("Expected a quote that does not close to be malformed")
@@ -1156,7 +1120,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(codec.range(path_codec.path()), type_catalog.path_range())
+        |> decode_as(codec.range(path_codec.path()), path_range())
         |> be_error()
         |> be_equal(Malformed("the text is not UTF-8"))
         |> or_fail_with("Expected the byte 255 to be refused as not UTF-8")
@@ -1165,12 +1129,12 @@ pub fn tests() -> TestSuite {
     group("text multiranges", [
       it("takes a multirange of a custom type", fn() {
         // Arrange
-        let subject = codec.multirange(path_codec.path())
+        let subject = multirange(path_codec.path())
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.path_multirange())
+        |> accept_type(path_multirange())
         |> be_true()
         |> or_fail_with(
           "Expected a multirange of the path codec to take pathmultirange",
@@ -1178,15 +1142,12 @@ pub fn tests() -> TestSuite {
       }),
       it("writes two ranges", fn() {
         // Arrange
-        let value = [range.Range(Inclusive("a"), Exclusive("b")), EmptyRange]
+        let value = [Range(Inclusive("a"), Exclusive("b")), EmptyRange]
 
         // Act and assert
         value
         |> should
-        |> encode_as(
-          codec.multirange(path_codec.path()),
-          type_catalog.path_multirange(),
-        )
+        |> encode_as(multirange(path_codec.path()), path_multirange())
         |> be_ok()
         |> be_equal(Text(<<"{[\"a\",\"b\"),empty}":utf8>>))
         |> or_fail_with(
@@ -1195,15 +1156,12 @@ pub fn tests() -> TestSuite {
       }),
       it("refuses a NULL bound", fn() {
         // Arrange
-        let value = [range.Range(Inclusive(None), Unbounded)]
+        let value = [Range(Inclusive(None), Unbounded)]
 
         // Act and assert
         value
         |> should
-        |> encode_as(
-          codec.multirange(codec.nullable(path_codec.path())),
-          type_catalog.path_multirange(),
-        )
+        |> encode_as(multirange(nullable(path_codec.path())), path_multirange())
         |> be_error()
         |> be_equal("a range bound cannot be NULL")
         |> or_fail_with("Expected a NULL bound to be refused")
@@ -1215,10 +1173,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(
-          codec.multirange(path_codec.path()),
-          type_catalog.path_multirange(),
-        )
+        |> decode_as(multirange(path_codec.path()), path_multirange())
         |> be_ok()
         |> be_equal([])
         |> or_fail_with("Expected the text {} to be no ranges")
@@ -1230,14 +1185,11 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(
-          codec.multirange(path_codec.path()),
-          type_catalog.path_multirange(),
-        )
+        |> decode_as(multirange(path_codec.path()), path_multirange())
         |> be_ok()
         |> be_equal([
-          range.Range(Inclusive("a"), Exclusive("b")),
-          range.Range(Exclusive("c"), Inclusive("d")),
+          Range(Inclusive("a"), Exclusive("b")),
+          Range(Exclusive("c"), Inclusive("d")),
         ])
         |> or_fail_with("Expected the ranges [a,b) and (c,d]")
       }),
@@ -1248,10 +1200,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(
-          codec.multirange(path_codec.path()),
-          type_catalog.path_multirange(),
-        )
+        |> decode_as(multirange(path_codec.path()), path_multirange())
         |> be_ok()
         |> be_equal([EmptyRange])
         |> or_fail_with("Expected one empty range")
@@ -1263,10 +1212,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(
-          codec.multirange(path_codec.path()),
-          type_catalog.path_multirange(),
-        )
+        |> decode_as(multirange(path_codec.path()), path_multirange())
         |> be_error()
         |> be_equal(Malformed("not an ltree"))
         |> or_fail_with(
@@ -1280,10 +1226,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(
-          codec.multirange(path_codec.path()),
-          type_catalog.path_multirange(),
-        )
+        |> decode_as(multirange(path_codec.path()), path_multirange())
         |> be_error()
         |> be_equal(Malformed("the multirange text does not start with a brace"))
         |> or_fail_with(
@@ -1297,10 +1240,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(
-          codec.multirange(path_codec.path()),
-          type_catalog.path_multirange(),
-        )
+        |> decode_as(multirange(path_codec.path()), path_multirange())
         |> be_error()
         |> be_equal(Malformed(
           "the multirange text has a character after a range",
@@ -1314,10 +1254,7 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(
-          codec.multirange(path_codec.path()),
-          type_catalog.path_multirange(),
-        )
+        |> decode_as(multirange(path_codec.path()), path_multirange())
         |> be_error()
         |> be_equal(Malformed("the range text does not start with [ or ("))
         |> or_fail_with(
@@ -1331,22 +1268,19 @@ pub fn tests() -> TestSuite {
         // Act and assert
         cell
         |> should
-        |> decode_as(
-          codec.multirange(path_codec.path()),
-          type_catalog.path_multirange(),
-        )
+        |> decode_as(multirange(path_codec.path()), path_multirange())
         |> be_error()
         |> be_equal(Malformed("the text is not UTF-8"))
         |> or_fail_with("Expected the byte 255 to be refused as not UTF-8")
       }),
       it("refuses an array type", fn() {
         // Arrange
-        let subject = codec.multirange(path_codec.path())
+        let subject = multirange(path_codec.path())
 
         // Act and assert
         subject
         |> should
-        |> accept_type(type_catalog.int4_array())
+        |> accept_type(int4_array())
         |> be_false()
         |> or_fail_with(
           "Expected a multirange of the path codec to refuse an array type",

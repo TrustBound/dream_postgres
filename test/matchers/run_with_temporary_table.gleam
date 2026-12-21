@@ -1,13 +1,13 @@
 //// A matcher that holds one connection of the client pool of the chosen
 //// version, with a new temporary table of any columns, for some work.
 
-import dream_postgres/error
+import dream_postgres/error.{describe_error}
 import dream_postgres/pool.{type Connection, with_connection}
 import dream_postgres/query.{run_sql}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import fixtures/server_pools.{type ServerPools}
+import fixtures/server_pools.{type ServerPools, chosen}
 import gleam/option.{Some}
 import gleam/result
 
@@ -48,11 +48,11 @@ fn run_on_chosen(
   work: fn(Connection) -> a,
 ) -> MatchResult(a) {
   let ran = {
-    use pool <- result.try(server_pools.chosen(pools))
+    use pool <- result.try(chosen(pools))
     with_connection(pool.connection, fn(held) {
       run_on_table(held, table, columns, work)
     })
-    |> result.map_error(error.describe_error)
+    |> result.map_error(describe_error)
     |> result.flatten
   }
   case ran {
@@ -77,12 +77,12 @@ fn run_on_table(
 ) -> Result(a, String) {
   use Nil <- result.try(
     run_sql("CREATE TEMPORARY TABLE " <> table <> " " <> columns, held)
-    |> result.map_error(error.describe_error),
+    |> result.map_error(describe_error),
   )
   let outcome = work(held)
   use Nil <- result.try(
     run_sql("DROP TABLE " <> table, held)
-    |> result.map_error(error.describe_error),
+    |> result.map_error(describe_error),
   )
   Ok(outcome)
 }

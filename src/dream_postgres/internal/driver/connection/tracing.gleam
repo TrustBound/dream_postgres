@@ -19,21 +19,22 @@ import dream_postgres/internal/driver/connection/request_failure.{
 }
 import dream_postgres/internal/driver/connection/settings.{type ConnectionConfig}
 import dream_postgres/internal/driver/connection/statement.{type Statement}
-import dream_postgres/internal/driver/login/login_config
+import dream_postgres/internal/driver/login/login_config.{database}
 import dream_postgres/internal/driver/message.{type ServerReport}
 import dream_postgres/internal/driver/trace.{
-  type SpanEnd, type SpanTarget, Failed, SpanQuery, SpanTarget, Worked,
+  type SpanEnd, type SpanTarget, Failed, SpanQuery, SpanTarget, Worked, end,
+  last_warning_code, operation_of_tag, start,
 }
-import dream_postgres/internal/driver/transport
-import gleam/list
+import dream_postgres/internal/driver/transport.{host, port}
+import gleam/list.{flat_map, map}
 import gleam/option.{type Option, None, Some}
 
 pub fn span_target(config: ConnectionConfig(text)) -> SpanTarget {
   let address = config.transport.address
   SpanTarget(
-    database: login_config.database(config.login),
-    host: transport.host(address),
-    port: transport.port(address),
+    database: database(config.login),
+    host: host(address),
+    port: port(address),
   )
 }
 
@@ -49,12 +50,9 @@ pub fn traced(
   ending: fn(Result(value, error)) -> SpanEnd,
 ) -> Result(value, error) {
   let span =
-    trace.start(
-      connection.span_target,
-      SpanQuery(summary: statement.name, text:),
-    )
+    start(connection.span_target, SpanQuery(summary: statement.name, text:))
   let result = work()
-  trace.end(span, ending(result))
+  end(span, ending(result))
   result
 }
 
@@ -75,21 +73,6 @@ pub fn outcome_ending(
     Ok(outcome) -> worked_ending(outcome)
     Error(error) -> failed_ending(run_error_name(error), run_report(error))
   }
-}
-
-fn worked_ending(outcome: Outcome(text)) -> SpanEnd {
-  Worked(
-    operation: Some(trace.operation_of_tag(outcome.result.tag)),
-    warning_code: warning_code([outcome]),
-  )
-}
-
-/// The last warning code of the notices of the outcomes, in order.
-fn warning_code(outcomes: List(Outcome(text))) -> Option(String) {
-  outcomes
-  |> list.flat_map(fn(outcome) { outcome.notices })
-  |> list.map(fn(notice) { notice.code })
-  |> trace.last_warning_code
 }
 
 /// A simple query names its operation only when it ran exactly one statement.
@@ -114,6 +97,21 @@ pub fn copy_ending(
     Ok(done) -> Worked(operation: Some("COPY"), warning_code: done.warning_code)
     Error(error) -> failed_ending(copy_error_name(error), copy_report(error))
   }
+}
+
+fn worked_ending(outcome: Outcome(text)) -> SpanEnd {
+  Worked(
+    operation: Some(operation_of_tag(outcome.result.tag)),
+    warning_code: warning_code([outcome]),
+  )
+}
+
+/// The last warning code of the notices of the outcomes, in order.
+fn warning_code(outcomes: List(Outcome(text))) -> Option(String) {
+  outcomes
+  |> flat_map(fn(outcome) { outcome.notices })
+  |> map(fn(notice) { notice.code })
+  |> last_warning_code
 }
 
 /// `error.type` is the server's SQLSTATE when there is one, else the

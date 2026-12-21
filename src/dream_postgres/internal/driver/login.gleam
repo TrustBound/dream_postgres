@@ -41,14 +41,16 @@ import dream_postgres/internal/driver/message.{
 import dream_postgres/internal/driver/scram.{
   type ChannelBinding, type ClientFinal, type ClientFirst, type ServerFinalError,
   type ServerFirstError, ClientWithoutChannelBinding, ServerEndPoint,
-  ServerWithoutChannelBinding, client_final, client_final_message, client_first,
-  client_first_message, verify_server_final,
+  ServerWithoutChannelBinding, bare_message_before_nonce, base64_length,
+  client_final, client_final_message, client_first, client_first_message,
+  length_field_bytes, longest_base64_input, longest_sasl_message,
+  longest_server_nonce, server_end_point_header, verify_server_final,
 }
 import dream_postgres/internal/driver/session_text.{type SessionText}
-import gleam/bit_array.{base16_encode, byte_size}
+import gleam/bit_array.{base16_encode, byte_size, concat}
 import gleam/bool.{guard}
-import gleam/dict.{type Dict}
-import gleam/int
+import gleam/dict.{type Dict, insert, new}
+import gleam/int.{min}
 import gleam/list.{contains, map as map_list, reverse}
 import gleam/option.{type Option, None, Some}
 import gleam/result.{map, map_error, replace_error, try}
@@ -93,18 +95,17 @@ pub const shortest_client_nonce = 18
 /// `client_nonce` refuses the nonce before the login.
 pub fn longest_client_nonce() -> Int {
   let initial_response_characters =
-    scram.longest_sasl_message
-    - scram.length_field_bytes
+    longest_sasl_message
+    - length_field_bytes
     - string.byte_size(scram_plus_mechanism)
     - mechanism_end_bytes
     - client_first_length_bytes
-    - string.byte_size(scram.server_end_point_header)
-    - string.byte_size(scram.bare_message_before_nonce(scram_user_name))
+    - string.byte_size(server_end_point_header)
+    - string.byte_size(bare_message_before_nonce(scram_user_name))
   let response_characters =
-    scram.longest_server_nonce()
-    - scram.base64_length(postgres_server_nonce_bytes)
-  int.min(initial_response_characters, response_characters)
-  |> scram.longest_base64_input
+    longest_server_nonce() - base64_length(postgres_server_nonce_bytes)
+  min(initial_response_characters, response_characters)
+  |> longest_base64_input
 }
 
 /// The user name of the client-first-message. PostgreSQL ignores it and
@@ -369,8 +370,7 @@ fn initial_state(
   client_nonce: ClientNonce,
   server_certificate: Option(BitArray),
 ) -> LoginState(text) {
-  let progress =
-    Progress(False, protocol_version(config), [], dict.new(), None, [])
+  let progress = Progress(False, protocol_version(config), [], new(), None, [])
   LoginState(
     AwaitingLoginRequest,
     config,
@@ -705,7 +705,7 @@ fn ready_for_query(
   let progress = state.progress
   case message {
     ParameterStatus(name:, value:) -> {
-      let server_parameters = dict.insert(progress.parameters, name, value)
+      let server_parameters = insert(progress.parameters, name, value)
       keep_progress(state, Progress(..progress, parameters: server_parameters))
     }
     BackendKeyData(process_id:, secret_key:) -> {
@@ -797,7 +797,7 @@ fn startup_message_bytes(config: LoginConfig(text)) -> BitArray {
   let fields = [#("user", user(config)), ..parameters(config)]
   let body = <<
     version_code(protocol_version(config)):32,
-    bit_array.concat(map_list(fields, parameter_bytes)):bits,
+    concat(map_list(fields, parameter_bytes)):bits,
     0,
   >>
   let length = byte_size(body) + 4

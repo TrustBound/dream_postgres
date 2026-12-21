@@ -1,9 +1,9 @@
 //// The Gleam values of PostgreSQL's full text search types: `tsvector`
 //// and `tsquery`.
 
-import gleam/int
-import gleam/list
-import gleam/string
+import gleam/int.{to_string}
+import gleam/list.{contains, filter, map}
+import gleam/string.{concat, join, replace}
 
 /// The weight of a lexeme's position. `D` is the default.
 pub type Weight {
@@ -43,8 +43,8 @@ pub type TsQuery {
 /// weight `D` has no letter.
 pub fn ts_vector_to_string(vector: TsVector) -> String {
   vector
-  |> list.map(lexeme_text)
-  |> string.join(" ")
+  |> map(lexeme_text)
+  |> join(" ")
 }
 
 /// The text of a `tsquery`, as PostgreSQL writes it:
@@ -63,13 +63,13 @@ fn lexeme_text(lexeme: Lexeme) -> String {
 fn positions_text(positions: List(#(Int, Weight))) -> String {
   case positions {
     [] -> ""
-    _ -> ":" <> string.join(list.map(positions, position_text), ",")
+    _ -> ":" <> join(map(positions, position_text), ",")
   }
 }
 
 fn position_text(position: #(Int, Weight)) -> String {
   let #(place, weight) = position
-  int.to_string(place) <> position_weight_letter(weight)
+  to_string(place) <> position_weight_letter(weight)
 }
 
 fn position_weight_letter(weight: Weight) -> String {
@@ -92,8 +92,8 @@ fn weight_letter(weight: Weight) -> String {
 fn quoted_word(word: String) -> String {
   let escaped =
     word
-    |> string.replace("\\", "\\\\")
-    |> string.replace("'", "''")
+    |> replace("\\", "\\\\")
+    |> replace("'", "''")
   "'" <> escaped <> "'"
 }
 
@@ -158,7 +158,7 @@ fn operator_text(
 fn phrase_operator(distance: Int) -> String {
   case distance {
     1 -> " <-> "
-    _ -> " <" <> int.to_string(distance) <> "> "
+    _ -> " <" <> to_string(distance) <> "> "
   }
 }
 
@@ -167,9 +167,9 @@ fn phrase_operator(distance: Int) -> String {
 fn term_marks(weights: List(Weight), prefix: Bool) -> String {
   let letters =
     [WeightA, WeightB, WeightC, WeightD]
-    |> list.filter(list.contains(weights, _))
-    |> list.map(weight_letter)
-    |> string.concat
+    |> filter(contains(weights, _))
+    |> map(weight_letter)
+    |> concat
   case prefix_mark(prefix) <> letters {
     "" -> ""
     marks -> ":" <> marks

@@ -4,7 +4,8 @@
 import dream_postgres/recorder.{sql_and_parameters}
 
 import dream_postgres/codec.{
-  type Field, codec_to_hidden, field_to_hidden, hidden_to_field,
+  type Field, bytea, codec_to_hidden, field, field_to_hidden, hidden_to_field,
+  int, text,
 }
 import dream_postgres/error.{InterceptorFailed}
 import dream_postgres/interceptor.{
@@ -12,16 +13,18 @@ import dream_postgres/interceptor.{
   Statement, StatementAnswer, hidden_to_copy_rows, hidden_to_row_feed,
 }
 import dream_postgres/internal/copy/request.{RecordedRows, copy_rows}
-import dream_postgres/internal/query/definition
+import dream_postgres/internal/query/definition.{
+  query, secret_parameter, values, written_as,
+}
 import dream_postgres/raw.{
   type Cell, type TypeDescription, Base, Binary, CommandResult,
   StatementDescription, TypeDescription,
 }
 import dream_postgres/table.{table}
-import fixtures/column_description
-import gleam/list
+import fixtures/column_description.{new}
+import gleam/list.{length, map}
 import gleam/option.{None}
-import gleam/time/timestamp
+import gleam/time/timestamp.{system_time, to_unix_seconds_and_nanoseconds}
 
 /// A UUID that a database could make.
 pub const uuid_text = "0b8f5c2e-6a1d-4f3b-9c7e-2d4a6b8c0e1f"
@@ -81,10 +84,10 @@ pub fn type_named(name: String) -> TypeDescription {
 pub fn rows_of(type_name: String, rows: List(List(Cell))) -> Outcome {
   Ok(StatementAnswer(
     description: StatementDescription(parameters: [], columns: [
-      column_description.new("value", 1),
+      new("value", 1),
     ]),
     types: [type_named(type_name)],
-    result: CommandResult(rows:, tag: "SELECT", count: list.length(rows)),
+    result: CommandResult(rows:, tag: "SELECT", count: length(rows)),
   ))
 }
 
@@ -98,7 +101,7 @@ pub fn rows_of(type_name: String, rows: List(List(Cell))) -> Outcome {
 pub fn sql_rows(rows: List(List(Cell))) -> Outcome {
   Ok(
     SqlAnswer(results: [
-      CommandResult(rows:, tag: "SELECT", count: list.length(rows)),
+      CommandResult(rows:, tag: "SELECT", count: length(rows)),
     ]),
   )
 }
@@ -113,7 +116,7 @@ pub fn sql_rows(rows: List(List(Cell))) -> Outcome {
 pub fn copied_rows_of(type_name: String, rows: List(List(Cell))) -> Outcome {
   Ok(CopyToAnswer(
     description: StatementDescription(parameters: [], columns: [
-      column_description.new("value", 1),
+      new("value", 1),
     ]),
     types: [type_named(type_name)],
     rows: hidden_to_copy_rows(
@@ -131,9 +134,9 @@ pub fn copied_rows_of(type_name: String, rows: List(List(Cell))) -> Outcome {
 /// normalize_inputs.written("uuid", Binary(normalize_inputs.uuid_bytes()))
 /// ```
 pub fn written(type_name: String, cell: Cell) -> Field {
-  codec.field(codec.bytea, <<>>)
+  field(bytea, <<>>)
   |> field_to_hidden
-  |> definition.written_as(type_named(type_name), cell)
+  |> written_as(type_named(type_name), cell)
   |> hidden_to_field
 }
 
@@ -146,15 +149,11 @@ pub fn written(type_name: String, cell: Cell) -> Field {
 /// normalize_inputs.statement("SELECT $1", normalize_inputs.written_secret())
 /// ```
 pub fn written_secret() -> List(Field) {
-  definition.query("SELECT $1")
-  |> definition.secret_parameter(codec_to_hidden(codec.text), "hunter2")
-  |> definition.values
-  |> list.map(definition.written_as(
-    _,
-    type_named("text"),
-    Binary(<<"hunter2":utf8>>),
-  ))
-  |> list.map(hidden_to_field)
+  query("SELECT $1")
+  |> secret_parameter(codec_to_hidden(text), "hunter2")
+  |> values
+  |> map(written_as(_, type_named("text"), Binary(<<"hunter2":utf8>>)))
+  |> map(hidden_to_field)
 }
 
 /// A value of the codec `int` that was not written.
@@ -165,7 +164,7 @@ pub fn written_secret() -> List(Field) {
 /// normalize_inputs.not_written()
 /// ```
 pub fn not_written() -> Field {
-  codec.field(codec.int, 1)
+  field(int, 1)
 }
 
 /// A statement with the SQL and the parameters.
@@ -194,7 +193,7 @@ pub fn copy_from(rows: List(List(Field))) -> Request {
     kind: CopyFrom(
       table: table("items"),
       columns: ["value"],
-      rows: hidden_to_row_feed(request.feed(rows, list.map(_, field_to_hidden))),
+      rows: hidden_to_row_feed(request.feed(rows, map(_, field_to_hidden))),
     ),
   )
 }
@@ -230,8 +229,7 @@ pub fn refusing_with_key(request: Request) -> Outcome {
 /// normalize_inputs.now_cell()
 /// ```
 pub fn now_cell() -> Cell {
-  let #(seconds, nanoseconds) =
-    timestamp.to_unix_seconds_and_nanoseconds(timestamp.system_time())
+  let #(seconds, nanoseconds) = to_unix_seconds_and_nanoseconds(system_time())
   let microseconds = { seconds - 946_684_800 } * 1_000_000 + nanoseconds / 1000
   Binary(<<microseconds:64>>)
 }

@@ -1,16 +1,18 @@
 //// A matcher that runs a simple query of SQL statements on the driver connection
 //// of the chosen version, and goes on with the same sessions.
 
-import dream_postgres/internal/driver/connection/simple_query as connection_simple_query
-import dream_postgres/internal/driver/connection/statement as connection_statement
+import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
+import dream_postgres/internal/driver/connection/statement.{statement}
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import fixtures/executor_sessions.{type ExecutorSessions}
+import fixtures/executor_sessions.{
+  type ExecutorSessions, chosen, deadline_milliseconds,
+}
 import gleam/option.{Some}
 import gleam/result
-import gleam/string
+import gleam/string.{inspect}
 
 /// Run `sql`, one or more statements, as a simple query on the connection of the
 /// session of the chosen version. The chain goes on with the same sessions,
@@ -44,13 +46,13 @@ fn run_on_chosen(
   sql: String,
 ) -> MatchResult(ExecutorSessions) {
   let ran = {
-    use session <- result.try(executor_sessions.chosen(sessions))
-    connection_simple_query.run_simple_query(
+    use session <- result.try(chosen(sessions))
+    run_simple_query(
       session.connection,
-      connection_statement.statement(sql),
-      Within(executor_sessions.deadline_milliseconds),
+      statement(sql),
+      Within(deadline_milliseconds),
     )
-    |> result.map_error(string.inspect)
+    |> result.map_error(inspect)
   }
   case ran {
     Ok(_outcomes) -> MatchOk(sessions)

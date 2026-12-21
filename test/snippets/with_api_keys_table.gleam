@@ -2,7 +2,7 @@ import dream_errors.{type Error}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection, with_connection}
 import dream_postgres/query.{run_sql}
-import gleam/result
+import gleam/result.{flatten, try}
 
 /// Runs the work on one connection that has a temporary table `api_keys`,
 /// so the test leaves no table on the server.
@@ -12,7 +12,7 @@ pub fn with_api_keys_table(
 ) -> Result(a, Error(PostgresError)) {
   {
     use held <- with_connection(connection)
-    use Nil <- result.try(run_sql(
+    use Nil <- try(run_sql(
       "CREATE TEMPORARY TABLE api_keys (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   owner int4 NOT NULL,
@@ -24,5 +24,5 @@ pub fn with_api_keys_table(
     ))
     work(held)
   }
-  |> result.flatten
+  |> flatten
 }

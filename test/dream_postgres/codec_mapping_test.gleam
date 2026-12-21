@@ -2,15 +2,24 @@
 //// accepts on PostgreSQL 16 to 19, the imports of the mappings, and the
 //// snippet that finds the codec of a column type.
 
-import dream_postgres/codec.{CodecMapping, standard_codecs}
-import dream_test/context
+import dream_postgres/codec.{
+  CodecMapping, bit_string, bool, box, bytea, circle, date, date_or_infinite,
+  float, half_vector, hstore, int, interval, interval_or_infinite, ip_network,
+  json, json_path, jsonb, label_path, label_path_query, label_path_text_query,
+  line, line_segment, log_sequence_number, mac_address, money, numeric, path,
+  point, polygon, sparse_vector, standard_codecs, text, text_search_query,
+  text_search_vector, tid, time, time_with_offset, timestamp,
+  timestamp_or_infinite, timestamp_with_time_zone,
+  timestamp_with_time_zone_or_infinite, transaction_id, uuid, vector, xml,
+}
+import dream_test/context.{setup}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe as unit_describe, it as unit_it}
 import dream_test/unit_context.{before_all, describe, group, it}
-import fixtures/probe_sessions
-import fixtures/server_versions
-import gleam/list
+import fixtures/probe_sessions.{choose_version, start, stop}
+import fixtures/server_versions.{all, group_name}
+import gleam/list.{map}
 import matchers/accept_mapped_types.{accept_mapped_types}
 import matchers/match_imports_of_file.{match_imports_of_file}
 import snippets/codec_for_type.{codec_for_type}
@@ -73,13 +82,13 @@ pub fn unit_tests() -> TestSuite {
 pub fn tests() -> TestSuite {
   describe(
     "codec.standard_codecs on PostgreSQL 16 to 19",
-    context.setup(probe_sessions.start, teardown: probe_sessions.stop),
-    list.map(server_versions.all(), fn(version) {
-      group(server_versions.group_name(version), [
-        before_all(probe_sessions.choose_version(version)),
+    setup(start, teardown: stop),
+    map(all(), fn(version) {
+      group(group_name(version), [
+        before_all(choose_version(version)),
         it("int reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.int
+          int
           |> should
           |> accept_mapped_types(sessions, "int")
           |> be_equal([])
@@ -87,7 +96,7 @@ pub fn tests() -> TestSuite {
         }),
         it("float reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.float
+          float
           |> should
           |> accept_mapped_types(sessions, "float")
           |> be_equal([])
@@ -95,7 +104,7 @@ pub fn tests() -> TestSuite {
         }),
         it("bool reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.bool
+          bool
           |> should
           |> accept_mapped_types(sessions, "bool")
           |> be_equal([])
@@ -103,7 +112,7 @@ pub fn tests() -> TestSuite {
         }),
         it("text reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.text
+          text
           |> should
           |> accept_mapped_types(sessions, "text")
           |> be_equal([])
@@ -111,7 +120,7 @@ pub fn tests() -> TestSuite {
         }),
         it("bytea reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.bytea
+          bytea
           |> should
           |> accept_mapped_types(sessions, "bytea")
           |> be_equal([])
@@ -119,7 +128,7 @@ pub fn tests() -> TestSuite {
         }),
         it("uuid reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.uuid
+          uuid
           |> should
           |> accept_mapped_types(sessions, "uuid")
           |> be_equal([])
@@ -127,7 +136,7 @@ pub fn tests() -> TestSuite {
         }),
         it("numeric reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.numeric
+          numeric
           |> should
           |> accept_mapped_types(sessions, "numeric")
           |> be_equal([])
@@ -135,7 +144,7 @@ pub fn tests() -> TestSuite {
         }),
         it("json reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.json
+          json
           |> should
           |> accept_mapped_types(sessions, "json")
           |> be_equal([])
@@ -143,7 +152,7 @@ pub fn tests() -> TestSuite {
         }),
         it("jsonb reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.jsonb
+          jsonb
           |> should
           |> accept_mapped_types(sessions, "jsonb")
           |> be_equal([])
@@ -151,7 +160,7 @@ pub fn tests() -> TestSuite {
         }),
         it("date reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.date
+          date
           |> should
           |> accept_mapped_types(sessions, "date")
           |> be_equal([])
@@ -161,7 +170,7 @@ pub fn tests() -> TestSuite {
           "date_or_infinite reads every PostgreSQL type of its mapping",
           fn(sessions) {
             // Act and assert
-            codec.date_or_infinite
+            date_or_infinite
             |> should
             |> accept_mapped_types(sessions, "date_or_infinite")
             |> be_equal([])
@@ -172,7 +181,7 @@ pub fn tests() -> TestSuite {
         ),
         it("time reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.time
+          time
           |> should
           |> accept_mapped_types(sessions, "time")
           |> be_equal([])
@@ -182,7 +191,7 @@ pub fn tests() -> TestSuite {
           "time_with_offset reads every PostgreSQL type of its mapping",
           fn(sessions) {
             // Act and assert
-            codec.time_with_offset
+            time_with_offset
             |> should
             |> accept_mapped_types(sessions, "time_with_offset")
             |> be_equal([])
@@ -193,7 +202,7 @@ pub fn tests() -> TestSuite {
         ),
         it("timestamp reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.timestamp
+          timestamp
           |> should
           |> accept_mapped_types(sessions, "timestamp")
           |> be_equal([])
@@ -205,7 +214,7 @@ pub fn tests() -> TestSuite {
           "timestamp_or_infinite reads every PostgreSQL type of its mapping",
           fn(sessions) {
             // Act and assert
-            codec.timestamp_or_infinite
+            timestamp_or_infinite
             |> should
             |> accept_mapped_types(sessions, "timestamp_or_infinite")
             |> be_equal([])
@@ -218,7 +227,7 @@ pub fn tests() -> TestSuite {
           "timestamp_with_time_zone reads every PostgreSQL type of its mapping",
           fn(sessions) {
             // Act and assert
-            codec.timestamp_with_time_zone
+            timestamp_with_time_zone
             |> should
             |> accept_mapped_types(sessions, "timestamp_with_time_zone")
             |> be_equal([])
@@ -231,7 +240,7 @@ pub fn tests() -> TestSuite {
           "timestamp_with_time_zone_or_infinite reads every PostgreSQL type of its mapping",
           fn(sessions) {
             // Act and assert
-            codec.timestamp_with_time_zone_or_infinite
+            timestamp_with_time_zone_or_infinite
             |> should
             |> accept_mapped_types(
               sessions,
@@ -245,7 +254,7 @@ pub fn tests() -> TestSuite {
         ),
         it("interval reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.interval
+          interval
           |> should
           |> accept_mapped_types(sessions, "interval")
           |> be_equal([])
@@ -257,7 +266,7 @@ pub fn tests() -> TestSuite {
           "interval_or_infinite reads every PostgreSQL type of its mapping",
           fn(sessions) {
             // Act and assert
-            codec.interval_or_infinite
+            interval_or_infinite
             |> should
             |> accept_mapped_types(sessions, "interval_or_infinite")
             |> be_equal([])
@@ -270,7 +279,7 @@ pub fn tests() -> TestSuite {
           "ip_network reads every PostgreSQL type of its mapping",
           fn(sessions) {
             // Act and assert
-            codec.ip_network
+            ip_network
             |> should
             |> accept_mapped_types(sessions, "ip_network")
             |> be_equal([])
@@ -283,7 +292,7 @@ pub fn tests() -> TestSuite {
           "mac_address reads every PostgreSQL type of its mapping",
           fn(sessions) {
             // Act and assert
-            codec.mac_address
+            mac_address
             |> should
             |> accept_mapped_types(sessions, "mac_address")
             |> be_equal([])
@@ -296,7 +305,7 @@ pub fn tests() -> TestSuite {
           "bit_string reads every PostgreSQL type of its mapping",
           fn(sessions) {
             // Act and assert
-            codec.bit_string
+            bit_string
             |> should
             |> accept_mapped_types(sessions, "bit_string")
             |> be_equal([])
@@ -307,7 +316,7 @@ pub fn tests() -> TestSuite {
         ),
         it("tid reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.tid
+          tid
           |> should
           |> accept_mapped_types(sessions, "tid")
           |> be_equal([])
@@ -315,7 +324,7 @@ pub fn tests() -> TestSuite {
         }),
         it("hstore() reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.hstore()
+          hstore()
           |> should
           |> accept_mapped_types(sessions, "hstore()")
           |> be_equal([])
@@ -325,7 +334,7 @@ pub fn tests() -> TestSuite {
         }),
         it("point reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.point
+          point
           |> should
           |> accept_mapped_types(sessions, "point")
           |> be_equal([])
@@ -333,7 +342,7 @@ pub fn tests() -> TestSuite {
         }),
         it("line reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.line
+          line
           |> should
           |> accept_mapped_types(sessions, "line")
           |> be_equal([])
@@ -343,7 +352,7 @@ pub fn tests() -> TestSuite {
           "line_segment reads every PostgreSQL type of its mapping",
           fn(sessions) {
             // Act and assert
-            codec.line_segment
+            line_segment
             |> should
             |> accept_mapped_types(sessions, "line_segment")
             |> be_equal([])
@@ -354,7 +363,7 @@ pub fn tests() -> TestSuite {
         ),
         it("box reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.box
+          box
           |> should
           |> accept_mapped_types(sessions, "box")
           |> be_equal([])
@@ -362,7 +371,7 @@ pub fn tests() -> TestSuite {
         }),
         it("path reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.path
+          path
           |> should
           |> accept_mapped_types(sessions, "path")
           |> be_equal([])
@@ -370,7 +379,7 @@ pub fn tests() -> TestSuite {
         }),
         it("polygon reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.polygon
+          polygon
           |> should
           |> accept_mapped_types(sessions, "polygon")
           |> be_equal([])
@@ -378,7 +387,7 @@ pub fn tests() -> TestSuite {
         }),
         it("circle reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.circle
+          circle
           |> should
           |> accept_mapped_types(sessions, "circle")
           |> be_equal([])
@@ -388,7 +397,7 @@ pub fn tests() -> TestSuite {
           "text_search_vector reads every PostgreSQL type of its mapping",
           fn(sessions) {
             // Act and assert
-            codec.text_search_vector
+            text_search_vector
             |> should
             |> accept_mapped_types(sessions, "text_search_vector")
             |> be_equal([])
@@ -401,7 +410,7 @@ pub fn tests() -> TestSuite {
           "text_search_query reads every PostgreSQL type of its mapping",
           fn(sessions) {
             // Act and assert
-            codec.text_search_query
+            text_search_query
             |> should
             |> accept_mapped_types(sessions, "text_search_query")
             |> be_equal([])
@@ -412,7 +421,7 @@ pub fn tests() -> TestSuite {
         ),
         it("xml reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.xml
+          xml
           |> should
           |> accept_mapped_types(sessions, "xml")
           |> be_equal([])
@@ -420,7 +429,7 @@ pub fn tests() -> TestSuite {
         }),
         it("json_path reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.json_path
+          json_path
           |> should
           |> accept_mapped_types(sessions, "json_path")
           |> be_equal([])
@@ -430,7 +439,7 @@ pub fn tests() -> TestSuite {
         }),
         it("money reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.money
+          money
           |> should
           |> accept_mapped_types(sessions, "money")
           |> be_equal([])
@@ -440,7 +449,7 @@ pub fn tests() -> TestSuite {
           "log_sequence_number reads every PostgreSQL type of its mapping",
           fn(sessions) {
             // Act and assert
-            codec.log_sequence_number
+            log_sequence_number
             |> should
             |> accept_mapped_types(sessions, "log_sequence_number")
             |> be_equal([])
@@ -453,7 +462,7 @@ pub fn tests() -> TestSuite {
           "transaction_id reads every PostgreSQL type of its mapping",
           fn(sessions) {
             // Act and assert
-            codec.transaction_id
+            transaction_id
             |> should
             |> accept_mapped_types(sessions, "transaction_id")
             |> be_equal([])
@@ -466,7 +475,7 @@ pub fn tests() -> TestSuite {
           "label_path reads every PostgreSQL type of its mapping",
           fn(sessions) {
             // Act and assert
-            codec.label_path
+            label_path
             |> should
             |> accept_mapped_types(sessions, "label_path")
             |> be_equal([])
@@ -479,7 +488,7 @@ pub fn tests() -> TestSuite {
           "label_path_query reads every PostgreSQL type of its mapping",
           fn(sessions) {
             // Act and assert
-            codec.label_path_query
+            label_path_query
             |> should
             |> accept_mapped_types(sessions, "label_path_query")
             |> be_equal([])
@@ -492,7 +501,7 @@ pub fn tests() -> TestSuite {
           "label_path_text_query reads every PostgreSQL type of its mapping",
           fn(sessions) {
             // Act and assert
-            codec.label_path_text_query
+            label_path_text_query
             |> should
             |> accept_mapped_types(sessions, "label_path_text_query")
             |> be_equal([])
@@ -503,7 +512,7 @@ pub fn tests() -> TestSuite {
         ),
         it("vector reads every PostgreSQL type of its mapping", fn(sessions) {
           // Act and assert
-          codec.vector
+          vector
           |> should
           |> accept_mapped_types(sessions, "vector")
           |> be_equal([])
@@ -513,7 +522,7 @@ pub fn tests() -> TestSuite {
           "half_vector reads every PostgreSQL type of its mapping",
           fn(sessions) {
             // Act and assert
-            codec.half_vector
+            half_vector
             |> should
             |> accept_mapped_types(sessions, "half_vector")
             |> be_equal([])
@@ -526,7 +535,7 @@ pub fn tests() -> TestSuite {
           "sparse_vector reads every PostgreSQL type of its mapping",
           fn(sessions) {
             // Act and assert
-            codec.sparse_vector
+            sparse_vector
             |> should
             |> accept_mapped_types(sessions, "sparse_vector")
             |> be_equal([])

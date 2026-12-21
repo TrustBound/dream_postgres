@@ -9,7 +9,7 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/bit_array.{byte_size, slice}
 import gleam/int.{range}
 import gleam/list.{filter_map, prepend}
-import gleam/pair
+import gleam/pair.{new}
 import gleam/result.{map, unwrap}
 
 /// Cuts the bytes after 0, 1, ... up to all but the last byte, and decodes
@@ -44,7 +44,7 @@ fn cut_error(
 ) -> Result(#(Int, ProtocolError), Nil) {
   let cut = slice(bytes, 0, length) |> unwrap(<<>>)
   decode_error(cut)
-  |> map(pair.new(length, _))
+  |> map(new(length, _))
 }
 
 fn decode_error(bytes: BitArray) -> Result(ProtocolError, Nil) {

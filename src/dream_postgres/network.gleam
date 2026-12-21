@@ -1,10 +1,10 @@
 //// The Gleam values of PostgreSQL's network types: `inet`, `cidr`,
 //// `macaddr` and `macaddr8`.
 
-import gleam/int
-import gleam/list
-import gleam/result
-import gleam/string
+import gleam/int.{base_parse, parse, to_base16, to_string}
+import gleam/list.{drop, first, fold, try_map}
+import gleam/result.{replace_error, try}
+import gleam/string.{contains, join, lowercase, pad_start, split, split_once}
 
 /// An IP address. Each part of `Ipv4` is from 0 to 255, and each part of
 /// `Ipv6` is from 0 to 65535.
@@ -49,54 +49,8 @@ pub fn is_valid(network: IpNetwork) -> Bool {
 
 /// The network of a text such as `10.0.0.0/8`, `::1` or `192.168.0.1`.
 pub fn parse_ip_network(text: String) -> Result(IpNetwork, NotAnIpNetwork) {
-  parse_network(text) |> result.replace_error(NotAnIpNetwork(text))
+  parse_network(text) |> replace_error(NotAnIpNetwork(text))
 }
-
-// PostgreSQL's inet takes no zone index (`fe80::1%eth0`), and OTP's
-// parser does, so a `%` is refused here.
-fn parse_network(text: String) -> Result(IpNetwork, Nil) {
-  case string.contains(text, "%") {
-    True -> Error(Nil)
-    False -> parse_network_text(text)
-  }
-}
-
-fn parse_network_text(text: String) -> Result(IpNetwork, Nil) {
-  case string.split_once(text, "/") {
-    Ok(#(address_text, length_text)) -> {
-      use address <- result.try(parse_address(address_text))
-      use length <- result.try(int.parse(length_text))
-      checked_network(
-        IpNetwork(address: address, prefix_length: length),
-        length_text,
-      )
-    }
-    Error(Nil) ->
-      parse_address(text)
-      |> result.map(fn(address) {
-        IpNetwork(
-          address: address,
-          prefix_length: get_full_prefix_length(address),
-        )
-      })
-  }
-}
-
-fn checked_network(
-  network: IpNetwork,
-  length_text: String,
-) -> Result(IpNetwork, Nil) {
-  case
-    int.to_string(network.prefix_length) == length_text
-    && valid_ip_network(network)
-  {
-    True -> Ok(network)
-    False -> Error(Nil)
-  }
-}
-
-@external(erlang, "dream_postgres_network_ffi", "parse_address")
-fn parse_address(text: String) -> Result(IpAddress, Nil)
 
 /// The text of a network, as PostgreSQL writes an `inet` value: the
 /// address alone when the prefix is the full length.
@@ -104,7 +58,7 @@ pub fn ip_network_to_string(value: IpNetwork) -> String {
   let address = ip_address_to_string(value.address)
   case value.prefix_length == get_full_prefix_length(value.address) {
     True -> address
-    False -> address <> "/" <> int.to_string(value.prefix_length)
+    False -> address <> "/" <> to_string(value.prefix_length)
   }
 }
 
@@ -114,7 +68,7 @@ pub fn ip_network_to_string(value: IpNetwork) -> String {
 /// `::ffff:1.2.3.4`.
 pub fn ip_address_to_string(address: IpAddress) -> String {
   case address {
-    Ipv4(a, b, c, d) -> string.join(list.map([a, b, c, d], int.to_string), ".")
+    Ipv4(a, b, c, d) -> join(list.map([a, b, c, d], to_string), ".")
     Ipv6(a, b, c, d, e, f, g, h) -> ipv6_text([a, b, c, d, e, f, g, h])
   }
 }
@@ -141,6 +95,93 @@ pub fn get_full_prefix_length(address: IpAddress) -> Int {
   }
 }
 
+/// The MAC address of 6 or 8 bytes.
+pub fn bit_array_to_mac_address(
+  bytes: BitArray,
+) -> Result(MacAddress, NotAMacAddress) {
+  case bytes {
+    <<a, b, c, d, e, f>> -> Ok(MacAddress6(a, b, c, d, e, f))
+    <<a, b, c, d, e, f, g, h>> -> Ok(MacAddress8(a, b, c, d, e, f, g, h))
+    _ -> Error(NotAMacAddress)
+  }
+}
+
+/// The 6 or 8 bytes of a MAC address.
+pub fn mac_address_to_bit_array(value: MacAddress) -> BitArray {
+  case value {
+    MacAddress6(a, b, c, d, e, f) -> <<a, b, c, d, e, f>>
+    MacAddress8(a, b, c, d, e, f, g, h) -> <<a, b, c, d, e, f, g, h>>
+  }
+}
+
+/// The MAC address of a text such as `08:00:2b:01:02:03` or
+/// `08-00-2b-01-02-03-04-05`.
+pub fn parse_mac_address(text: String) -> Result(MacAddress, NotAMacAddress) {
+  let separator = case contains(text, "-") {
+    True -> "-"
+    False -> ":"
+  }
+  split(text, separator)
+  |> try_map(hex_byte)
+  |> replace_error(NotAMacAddress)
+  |> try(fn(bytes) {
+    fold(bytes, <<>>, fn(all, byte) { <<all:bits, byte>> })
+    |> bit_array_to_mac_address
+  })
+}
+
+/// The text of a MAC address, as PostgreSQL writes it: `08:00:2b:01:02:03`.
+pub fn mac_address_to_string(value: MacAddress) -> String {
+  bytes_of(mac_address_to_bit_array(value))
+  |> list.map(hex_text)
+  |> join(":")
+}
+
+// PostgreSQL's inet takes no zone index (`fe80::1%eth0`), and OTP's
+// parser does, so a `%` is refused here.
+fn parse_network(text: String) -> Result(IpNetwork, Nil) {
+  case contains(text, "%") {
+    True -> Error(Nil)
+    False -> parse_network_text(text)
+  }
+}
+
+fn parse_network_text(text: String) -> Result(IpNetwork, Nil) {
+  case split_once(text, "/") {
+    Ok(#(address_text, length_text)) -> {
+      use address <- try(parse_address(address_text))
+      use length <- try(parse(length_text))
+      checked_network(
+        IpNetwork(address: address, prefix_length: length),
+        length_text,
+      )
+    }
+    Error(Nil) ->
+      parse_address(text)
+      |> result.map(fn(address) {
+        IpNetwork(
+          address: address,
+          prefix_length: get_full_prefix_length(address),
+        )
+      })
+  }
+}
+
+fn checked_network(
+  network: IpNetwork,
+  length_text: String,
+) -> Result(IpNetwork, Nil) {
+  case
+    to_string(network.prefix_length) == length_text && valid_ip_network(network)
+  {
+    True -> Ok(network)
+    False -> Error(Nil)
+  }
+}
+
+@external(erlang, "dream_postgres_network_ffi", "parse_address")
+fn parse_address(text: String) -> Result(IpAddress, Nil)
+
 fn valid_ip_network(value: IpNetwork) -> Bool {
   case value.address {
     Ipv4(a, b, c, d) ->
@@ -165,8 +206,7 @@ fn ipv6_text(parts: List(Int)) -> String {
   let ipv4_end =
     start == 0
     && {
-      length == 6
-      || { length == 5 && list.drop(parts, 5) |> list.first == Ok(0xffff) }
+      length == 6 || { length == 5 && drop(parts, 5) |> first == Ok(0xffff) }
     }
   let text = ipv6_parts_text(parts, 0, start, length, ipv4_end, "")
   case length > 0 && start + length == 8 {
@@ -250,72 +290,29 @@ fn ipv6_parts_text(
     [high, low] if index == 6 && ipv4_end ->
       text
       <> ":"
-      <> string.join(
-        list.map([high / 256, high % 256, low / 256, low % 256], int.to_string),
+      <> join(
+        list.map([high / 256, high % 256, low / 256, low % 256], to_string),
         ".",
       )
     [part, ..rest] -> {
-      let text =
-        text <> part_separator(index) <> string.lowercase(int.to_base16(part))
+      let text = text <> part_separator(index) <> lowercase(to_base16(part))
       ipv6_parts_text(rest, index + 1, start, length, ipv4_end, text)
     }
   }
 }
 
-/// The MAC address of 6 or 8 bytes.
-pub fn bit_array_to_mac_address(
-  bytes: BitArray,
-) -> Result(MacAddress, NotAMacAddress) {
-  case bytes {
-    <<a, b, c, d, e, f>> -> Ok(MacAddress6(a, b, c, d, e, f))
-    <<a, b, c, d, e, f, g, h>> -> Ok(MacAddress8(a, b, c, d, e, f, g, h))
-    _ -> Error(NotAMacAddress)
-  }
-}
-
-/// The 6 or 8 bytes of a MAC address.
-pub fn mac_address_to_bit_array(value: MacAddress) -> BitArray {
-  case value {
-    MacAddress6(a, b, c, d, e, f) -> <<a, b, c, d, e, f>>
-    MacAddress8(a, b, c, d, e, f, g, h) -> <<a, b, c, d, e, f, g, h>>
-  }
-}
-
-/// The MAC address of a text such as `08:00:2b:01:02:03` or
-/// `08-00-2b-01-02-03-04-05`.
-pub fn parse_mac_address(text: String) -> Result(MacAddress, NotAMacAddress) {
-  let separator = case string.contains(text, "-") {
-    True -> "-"
-    False -> ":"
-  }
-  string.split(text, separator)
-  |> list.try_map(hex_byte)
-  |> result.replace_error(NotAMacAddress)
-  |> result.try(fn(bytes) {
-    list.fold(bytes, <<>>, fn(all, byte) { <<all:bits, byte>> })
-    |> bit_array_to_mac_address
-  })
-}
-
 fn hex_byte(text: String) -> Result(Int, Nil) {
-  use byte <- result.try(int.base_parse(text, 16))
-  case string.lowercase(text) == hex_text(byte) {
+  use byte <- try(base_parse(text, 16))
+  case lowercase(text) == hex_text(byte) {
     True -> Ok(byte)
     False -> Error(Nil)
   }
 }
 
 fn hex_text(byte: Int) -> String {
-  int.to_base16(byte)
-  |> string.lowercase
-  |> string.pad_start(to: 2, with: "0")
-}
-
-/// The text of a MAC address, as PostgreSQL writes it: `08:00:2b:01:02:03`.
-pub fn mac_address_to_string(value: MacAddress) -> String {
-  bytes_of(mac_address_to_bit_array(value))
-  |> list.map(hex_text)
-  |> string.join(":")
+  to_base16(byte)
+  |> lowercase
+  |> pad_start(to: 2, with: "0")
 }
 
 fn bytes_of(bytes: BitArray) -> List(Int) {

@@ -2,8 +2,8 @@
 //// element type: `int4range`, `daterange`, `tstzrange` and a range type
 //// that an app makes.
 
-import gleam/list
-import gleam/string
+import gleam/list.{any, contains}
+import gleam/string.{replace, to_utf_codepoints, utf_codepoint_to_int}
 
 /// One end of a range.
 pub type Bound(a) {
@@ -65,7 +65,7 @@ fn upper_bound_text(
 }
 
 fn bound_value_text(text: String) -> String {
-  case text == "" || list.any(string.to_utf_codepoints(text), needs_quotes) {
+  case text == "" || any(to_utf_codepoints(text), needs_quotes) {
     True -> "\"" <> doubled_quotes_and_backslashes(text) <> "\""
     False -> text
   }
@@ -73,15 +73,15 @@ fn bound_value_text(text: String) -> String {
 
 fn doubled_quotes_and_backslashes(text: String) -> String {
   text
-  |> string.replace("\\", "\\\\")
-  |> string.replace("\"", "\"\"")
+  |> replace("\\", "\\\\")
+  |> replace("\"", "\"\"")
 }
 
 // The characters that make PostgreSQL quote a bound: the quote, the
 // backslash, the brackets, the comma and white space.
 fn needs_quotes(character: UtfCodepoint) -> Bool {
-  list.contains(
+  contains(
     [34, 92, 40, 41, 91, 93, 44, 32, 9, 10, 11, 12, 13],
-    string.utf_codepoint_to_int(character),
+    utf_codepoint_to_int(character),
   )
 }

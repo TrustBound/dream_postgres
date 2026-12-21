@@ -1,12 +1,12 @@
 //// Rows of a users table `(id int4, email text)` for the COPY tests, with
 //// the functions that write and read them.
 
-import dream_postgres/codec.{type Codec, type Field}
+import dream_postgres/codec.{type Codec, type Field, custom, field, nullable}
 import dream_postgres/row.{type Row, column, row, single}
-import gleam/int
-import gleam/list
+import gleam/int.{parse, range, to_string}
+import gleam/list.{prepend}
 import gleam/option.{type Option, None, Some}
-import gleam/result
+import gleam/result.{replace_error}
 
 /// A user: its id, and its email, which can be NULL.
 pub type User {
@@ -38,8 +38,8 @@ pub fn users() -> List(User) {
 /// ```
 pub fn user_fields(user: User) -> List(Field) {
   [
-    codec.field(codec.int, user.id),
-    codec.field(codec.nullable(codec.text), user.email),
+    field(codec.int, user.id),
+    field(nullable(codec.text), user.email),
   ]
 }
 
@@ -52,7 +52,7 @@ pub fn user_fields(user: User) -> List(Field) {
 /// ```
 pub fn user_row() -> Row(User) {
   use id <- column(codec.int)
-  use email <- column(codec.nullable(codec.text))
+  use email <- column(nullable(codec.text))
   row(User(id:, email:))
 }
 
@@ -65,7 +65,7 @@ pub fn user_row() -> Row(User) {
 /// // -> [1, 2, 3]
 /// ```
 pub fn ids(count: Int) -> List(Int) {
-  int.range(from: count, to: 0, with: [], run: list.prepend)
+  range(from: count, to: 0, with: [], run: prepend)
 }
 
 /// The field of an id, for the column `id int4`.
@@ -77,7 +77,7 @@ pub fn ids(count: Int) -> List(Int) {
 /// // -> [codec.field(codec.int, 7)]
 /// ```
 pub fn id_fields(id: Int) -> List(Field) {
-  [codec.field(codec.int, id)]
+  [field(codec.int, id)]
 }
 
 /// The field of an id with the text codec, which does not take an `int4`
@@ -90,7 +90,7 @@ pub fn id_fields(id: Int) -> List(Field) {
 /// // -> [codec.field(codec.text, "7")]
 /// ```
 pub fn text_id_fields(id: Int) -> List(Field) {
-  [codec.field(codec.text, int.to_string(id))]
+  [field(codec.text, to_string(id))]
 }
 
 /// The field of an id with `custom_int4`, a codec in the text format.
@@ -102,7 +102,7 @@ pub fn text_id_fields(id: Int) -> List(Field) {
 /// // -> [codec.field(copy_users.custom_int4(), 7)]
 /// ```
 pub fn custom_id_fields(id: Int) -> List(Field) {
-  [codec.field(custom_int4(), id)]
+  [field(custom_int4(), id)]
 }
 
 /// A reader of one column with `custom_int4`.
@@ -124,14 +124,14 @@ pub fn custom_int4_row() -> Row(Int) {
 /// codec.field(copy_users.custom_int4(), 7)
 /// ```
 pub fn custom_int4() -> Codec(Int) {
-  codec.custom(
+  custom(
     type_name: "int4",
-    to_text: int.to_string,
+    to_text: to_string,
     from_text: parse_int,
     placeholder: 0,
   )
 }
 
 fn parse_int(text: String) -> Result(Int, String) {
-  int.parse(text) |> result.replace_error(text <> " is not an integer")
+  parse(text) |> replace_error(text <> " is not an integer")
 }

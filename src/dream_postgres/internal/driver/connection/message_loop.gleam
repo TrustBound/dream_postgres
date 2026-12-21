@@ -32,42 +32,38 @@ import dream_postgres/internal/driver/encode
 import dream_postgres/internal/driver/transaction.{
   aborting_error, transaction_status as tracked_status,
 }
-import dream_postgres/internal/driver/transport
-import gleam/option.{type Option, None, Some}
-import gleam/otp/actor
+import dream_postgres/internal/driver/transport.{type Connection, close, send}
+import gleam/option.{type Option, None, Some, map}
+import gleam/otp/actor.{type Next, continue, stop}
 
 pub fn handle_message(
   state: State(text),
   message: Message(text),
-) -> actor.Next(State(text), Message(text)) {
+) -> Next(State(text), Message(text)) {
   case message {
     Request(request:, deadline:) ->
-      actor.continue(new_request(state, request, deadline))
-    DeadlineReached(id:) -> actor.continue(deadline_reached(state, id))
+      continue(new_request(state, request, deadline))
+    DeadlineReached(id:) -> continue(deadline_reached(state, id))
     CancelFinished(id:, result: cancel_result) ->
-      actor.continue(cancel_finished(state, id, cancel_result))
-    CancelOver(id:) -> actor.continue(cancel_over(state, id))
+      continue(cancel_finished(state, id, cancel_result))
+    CancelOver(id:) -> continue(cancel_over(state, id))
     SnapshotRequest(reply_to) -> {
       reply(reply_to, snapshot_of(state))
-      actor.continue(state)
+      continue(state)
     }
     StopRequest(reply_to) -> stop_process(state, Some(reply_to))
     ExitSignal(_exit) -> stop_process(state, None)
     SocketMessage(socket_message) ->
-      actor.continue(socket_message_received(state, socket_message))
+      continue(socket_message_received(state, socket_message))
     ReconnectNow(attempt:, previous_wait_milliseconds:) ->
-      actor.continue(reconnect(state, attempt, previous_wait_milliseconds))
+      continue(reconnect(state, attempt, previous_wait_milliseconds))
     SendChunk(id:, chunk:, reply: reply_to) ->
-      actor.continue(chunk_received(state, id, chunk, reply_to))
-    CopyNotice(id:, notice:) -> actor.continue(copy_notice(state, id, notice))
-    CallerDown(down:) -> actor.continue(caller_down(state, down))
+      continue(chunk_received(state, id, chunk, reply_to))
+    CopyNotice(id:, notice:) -> continue(copy_notice(state, id, notice))
+    CallerDown(down:) -> continue(caller_down(state, down))
     OpenRequest(reply_to) -> open_first(state, reply_to)
     OpenAttempt(attempt:, previous_wait_milliseconds:) ->
-      actor.continue(attempt_first_open(
-        state,
-        attempt,
-        previous_wait_milliseconds,
-      ))
+      continue(attempt_first_open(state, attempt, previous_wait_milliseconds))
   }
 }
 
@@ -84,20 +80,20 @@ fn snapshot_of(state: State(text)) -> Snapshot(text) {
 fn stop_process(
   state: State(text),
   reply_to: Option(ReplyTo(Nil)),
-) -> actor.Next(State(text), Message(text)) {
+) -> Next(State(text), Message(text)) {
   case state.link {
     Open(socket:, ..) -> terminate(socket)
     Lost(..) -> Nil
   }
-  option.map(reply_to, reply(_, Nil))
-  actor.stop()
+  map(reply_to, reply(_, Nil))
+  stop()
 }
 
 /// Sends Terminate and closes the socket. A socket that cannot take the
 /// Terminate is broken already, so closing it is all that is left to do.
-fn terminate(socket: transport.Connection) -> Nil {
-  case transport.send(socket, encode.terminate()) {
-    Ok(Nil) | Error(_broken) -> transport.close(socket)
+fn terminate(socket: Connection) -> Nil {
+  case send(socket, encode.terminate()) {
+    Ok(Nil) | Error(_broken) -> close(socket)
   }
 }
 

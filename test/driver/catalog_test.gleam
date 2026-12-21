@@ -11,17 +11,17 @@
 
 import dream_postgres/internal/driver/catalog.{
   type CatalogError, type CatalogEvent, CatalogProcessDown, LoadStarted,
-  UnknownType, supervised,
+  UnknownType, describe_underlying, supervised,
 }
 import dream_postgres/internal/driver/connection.{stop}
 import dream_postgres/internal/driver/connection/extended_query.{run}
-import dream_postgres/internal/driver/connection/statement as connection_statement
+import dream_postgres/internal/driver/connection/statement.{statement}
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/raw.{
   type TypeDescription, Array, Base, Composite, Domain, Enum, Multirange, Pseudo,
   Range, TypeDescription,
 }
-import dream_test/context
+import dream_test/context.{value}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit_context.{after_each, before_each, describe, group, it}
@@ -41,7 +41,7 @@ import driver/servers.{type Server, driver_servers, first_driver_server}
 import gleam/int.{to_string}
 import gleam/list.{flatten, map}
 import gleam/option.{None}
-import gleam/otp/static_supervisor
+import gleam/otp/static_supervisor.{OneForOne, add, new, start}
 import gleam/result.{map_error, try}
 import gleam/string.{inspect}
 import matchers/extract_fixed_statement_refusal_code.{
@@ -312,7 +312,7 @@ fn domain_tests() {
         fn(session: CatalogSession) {
           // Act
           let description =
-            catalog.describe_underlying(
+            describe_underlying(
               session.catalog,
               session.connection,
               session.type_id,
@@ -340,7 +340,7 @@ fn domain_tests() {
         fn(session: CatalogSession) {
           // Act
           let description =
-            catalog.describe_underlying(
+            describe_underlying(
               session.catalog,
               session.connection,
               session.type_id,
@@ -548,13 +548,7 @@ fn failed_load_tests() {
       fn(session: CatalogSession) {
         // Act
         let division =
-          run(
-            session.connection,
-            connection_statement.statement("SELECT 1/0"),
-            [],
-            [],
-            Within(5000),
-          )
+          run(session.connection, statement("SELECT 1/0"), [], [], Within(5000))
 
         // Assert
         division
@@ -976,16 +970,15 @@ fn known_type_during_load_tests() -> TestSuite {
 // As a child of a supervisor --------------------------------------------------
 
 fn supervisor_tests() -> TestSuite {
-  describe("as a child of a supervisor", context.value(Nil), [
+  describe("as a child of a supervisor", value(Nil), [
     it("starts as a child of a supervisor", fn(_nothing) {
       // Arrange
       let supervisor =
-        static_supervisor.new(static_supervisor.OneForOne)
-        |> static_supervisor.add(supervised(None))
+        new(OneForOne)
+        |> add(supervised(None))
 
       // Act
-      let started =
-        start_in_ended_owner(fn() { static_supervisor.start(supervisor) })
+      let started = start_in_ended_owner(fn() { start(supervisor) })
 
       // Assert
       started

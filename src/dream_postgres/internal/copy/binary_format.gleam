@@ -14,12 +14,12 @@ import dream_postgres/error.{
   UnsupportedCopyFlags,
 }
 import dream_postgres/raw.{type Cell, Binary, Null}
-import gleam/bit_array
-import gleam/int
-import gleam/list
+import gleam/bit_array.{byte_size, slice}
+import gleam/int.{bitwise_and, min}
+import gleam/list.{fold, map, reverse}
 import gleam/option.{type Option, None, Some}
-import gleam/result
-import gleam/string
+import gleam/result.{try}
+import gleam/string.{join, replace}
 
 const signature = <<"PGCOPY\n":utf8, 0xFF, "\r\n":utf8, 0>>
 
@@ -33,12 +33,12 @@ const critical_flags = 0x1FFFF
 /// double quote in it doubled. The name is taken as it is, with its case,
 /// its spaces and its dots.
 pub fn quote_identifier(name: String) -> String {
-  "\"" <> string.replace(name, "\"", "\"\"") <> "\""
+  "\"" <> replace(name, "\"", "\"\"") <> "\""
 }
 
 /// The quoted names, separated by commas.
 pub fn quote_identifiers(names: List(String)) -> String {
-  names |> list.map(quote_identifier) |> string.join(", ")
+  names |> map(quote_identifier) |> join(", ")
 }
 
 // --- Writing -----------------------------------------------------------------
@@ -55,14 +55,14 @@ pub fn trailer() -> BitArray {
 
 /// One tuple: the bytes of each field in order, or `None` for NULL.
 pub fn encode_tuple(fields: List(Option(BitArray))) -> BitArray {
-  list.fold(fields, <<{ list.length(fields) }:size(16)>>, encode_field)
+  fold(fields, <<{ list.length(fields) }:size(16)>>, encode_field)
 }
 
 fn encode_field(tuple: BitArray, field: Option(BitArray)) -> BitArray {
   case field {
     Some(bytes) -> <<
       tuple:bits,
-      { bit_array.byte_size(bytes) }:size(32),
+      { byte_size(bytes) }:size(32),
       bytes:bits,
     >>
     None -> <<tuple:bits, -1:size(32)>>
@@ -127,9 +127,9 @@ fn read_parts(
 ) -> Result(#(StreamReader, List(List(Cell))), CopyStreamFault) {
   case stage {
     AwaitingHeader ->
-      parse_header(buffer) |> result.try(next_part(_, stage, buffer, tuples))
+      parse_header(buffer) |> try(next_part(_, stage, buffer, tuples))
     ReadingTuples ->
-      parse_tuple(buffer) |> result.try(next_part(_, stage, buffer, tuples))
+      parse_tuple(buffer) |> try(next_part(_, stage, buffer, tuples))
     Ended -> after_trailer(buffer, tuples)
   }
 }
@@ -147,7 +147,7 @@ fn next_part(
     Complete(part: TuplePart(cells:), rest:) ->
       read_parts(ReadingTuples, rest, [cells, ..tuples])
     Complete(part: TrailerPart, rest:) -> read_parts(Ended, rest, tuples)
-    Incomplete -> Ok(#(StreamReader(stage:, buffer:), list.reverse(tuples)))
+    Incomplete -> Ok(#(StreamReader(stage:, buffer:), reverse(tuples)))
   }
 }
 
@@ -156,7 +156,7 @@ fn after_trailer(
   tuples: List(List(Cell)),
 ) -> Result(#(StreamReader, List(List(Cell))), CopyStreamFault) {
   case buffer {
-    <<>> -> Ok(#(StreamReader(stage: Ended, buffer:), list.reverse(tuples)))
+    <<>> -> Ok(#(StreamReader(stage: Ended, buffer:), reverse(tuples)))
     _ -> Error(BytesAfterCopyTrailer)
   }
 }
@@ -178,7 +178,7 @@ fn parse_header(buffer: BitArray) -> Result(Parsed, CopyStreamFault) {
 }
 
 fn check_flags(flags: Int, rest: BitArray) -> Result(Parsed, CopyStreamFault) {
-  case int.bitwise_and(flags, critical_flags) {
+  case bitwise_and(flags, critical_flags) {
     0 -> Ok(Complete(part: HeaderPart, rest:))
     _ -> Error(UnsupportedCopyFlags(flags:))
   }
@@ -187,9 +187,8 @@ fn check_flags(flags: Int, rest: BitArray) -> Result(Parsed, CopyStreamFault) {
 // Too few bytes for the whole header: valid while the bytes so far agree
 // with the signature.
 fn partial_header(buffer: BitArray) -> Result(Parsed, CopyStreamFault) {
-  let size =
-    int.min(bit_array.byte_size(buffer), bit_array.byte_size(signature))
-  case bit_array.slice(buffer, 0, size) == bit_array.slice(signature, 0, size) {
+  let size = min(byte_size(buffer), byte_size(signature))
+  case slice(buffer, 0, size) == slice(signature, 0, size) {
     True -> Ok(Incomplete)
     False -> Error(InvalidCopySignature)
   }
@@ -213,7 +212,7 @@ fn parse_fields(
   cells: List(Cell),
 ) -> Result(Parsed, CopyStreamFault) {
   case remaining, buffer {
-    0, _ -> Ok(Complete(part: TuplePart(list.reverse(cells)), rest: buffer))
+    0, _ -> Ok(Complete(part: TuplePart(reverse(cells)), rest: buffer))
     _, <<-1:signed-size(32), rest:bits>> ->
       parse_fields(rest, remaining - 1, [Null, ..cells])
     _, <<length:signed-size(32), _rest:bits>> if length < -1 ->

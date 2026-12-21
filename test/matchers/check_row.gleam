@@ -3,10 +3,12 @@
 
 import dream_postgres/error.{type Reason}
 import dream_postgres/internal/driver/message.{type Format}
-import dream_postgres/internal/row/reader.{type DescribedColumn}
+import dream_postgres/internal/row/reader.{
+  type DescribedColumn, check, result_formats,
+}
 import dream_postgres/row.{type Row, row_to_hidden}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
-import fixtures/type_catalog
+import fixtures/type_catalog.{lookup}
 import gleam/result
 
 /// Check the reader against `columns`, with the types of the test catalog
@@ -31,8 +33,8 @@ pub fn check_row(
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(row_reader) ->
       MatchOk(
-        reader.check(row_to_hidden(row_reader), columns, type_catalog.lookup)
-        |> result.map(reader.result_formats),
+        check(row_to_hidden(row_reader), columns, lookup)
+        |> result.map(result_formats),
       )
   }
 }

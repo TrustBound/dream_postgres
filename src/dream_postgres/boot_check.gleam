@@ -2,29 +2,33 @@
 
 import dream_errors.{type Error}
 import dream_postgres/codec.{array, text}
-import dream_postgres/error.{type PostgresError}
-import dream_postgres/internal/driver/crypto
+import dream_postgres/error.{
+  type PostgresError, NoDatabaseToVerify, SchemaChanged,
+}
+import dream_postgres/internal/driver/crypto.{Sha256}
 import dream_postgres/internal/error/failure.{failure}
 import dream_postgres/internal/pool/connection_state.{
   type HeldConnection, hold, lowest_layer,
 }
-import dream_postgres/internal/query/runner
+import dream_postgres/internal/query/runner.{
+  type Executor, AnsweringLayer, DatabaseLayer, check_command, check_rows,
+}
 import dream_postgres/pool.{type Connection, connection_to_hidden}
 import dream_postgres/query.{
   type Query, named, one, parameter, query, query_to_hidden,
 }
 import dream_postgres/row.{type Row, row_to_hidden, single}
-import gleam/bit_array
-import gleam/list
+import gleam/bit_array.{base16_encode, from_string}
+import gleam/list.{filter_map, flatten, reverse}
 import gleam/option.{None}
-import gleam/result
-import gleam/string
+import gleam/result.{partition}
+import gleam/string.{lowercase}
 
 /// A query and how its rows are read, for `verify_queries`. Make one with
 /// `query_check` for a query whose rows are read, or `command_check` for a
 /// command whose rows are not read.
 pub opaque type QueryCheck {
-  QueryCheck(check: fn(runner.Executor) -> Result(Nil, Error(PostgresError)))
+  QueryCheck(check: fn(Executor) -> Result(Nil, Error(PostgresError)))
 }
 
 /// The check of a query whose rows `reader` reads, as `all`, `one` and
@@ -62,11 +66,7 @@ pub opaque type QueryCheck {
 /// }
 /// ```
 pub fn query_check(query: Query, reader: Row(a)) -> QueryCheck {
-  QueryCheck(check: runner.check_rows(
-    query_to_hidden(query),
-    row_to_hidden(reader),
-    _,
-  ))
+  QueryCheck(check: check_rows(query_to_hidden(query), row_to_hidden(reader), _))
 }
 
 /// The check of a command whose rows are not read, as `affected` runs it.
@@ -99,7 +99,7 @@ pub fn query_check(query: Query, reader: Row(a)) -> QueryCheck {
 /// }
 /// ```
 pub fn command_check(query: Query) -> QueryCheck {
-  QueryCheck(check: runner.check_command(query_to_hidden(query), _))
+  QueryCheck(check: check_command(query_to_hidden(query), _))
 }
 
 /// Checks each query against the live database, as a run of the query
@@ -142,10 +142,7 @@ pub fn verify_queries(
   checks: List(List(QueryCheck)),
 ) -> Result(Nil, List(Error(PostgresError))) {
   case
-    hold(connection_to_hidden(connection), check_on_held(
-      _,
-      list.flatten(checks),
-    ))
+    hold(connection_to_hidden(connection), check_on_held(_, flatten(checks)))
   {
     Ok(outcome) -> outcome
     Error(reason) -> Error([failure(None, None, reason)])
@@ -157,23 +154,22 @@ fn check_on_held(
   checks: List(QueryCheck),
 ) -> Result(Nil, List(Error(PostgresError))) {
   case lowest_layer(held) {
-    runner.DatabaseLayer(executor:) -> check_each(checks, executor)
-    runner.AnsweringLayer(..) ->
-      Error([failure(None, None, error.NoDatabaseToVerify)])
+    DatabaseLayer(executor:) -> check_each(checks, executor)
+    AnsweringLayer(..) -> Error([failure(None, None, NoDatabaseToVerify)])
   }
 }
 
 fn check_each(
   checks: List(QueryCheck),
-  executor: runner.Executor,
+  executor: Executor,
 ) -> Result(Nil, List(Error(PostgresError))) {
   let #(_passed, failures) =
     checks
     |> list.map(fn(query_check) { query_check.check(executor) })
-    |> result.partition
+    |> partition
   case failures {
     [] -> Ok(Nil)
-    _ -> Error(list.reverse(failures))
+    _ -> Error(reverse(failures))
   }
 }
 
@@ -255,7 +251,7 @@ pub fn check_schema(
   connection: Connection,
   fingerprints: List(SchemaFingerprint),
 ) -> Result(Nil, List(Error(PostgresError))) {
-  case list.filter_map(fingerprints, schema_problem(connection, _)) {
+  case filter_map(fingerprints, schema_problem(connection, _)) {
     [] -> Ok(Nil)
     problems -> Error(problems)
   }
@@ -271,7 +267,7 @@ fn schema_problem(
       Ok(failure(
         None,
         None,
-        error.SchemaChanged(
+        SchemaChanged(
           module: expected.module,
           tables: expected.tables,
           types: expected.types,
@@ -282,9 +278,9 @@ fn schema_problem(
 }
 
 fn sha256_hex(canonical: String) -> String {
-  crypto.hash(crypto.Sha256, bit_array.from_string(canonical))
-  |> bit_array.base16_encode
-  |> string.lowercase
+  crypto.hash(Sha256, from_string(canonical))
+  |> base16_encode
+  |> lowercase
 }
 
 /// The canonical text of the catalog facts of the tables of `$1` and the

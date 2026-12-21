@@ -6,7 +6,7 @@
 
 import dream_postgres/internal/codec/codec_type.{
   type Codec, type Origin, type ReadIssue, ListOrigin, NotSameType, accepts,
-  coerce, decode, encode, new,
+  coerce, decode, encode, format, gleam_type, name, new, read, wrapped_reading,
 }
 import dream_postgres/internal/codec/value_reading.{
   type DecodeIssue, type TypeLookup, Malformed, NullValue, utf8_bytes,
@@ -16,26 +16,26 @@ import dream_postgres/raw.{
   type Cell, type TypeDescription, Array, Base, Binary, Composite, Domain, Enum,
   Multirange, Null, Pseudo, Range, Text,
 }
-import gleam/bit_array
+import gleam/bit_array.{append, byte_size, concat, from_string}
 import gleam/dynamic.{type Dynamic}
-import gleam/int
-import gleam/list
+import gleam/int.{to_string}
+import gleam/list.{contains, fold, intersperse, map, reverse, try_map}
 import gleam/option.{type Option, None, Some}
-import gleam/result
-import gleam/string
+import gleam/result.{map_error, replace_error, try}
+import gleam/string.{drop_end, ends_with, to_graphemes, trim}
 
 /// The codec of an array whose elements have the codec `element`.
 pub fn array(element: Codec(a)) -> Codec(List(a)) {
   new(
-    name: "array of " <> codec_type.name(element),
-    gleam_type: "List(" <> codec_type.gleam_type(element) <> ")",
-    format: codec_type.format(element),
+    name: "array of " <> name(element),
+    gleam_type: "List(" <> gleam_type(element) <> ")",
+    format: format(element),
     accepts: fn(description, lookup) {
       array_accepts(element, description, lookup)
     },
     encode: fn(values, description, lookup) {
-      use element_type <- result.try(array_element_type(description, lookup))
-      case codec_type.format(element) {
+      use element_type <- try(array_element_type(description, lookup))
+      case format(element) {
         BinaryFormat ->
           encode_binary_array(
             element,
@@ -48,9 +48,9 @@ pub fn array(element: Codec(a)) -> Codec(List(a)) {
       }
     },
     decode: fn(value, description, lookup) {
-      use element_type <- result.try(
+      use element_type <- try(
         array_element_type(description, lookup)
-        |> result.map_error(Malformed),
+        |> map_error(Malformed),
       )
       case value {
         Null -> Error(NullValue)
@@ -60,11 +60,9 @@ pub fn array(element: Codec(a)) -> Codec(List(a)) {
       }
     },
     placeholder: [],
-    reading: codec_type.wrapped_reading(
-      element,
-      ListOrigin,
-      fn(content, origin) { read_array(element, content, origin) },
-    ),
+    reading: wrapped_reading(element, ListOrigin, fn(content, origin) {
+      read_array(element, content, origin)
+    }),
   )
 }
 
@@ -76,7 +74,7 @@ fn read_array(
   case origin {
     ListOrigin(element: element_origin) ->
       coerce(content)
-      |> list.try_map(codec_type.read(element, _, element_origin))
+      |> try_map(read(element, _, element_origin))
     _ -> Error(NotSameType)
   }
 }
@@ -117,8 +115,8 @@ fn array_element_type(
   case description.kind {
     Array(element_type_id:) ->
       lookup(element_type_id)
-      |> result.replace_error(
-        "the element type " <> int.to_string(element_type_id) <> " is unknown",
+      |> replace_error(
+        "the element type " <> to_string(element_type_id) <> " is unknown",
       )
     Base
     | Enum(..)
@@ -142,16 +140,14 @@ fn encode_binary_array(
   element_type: TypeDescription,
   lookup: TypeLookup,
 ) -> Result(Cell, String) {
-  use cells <- result.try(
-    list.try_map(values, fn(value) {
-      encode(element, value, element_type, lookup)
-    }),
+  use cells <- try(
+    try_map(values, fn(value) { encode(element, value, element_type, lookup) }),
   )
-  let has_null = case list.contains(cells, Null) {
+  let has_null = case contains(cells, Null) {
     True -> 1
     False -> 0
   }
-  use lower_bound <- result.try(lower_bound(array_type, cells, has_null))
+  use lower_bound <- try(lower_bound(array_type, cells, has_null))
   let header = case cells {
     [] -> <<0:size(32), 0:size(32), element_type.id:size(32)>>
     _ -> <<
@@ -164,8 +160,8 @@ fn encode_binary_array(
   }
   Ok(
     Binary(
-      list.fold(cells, header, fn(bytes, cell) {
-        bit_array.append(bytes, binary_element(cell))
+      fold(cells, header, fn(bytes, cell) {
+        append(bytes, binary_element(cell))
       }),
     ),
   )
@@ -197,7 +193,7 @@ fn binary_element(cell: Cell) -> BitArray {
   case cell {
     Null -> <<-1:size(32)>>
     Binary(bytes:) | Text(bytes:) -> <<
-      { bit_array.byte_size(bytes) }:size(32),
+      { byte_size(bytes) }:size(32),
       bytes:bits,
     >>
   }
@@ -223,7 +219,7 @@ fn decode_binary_array(
     <<dimensions:size(32), _:bits>> ->
       Error(Malformed(
         "the array has "
-        <> int.to_string(dimensions)
+        <> to_string(dimensions)
         <> " dimensions, and a List holds one",
       ))
     _ -> Error(Malformed("the array's header is cut short"))
@@ -239,7 +235,7 @@ fn decode_binary_elements(
   decoded: List(a),
 ) -> Result(List(a), DecodeIssue) {
   case remaining, bytes {
-    0, <<>> -> Ok(list.reverse(decoded))
+    0, <<>> -> Ok(reverse(decoded))
     0, _ -> Error(Malformed("the array has bytes after its last element"))
     _, <<-1:signed-size(32), rest:bits>> ->
       decode_binary_element(
@@ -274,7 +270,7 @@ fn decode_binary_element(
   lookup: TypeLookup,
   decoded: List(a),
 ) -> Result(List(a), DecodeIssue) {
-  use value <- result.try(decode(element, cell, element_type, lookup))
+  use value <- try(decode(element, cell, element_type, lookup))
   decode_binary_elements(element, rest, remaining - 1, element_type, lookup, [
     value,
     ..decoded
@@ -289,16 +285,14 @@ fn encode_text_array(
   element_type: TypeDescription,
   lookup: TypeLookup,
 ) -> Result(Cell, String) {
-  use cells <- result.try(
-    list.try_map(values, fn(value) {
-      encode(element, value, element_type, lookup)
-    }),
+  use cells <- try(
+    try_map(values, fn(value) { encode(element, value, element_type, lookup) }),
   )
-  let items = list.map(cells, text_array_item)
+  let items = map(cells, text_array_item)
   Ok(
     Text(<<
       "{":utf8,
-      { bit_array.concat(list.intersperse(items, <<",":utf8>>)) }:bits,
+      { concat(intersperse(items, <<",":utf8>>)) }:bits,
       "}":utf8,
     >>),
   )
@@ -333,12 +327,12 @@ fn decode_text_array(
   element_type: TypeDescription,
   lookup: TypeLookup,
 ) -> Result(List(a), DecodeIssue) {
-  use text <- result.try(utf8_bytes(bytes))
-  use items <- result.try(parse_text_array(text))
-  list.try_map(items, fn(item) {
+  use text <- try(utf8_bytes(bytes))
+  use items <- try(parse_text_array(text))
+  try_map(items, fn(item) {
     let cell = case item {
       None -> Null
-      Some(item_text) -> Text(bit_array.from_string(item_text))
+      Some(item_text) -> Text(from_string(item_text))
     }
     decode(element, cell, element_type, lookup)
   })
@@ -355,8 +349,8 @@ fn parse_text_array(text: String) -> Result(List(Option(String)), DecodeIssue) {
 }
 
 fn parse_array_body(body: String) -> Result(List(Option(String)), DecodeIssue) {
-  case string.ends_with(body, "}") {
-    True -> parse_items(string.to_graphemes(string.drop_end(body, 1)), [])
+  case ends_with(body, "}") {
+    True -> parse_items(to_graphemes(drop_end(body, 1)), [])
     False -> Error(Malformed("the array text has no closing brace"))
   }
 }
@@ -371,7 +365,7 @@ fn parse_items(
         "the array has more than one dimension, and a List holds one",
       ))
     ["\"", ..rest] -> {
-      use #(item, after) <- result.try(parse_quoted(rest, ""))
+      use #(item, after) <- try(parse_quoted(rest, ""))
       finish_item(after, [Some(item), ..items])
     }
     _ -> {
@@ -382,7 +376,7 @@ fn parse_items(
 }
 
 fn unquoted_item(item: String) -> Option(String) {
-  case string.trim(item) {
+  case trim(item) {
     "NULL" -> None
     other -> Some(other)
   }
@@ -393,7 +387,7 @@ fn finish_item(
   items: List(Option(String)),
 ) -> Result(List(Option(String)), DecodeIssue) {
   case after {
-    [] -> Ok(list.reverse(items))
+    [] -> Ok(reverse(items))
     [",", ..rest] -> parse_items(rest, items)
     _ ->
       Error(Malformed("the array text has a character after a quoted element"))

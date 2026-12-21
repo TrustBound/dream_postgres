@@ -17,14 +17,6 @@ pub type Lease {
   Lease(id: Int, connection: Connection(String), manager: Pid)
 }
 
-/// Sends a request to the manager's process (see the FFI module).
-@external(erlang, "dream_postgres_pool_ffi", "deliver")
-pub fn deliver(manager: Pid, message: PoolMessage(attachment)) -> Nil
-
-/// The request inside a message of `deliver`.
-@external(erlang, "dream_postgres_pool_ffi", "request_of")
-pub fn request_of(message: Dynamic) -> PoolMessage(attachment)
-
 /// A pool: the subject of its manager process. For a pool that started
 /// under a name, the subject is the name's, so a handle stays valid when a
 /// supervisor starts the pool again under the same name.
@@ -52,3 +44,11 @@ pub type PoolMessage(attachment) {
   MonitorFired(monitor: Monitor)
   ExitReceived(exit: ExitMessage)
 }
+
+/// Sends a request to the manager's process (see the FFI module).
+@external(erlang, "dream_postgres_pool_ffi", "deliver")
+pub fn deliver(manager: Pid, message: PoolMessage(attachment)) -> Nil
+
+/// The request inside a message of `deliver`.
+@external(erlang, "dream_postgres_pool_ffi", "request_of")
+pub fn request_of(message: Dynamic) -> PoolMessage(attachment)

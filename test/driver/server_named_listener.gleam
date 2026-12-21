@@ -2,7 +2,7 @@
 //// not linked to the test, the supervisor calls that restart it, and the
 //// acts that crash its session or its registry.
 
-import dream_postgres/internal/driver/connection
+import dream_postgres/internal/driver/connection.{stop}
 import dream_postgres/internal/driver/connection/backoff.{Backoff}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/listener.{
@@ -11,7 +11,7 @@ import dream_postgres/internal/driver/listener.{
 import dream_postgres/internal/driver/listener/process_message.{
   type ListenerConfig, type ListenerMessage, type ListenerProcessMessage,
 }
-import dream_test/context.{type Context}
+import dream_test/context.{type Context, setup}
 import driver/listener_gate.{
   type Gate, break_gate, open_gate, start_gate, stop_gate, wait_refused,
 }
@@ -21,12 +21,12 @@ import driver/server_listener.{
 }
 import driver/servers.{type Server}
 import fixtures/backoff_strategies.{capped_delay}
-import gleam/erlang/atom
+import gleam/erlang/atom.{type Atom, create}
 import gleam/erlang/process.{
   type Down, type ExitReason, type Name, type Pid, type Subject,
 }
 import gleam/int.{to_string}
-import gleam/otp/static_supervisor
+import gleam/otp/static_supervisor.{OneForOne, add, new, start}
 import gleam/result.{flatten, map, map_error, replace_error, try}
 import gleam/string.{inspect}
 
@@ -77,9 +77,9 @@ fn supervise_listener(
   let owner = process.new_subject()
   process.send(
     started,
-    static_supervisor.new(static_supervisor.OneForOne)
-      |> static_supervisor.add(supervised(config, name))
-      |> static_supervisor.start
+    new(OneForOne)
+      |> add(supervised(config, name))
+      |> start
       |> map(fn(supervisor) { #(supervisor.pid, owner) })
       |> map_error(fn(error) {
         "could not start the supervisor: " <> inspect(error)
@@ -211,7 +211,7 @@ pub fn stop_gated_named_listener(
 fn stop_gated(gated: GatedNamedListener) -> Nil {
   stop_owner(gated.named)
   stop_gate(gated.gate)
-  connection.stop(gated.control)
+  stop(gated.control)
 }
 
 /// What the subscriber got after the session of its listener crashed: at
@@ -235,7 +235,7 @@ pub type CrashOutcome {
 /// shared act: the setup starts a gated listener under a name on `server`
 /// and runs `crash_session` once, and the teardown stops the listener.
 pub fn session_crash_setup(server: Server) -> Context(CrashOutcome) {
-  context.setup(
+  setup(
     setup: fn() {
       use gated <- try(start_gated_named_listener(server))
       crash_session(gated)
@@ -295,9 +295,9 @@ pub fn subscribe_before_up_report(
   process.spawn(fn() {
     process.send(answers, subscribe_to(handle, channel, subscriber))
   })
-  use Nil <- try(wait_received(registry, atom.create("subscribe_request")))
+  use Nil <- try(wait_received(registry, create("subscribe_request")))
   open_gate(gated.gate)
-  use Nil <- try(wait_received(registry, atom.create("session_up")))
+  use Nil <- try(wait_received(registry, create("session_up")))
   resume_process(registry)
   use subscribed <- try(
     process.receive(answers, 5000)
@@ -322,7 +322,7 @@ fn suspend_process(process: Pid) -> Nil
 fn resume_process(process: Pid) -> Nil
 
 @external(erlang, "driver_listener_test_ffi", "wait_received")
-fn wait_received(process: Pid, tag: atom.Atom) -> Result(Nil, String)
+fn wait_received(process: Pid, tag: Atom) -> Result(Nil, String)
 
 /// The first two messages of a subscriber whose subscribe the registry
 /// handled while the session was up, but after the connection was lost
@@ -352,9 +352,9 @@ pub fn subscribe_during_unreported_loss(
   process.spawn(fn() {
     process.send(answers, subscribe_to(handle, channel, second))
   })
-  use Nil <- try(wait_received(registry, atom.create("subscribe_request")))
+  use Nil <- try(wait_received(registry, create("subscribe_request")))
   break_gate(gated.gate)
-  use Nil <- try(wait_received(registry, atom.create("session_lost")))
+  use Nil <- try(wait_received(registry, create("session_lost")))
   resume_process(registry)
   use subscribed <- try(
     process.receive(answers, 5000)

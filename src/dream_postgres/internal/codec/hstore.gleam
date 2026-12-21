@@ -11,11 +11,11 @@ import dream_postgres/internal/codec/value_reading.{
 }
 import dream_postgres/internal/driver/message.{BinaryFormat}
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
-import gleam/bit_array
-import gleam/dict.{type Dict}
-import gleam/list
+import gleam/bit_array.{byte_size, from_string}
+import gleam/dict.{type Dict, insert, to_list}
+import gleam/list.{fold, length}
 import gleam/option.{type Option, None, Some}
-import gleam/result
+import gleam/result.{try}
 
 // A function, not a constant: a constant cannot hold a Dict.
 pub fn hstore() -> Codec(Dict(String, Option(String))) {
@@ -40,16 +40,16 @@ fn encode_hstore(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Cell, String) {
-  let pairs = dict.to_list(value)
+  let pairs = to_list(value)
   let body =
-    list.fold(pairs, <<>>, fn(bytes, pair) {
+    fold(pairs, <<>>, fn(bytes, pair) {
       let #(key, text) = pair
-      let key_bytes = bit_array.from_string(key)
+      let key_bytes = from_string(key)
       let value_bytes = case text {
         Some(present) -> {
-          let present_bytes = bit_array.from_string(present)
+          let present_bytes = from_string(present)
           <<
-            { bit_array.byte_size(present_bytes) }:size(32),
+            { byte_size(present_bytes) }:size(32),
             present_bytes:bits,
           >>
         }
@@ -57,12 +57,12 @@ fn encode_hstore(
       }
       <<
         bytes:bits,
-        { bit_array.byte_size(key_bytes) }:size(32),
+        { byte_size(key_bytes) }:size(32),
         key_bytes:bits,
         value_bytes:bits,
       >>
     })
-  Ok(Binary(<<{ list.length(pairs) }:size(32), body:bits>>))
+  Ok(Binary(<<{ length(pairs) }:size(32), body:bits>>))
 }
 
 fn decode_hstore(
@@ -70,7 +70,7 @@ fn decode_hstore(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Dict(String, Option(String)), DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case bytes {
     <<count:size(32), pairs:bits>> -> decode_pairs(pairs, count, dict.new())
     _ -> Error(wrong_size(description, bytes))
@@ -93,8 +93,8 @@ fn decode_pairs(
         rest:bits,
       >>
     -> {
-      use key_text <- result.try(utf8_bytes(key))
-      decode_pairs(rest, remaining - 1, dict.insert(pairs, key_text, None))
+      use key_text <- try(utf8_bytes(key))
+      decode_pairs(rest, remaining - 1, insert(pairs, key_text, None))
     }
     _,
       <<
@@ -105,12 +105,12 @@ fn decode_pairs(
         rest:bits,
       >>
     -> {
-      use key_text <- result.try(utf8_bytes(key))
-      use value_text <- result.try(utf8_bytes(text))
+      use key_text <- try(utf8_bytes(key))
+      use value_text <- try(utf8_bytes(text))
       decode_pairs(
         rest,
         remaining - 1,
-        dict.insert(pairs, key_text, Some(value_text)),
+        insert(pairs, key_text, Some(value_text)),
       )
     }
     _, _ -> Error(Malformed("the hstore's pairs are cut short"))

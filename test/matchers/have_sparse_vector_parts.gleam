@@ -1,7 +1,9 @@
 //// A matcher that gives the dimensions and the elements of the sparse
 //// vector of the chain.
 
-import dream_postgres/vector.{type SparseVector}
+import dream_postgres/vector.{
+  type SparseVector, get_sparse_vector_dimensions, sparse_vector_to_dict,
+}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/dict.{type Dict}
 
@@ -25,8 +27,8 @@ pub fn have_sparse_vector_parts(
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(value) ->
       MatchOk(#(
-        vector.get_sparse_vector_dimensions(value),
-        vector.sparse_vector_to_dict(value),
+        get_sparse_vector_dimensions(value),
+        sparse_vector_to_dict(value),
       ))
   }
 }

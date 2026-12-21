@@ -47,13 +47,13 @@ import dream_postgres/internal/error/failure.{failure}
 import dream_postgres/internal/pool/connection_state.{
   chain_of, hold, lowest_layer, run_held_sql, secret_free_error,
 }
-import dream_postgres/internal/query/definition
+import dream_postgres/internal/query/definition.{values}
 import dream_postgres/internal/query/runner.{type LowestLayer}
 import dream_postgres/pool.{type Connection, connection_to_hidden}
 import dream_postgres/row.{type Row, row_to_hidden}
-import gleam/list
+import gleam/list.{map}
 import gleam/option.{type Option, None, Some}
-import gleam/result
+import gleam/result.{flatten, map_error, replace}
 
 /// A query: the SQL, its parameters, and an optional name.
 pub opaque type Query {
@@ -118,8 +118,8 @@ pub fn get_statement_name(query: Query) -> Option(String) {
 /// ```
 pub fn get_statement_parameters(query: Query) -> List(Field) {
   query.hidden
-  |> definition.values
-  |> list.map(hidden_to_field)
+  |> values
+  |> map(hidden_to_field)
 }
 
 /// The hidden query inside the query, for the modules of this package.
@@ -229,23 +229,6 @@ pub fn affected(
   runner.affected(query.hidden, executor, interceptors)
 }
 
-fn with_executor(
-  connection: Connection,
-  query: Query,
-  body: fn(LowestLayer, List(Interceptor)) -> Result(a, Error(PostgresError)),
-) -> Result(a, Error(PostgresError)) {
-  hold(connection_to_hidden(connection), fn(held) {
-    body(lowest_layer(held), chain_of(held))
-  })
-  |> result.map_error(failure(
-    definition.name(query.hidden),
-    Some(definition.sql(query.hidden)),
-    _,
-  ))
-  |> result.flatten
-  |> result.map_error(secret_free_error(connection_to_hidden(connection), _))
-}
-
 /// Runs SQL with the simple query protocol, for example several
 /// statements at once, or a statement that has no parameters and no
 /// result to read. The rows of the statements are not read. Outside a
@@ -256,8 +239,25 @@ pub fn run_sql(
   connection: Connection,
 ) -> Result(Nil, Error(PostgresError)) {
   hold(connection_to_hidden(connection), run_held_sql(_, sql))
-  |> result.map_error(failure(None, Some(sql), _))
-  |> result.flatten
-  |> result.map_error(secret_free_error(connection_to_hidden(connection), _))
-  |> result.replace(Nil)
+  |> map_error(failure(None, Some(sql), _))
+  |> flatten
+  |> map_error(secret_free_error(connection_to_hidden(connection), _))
+  |> replace(Nil)
+}
+
+fn with_executor(
+  connection: Connection,
+  query: Query,
+  body: fn(LowestLayer, List(Interceptor)) -> Result(a, Error(PostgresError)),
+) -> Result(a, Error(PostgresError)) {
+  hold(connection_to_hidden(connection), fn(held) {
+    body(lowest_layer(held), chain_of(held))
+  })
+  |> map_error(failure(
+    definition.name(query.hidden),
+    Some(definition.sql(query.hidden)),
+    _,
+  ))
+  |> flatten
+  |> map_error(secret_free_error(connection_to_hidden(connection), _))
 }

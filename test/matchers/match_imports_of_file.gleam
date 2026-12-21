@@ -5,10 +5,10 @@ import dream_postgres/codec.{type CodecMapping}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import gleam/list
+import gleam/list.{drop, filter, flat_map, map, sort, unique}
 import gleam/option.{Some}
-import gleam/string
-import simplifile
+import gleam/string.{drop_end, drop_start, inspect, split, split_once, trim}
+import simplifile.{read}
 
 /// Pass when the imports of the mappings of the chain name the same
 /// `module.name` pairs as the imports of the file at `path`. The chain goes
@@ -37,11 +37,11 @@ fn compare(
   path: String,
 ) -> MatchResult(List(String)) {
   let mapped =
-    list.flat_map(mappings, fn(mapping) { mapping.imports })
-    |> list.flat_map(import_items)
-    |> list.unique
-    |> list.sort(string.compare)
-  let in_file = case simplifile.read(path) {
+    flat_map(mappings, fn(mapping) { mapping.imports })
+    |> flat_map(import_items)
+    |> unique
+    |> sort(string.compare)
+  let in_file = case read(path) {
     Ok(text) -> file_items(text)
     Error(_) -> []
   }
@@ -52,8 +52,8 @@ fn compare(
         operator: "match_imports_of_file",
         message: "",
         payload: Some(CustomMatcherFailure(
-          actual: string.inspect(in_file),
-          description: "expected the imports " <> string.inspect(mapped),
+          actual: inspect(in_file),
+          description: "expected the imports " <> inspect(mapped),
         )),
       ))
   }
@@ -61,17 +61,17 @@ fn compare(
 
 // The import lines of a file, each as one line, then their items.
 fn file_items(text: String) -> List(String) {
-  string.split(text, "\nimport ")
-  |> list.drop(1)
-  |> list.map(fn(rest) { "import " <> first_import(rest) })
-  |> list.map(string.drop_start(_, 7))
-  |> list.flat_map(import_items)
-  |> list.unique
-  |> list.sort(string.compare)
+  split(text, "\nimport ")
+  |> drop(1)
+  |> map(fn(rest) { "import " <> first_import(rest) })
+  |> map(drop_start(_, 7))
+  |> flat_map(import_items)
+  |> unique
+  |> sort(string.compare)
 }
 
 fn first_import(rest: String) -> String {
-  case string.split_once(rest, "}") {
+  case split_once(rest, "}") {
     Ok(#(head, _)) -> head <> "}"
     Error(Nil) -> rest
   }
@@ -79,13 +79,13 @@ fn first_import(rest: String) -> String {
 
 // `module.{a, type B}` as `module.a` and `module.type B`.
 fn import_items(line: String) -> List(String) {
-  case string.split_once(line, ".{") {
+  case split_once(line, ".{") {
     Ok(#(module, names)) ->
-      string.drop_end(names, 1)
-      |> string.split(",")
-      |> list.map(string.trim)
-      |> list.filter(fn(name) { name != "" })
-      |> list.map(fn(name) { module <> "." <> name })
+      drop_end(names, 1)
+      |> split(",")
+      |> map(trim)
+      |> filter(fn(name) { name != "" })
+      |> map(fn(name) { module <> "." <> name })
     Error(Nil) -> []
   }
 }

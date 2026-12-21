@@ -13,10 +13,10 @@ import dream_postgres/raw.{
   type Cell, type CommandResult, type StatementDescription, type TypeDescription,
   CommandResult,
 }
-import fixtures/type_catalog
-import gleam/list
+import fixtures/type_catalog.{all, int4_multirange, pair, positive_int}
+import gleam/list.{find, length}
 import gleam/option.{type Option}
-import gleam/result
+import gleam/result.{replace_error}
 
 /// An executor whose every run gives `rows`.
 ///
@@ -178,16 +178,11 @@ pub fn failing_prepare(reason: Reason) -> Executor {
 }
 
 fn command_result(rows: List(List(Cell))) -> CommandResult {
-  CommandResult(rows:, tag: "SELECT", count: list.length(rows))
+  CommandResult(rows:, tag: "SELECT", count: length(rows))
 }
 
 fn describe_type(type_id: Int) -> Result(TypeDescription, Reason) {
-  [
-    type_catalog.int4_multirange(),
-    type_catalog.positive_int(),
-    type_catalog.pair(),
-    ..type_catalog.all()
-  ]
-  |> list.find(fn(description) { description.id == type_id })
-  |> result.replace_error(QueryTimeout(stopped_on_server: True))
+  [int4_multirange(), positive_int(), pair(), ..all()]
+  |> find(fn(description) { description.id == type_id })
+  |> replace_error(QueryTimeout(stopped_on_server: True))
 }

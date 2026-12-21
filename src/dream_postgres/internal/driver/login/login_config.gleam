@@ -18,8 +18,8 @@ import gleam/bool.{guard}
 import gleam/list.{append, filter, fold, try_each, try_fold}
 import gleam/option.{type Option, None, Some}
 import gleam/result.{replace, replace_error, try, unwrap}
-import gleam/set.{type Set}
-import gleam/string.{lowercase, to_graphemes}
+import gleam/set.{type Set, insert}
+import gleam/string.{byte_size, lowercase, to_graphemes}
 
 /// The `application_name` that the login sends when the caller gives none.
 pub const default_application_name = "dream_postgres"
@@ -254,16 +254,16 @@ pub fn new(
   ))
 }
 
+pub fn check_password_text(text: String) -> Result(Nil, ConfigError) {
+  use <- guard(string.contains(text, "\u{0000}"), Error(ZeroByteInPassword))
+  Ok(Nil)
+}
+
 fn check_password(given_password: Password) -> Result(Nil, ConfigError) {
   case given_password {
     Password(read:) -> check_password_text(read())
     NoPassword -> Ok(Nil)
   }
-}
-
-pub fn check_password_text(text: String) -> Result(Nil, ConfigError) {
-  use <- guard(string.contains(text, "\u{0000}"), Error(ZeroByteInPassword))
-  Ok(Nil)
 }
 
 fn check_parameter(parameter: #(String, String)) -> Result(Nil, ConfigError) {
@@ -281,7 +281,7 @@ fn check_unique_name(
 ) -> Result(Set(String), ConfigError) {
   let name = lowercase(parameter.0)
   use <- guard(set.contains(seen, name), Error(DuplicateParameter(parameter.0)))
-  Ok(set.insert(seen, name))
+  Ok(insert(seen, name))
 }
 
 /// PostgreSQL's `clean_encoding_name` keeps the letters and digits of an
@@ -334,7 +334,7 @@ fn add_parameter_length(total: Int, parameter: #(String, String)) -> Int {
 
 /// A name and a value, each with its zero byte.
 fn parameter_length(parameter: #(String, String)) -> Int {
-  string.byte_size(parameter.0) + 1 + string.byte_size(parameter.1) + 1
+  byte_size(parameter.0) + 1 + byte_size(parameter.1) + 1
 }
 
 const unicode = ["u", "n", "i", "c", "o", "d", "e"]

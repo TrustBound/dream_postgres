@@ -38,7 +38,7 @@
 //// }
 //// ```
 
-import dream_errors.{type Error, Unavailable}
+import dream_errors.{type Error, Unavailable, map_cause}
 import dream_postgres/error.{
   type PostgresError, type ServerError, CommitRolledBack,
   OptionsInNestedTransaction, PostgresError, RollbackAlsoFailed,
@@ -53,11 +53,11 @@ import dream_postgres/internal/pool/connection_state.{
 import dream_postgres/pool.{
   type Connection, connection_to_hidden, hidden_to_connection,
 }
-import gleam/int
+import gleam/int.{to_string}
 import gleam/list
-import gleam/option.{type Option, None, Some}
-import gleam/result
-import gleam/string
+import gleam/option.{type Option, None, Some, values}
+import gleam/result.{flatten, map_error, replace, try}
+import gleam/string.{join}
 
 /// The isolation level of a transaction, as PostgreSQL names it.
 pub type Isolation {
@@ -77,6 +77,21 @@ pub type NoSteps
 
 /// A transaction plan with one step or more. Such a plan goes to `commit`.
 pub type HasSteps
+
+/// A transaction plan: its connection, its options and its steps. Nothing
+/// is sent before `commit` or `run_transaction`. `value` is the result of the last
+/// step, `cause` is the cause of the plan's `dream_errors.Error`, and
+/// `steps` is `NoSteps` or `HasSteps`.
+pub opaque type Transaction(value, cause, steps) {
+  Transaction(
+    connection: Connection,
+    database: fn(PostgresError) -> cause,
+    rollback_also_failed: fn(Error(cause), PostgresError) -> cause,
+    isolation: Option(Isolation),
+    read_only: Bool,
+    body: fn(Connection) -> Result(value, Error(cause)),
+  )
+}
 
 /// The SQL of an isolation level, for `BEGIN`.
 @internal
@@ -100,21 +115,6 @@ pub fn keep_both_errors(
     query_name: None,
     sql: None,
     reason: RollbackAlsoFailed(step_error:, rollback_error:),
-  )
-}
-
-/// A transaction plan: its connection, its options and its steps. Nothing
-/// is sent before `commit` or `run_transaction`. `value` is the result of the last
-/// step, `cause` is the cause of the plan's `dream_errors.Error`, and
-/// `steps` is `NoSteps` or `HasSteps`.
-pub opaque type Transaction(value, cause, steps) {
-  Transaction(
-    connection: Connection,
-    database: fn(PostgresError) -> cause,
-    rollback_also_failed: fn(Error(cause), PostgresError) -> cause,
-    isolation: Option(Isolation),
-    read_only: Bool,
-    body: fn(Connection) -> Result(value, Error(cause)),
   )
 }
 
@@ -170,9 +170,9 @@ pub fn step(
     isolation:,
     read_only:,
     body: fn(transaction_connection) {
-      use _before <- result.try(body(transaction_connection))
+      use _before <- try(body(transaction_connection))
       database_step(transaction_connection)
-      |> result.map_error(dream_errors.map_cause(_, database))
+      |> map_error(map_cause(_, database))
     },
   )
 }
@@ -197,9 +197,9 @@ pub fn step_with(
     isolation:,
     read_only:,
     body: fn(transaction_connection) {
-      use before <- result.try(body(transaction_connection))
+      use before <- try(body(transaction_connection))
       database_step(transaction_connection, before)
-      |> result.map_error(dream_errors.map_cause(_, database))
+      |> map_error(map_cause(_, database))
     },
   )
 }
@@ -224,9 +224,7 @@ pub fn check(
     rollback_also_failed:,
     isolation:,
     read_only:,
-    body: fn(transaction_connection) {
-      result.try(body(transaction_connection), rule)
-    },
+    body: fn(transaction_connection) { try(body(transaction_connection), rule) },
   )
 }
 
@@ -277,10 +275,8 @@ fn execute(
   case placement(connection_to_hidden(plan.connection)) {
     NotHeld ->
       hold(connection_to_hidden(plan.connection), run_outermost(_, plan, body))
-      |> result.map_error(fn(reason) {
-        plan_error(plan, failure(None, None, reason))
-      })
-      |> result.flatten
+      |> map_error(fn(reason) { plan_error(plan, failure(None, None, reason)) })
+      |> flatten
     HeldOutsideTransaction(held:) -> run_outermost(held, plan, body)
     HeldInsideTransaction(held:, savepoints:) ->
       run_nested(held, savepoints, plan, body)
@@ -293,7 +289,7 @@ fn plan_error(
   plan: Transaction(planned, cause, steps),
   database_error: Error(PostgresError),
 ) -> Error(cause) {
-  dream_errors.map_cause(database_error, plan.database)
+  map_cause(database_error, plan.database)
 }
 
 fn run_outermost(
@@ -301,14 +297,14 @@ fn run_outermost(
   plan: Transaction(planned, cause, steps),
   body: fn(Connection) -> Result(value, Error(cause)),
 ) -> Result(value, Error(cause)) {
-  use _begun <- result.try(
-    run_held_sql(held, begin_sql(plan)) |> result.map_error(plan_error(plan, _)),
+  use _begun <- try(
+    run_held_sql(held, begin_sql(plan)) |> map_error(plan_error(plan, _)),
   )
   case body(hidden_to_connection(in_open_transaction(held, 0))) {
     Ok(value) ->
       commit_held(held)
-      |> result.replace(value)
-      |> result.map_error(plan_error(plan, _))
+      |> replace(value)
+      |> map_error(plan_error(plan, _))
     Error(step_error) -> undo(held, plan, "ROLLBACK", step_error)
   }
 }
@@ -322,18 +318,18 @@ fn begin_sql(plan: Transaction(planned, cause, steps)) -> String {
         False -> None
       },
     ]
-    |> option.values
+    |> values
   case modes {
     [] -> "BEGIN"
-    _ -> "BEGIN " <> string.join(modes, ", ")
+    _ -> "BEGIN " <> join(modes, ", ")
   }
 }
 
 // Sends COMMIT. The report of a failed statement clears when the
 // transaction ends, so it is read before the COMMIT.
 fn commit_held(held: HeldConnection) -> Result(Nil, Error(PostgresError)) {
-  use aborted_by <- result.try(aborted_by(held, "COMMIT"))
-  use results <- result.try(run_held_sql(held, "COMMIT"))
+  use aborted_by <- try(aborted_by(held, "COMMIT"))
+  use results <- try(run_held_sql(held, "COMMIT"))
   results
   |> list.map(fn(command_result) { command_result.tag })
   |> commit_answer(aborted_by)
@@ -361,7 +357,7 @@ fn aborted_by(
   sql: String,
 ) -> Result(Option(ServerError), Error(PostgresError)) {
   failed_statement(held)
-  |> result.map_error(failure(None, Some(sql), _))
+  |> map_error(failure(None, Some(sql), _))
 }
 
 fn rolled_back(
@@ -396,27 +392,27 @@ fn run_nested(
   plan: Transaction(planned, cause, steps),
   body: fn(Connection) -> Result(value, Error(cause)),
 ) -> Result(value, Error(cause)) {
-  use _no_options <- result.try(case plan.isolation, plan.read_only {
+  use _no_options <- try(case plan.isolation, plan.read_only {
     None, False -> Ok(Nil)
     Some(_), _ | None, True ->
       Error(plan_error(plan, failure(None, None, OptionsInNestedTransaction)))
   })
   let name = savepoint_name(savepoints + 1)
-  use _saved <- result.try(
+  use _saved <- try(
     run_held_sql(held, "SAVEPOINT " <> name)
-    |> result.map_error(plan_error(plan, _)),
+    |> map_error(plan_error(plan, _)),
   )
   case body(hidden_to_connection(in_open_transaction(held, savepoints + 1))) {
     Ok(value) ->
       release_savepoint(held, plan, name)
-      |> result.replace(value)
+      |> replace(value)
     Error(step_error) -> undo(held, plan, rollback_to_sql(name), step_error)
   }
 }
 
 // The name of the savepoint at a depth. It never comes from the app.
 fn savepoint_name(depth: Int) -> String {
-  "dream_postgres_savepoint_" <> int.to_string(depth)
+  "dream_postgres_savepoint_" <> to_string(depth)
 }
 
 fn rollback_to_sql(name: String) -> String {
@@ -432,14 +428,14 @@ fn release_savepoint(
   name: String,
 ) -> Result(Nil, Error(cause)) {
   let release_sql = "RELEASE SAVEPOINT " <> name
-  use aborted_by <- result.try(
-    aborted_by(held, release_sql) |> result.map_error(plan_error(plan, _)),
+  use aborted_by <- try(
+    aborted_by(held, release_sql) |> map_error(plan_error(plan, _)),
   )
   case aborted_by {
     None ->
       run_held_sql(held, release_sql)
-      |> result.replace(Nil)
-      |> result.map_error(plan_error(plan, _))
+      |> replace(Nil)
+      |> map_error(plan_error(plan, _))
     Some(_report) ->
       undo(
         held,

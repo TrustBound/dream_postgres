@@ -6,7 +6,7 @@ import dream_postgres/pool.{type Connection}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import fixtures/server_pools.{type ServerPools}
+import fixtures/server_pools.{type ServerPools, chosen}
 import gleam/option.{Some}
 import matchers/run_on_started_pool.{run_on_started_pool}
 
@@ -42,7 +42,7 @@ fn run_on_chosen(
   configure: fn(Config) -> Config,
   work: fn(Connection) -> a,
 ) -> MatchResult(a) {
-  case server_pools.chosen(pools) {
+  case chosen(pools) {
     Ok(pool) ->
       configure(server_pools.config(pool.port))
       |> MatchOk

@@ -11,8 +11,12 @@ import dream_postgres/internal/driver/pool/pool_message.{
   CheckIn, CheckOut, StatusRequest, deliver,
 }
 import dream_postgres/internal/driver/pool/pool_status.{type PoolStatus}
-import gleam/erlang/process.{type Down, type Pid, type Subject}
-import gleam/result.{try}
+import gleam/erlang/process.{
+  type Down, type Pid, type Subject, demonitor_process, new_selector,
+  new_subject, select_map, select_specific_monitor, selector_receive_forever,
+  self, subject_owner,
+}
+import gleam/result.{flatten, map, map_error, replace_error, try}
 
 /// Holds one connection for the callback, which may send it any number of
 /// commands, for example the commands of a transaction. The hold ends when
@@ -40,25 +44,10 @@ pub fn hold(
   deadline_milliseconds: Int,
   callback: fn(Connection(String)) -> value,
 ) -> Result(value, HoldError) {
-  use lease <- result.map(check_out(pool, deadline_milliseconds))
+  use lease <- map(check_out(pool, deadline_milliseconds))
   let value = callback(lease.connection)
   check_in_lease(lease)
   value
-}
-
-/// Ends the hold at the manager that gave the lease. When that manager is
-/// gone, the message is dropped, and there is nothing to end.
-fn check_in_lease(lease: Lease) -> Nil {
-  deliver(lease.manager, CheckIn(lease.id))
-}
-
-fn check_out(
-  pool: Pool(attachment),
-  deadline_milliseconds: Int,
-) -> Result(Lease, HoldError) {
-  ask(pool, CheckOut(process.self(), deadline_milliseconds, _))
-  |> result.map_error(stopped_hold)
-  |> result.flatten
 }
 
 /// The type catalog of the pool. Each pool has its own catalog, which
@@ -77,11 +66,6 @@ fn check_out(
 ///   name now
 pub fn catalog(pool: Pool(attachment)) -> Result(Catalog, PoolNotRunning) {
   ask(pool, CatalogRequest)
-}
-
-/// A pool that does not run refuses a hold with `PoolStopped`.
-fn stopped_hold(_not_running: PoolNotRunning) -> HoldError {
-  PoolStopped
 }
 
 /// The value that the pool's user attached to the pool in its settings.
@@ -130,21 +114,41 @@ pub fn ask(
   make: fn(Subject(reply)) -> PoolMessage(attachment),
 ) -> Result(reply, PoolNotRunning) {
   use manager <- try(manager_pid(pool))
-  let reply_to = process.new_subject()
+  let reply_to = new_subject()
   let monitor = process.monitor(manager)
   deliver(manager, make(reply_to))
   let answer =
-    process.new_selector()
-    |> process.select_map(reply_to, Ok)
-    |> process.select_specific_monitor(monitor, pool_down)
-    |> process.selector_receive_forever
-  process.demonitor_process(monitor)
+    new_selector()
+    |> select_map(reply_to, Ok)
+    |> select_specific_monitor(monitor, pool_down)
+    |> selector_receive_forever
+  demonitor_process(monitor)
   answer
+}
+
+/// Ends the hold at the manager that gave the lease. When that manager is
+/// gone, the message is dropped, and there is nothing to end.
+fn check_in_lease(lease: Lease) -> Nil {
+  deliver(lease.manager, CheckIn(lease.id))
+}
+
+fn check_out(
+  pool: Pool(attachment),
+  deadline_milliseconds: Int,
+) -> Result(Lease, HoldError) {
+  ask(pool, CheckOut(self(), deadline_milliseconds, _))
+  |> map_error(stopped_hold)
+  |> flatten
+}
+
+/// A pool that does not run refuses a hold with `PoolStopped`.
+fn stopped_hold(_not_running: PoolNotRunning) -> HoldError {
+  PoolStopped
 }
 
 /// The manager process of the pool, or of its name now.
 fn manager_pid(pool: Pool(attachment)) -> Result(Pid, PoolNotRunning) {
-  process.subject_owner(pool.subject) |> result.replace_error(PoolNotRunning)
+  subject_owner(pool.subject) |> replace_error(PoolNotRunning)
 }
 
 fn pool_down(_down: Down) -> Result(reply, PoolNotRunning) {

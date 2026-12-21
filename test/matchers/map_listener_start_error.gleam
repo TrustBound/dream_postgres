@@ -2,7 +2,9 @@
 
 import dream_postgres/error.{type Reason}
 import dream_postgres/internal/driver/listener.{type StartError}
-import dream_postgres/internal/query/driver_executor
+import dream_postgres/internal/query/driver_executor.{
+  listener_start_error_reason,
+}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Map a listener start error of the driver to its client reason. The chain goes on with the result.
@@ -23,7 +25,6 @@ pub fn map_listener_start_error(
 ) -> MatchResult(Reason) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(value) ->
-      MatchOk(driver_executor.listener_start_error_reason(value, host, port))
+    MatchOk(value) -> MatchOk(listener_start_error_reason(value, host, port))
   }
 }

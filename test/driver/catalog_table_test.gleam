@@ -14,7 +14,7 @@ import dream_test/matchers.{
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import gleam/bit_array
+import gleam/bit_array.{from_string}
 import gleam/int.{to_string}
 import matchers/extract_catalog_type.{extract_catalog_type}
 import matchers/extract_underlying_catalog_type.{extract_underlying_catalog_type}
@@ -31,7 +31,7 @@ pub fn tests() -> TestSuite {
 // Rows ------------------------------------------------------------------------
 
 fn text(value: String) -> Cell {
-  Text(bit_array.from_string(value))
+  Text(from_string(value))
 }
 
 fn number(value: Int) -> Cell {

@@ -16,8 +16,8 @@ import dream_postgres/internal/codec/value_reading.{
   read_float8,
 }
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
-import gleam/list
-import gleam/result
+import gleam/list.{fold, length, reverse}
+import gleam/result.{try}
 
 // --- accepts -------------------------------------------------------------------
 
@@ -68,7 +68,7 @@ fn point_bytes(value: Point) -> BitArray {
 }
 
 fn points_bytes(points: List(Point)) -> BitArray {
-  list.fold(points, <<>>, fn(bytes, value) {
+  fold(points, <<>>, fn(bytes, value) {
     <<bytes:bits, point_bytes(value):bits>>
   })
 }
@@ -135,7 +135,7 @@ pub fn encode_path(
       Ok(
         Binary(<<
           closed,
-          { list.length(value.points) }:size(32),
+          { length(value.points) }:size(32),
           points_bytes(value.points):bits,
         >>),
       )
@@ -152,7 +152,7 @@ pub fn encode_polygon(
     _ ->
       Ok(
         Binary(<<
-          { list.length(value.vertices) }:size(32),
+          { length(value.vertices) }:size(32),
           points_bytes(value.vertices):bits,
         >>),
       )
@@ -176,8 +176,8 @@ pub fn encode_circle(
 // --- decode --------------------------------------------------------------------
 
 fn read_point(bytes: BitArray) -> Result(#(Point, BitArray), DecodeIssue) {
-  use #(x, rest) <- result.try(read_float8(bytes))
-  use #(y, rest) <- result.try(read_float8(rest))
+  use #(x, rest) <- try(read_float8(bytes))
+  use #(y, rest) <- try(read_float8(rest))
   Ok(#(Point(x, y), rest))
 }
 
@@ -187,9 +187,9 @@ fn read_points(
   points: List(Point),
 ) -> Result(#(List(Point), BitArray), DecodeIssue) {
   case remaining {
-    0 -> Ok(#(list.reverse(points), bytes))
+    0 -> Ok(#(reverse(points), bytes))
     _ -> {
-      use #(found, rest) <- result.try(read_point(bytes))
+      use #(found, rest) <- try(read_point(bytes))
       read_points(rest, remaining - 1, [found, ..points])
     }
   }
@@ -207,8 +207,8 @@ pub fn decode_point(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Point, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
-  use #(found, rest) <- result.try(read_point(bytes))
+  use bytes <- try(binary_bytes(value))
+  use #(found, rest) <- try(read_point(bytes))
   finish(found, rest)
 }
 
@@ -217,10 +217,10 @@ pub fn decode_line(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Line, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
-  use #(a, rest) <- result.try(read_float8(bytes))
-  use #(b, rest) <- result.try(read_float8(rest))
-  use #(c, rest) <- result.try(read_float8(rest))
+  use bytes <- try(binary_bytes(value))
+  use #(a, rest) <- try(read_float8(bytes))
+  use #(b, rest) <- try(read_float8(rest))
+  use #(c, rest) <- try(read_float8(rest))
   finish(Line(a, b, c), rest)
 }
 
@@ -229,9 +229,9 @@ pub fn decode_line_segment(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(LineSegment, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
-  use #(start, rest) <- result.try(read_point(bytes))
-  use #(end, rest) <- result.try(read_point(rest))
+  use bytes <- try(binary_bytes(value))
+  use #(start, rest) <- try(read_point(bytes))
+  use #(end, rest) <- try(read_point(rest))
   finish(LineSegment(start, end), rest)
 }
 
@@ -240,9 +240,9 @@ pub fn decode_box(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Box, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
-  use #(upper_right, rest) <- result.try(read_point(bytes))
-  use #(lower_left, rest) <- result.try(read_point(rest))
+  use bytes <- try(binary_bytes(value))
+  use #(upper_right, rest) <- try(read_point(bytes))
+  use #(lower_left, rest) <- try(read_point(rest))
   finish(Box(upper_right, lower_left), rest)
 }
 
@@ -251,10 +251,10 @@ pub fn decode_path(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Path, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case bytes {
     <<closed, count:size(32), rest:bits>> -> {
-      use #(points, rest) <- result.try(read_points(rest, count, []))
+      use #(points, rest) <- try(read_points(rest, count, []))
       finish(Path(open: closed == 0, points:), rest)
     }
     _ -> Error(Malformed("the path's header is cut short"))
@@ -266,10 +266,10 @@ pub fn decode_polygon(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Polygon, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(binary_bytes(value))
   case bytes {
     <<count:size(32), rest:bits>> -> {
-      use #(vertices, rest) <- result.try(read_points(rest, count, []))
+      use #(vertices, rest) <- try(read_points(rest, count, []))
       finish(Polygon(vertices), rest)
     }
     _ -> Error(Malformed("the polygon's header is cut short"))
@@ -281,8 +281,8 @@ pub fn decode_circle(
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Circle, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
-  use #(center, rest) <- result.try(read_point(bytes))
-  use #(radius, rest) <- result.try(read_float8(rest))
+  use bytes <- try(binary_bytes(value))
+  use #(center, rest) <- try(read_point(bytes))
+  use #(radius, rest) <- try(read_float8(rest))
   finish(Circle(center, radius), rest)
 }

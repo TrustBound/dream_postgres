@@ -10,7 +10,7 @@ import dream_postgres/boot_check.{
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{run_sql}
-import gleam/result
+import gleam/result.{map_error, try}
 
 /// Takes the hash of `public.<name>`, then checks it with no change
 /// between.
@@ -19,7 +19,7 @@ pub fn check_unchanged(
   name: String,
 ) -> Result(Nil, List(Error(PostgresError))) {
   with_table(connection, name, "", fn(table) {
-    schema_fingerprint(connection, [table], []) |> result.map_error(listed)
+    schema_fingerprint(connection, [table], []) |> map_error(listed)
   })
 }
 
@@ -34,7 +34,7 @@ pub fn check_after_dropping_not_null(
     name,
     "ALTER TABLE public." <> name <> " ALTER COLUMN email DROP NOT NULL",
     fn(table) {
-      schema_fingerprint(connection, [table], []) |> result.map_error(listed)
+      schema_fingerprint(connection, [table], []) |> map_error(listed)
     },
   )
 }
@@ -49,18 +49,18 @@ fn with_table(
 ) -> Result(Nil, List(Error(PostgresError))) {
   let table = "public." <> name
   let _ = run_sql("DROP TABLE IF EXISTS " <> table, connection)
-  use Nil <- result.try(
+  use Nil <- try(
     run_sql(
       "CREATE TABLE "
         <> table
         <> " (id int4, email text NOT NULL, nickname text)",
       connection,
     )
-    |> result.map_error(listed),
+    |> map_error(listed),
   )
   let checked = {
-    use expected <- result.try(hash(table))
-    use Nil <- result.try(run_change(connection, change))
+    use expected <- try(hash(table))
+    use Nil <- try(run_change(connection, change))
     check_schema(connection, [
       SchemaFingerprint(
         module: "app/models/user",
@@ -80,7 +80,7 @@ fn run_change(
 ) -> Result(Nil, List(Error(PostgresError))) {
   case change {
     "" -> Ok(Nil)
-    _ -> run_sql(change, connection) |> result.map_error(listed)
+    _ -> run_sql(change, connection) |> map_error(listed)
   }
 }
 

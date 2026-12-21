@@ -27,7 +27,7 @@ import dream_postgres/internal/driver/transaction.{
   type TransactionTracker, track, track_step,
 }
 import dream_postgres/raw.{type StatementDescription}
-import gleam/option
+import gleam/option.{from_result}
 import gleam/result.{map_error}
 
 pub fn prepare_finisher(
@@ -61,6 +61,43 @@ pub fn fixed_statement_run_finisher(
   }
 }
 
+/// A prepare fails only with the server's error.
+pub fn track_prepare(
+  tracker: TransactionTracker(text),
+  outcome: query_step.Outcome(
+    StatementDescription(text),
+    ServerReport(text),
+    text,
+  ),
+) -> TransactionTracker(text) {
+  track(tracker, outcome.status, from_result(result_error(outcome.result)))
+}
+
+/// The server refused the prepare of a statement: a `prepare` or the first
+/// run of a statement.
+pub fn prepare_refused(
+  request: StatementRequest(text),
+  report: ServerReport(text),
+  status: TransactionStatus,
+) -> Nil {
+  case request {
+    PrepareStatement(reply: reply_to, ..) ->
+      reply(reply_to, Error(PrepareRefused(report, status)))
+    RunStatement(details) ->
+      reply(details.reply, Error(RunRefused(report, status)))
+  }
+}
+
+pub fn run_failure(
+  failure: Failure(text),
+  status: TransactionStatus,
+) -> RunError(text) {
+  case failure {
+    ServerError(report) -> RunRefused(report, status)
+    CopyNotSupported(_report) -> RunCopyRefused
+  }
+}
+
 fn finish_prepare(
   state: State(text),
   outcome: query_step.Outcome(
@@ -79,22 +116,6 @@ fn finish_prepare(
     |> map_error(PrepareRefused(_, outcome.status))
   reply(reply_to, result)
   State(..state, tracker:)
-}
-
-/// A prepare fails only with the server's error.
-pub fn track_prepare(
-  tracker: TransactionTracker(text),
-  outcome: query_step.Outcome(
-    StatementDescription(text),
-    ServerReport(text),
-    text,
-  ),
-) -> TransactionTracker(text) {
-  track(
-    tracker,
-    outcome.status,
-    option.from_result(result_error(outcome.result)),
-  )
 }
 
 fn result_error(result: Result(value, error)) -> Result(error, Nil) {
@@ -122,31 +143,6 @@ fn finish_run(
   }
   reply(reply_to, result)
   State(..state, tracker:)
-}
-
-/// The server refused the prepare of a statement: a `prepare` or the first
-/// run of a statement.
-pub fn prepare_refused(
-  request: StatementRequest(text),
-  report: ServerReport(text),
-  status: TransactionStatus,
-) -> Nil {
-  case request {
-    PrepareStatement(reply: reply_to, ..) ->
-      reply(reply_to, Error(PrepareRefused(report, status)))
-    RunStatement(details) ->
-      reply(details.reply, Error(RunRefused(report, status)))
-  }
-}
-
-pub fn run_failure(
-  failure: Failure(text),
-  status: TransactionStatus,
-) -> RunError(text) {
-  case failure {
-    ServerError(report) -> RunRefused(report, status)
-    CopyNotSupported(_report) -> RunCopyRefused
-  }
 }
 
 /// A fixed statement is not a COPY, so a COPY answer breaks the

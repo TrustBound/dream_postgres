@@ -6,43 +6,47 @@
 //// listener test on PostgreSQL 17, so that the two listeners of the
 //// channel `jobs` never get each other's notifications.
 
-import dream_postgres/codec
-import dream_postgres/config.{type PoolEvent, type ServerNotice, Connected}
+import dream_postgres/codec.{int}
+import dream_postgres/config.{
+  type PoolEvent, type ServerNotice, Connected, pool_size,
+}
 import dream_postgres/copy.{copy_from}
-import dream_postgres/error
+import dream_postgres/error.{Server, describe_error}
 import dream_postgres/listener.{
   type ListenMessage, create_listener_name, named_listener, stop_listener,
 }
 import dream_postgres/pool.{create_pool_name, with_connection}
 import dream_postgres/query.{affected, named, one, parameter, query, run_sql}
 import dream_postgres/range.{Exclusive, Inclusive, Range}
-import dream_postgres/recorder
-import dream_postgres/recording
+import dream_postgres/recorder.{Passthrough, Playback, start_recorder}
+import dream_postgres/recording.{format_recording}
 import dream_postgres/row.{single}
-import dream_postgres/sql_state
+import dream_postgres/sql_state.{UniqueViolation}
 import dream_postgres/table.{table}
-import dream_test/context
+import dream_test/context.{setup}
 import dream_test/matchers.{
   be_equal, be_error, be_ok, be_true, contain, or_fail_with, should,
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit
 import dream_test/unit_context.{before_all, describe, group, it}
-import dream_uuid
-import driver/listener_gate
+import dream_uuid.{to_string}
+import driver/listener_gate.{open_gate}
 import driver/test_tracer.{install_test_tracer, record_spans_here, spans_now}
-import fixtures/listen_messages
+import fixtures/listen_messages.{receive_messages}
 import fixtures/no_database
-import fixtures/recorded_scenarios
-import fixtures/recording_paths
-import fixtures/server_error
-import fixtures/server_pools
-import fixtures/server_versions
-import gleam/erlang/process
-import gleam/list
+import fixtures/recorded_scenarios.{normalized}
+import fixtures/recording_paths.{unique}
+import fixtures/server_error.{with_sql_state}
+import fixtures/server_pools.{choose_version, start, stop}
+import fixtures/server_versions.{all, group_name}
+import gleam/erlang/process.{
+  type Subject, new_subject, receive, selector_receive,
+}
+import gleam/list.{wrap}
 import gleam/option.{None, Some}
-import gleam/result
-import gleam/string
+import gleam/result.{is_ok, map_error, try}
+import gleam/string.{inspect}
 import gleam/time/calendar.{Date, January}
 import matchers/describe_each_error.{describe_each_error}
 import matchers/extract_notice_message.{extract_notice_message}
@@ -57,7 +61,7 @@ import matchers/run_on_pool.{run_on_pool}
 import matchers/run_with_supervised_listener.{run_with_supervised_listener}
 import matchers/run_with_temporary_table.{run_with_temporary_table}
 import matchers/stop_pool.{stop_pool}
-import simplifile
+import simplifile.{copy_file, create_directory_all, read, read_bits}
 import snippets/address_codec.{Address, address_codec}
 import snippets/answer_three_updates.{answer_three_updates}
 import snippets/answer_user_export.{answer_user_export}
@@ -88,7 +92,7 @@ import snippets/refuse_deletes.{refuse_deletes}
 import snippets/replay_server_error.{replay_server_error}
 import snippets/run_create_api_key.{run_create_api_key}
 import snippets/scores_codec.{scores_codec}
-import snippets/signup_errors.{MissingField}
+import snippets/signup_errors.{MissingField, signup_error}
 import snippets/simulate_deadlock.{simulate_deadlock}
 import snippets/simulate_lost_connection.{simulate_lost_connection}
 import snippets/simulate_timeout.{simulate_timeout}
@@ -109,7 +113,7 @@ import snippets/start_sql_only_recorder.{start_sql_only_recorder}
 import snippets/start_tagged_pool.{start_tagged_pool}
 import snippets/stop_listening.{stop_listening}
 import snippets/sum_of_totals.{sum_of_totals}
-import snippets/tagged_query
+import snippets/tagged_query.{current_sql}
 import snippets/unnamed_query.{count_users}
 import snippets/upgrade_connect_database.{connect_database}
 import snippets/upgrade_create_user.{create_user, created_response}
@@ -125,10 +129,10 @@ const port_16 = 5441
 pub fn tests() -> TestSuite {
   describe(
     "the snippets of the guides and doc comments",
-    context.setup(server_pools.start, teardown: server_pools.stop),
+    setup(start, teardown: stop),
     [
       group("PostgreSQL 16", [
-        before_all(server_pools.choose_version(16)),
+        before_all(choose_version(16)),
         it("posts.gleam create stores a post", fn(pools) {
           // Act and assert
           pools
@@ -152,8 +156,8 @@ pub fn tests() -> TestSuite {
               "posts",
               "(id serial, user_id int4, title text)",
               fn(held) {
-                use _first <- result.try(create(held, 7, "First"))
-                use _second <- result.try(create(held, 7, "Second"))
+                use _first <- try(create(held, 7, "First"))
+                use _second <- try(create(held, 7, "Second"))
                 existing_post_ids(held, [1, 2, 5])
               },
             )
@@ -166,7 +170,7 @@ pub fn tests() -> TestSuite {
           // Act and assert
           pools
           |> should
-          |> run_on_pool(tagged_query.current_sql)
+          |> run_on_pool(current_sql)
           |> be_ok()
           |> be_equal("/* billing */ SELECT current_query()")
           |> or_fail_with("Expected the tagged SQL")
@@ -216,7 +220,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> be_ok()
           |> run_and_stop_pool(fn(pool) {
-            query("SELECT 1") |> one(single(codec.int), pool)
+            query("SELECT 1") |> one(single(int), pool)
           })
           |> be_ok()
           |> be_equal(1)
@@ -224,8 +228,7 @@ pub fn tests() -> TestSuite {
         }),
         it("start_pool_with_notices.gleam sends notices", fn(_pools) {
           // Arrange
-          let notices: process.Subject(ServerNotice(String)) =
-            process.new_subject()
+          let notices: Subject(ServerNotice(String)) = new_subject()
 
           // Act and assert
           start_pool_with_notices(server_pools.config(port_16), notices)
@@ -242,16 +245,16 @@ pub fn tests() -> TestSuite {
         }),
         it("start_pool_with_events.gleam sends events", fn(_pools) {
           // Arrange
-          let events: process.Subject(PoolEvent) = process.new_subject()
+          let events: Subject(PoolEvent) = new_subject()
 
           // Act and assert
           start_pool_with_events(
-            server_pools.config(port_16) |> config.pool_size(1),
+            server_pools.config(port_16) |> pool_size(1),
             events,
           )
           |> should
           |> be_ok()
-          |> run_and_stop_pool(fn(_pool) { process.receive(events, 5000) })
+          |> run_and_stop_pool(fn(_pool) { receive(events, 5000) })
           |> be_ok()
           |> be_equal(Connected(slot: 0))
           |> or_fail_with("Expected the connect of slot 0 first")
@@ -282,8 +285,8 @@ pub fn tests() -> TestSuite {
               "users",
               "(id int4, email text)",
               fn(held) {
-                use stored <- result.try(load_users(held, users))
-                use exported <- result.try(export_users(held))
+                use stored <- try(load_users(held, users))
+                use exported <- try(export_users(held))
                 Ok(#(stored, exported))
               },
             )
@@ -299,17 +302,17 @@ pub fn tests() -> TestSuite {
             pools
             |> should
             |> run_in_rolled_back_transaction(fn(held) {
-              use Nil <- result.try(run_sql(
+              use Nil <- try(run_sql(
                 "CREATE SCHEMA billing; CREATE TABLE billing.invoices (total int4)",
                 held,
               ))
-              use stored <- result.try(load_invoice_totals(held, [10, 20, 30]))
-              use sum <- result.try(sum_of_totals(held))
-              use Nil <- result.try(run_sql(
+              use stored <- try(load_invoice_totals(held, [10, 20, 30]))
+              use sum <- try(sum_of_totals(held))
+              use Nil <- try(run_sql(
                 "INSERT INTO billing.invoices VALUES (NULL)",
                 held,
               ))
-              use count <- result.try(count_invoices(held))
+              use count <- try(count_invoices(held))
               Ok(#(stored, sum, count))
             })
             |> be_ok()
@@ -327,7 +330,7 @@ pub fn tests() -> TestSuite {
             fn(held) {
               query("INSERT INTO signups (email) VALUES (NULL)")
               |> affected(held)
-              |> result.map_error(signup_errors.signup_error)
+              |> map_error(signup_error)
             },
           )
           |> be_error()
@@ -339,10 +342,7 @@ pub fn tests() -> TestSuite {
           pools
           |> should
           |> run_with_temporary_table("users", "(id int4)", fn(held) {
-            use Nil <- result.try(run_sql(
-              "INSERT INTO users VALUES (1), (2)",
-              held,
-            ))
+            use Nil <- try(run_sql("INSERT INTO users VALUES (1), (2)", held))
             user_report(held)
           })
           |> be_ok()
@@ -362,31 +362,31 @@ pub fn tests() -> TestSuite {
           |> should
           |> run_on_pool(
             with_connection(_, fn(held) {
-              use Nil <- result.try(run_sql(
+              use Nil <- try(run_sql(
                 "CREATE TYPE pg_temp.mood AS ENUM ('happy', 'sad');
 CREATE TYPE pg_temp.address AS (street text, city text)",
                 held,
               ))
-              use scores <- result.try(
+              use scores <- try(
                 query("SELECT $1::int4[]")
                 |> parameter(scores_codec(), [Some(1), None])
                 |> one(single(scores_codec()), held),
               )
-              use booking <- result.try(
+              use booking <- try(
                 query("SELECT $1::daterange")
                 |> parameter(booking_period_codec(), period)
                 |> one(single(booking_period_codec()), held),
               )
-              use mood <- result.try(
+              use mood <- try(
                 query("SELECT 'sad'::mood")
                 |> one(single(mood_codec()), held),
               )
-              use path <- result.try(
+              use path <- try(
                 query("SELECT $1::ltree")
                 |> parameter(ltree_codec(), Path(["top", "science"]))
                 |> one(single(ltree_codec()), held),
               )
-              use address <- result.try(
+              use address <- try(
                 query("SELECT ROW('1 Main St', NULL)::address")
                 |> one(single(address_codec()), held),
               )
@@ -406,19 +406,19 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
         }),
         it("listen_for_jobs.gleam gets the payload of a job", fn(pools) {
           // Arrange
-          let jobs: process.Subject(ListenMessage) = process.new_subject()
+          let jobs: Subject(ListenMessage) = new_subject()
 
           // Act and assert
           pools
           |> should
           |> run_on_pool(fn(pool) {
-            use #(listener, subscription) <- result.try(listen_for_jobs(
+            use #(listener, subscription) <- try(listen_for_jobs(
               server_pools.config(port_16),
               jobs,
             ))
-            use Nil <- result.try(run_sql("NOTIFY jobs, 'build-42'", pool))
+            use Nil <- try(run_sql("NOTIFY jobs, 'build-42'", pool))
             let job = next_job(jobs)
-            use Nil <- result.try(stop_listening(listener, subscription))
+            use Nil <- try(stop_listening(listener, subscription))
             Ok(job)
           })
           |> be_ok()
@@ -497,15 +497,13 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
           fn(_pools) {
             // Act
             let created = {
-              use test_recorder <- result.try(start_api_key_recorder(
-                recorder.Playback,
-              ))
+              use test_recorder <- try(start_api_key_recorder(Playback))
               run_create_api_key(server_pools.config(1), test_recorder, 7)
             }
 
             // Assert
             created
-            |> result.map(fn(api_key) { dream_uuid.to_string(api_key.id) })
+            |> result.map(fn(api_key) { to_string(api_key.id) })
             |> should
             |> be_ok()
             |> be_equal("deadbeef-dead-4eef-8ead-beef00000001")
@@ -518,33 +516,23 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
             // Arrange
             let pool_name = create_pool_name("played_app_pool")
             let path =
-              recording_paths.unique(
-                in: "build/snippet_recordings",
-                name: "api_key_create",
-              )
+              unique(in: "build/snippet_recordings", name: "api_key_create")
             let copied =
-              simplifile.create_directory_all("build/snippet_recordings")
-              |> result.try(fn(_made) {
-                simplifile.copy_file(
-                  "test/recordings/api_key_create.json",
-                  path,
-                )
+              create_directory_all("build/snippet_recordings")
+              |> try(fn(_made) {
+                copy_file("test/recordings/api_key_create.json", path)
               })
-              |> result.map_error(string.inspect)
+              |> map_error(inspect)
 
             // Act and assert
             copied
-            |> result.try(fn(_copied) {
+            |> try(fn(_copied) {
               recorder.recorder(file: path)
-              |> recorded_scenarios.normalized
-              |> recorder.start_recorder
-              |> result.map_error(error.describe_error)
+              |> normalized
+              |> start_recorder
+              |> map_error(describe_error)
             })
-            |> result.try(start_app_supervisor(
-              server_pools.config(1),
-              _,
-              pool_name,
-            ))
+            |> try(start_app_supervisor(server_pools.config(1), _, pool_name))
             |> should
             |> be_ok()
             |> run_and_stop_supervisor(fn() {
@@ -552,7 +540,7 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
                 pool.named_connection(pool_name),
                 create_api_key(_, 7, "s3cret"),
               )
-              |> result.map(fn(api_key) { dream_uuid.to_string(api_key.id) })
+              |> result.map(fn(api_key) { to_string(api_key.id) })
             })
             |> be_ok()
             |> be_equal("deadbeef-dead-4eef-8ead-beef00000001")
@@ -563,7 +551,7 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
           "start_sql_only_recorder.gleam starts a recorder that matches on the SQL only",
           fn(_pools) {
             // Act and assert
-            start_sql_only_recorder(recorder.Passthrough)
+            start_sql_only_recorder(Passthrough)
             |> should
             |> be_ok()
             |> or_fail_with("Expected the recorder to start")
@@ -572,7 +560,7 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
         it("start_listener_supervisor.gleam names the listener", fn(_pools) {
           // Arrange
           let notifications = create_listener_name("snippet_listener")
-          let jobs: process.Subject(ListenMessage) = process.new_subject()
+          let jobs: Subject(ListenMessage) = new_subject()
 
           // Act and assert
           start_listener_supervisor(server_pools.config(port_16), notifications)
@@ -580,7 +568,7 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
           |> be_ok()
           |> run_and_stop_supervisor(fn() {
             listen_by_name(notifications, jobs)
-            |> result.is_ok
+            |> is_ok
           })
           |> be_true()
           |> or_fail_with("Expected a subscription through the name")
@@ -625,9 +613,9 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
       ]),
       group(
         "check_database.gleam after a schema change",
-        list.map(server_versions.all(), fn(version) {
-          group(server_versions.group_name(version), [
-            before_all(server_pools.choose_version(version)),
+        list.map(all(), fn(version) {
+          group(group_name(version), [
+            before_all(choose_version(version)),
             it("names a column whose type changed after a run", fn(pools) {
               // Act and assert
               pools
@@ -636,24 +624,24 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
                 "users",
                 "(id int4, email text)",
                 fn(held) {
-                  use _deleted <- result.try(
+                  use _deleted <- try(
                     query("DELETE FROM users WHERE id = $1")
-                    |> parameter(codec.int, 1)
+                    |> parameter(int, 1)
                     |> affected(held)
-                    |> result.map_error(list.wrap),
+                    |> map_error(wrap),
                   )
-                  use _found <- result.try(
+                  use _found <- try(
                     query("SELECT id, email FROM users WHERE id = $1")
-                    |> parameter(codec.int, 1)
+                    |> parameter(int, 1)
                     |> affected(held)
-                    |> result.map_error(list.wrap),
+                    |> map_error(wrap),
                   )
-                  use Nil <- result.try(
+                  use Nil <- try(
                     run_sql(
                       "ALTER TABLE users ALTER COLUMN email TYPE int4 USING NULL",
                       held,
                     )
-                    |> result.map_error(list.wrap),
+                    |> map_error(wrap),
                   )
                   check_database(held)
                 },
@@ -669,37 +657,33 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
         }),
       ),
       group("PostgreSQL 17", [
-        before_all(server_pools.choose_version(17)),
+        before_all(choose_version(17)),
         it("job_events.gleam follows a listener through its name", fn(pools) {
           // Arrange
           let notifications = create_listener_name("snippet_notifications")
-          let jobs: process.Subject(ListenMessage) = process.new_subject()
+          let jobs: Subject(ListenMessage) = new_subject()
 
           // Act and assert
           pools
           |> should
           |> run_with_supervised_listener(notifications, fn(gate, connection) {
-            use _subscription <- result.try(
+            use _subscription <- try(
               listen_by_name(notifications, jobs)
-              |> result.map_error(error.describe_error),
+              |> map_error(describe_error),
             )
-            use events <- result.try(
+            use events <- try(
               job_events(notifications, jobs)
-              |> result.map_error(error.describe_error),
+              |> map_error(describe_error),
             )
-            listener_gate.open_gate(gate)
-            use _states <- result.try(listen_messages.receive_messages(
-              jobs,
-              count: 2,
-              within: 5000,
-            ))
-            use Nil <- result.try(
+            open_gate(gate)
+            use _states <- try(receive_messages(jobs, count: 2, within: 5000))
+            use Nil <- try(
               run_sql("NOTIFY jobs, 'build-43'", connection)
-              |> result.map_error(error.describe_error),
+              |> map_error(describe_error),
             )
             let job = next_job(jobs)
             stop_listener(named_listener(notifications))
-            case process.selector_receive(events, 5000) {
+            case selector_receive(events, 5000) {
               Ok(ListenerEnded(..)) -> Ok(#(job, "the listener ended"))
               Ok(JobMessage(..)) | Error(Nil) -> Error("no end of the listener")
             }
@@ -830,7 +814,7 @@ pub fn unit_tests() -> TestSuite {
       let email =
         query("SELECT email FROM users WHERE id = $1")
         |> named("user.find")
-        |> parameter(codec.int, 7)
+        |> parameter(int, 7)
         |> one(
           single(codec.text),
           pool.with_interceptor(no_database.connection(), answer_user_seven),
@@ -848,7 +832,7 @@ pub fn unit_tests() -> TestSuite {
       let email =
         query("SELECT email FROM users WHERE id = $1")
         |> named("user.find")
-        |> parameter(codec.int, 8)
+        |> parameter(int, 8)
         |> one(
           single(codec.text),
           pool.with_interceptor(no_database.connection(), answer_user_seven),
@@ -936,13 +920,12 @@ pub fn unit_tests() -> TestSuite {
     }),
     unit.it("replay_server_error.gleam replays a server error", fn() {
       // Arrange
-      let unique_violation =
-        server_error.with_sql_state(sql_state.UniqueViolation, None)
+      let unique_violation = with_sql_state(UniqueViolation, None)
 
       // Act and assert
       replay_server_error(unique_violation)
       |> should
-      |> be_equal(Some(error.Server(unique_violation)))
+      |> be_equal(Some(Server(unique_violation)))
       |> or_fail_with("Expected the same reason back")
     }),
     unit.it(
@@ -960,13 +943,13 @@ pub fn unit_tests() -> TestSuite {
     unit.it("begin_recording.json is a recording in the file format", fn() {
       // Arrange
       let path = "test/snippets/begin_recording.json"
-      let assert Ok(text) = simplifile.read(path)
-      let assert Ok(bytes) = simplifile.read_bits(path)
+      let assert Ok(text) = read(path)
+      let assert Ok(bytes) = read_bits(path)
 
       // Act
       let written =
         read_recording(bytes)
-        |> result.map(recording.format_recording)
+        |> result.map(format_recording)
 
       // Assert
       written

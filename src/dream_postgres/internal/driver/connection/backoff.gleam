@@ -1,7 +1,7 @@
 //// The backoff between two tries to connect again: its steps and the jittered
 //// wait.
 
-import gleam/int.{min}
+import gleam/int.{bitwise_shift_left, clamp, min, random}
 
 /// How long the process waits before it connects again after a loss. The
 /// capped delay is the first delay, twice that after each failed attempt,
@@ -48,12 +48,12 @@ pub fn backoff_wait(
   previous_wait_milliseconds: Int,
 ) -> Int {
   let doubled =
-    int.bitwise_shift_left(backoff.first_delay_milliseconds, min(attempt, 30))
+    bitwise_shift_left(backoff.first_delay_milliseconds, min(attempt, 30))
   let capped_delay_milliseconds =
     min(doubled, backoff.longest_delay_milliseconds)
   BackoffStep(attempt:, capped_delay_milliseconds:, previous_wait_milliseconds:)
   |> backoff.strategy
-  |> int.clamp(min: 0, max: backoff.longest_delay_milliseconds)
+  |> clamp(min: 0, max: backoff.longest_delay_milliseconds)
 }
 
 /// The default strategy: a random wait between 0 and the capped delay,
@@ -70,5 +70,5 @@ pub fn backoff_wait(
 ///
 /// The wait in milliseconds.
 pub fn full_jitter(step: BackoffStep) -> Int {
-  int.random(step.capped_delay_milliseconds + 1)
+  random(step.capped_delay_milliseconds + 1)
 }

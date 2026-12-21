@@ -1,6 +1,6 @@
 //// A matcher that gives the floats of the pgvector `halfvec` of the chain.
 
-import dream_postgres/vector.{type HalfVector}
+import dream_postgres/vector.{type HalfVector, half_vector_to_list}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Give the floats of the half vector, in order. The chain goes on with the
@@ -21,6 +21,6 @@ pub fn have_half_vector_floats(
 ) -> MatchResult(List(Float)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(value) -> MatchOk(vector.half_vector_to_list(value))
+    MatchOk(value) -> MatchOk(half_vector_to_list(value))
   }
 }

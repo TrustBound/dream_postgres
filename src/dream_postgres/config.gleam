@@ -6,10 +6,21 @@
 
 import dream_errors.{type Error}
 import dream_postgres/codec.{type Codec}
-import dream_postgres/error.{type PostgresError, type Severity, InvalidConfig}
+import dream_postgres/error.{
+  type ConfigFault, type PostgresError, type Severity, InvalidCancelTimeout,
+  InvalidCheckoutTimeout, InvalidConfig, InvalidConnectTimeout,
+  InvalidHealthCheckInterval, InvalidQueryTimeout, InvalidReconnectDelays,
+  InvalidReturnRollbackTimeout, InvalidSetupTimeout, InvalidStatementCacheLimit,
+  severity_from_string,
+}
 import dream_postgres/interceptor.{type Interceptor}
-import dream_postgres/internal/driver/connection/backoff as connection_backoff
-import dream_postgres/internal/driver/connection/settings as connection_settings
+import dream_postgres/internal/driver/connection/backoff.{
+  type BackoffStep, Backoff,
+}
+import dream_postgres/internal/driver/connection/settings.{
+  type ConnectionConfig, type StatementCaching, ConnectionConfig,
+  UnnamedStatements,
+} as connection_settings
 import dream_postgres/internal/driver/deadline.{
   type RequestDeadline, Unbounded, Within,
 }
@@ -20,21 +31,29 @@ import dream_postgres/internal/driver/pool/pool_settings.{type PoolConfig}
 import dream_postgres/internal/driver/session_text.{
   type SessionText, server_encoded_text, utf8_text,
 }
-import dream_postgres/internal/driver/sink
-import dream_postgres/internal/driver/transport
+import dream_postgres/internal/driver/sink.{to}
+import dream_postgres/internal/driver/transport.{
+  type Address, type TlsNegotiation, DirectNegotiation, NoTls,
+  PostgresNegotiation, PreferTls, RequireTls, TransportConfig,
+}
 import dream_postgres/internal/error/failure.{failure, failure_with_no_query}
-import dream_postgres/internal/pool/connection_state
-import dream_postgres/internal/query/driver_executor
+import dream_postgres/internal/pool/connection_state.{
+  type Settings, new_settings,
+}
+import dream_postgres/internal/query/driver_executor.{
+  address_fault, checkout_error_reason, connect_failure, connection_end_reason,
+  login_config_fault,
+}
 import dream_postgres/internal/recorder/replay.{type Replay}
 import dream_postgres/internal/secrets.{type Secrets, column, secrets, text}
 import dream_postgres/reconnect.{type ReconnectStep, ReconnectStep, full_jitter}
-import dream_postgres/recorder.{type Recorder}
-import dream_postgres/sql_state.{type SqlState}
+import dream_postgres/recorder.{type Attachment, type Recorder, PlainPool}
+import dream_postgres/sql_state.{type SqlState, parse_sql_state}
 import gleam/erlang/process.{type Subject}
 import gleam/function.{identity}
-import gleam/list
-import gleam/option.{type Option, None, Some}
-import gleam/result
+import gleam/list.{append}
+import gleam/option.{type Option, None, Some, map, unwrap}
+import gleam/result.{map_error, try}
 
 /// The settings of a pool. Build one with `default_config` and the
 /// functions that set one field each.
@@ -100,6 +119,164 @@ pub type QueryTimeout {
   /// client asks the server to cancel the query, and the call fails with
   /// the reason `QueryTimeout`.
   TimeoutAfter(milliseconds: Int)
+}
+
+/// How a connection uses TLS.
+pub type Tls {
+  /// No TLS: the connection is plain TCP. Use it only on a network that
+  /// nobody else can read.
+  TlsOff
+  /// TLS when the server has it, and plain TCP when the server refuses
+  /// it. The certificate of the server is not checked, so this keeps out
+  /// a reader of the network, and not a server that pretends to be the
+  /// right one.
+  TlsPreferred
+  /// TLS, or no connection. `check` says how the certificate of the
+  /// server is checked. With `direct`, the connection starts TLS at once,
+  /// as PostgreSQL 17 and later can, and does not ask the server first.
+  TlsRequired(check: CertificateCheck, direct: Bool)
+}
+
+/// How a connection checks the certificate of the server.
+pub type CertificateCheck {
+  /// No check: any certificate is taken. Only the traffic is encrypted.
+  NoCertificateCheck
+  /// The certificate must come from one of the authorities.
+  CheckAuthority(authorities: Authorities)
+  /// The certificate must come from one of the authorities, and name the
+  /// host of the config.
+  CheckAuthorityAndHost(authorities: Authorities)
+}
+
+/// The certificate authorities that a connection trusts.
+pub type Authorities {
+  /// The authorities of the operating system.
+  SystemAuthorities
+  /// The authorities in a PEM file.
+  AuthorityFile(path: String)
+  /// The authorities as DER certificates.
+  AuthorityCertificates(certificates: List(BitArray))
+}
+
+/// How each connection keeps its prepared statements.
+pub type StatementCache {
+  /// Each statement is prepared one time under a name, and runs again by
+  /// that name. Each connection keeps at most `limit` statements, and
+  /// closes the one used least recently to make space. A limit below 1 is
+  /// `InvalidConfig` at `start_pool` and at `supervised_pool`, with the
+  /// fault `InvalidStatementCacheLimit`. Use `NoStatementCache` to turn
+  /// the cache off.
+  CacheStatements(limit: Int)
+  /// Each statement is prepared again for each run, with no name. Use it
+  /// behind a pooler such as PgBouncer in transaction mode, where the next
+  /// transaction can run on another server session.
+  NoStatementCache
+}
+
+/// A notice of the server, such as a `NOTICE` or a `WARNING` that a
+/// statement raised. It has the fields of `error.ServerError`.
+///
+/// `text` is the session's text type, the type of the notice's texts: a
+/// `String` for every pool, and a `BitArray` for the connection of
+/// `server_text`, which reads the server's own encoding as bytes.
+pub type ServerNotice(text) {
+  ServerNotice(
+    severity: Severity,
+    sql_state: SqlState,
+    message: text,
+    detail: Option(text),
+    hint: Option(text),
+    /// A 1-based character position in the query text.
+    position: Option(Int),
+    internal_position: Option(Int),
+    internal_query: Option(text),
+    /// The call stack of the notice, for example the function that raised
+    /// it.
+    context: Option(text),
+    schema: Option(text),
+    table: Option(text),
+    column: Option(text),
+    data_type: Option(text),
+    constraint: Option(text),
+    file: Option(text),
+    line: Option(Int),
+    routine: Option(text),
+    /// The severity in the server's language.
+    localized_severity: text,
+    /// Any field that this record does not name, with its type byte.
+    other_fields: List(#(Int, text)),
+  )
+}
+
+/// What the pool does with its connections. Each event names the slot of
+/// the connection: its place in the pool, from 0.
+pub type PoolEvent {
+  /// The connection of the slot connected and logged in.
+  Connected(slot: Int)
+  /// The connection of the slot lost its session. It connects again.
+  Disconnected(slot: Int, reason: Error(PostgresError))
+  /// The connection of the slot connected and logged in again after a
+  /// loss.
+  Reconnected(slot: Int)
+  /// A connect or a reconnect of the slot failed.
+  ConnectFailed(slot: Int, error: Error(PostgresError))
+  /// The pool stops the connection process of the slot, after a failed
+  /// rollback or health check, or after the process exited, and starts a
+  /// new one.
+  Replacing(slot: Int)
+  /// The connection of the slot is free for the next call.
+  Free(slot: Int)
+  /// A call found no free connection, and waits with `count` calls.
+  Waiting(count: Int)
+  /// A call holds the connection of the slot.
+  Held(slot: Int)
+  /// The call that held the connection of the slot ended.
+  Returned(slot: Int)
+  /// The pool gave a call no connection.
+  Refused(error: Error(PostgresError))
+  /// The pool started to stop.
+  Stopping
+}
+
+/// The settings of a config that users set, to read back, log or check.
+/// The password is not in it, so it is safe to log. The interceptors, the
+/// recorder, the event subjects and the reconnect strategy are not in it:
+/// they are behaviour, not settings.
+pub type ConnectionSettings {
+  ConnectionSettings(
+    /// The host name or address of the server.
+    host: String,
+    /// The port of the server.
+    port: Int,
+    /// The database to connect to.
+    database: String,
+    /// The user to log in as.
+    user: String,
+    /// The number of connections of the pool.
+    pool_size: Int,
+    /// How long a query may run.
+    query_timeout: QueryTimeout,
+    /// How the connection uses TLS.
+    tls: Tls,
+    /// Whether connections keep their prepared statements.
+    statement_cache: StatementCache,
+    /// How long a connection may take to open.
+    connect_timeout_milliseconds: Int,
+    /// How long the login and setup of a new connection may take.
+    setup_timeout_milliseconds: Int,
+    /// How long a call may wait for a free connection.
+    checkout_timeout_milliseconds: Int,
+    /// How long a cancel request may take.
+    cancel_timeout_milliseconds: Int,
+    /// How long an idle connection waits between health checks.
+    health_check_interval_milliseconds: Int,
+    /// How long the ROLLBACK of a returned connection may take.
+    return_rollback_timeout_milliseconds: Int,
+    /// The delay before the first reconnect.
+    reconnect_first_delay_milliseconds: Int,
+    /// The longest delay between reconnects.
+    reconnect_longest_delay_milliseconds: Int,
+  )
 }
 
 /// The default config: host `localhost`, port 5432, database `postgres`,
@@ -314,7 +491,7 @@ pub fn reconnect_strategy(
 pub fn intercept(config: Config, added_interceptor: Interceptor) -> Config {
   Config(
     ..config,
-    interceptors: list.append(config.interceptors, [added_interceptor]),
+    interceptors: append(config.interceptors, [added_interceptor]),
   )
 }
 
@@ -423,43 +600,6 @@ pub fn record(config: Config, test_recorder: Recorder) -> Config {
   Config(..config, recorder: Some(test_recorder))
 }
 
-/// How a connection uses TLS.
-pub type Tls {
-  /// No TLS: the connection is plain TCP. Use it only on a network that
-  /// nobody else can read.
-  TlsOff
-  /// TLS when the server has it, and plain TCP when the server refuses
-  /// it. The certificate of the server is not checked, so this keeps out
-  /// a reader of the network, and not a server that pretends to be the
-  /// right one.
-  TlsPreferred
-  /// TLS, or no connection. `check` says how the certificate of the
-  /// server is checked. With `direct`, the connection starts TLS at once,
-  /// as PostgreSQL 17 and later can, and does not ask the server first.
-  TlsRequired(check: CertificateCheck, direct: Bool)
-}
-
-/// How a connection checks the certificate of the server.
-pub type CertificateCheck {
-  /// No check: any certificate is taken. Only the traffic is encrypted.
-  NoCertificateCheck
-  /// The certificate must come from one of the authorities.
-  CheckAuthority(authorities: Authorities)
-  /// The certificate must come from one of the authorities, and name the
-  /// host of the config.
-  CheckAuthorityAndHost(authorities: Authorities)
-}
-
-/// The certificate authorities that a connection trusts.
-pub type Authorities {
-  /// The authorities of the operating system.
-  SystemAuthorities
-  /// The authorities in a PEM file.
-  AuthorityFile(path: String)
-  /// The authorities as DER certificates.
-  AuthorityCertificates(certificates: List(BitArray))
-}
-
 /// Sets how each connection uses TLS. The default is `TlsRequired` with
 /// `CheckAuthorityAndHost(SystemAuthorities)`, so a server with no TLS or
 /// with a certificate that the system does not trust gives no
@@ -491,21 +631,6 @@ pub fn tls(config: Config, tls: Tls) -> Config {
   Config(..config, tls:)
 }
 
-/// How each connection keeps its prepared statements.
-pub type StatementCache {
-  /// Each statement is prepared one time under a name, and runs again by
-  /// that name. Each connection keeps at most `limit` statements, and
-  /// closes the one used least recently to make space. A limit below 1 is
-  /// `InvalidConfig` at `start_pool` and at `supervised_pool`, with the
-  /// fault `InvalidStatementCacheLimit`. Use `NoStatementCache` to turn
-  /// the cache off.
-  CacheStatements(limit: Int)
-  /// Each statement is prepared again for each run, with no name. Use it
-  /// behind a pooler such as PgBouncer in transaction mode, where the next
-  /// transaction can run on another server session.
-  NoStatementCache
-}
-
 /// Sets how each connection keeps its prepared statements. The default is
 /// `CacheStatements(512)`. A `CacheStatements` limit below 1 is
 /// `InvalidConfig` at `start_pool` and at `supervised_pool`, with the fault
@@ -533,41 +658,6 @@ pub fn statement_cache(
   statement_cache: StatementCache,
 ) -> Config {
   Config(..config, statement_cache:)
-}
-
-/// A notice of the server, such as a `NOTICE` or a `WARNING` that a
-/// statement raised. It has the fields of `error.ServerError`.
-///
-/// `text` is the session's text type, the type of the notice's texts: a
-/// `String` for every pool, and a `BitArray` for the connection of
-/// `server_text`, which reads the server's own encoding as bytes.
-pub type ServerNotice(text) {
-  ServerNotice(
-    severity: Severity,
-    sql_state: SqlState,
-    message: text,
-    detail: Option(text),
-    hint: Option(text),
-    /// A 1-based character position in the query text.
-    position: Option(Int),
-    internal_position: Option(Int),
-    internal_query: Option(text),
-    /// The call stack of the notice, for example the function that raised
-    /// it.
-    context: Option(text),
-    schema: Option(text),
-    table: Option(text),
-    column: Option(text),
-    data_type: Option(text),
-    constraint: Option(text),
-    file: Option(text),
-    line: Option(Int),
-    routine: Option(text),
-    /// The severity in the server's language.
-    localized_severity: text,
-    /// Any field that this record does not name, with its type byte.
-    other_fields: List(#(Int, text)),
-  )
 }
 
 /// Sends each notice of each connection of the pool to the subject, as it
@@ -600,36 +690,6 @@ pub fn notices(
   Config(..config, notices: Some(subject))
 }
 
-/// What the pool does with its connections. Each event names the slot of
-/// the connection: its place in the pool, from 0.
-pub type PoolEvent {
-  /// The connection of the slot connected and logged in.
-  Connected(slot: Int)
-  /// The connection of the slot lost its session. It connects again.
-  Disconnected(slot: Int, reason: Error(PostgresError))
-  /// The connection of the slot connected and logged in again after a
-  /// loss.
-  Reconnected(slot: Int)
-  /// A connect or a reconnect of the slot failed.
-  ConnectFailed(slot: Int, error: Error(PostgresError))
-  /// The pool stops the connection process of the slot, after a failed
-  /// rollback or health check, or after the process exited, and starts a
-  /// new one.
-  Replacing(slot: Int)
-  /// The connection of the slot is free for the next call.
-  Free(slot: Int)
-  /// A call found no free connection, and waits with `count` calls.
-  Waiting(count: Int)
-  /// A call holds the connection of the slot.
-  Held(slot: Int)
-  /// The call that held the connection of the slot ended.
-  Returned(slot: Int)
-  /// The pool gave a call no connection.
-  Refused(error: Error(PostgresError))
-  /// The pool started to stop.
-  Stopping
-}
-
 /// Sends each event of the pool to the subject, in the order the pool
 /// changed. An event that came before the pool stopped reaches the
 /// subject before `stop_pool` returns.
@@ -654,47 +714,6 @@ pub type PoolEvent {
 /// ```
 pub fn pool_events(config: Config, subject: Subject(PoolEvent)) -> Config {
   Config(..config, pool_events: Some(subject))
-}
-
-/// The settings of a config that users set, to read back, log or check.
-/// The password is not in it, so it is safe to log. The interceptors, the
-/// recorder, the event subjects and the reconnect strategy are not in it:
-/// they are behaviour, not settings.
-pub type ConnectionSettings {
-  ConnectionSettings(
-    /// The host name or address of the server.
-    host: String,
-    /// The port of the server.
-    port: Int,
-    /// The database to connect to.
-    database: String,
-    /// The user to log in as.
-    user: String,
-    /// The number of connections of the pool.
-    pool_size: Int,
-    /// How long a query may run.
-    query_timeout: QueryTimeout,
-    /// How the connection uses TLS.
-    tls: Tls,
-    /// Whether connections keep their prepared statements.
-    statement_cache: StatementCache,
-    /// How long a connection may take to open.
-    connect_timeout_milliseconds: Int,
-    /// How long the login and setup of a new connection may take.
-    setup_timeout_milliseconds: Int,
-    /// How long a call may wait for a free connection.
-    checkout_timeout_milliseconds: Int,
-    /// How long a cancel request may take.
-    cancel_timeout_milliseconds: Int,
-    /// How long an idle connection waits between health checks.
-    health_check_interval_milliseconds: Int,
-    /// How long the ROLLBACK of a returned connection may take.
-    return_rollback_timeout_milliseconds: Int,
-    /// The delay before the first reconnect.
-    reconnect_first_delay_milliseconds: Int,
-    /// The longest delay between reconnects.
-    reconnect_longest_delay_milliseconds: Int,
-  )
 }
 
 /// Gets the settings of a config that are safe to log.
@@ -749,27 +768,27 @@ pub fn check_times(config: Config) -> Result(Nil, Error(PostgresError)) {
   use <- refuse_query_timeout_below_one(config.query_timeout)
   use <- refuse_below_one(
     config.checkout_timeout_milliseconds,
-    error.InvalidCheckoutTimeout,
+    InvalidCheckoutTimeout,
   )
   use <- refuse_below_one(
     config.connect_timeout_milliseconds,
-    error.InvalidConnectTimeout,
+    InvalidConnectTimeout,
   )
   use <- refuse_below_one(
     config.setup_timeout_milliseconds,
-    error.InvalidSetupTimeout,
+    InvalidSetupTimeout,
   )
   use <- refuse_below_one(
     config.cancel_timeout_milliseconds,
-    error.InvalidCancelTimeout,
+    InvalidCancelTimeout,
   )
   use <- refuse_below_one(
     config.health_check_interval_milliseconds,
-    error.InvalidHealthCheckInterval,
+    InvalidHealthCheckInterval,
   )
   use <- refuse_below_one(
     config.return_rollback_timeout_milliseconds,
-    error.InvalidReturnRollbackTimeout,
+    InvalidReturnRollbackTimeout,
   )
   use <- refuse_reconnect_delays(
     config.reconnect_first_delay_milliseconds,
@@ -784,9 +803,7 @@ fn refuse_statement_cache_limit(
   case statement_cache {
     CacheStatements(limit:) if limit < 1 ->
       Error(
-        failure_with_no_query(
-          InvalidConfig(error.InvalidStatementCacheLimit(limit:)),
-        ),
+        failure_with_no_query(InvalidConfig(InvalidStatementCacheLimit(limit:))),
       )
     CacheStatements(..) | NoStatementCache -> Ok(Nil)
   }
@@ -801,7 +818,7 @@ fn refuse_reconnect_delays(
     True ->
       Error(
         failure_with_no_query(
-          InvalidConfig(error.InvalidReconnectDelays(first:, longest:)),
+          InvalidConfig(InvalidReconnectDelays(first:, longest:)),
         ),
       )
     False -> next()
@@ -814,14 +831,14 @@ fn refuse_query_timeout_below_one(
 ) -> Result(Nil, Error(PostgresError)) {
   case timeout {
     TimeoutAfter(milliseconds:) ->
-      refuse_below_one(milliseconds, error.InvalidQueryTimeout, next)
+      refuse_below_one(milliseconds, InvalidQueryTimeout, next)
     NoTimeout -> next()
   }
 }
 
 fn refuse_below_one(
   milliseconds: Int,
-  fault: fn(Int) -> error.ConfigFault,
+  fault: fn(Int) -> ConfigFault,
   next: fn() -> Result(Nil, Error(PostgresError)),
 ) -> Result(Nil, Error(PostgresError)) {
   case milliseconds < 1 {
@@ -832,10 +849,10 @@ fn refuse_below_one(
 
 /// How the recorder of the config, if any, takes part in the connection.
 @internal
-pub fn recorder_attachment(config: Config) -> recorder.Attachment {
+pub fn recorder_attachment(config: Config) -> Attachment {
   config.recorder
-  |> option.map(recorder.attachment(_, config.secrets))
-  |> option.unwrap(recorder.PlainPool)
+  |> map(recorder.attachment(_, config.secrets))
+  |> unwrap(PlainPool)
 }
 
 /// The settings that each call on the pool of the config needs.
@@ -844,8 +861,8 @@ pub fn pool_settings(
   config: Config,
   lowest_interceptors: List(Interceptor),
   replay: Option(Replay),
-) -> connection_state.Settings {
-  connection_state.new_settings(
+) -> Settings {
+  new_settings(
     host: config.host,
     port: config.port,
     query_deadline: request_deadline(config.query_timeout),
@@ -875,7 +892,7 @@ pub fn pool_config(
   config: Config,
   lowest_interceptors: List(Interceptor),
   replay: Option(Replay),
-) -> Result(PoolConfig(connection_state.Settings), Error(PostgresError)) {
+) -> Result(PoolConfig(Settings), Error(PostgresError)) {
   pool_settings(config, lowest_interceptors, replay)
   |> driver_pool_config(config, _)
 }
@@ -887,8 +904,8 @@ pub fn driver_pool_config(
   config: Config,
   attachment: attachment,
 ) -> Result(PoolConfig(attachment), Error(PostgresError)) {
-  use address <- result.try(address_of(config))
-  use login_config <- result.try(login_config_of(config, utf8_text(), []))
+  use address <- try(address_of(config))
+  use login_config <- try(login_config_of(config, utf8_text(), []))
   Ok(pool_settings.PoolConfig(
     connection: connection_config_of(
       config,
@@ -900,22 +917,18 @@ pub fn driver_pool_config(
     health_check_deadline_milliseconds: 5000,
     rollback_deadline_milliseconds: config.return_rollback_timeout_milliseconds,
     shutdown_deadline_milliseconds: 5000,
-    events: option.map(
+    events: map(
       config.pool_events,
-      sink.to(_, pool_event(_, config.host, config.port)),
+      to(_, pool_event(_, config.host, config.port)),
     ),
     attachment:,
   ))
 }
 
-fn address_of(
-  config: Config,
-) -> Result(transport.Address, Error(PostgresError)) {
+fn address_of(config: Config) -> Result(Address, Error(PostgresError)) {
   transport.address(config.host, config.port)
-  |> result.map_error(fn(address_error) {
-    failure_with_no_query(
-      error.InvalidConfig(driver_executor.address_fault(address_error)),
-    )
+  |> map_error(fn(address_error) {
+    failure_with_no_query(error.InvalidConfig(address_fault(address_error)))
   })
 }
 
@@ -933,21 +946,19 @@ fn login_config_of(
     protocol_version: message.Protocol30,
     text:,
   )
-  |> result.map_error(fn(config_error) {
-    failure_with_no_query(
-      error.InvalidConfig(driver_executor.login_config_fault(config_error)),
-    )
+  |> map_error(fn(config_error) {
+    failure_with_no_query(error.InvalidConfig(login_config_fault(config_error)))
   })
 }
 
 fn connection_config_of(
   config: Config,
-  address: transport.Address,
+  address: Address,
   login_config: login_config.LoginConfig(text),
   notices: Option(Subject(ServerNotice(text))),
-) -> connection_settings.ConnectionConfig(text) {
-  connection_settings.ConnectionConfig(
-    transport: transport.TransportConfig(
+) -> ConnectionConfig(text) {
+  ConnectionConfig(
+    transport: TransportConfig(
       address:,
       tls: transport_tls(config.tls),
       connect_timeout_milliseconds: config.connect_timeout_milliseconds,
@@ -956,14 +967,14 @@ fn connection_config_of(
     login: login_config,
     setup_timeout_milliseconds: config.setup_timeout_milliseconds,
     cancel_timeout_milliseconds: config.cancel_timeout_milliseconds,
-    reconnect: connection_backoff.Backoff(
+    reconnect: Backoff(
       first_delay_milliseconds: config.reconnect_first_delay_milliseconds,
       longest_delay_milliseconds: config.reconnect_longest_delay_milliseconds,
       strategy: reconnect_strategy_of(config),
     ),
     events: None,
     notifications: None,
-    notices: option.map(notices, sink.to(_, server_notice)),
+    notices: map(notices, to(_, server_notice)),
     statements: statement_caching(config.statement_cache),
   )
 }
@@ -976,12 +987,9 @@ pub fn server_text_connection_config(
   config: Config,
   options: String,
   notices: Subject(ServerNotice(BitArray)),
-) -> Result(
-  connection_settings.ConnectionConfig(BitArray),
-  Error(PostgresError),
-) {
-  use address <- result.try(address_of(config))
-  use login_config <- result.try(
+) -> Result(ConnectionConfig(BitArray), Error(PostgresError)) {
+  use address <- try(address_of(config))
+  use login_config <- try(
     login_config_of(config, server_encoded_text(), [#("options", options)]),
   )
   Ok(connection_config_of(config, address, login_config, Some(notices)))
@@ -991,10 +999,10 @@ pub fn server_text_connection_config(
 @internal
 pub fn transport_tls(tls: Tls) -> transport.Tls {
   case tls {
-    TlsOff -> transport.NoTls
-    TlsPreferred -> transport.PreferTls
+    TlsOff -> NoTls
+    TlsPreferred -> PreferTls
     TlsRequired(check:, direct:) ->
-      transport.RequireTls(certificate_check(check), negotiation(direct))
+      RequireTls(certificate_check(check), negotiation(direct))
   }
 }
 
@@ -1017,22 +1025,20 @@ fn transport_authorities(authorities: Authorities) -> transport.Authorities {
   }
 }
 
-fn negotiation(direct: Bool) -> transport.TlsNegotiation {
+fn negotiation(direct: Bool) -> TlsNegotiation {
   case direct {
-    True -> transport.DirectNegotiation
-    False -> transport.PostgresNegotiation
+    True -> DirectNegotiation
+    False -> PostgresNegotiation
   }
 }
 
 /// The statement setting of the driver for the statement cache of the
 /// config.
 @internal
-pub fn statement_caching(
-  statement_cache: StatementCache,
-) -> connection_settings.StatementCaching {
+pub fn statement_caching(statement_cache: StatementCache) -> StatementCaching {
   case statement_cache {
     CacheStatements(limit:) -> connection_settings.CacheStatements(limit:)
-    NoStatementCache -> connection_settings.UnnamedStatements
+    NoStatementCache -> UnnamedStatements
   }
 }
 
@@ -1062,8 +1068,8 @@ pub fn server_notice(report: ServerReport(text)) -> ServerNotice(text) {
     other_fields:,
   ) = report
   ServerNotice(
-    severity: error.severity_from_string(severity),
-    sql_state: sql_state.parse_sql_state(code),
+    severity: severity_from_string(severity),
+    sql_state: parse_sql_state(code),
     message:,
     detail:,
     hint:,
@@ -1097,11 +1103,7 @@ pub fn pool_event(
     pool_event.MemberDisconnected(slot:, error: end) ->
       Disconnected(
         slot:,
-        reason: failure(
-          None,
-          None,
-          driver_executor.connection_end_reason(end, identity),
-        ),
+        reason: failure(None, None, connection_end_reason(end, identity)),
       )
     pool_event.MemberReconnected(slot:) -> Reconnected(slot:)
     pool_event.MemberConnectFailed(slot:, error: connect_error) ->
@@ -1110,11 +1112,7 @@ pub fn pool_event(
         error: failure(
           None,
           None,
-          error.ConnectFailed(driver_executor.connect_failure(
-            connect_error,
-            host,
-            port,
-          )),
+          error.ConnectFailed(connect_failure(connect_error, host, port)),
         ),
       )
     pool_event.MemberReplacing(slot:) -> Replacing(slot:)
@@ -1126,16 +1124,14 @@ pub fn pool_event(
       Refused(error: failure(
         None,
         None,
-        driver_executor.checkout_error_reason(hold_error, host, port),
+        checkout_error_reason(hold_error, host, port),
       ))
     pool_event.PoolStopping -> Stopping
   }
 }
 
-fn reconnect_strategy_of(
-  config: Config,
-) -> fn(connection_backoff.BackoffStep) -> Int {
-  fn(step: connection_backoff.BackoffStep) {
+fn reconnect_strategy_of(config: Config) -> fn(BackoffStep) -> Int {
+  fn(step: BackoffStep) {
     config.reconnect_strategy(ReconnectStep(
       attempt: step.attempt,
       capped_delay_milliseconds: step.capped_delay_milliseconds,
@@ -1164,14 +1160,14 @@ pub fn config_with_url_parts(
   tls tls: Tls,
 ) -> Config {
   let default = default_config()
-  let url_user = option.unwrap(user, default.user)
+  let url_user = unwrap(user, default.user)
   Config(
     ..default,
-    host: option.unwrap(host, default.host),
-    port: option.unwrap(port, default.port),
+    host: unwrap(host, default.host),
+    port: unwrap(port, default.port),
     user: url_user,
     password:,
-    database: option.unwrap(database, url_user),
+    database: unwrap(database, url_user),
     tls:,
   )
 }

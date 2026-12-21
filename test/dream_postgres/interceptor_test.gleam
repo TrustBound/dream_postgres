@@ -1,8 +1,8 @@
 //// Interceptors: the outcome builders and the chain of the runners with
 //// no server, then the chain of the client on PostgreSQL 16 to 19.
 
-import dream_postgres/codec
-import dream_postgres/config
+import dream_postgres/codec.{field, int, text}
+import dream_postgres/config.{intercept}
 import dream_postgres/copy.{copy_from}
 import dream_postgres/error.{
   ColumnTypeMismatch, InterceptorFailed, ParameterTypeMismatch, UnknownType,
@@ -11,35 +11,40 @@ import dream_postgres/interceptor.{
   SqlAnswer, StatementAnswer, column, command, connection_lost, copy_to_rows,
   refuse, rows, server_error, timeout,
 }
-import dream_postgres/internal/query/runner
+import dream_postgres/internal/query/runner.{DatabaseLayer}
 import dream_postgres/pool.{with_interceptor}
 import dream_postgres/query.{
   affected, all, named, one, query, run_sql, secret_parameter,
 }
-import dream_postgres/raw.{CommandResult, StatementDescription, TypeDescription}
+import dream_postgres/raw.{
+  Base, Binary, CommandResult, StatementDescription, TypeDescription,
+}
 import dream_postgres/row.{row_to_hidden, single}
 import dream_postgres/sql_state.{DeadlockDetected}
 import dream_postgres/table.{table}
 import dream_postgres/transaction.{commit, keep_both_errors, step, transaction}
-import dream_test/context
+import dream_test/context.{setup}
 import dream_test/matchers.{
   be_equal, be_error, be_ok, contain_string, or_fail_with, should,
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit
 import dream_test/unit_context.{before_all, describe, group, it}
-import fixtures/client_statements
-import fixtures/column_description
-import fixtures/copy_users
-import fixtures/fake_executor
-import fixtures/interceptors
+import fixtures/client_statements.{insert}
+import fixtures/column_description.{new}
+import fixtures/copy_users.{user_fields, users}
+import fixtures/fake_executor.{returning}
+import fixtures/interceptors.{
+  answer_with, append_to_sql, count_copy_rows_twice, count_first_row_fields,
+  fail_named, refuse_with_request_text, replace_sql, send_tags_to,
+}
 import fixtures/no_database
-import fixtures/posts
-import fixtures/server_pools
-import fixtures/server_versions
-import gleam/erlang/process
-import gleam/function
-import gleam/list
+import fixtures/posts.{reader, statement}
+import fixtures/server_pools.{choose_version, start, stop}
+import fixtures/server_versions.{group_name}
+import gleam/erlang/process.{new_subject}
+import gleam/function.{identity}
+import gleam/list.{map}
 import matchers/have_cause.{have_cause}
 import matchers/have_kind_name.{have_kind_name}
 import matchers/have_message.{have_message}
@@ -56,7 +61,7 @@ pub fn unit_tests() -> TestSuite {
   unit.describe("interceptors with no server", [
     unit.it("rows refuses a field that its column type does not take", fn() {
       // Act and assert
-      rows([column("id", "text")], [[codec.field(codec.int, 1)]])
+      rows([column("id", "text")], [[field(int, 1)]])
       |> should
       |> be_error()
       |> be_equal(ParameterTypeMismatch(
@@ -70,7 +75,7 @@ pub fn unit_tests() -> TestSuite {
       "copy_to_rows refuses a field that its column type does not take",
       fn() {
         // Act and assert
-        copy_to_rows([column("id", "text")], [[codec.field(codec.int, 1)]])
+        copy_to_rows([column("id", "text")], [[field(int, 1)]])
         |> should
         |> be_error()
         |> be_equal(ParameterTypeMismatch(
@@ -85,14 +90,11 @@ pub fn unit_tests() -> TestSuite {
       // Act
       let count =
         copy_from(
-          with_interceptor(
-            no_database.connection(),
-            interceptors.count_copy_rows_twice,
-          ),
+          with_interceptor(no_database.connection(), count_copy_rows_twice),
           into: table("users"),
           columns: ["id", "email"],
-          rows: copy_users.users(),
-          write: copy_users.user_fields,
+          rows: users(),
+          write: user_fields,
         )
 
       // Assert
@@ -106,14 +108,11 @@ pub fn unit_tests() -> TestSuite {
       // Act
       let count =
         copy_from(
-          with_interceptor(
-            no_database.connection(),
-            interceptors.count_first_row_fields,
-          ),
+          with_interceptor(no_database.connection(), count_first_row_fields),
           into: table("users"),
           columns: ["id", "email"],
-          rows: copy_users.users(),
-          write: copy_users.user_fields,
+          rows: users(),
+          write: user_fields,
         )
 
       // Assert
@@ -127,14 +126,11 @@ pub fn unit_tests() -> TestSuite {
       // Act
       let count =
         copy_from(
-          with_interceptor(
-            no_database.connection(),
-            interceptors.count_first_row_fields,
-          ),
+          with_interceptor(no_database.connection(), count_first_row_fields),
           into: table("users"),
           columns: ["id", "email"],
           rows: [],
-          write: copy_users.user_fields,
+          write: user_fields,
         )
 
       // Assert
@@ -146,11 +142,9 @@ pub fn unit_tests() -> TestSuite {
     }),
     unit.it("command gives the row count of its tag to affected", fn() {
       // Act and assert
-      runner.affected(
-        posts.query(),
-        runner.DatabaseLayer(fake_executor.returning(posts.statement(), [])),
-        [interceptors.answer_with(command("UPDATE 3"))],
-      )
+      runner.affected(posts.query(), DatabaseLayer(returning(statement(), [])), [
+        answer_with(command("UPDATE 3")),
+      ])
       |> should
       |> be_ok()
       |> be_equal(3)
@@ -160,9 +154,9 @@ pub fn unit_tests() -> TestSuite {
       // Act and assert
       runner.all(
         posts.query(),
-        row_to_hidden(posts.reader()),
-        runner.DatabaseLayer(fake_executor.returning(posts.statement(), [])),
-        [interceptors.answer_with(Error(timeout()))],
+        row_to_hidden(reader()),
+        DatabaseLayer(returning(statement(), [])),
+        [answer_with(Error(timeout()))],
       )
       |> should
       |> be_error()
@@ -174,9 +168,9 @@ pub fn unit_tests() -> TestSuite {
       // Act and assert
       runner.all(
         posts.query(),
-        row_to_hidden(posts.reader()),
-        runner.DatabaseLayer(fake_executor.returning(posts.statement(), [])),
-        [interceptors.answer_with(Error(connection_lost()))],
+        row_to_hidden(reader()),
+        DatabaseLayer(returning(statement(), [])),
+        [answer_with(Error(connection_lost()))],
       )
       |> should
       |> be_error()
@@ -189,13 +183,10 @@ pub fn unit_tests() -> TestSuite {
     unit.it("string.inspect of a request marks a secret parameter", fn() {
       // Act and assert
       query("SELECT $1")
-      |> secret_parameter(codec.text, "hunter2")
+      |> secret_parameter(text, "hunter2")
       |> one(
-        single(codec.text),
-        with_interceptor(
-          no_database.connection(),
-          interceptors.refuse_with_request_text(),
-        ),
+        single(text),
+        with_interceptor(no_database.connection(), refuse_with_request_text()),
       )
       |> should
       |> be_error()
@@ -206,13 +197,10 @@ pub fn unit_tests() -> TestSuite {
     unit.it("string.inspect of a request holds no secret value", fn() {
       // Act and assert
       query("SELECT $1")
-      |> secret_parameter(codec.text, "hunter2")
+      |> secret_parameter(text, "hunter2")
       |> one(
-        single(codec.text),
-        with_interceptor(
-          no_database.connection(),
-          interceptors.refuse_with_request_text(),
-        ),
+        single(text),
+        with_interceptor(no_database.connection(), refuse_with_request_text()),
       )
       |> should
       |> be_error()
@@ -224,9 +212,9 @@ pub fn unit_tests() -> TestSuite {
       // Act and assert
       runner.all(
         posts.query(),
-        row_to_hidden(posts.reader()),
-        runner.DatabaseLayer(fake_executor.returning(posts.statement(), [])),
-        [interceptors.answer_with(Ok(SqlAnswer(results: [])))],
+        row_to_hidden(reader()),
+        DatabaseLayer(returning(statement(), [])),
+        [answer_with(Ok(SqlAnswer(results: [])))],
       )
       |> should
       |> be_error()
@@ -243,13 +231,13 @@ pub fn unit_tests() -> TestSuite {
       // Act and assert
       runner.all(
         posts.query(),
-        row_to_hidden(single(codec.int)),
-        runner.DatabaseLayer(fake_executor.returning(posts.statement(), [])),
+        row_to_hidden(single(int)),
+        DatabaseLayer(returning(statement(), [])),
         [
-          interceptors.answer_with(
+          answer_with(
             Ok(StatementAnswer(
               description: StatementDescription(parameters: [], columns: [
-                column_description.new("id", 99),
+                new("id", 99),
               ]),
               types: [],
               result: CommandResult(rows: [], tag: "SELECT 0", count: 0),
@@ -268,24 +256,24 @@ pub fn unit_tests() -> TestSuite {
       // Act and assert
       runner.one(
         posts.query(),
-        row_to_hidden(single(codec.int)),
-        runner.DatabaseLayer(fake_executor.returning(posts.statement(), [])),
+        row_to_hidden(single(int)),
+        DatabaseLayer(returning(statement(), [])),
         [
-          interceptors.answer_with(
+          answer_with(
             Ok(StatementAnswer(
               description: StatementDescription(parameters: [], columns: [
-                column_description.new("id", 99),
+                new("id", 99),
               ]),
               types: [
                 TypeDescription(
                   id: 99,
                   schema: "pg_catalog",
                   name: "int4",
-                  kind: raw.Base,
+                  kind: Base,
                 ),
               ],
               result: CommandResult(
-                rows: [[raw.Binary(<<5:size(32)>>)]],
+                rows: [[Binary(<<5:size(32)>>)]],
                 tag: "SELECT 1",
                 count: 1,
               ),
@@ -305,10 +293,10 @@ pub fn unit_tests() -> TestSuite {
 pub fn tests() -> TestSuite {
   describe(
     "interceptors on PostgreSQL 16 to 19",
-    context.setup(server_pools.start, teardown: server_pools.stop),
-    list.map(server_versions.all(), fn(version) {
-      group(server_versions.group_name(version), [
-        before_all(server_pools.choose_version(version)),
+    setup(start, teardown: stop),
+    map(server_versions.all(), fn(version) {
+      group(group_name(version), [
+        before_all(choose_version(version)),
         it(
           "interceptors change the SQL in the order they were added",
           fn(pools) {
@@ -318,10 +306,10 @@ pub fn tests() -> TestSuite {
             |> run_on_pool(fn(connection) {
               query("SELECT 'x'::text")
               |> one(
-                single(codec.text),
+                single(text),
                 connection
-                  |> with_interceptor(interceptors.append_to_sql(" || 'a'"))
-                  |> with_interceptor(interceptors.append_to_sql(" || 'b'")),
+                  |> with_interceptor(append_to_sql(" || 'a'"))
+                  |> with_interceptor(append_to_sql(" || 'b'")),
               )
             })
             |> be_ok()
@@ -336,10 +324,10 @@ pub fn tests() -> TestSuite {
           |> run_on_pool(fn(connection) {
             query("SELECT 1")
             |> one(
-              single(codec.int),
+              single(int),
               with_interceptor(
                 connection,
-                interceptors.replace_sql("SELECT 'one'::text AS word"),
+                replace_sql("SELECT 'one'::text AS word"),
               ),
             )
           })
@@ -359,9 +347,9 @@ pub fn tests() -> TestSuite {
           pools
           |> should
           |> run_on_configured_pool(
-            config.intercept(_, interceptors.append_to_sql(" || 'a'")),
+            intercept(_, append_to_sql(" || 'a'")),
             fn(connection) {
-              query("SELECT 'x'::text") |> one(single(codec.text), connection)
+              query("SELECT 'x'::text") |> one(single(text), connection)
             },
           )
           |> be_ok()
@@ -370,17 +358,14 @@ pub fn tests() -> TestSuite {
         }),
         it("an interceptor that watches sees the outcome", fn(pools) {
           // Arrange
-          let seen = process.new_subject()
+          let seen = new_subject()
 
           // Act and assert
           pools
           |> should
           |> run_on_pool(fn(connection) {
             query("SELECT generate_series(1, 2)")
-            |> affected(with_interceptor(
-              connection,
-              interceptors.send_tags_to(seen),
-            ))
+            |> affected(with_interceptor(connection, send_tags_to(seen)))
           })
           |> receive_message(seen, within: 1000)
           |> be_equal(Ok("SELECT 2"))
@@ -388,7 +373,7 @@ pub fn tests() -> TestSuite {
         }),
         it("an interceptor watches a `run_sql` call", fn(pools) {
           // Arrange
-          let seen = process.new_subject()
+          let seen = new_subject()
 
           // Act and assert
           pools
@@ -396,7 +381,7 @@ pub fn tests() -> TestSuite {
           |> run_on_pool(fn(connection) {
             run_sql(
               "SELECT 1; SELECT 2",
-              with_interceptor(connection, interceptors.send_tags_to(seen)),
+              with_interceptor(connection, send_tags_to(seen)),
             )
           })
           |> receive_message(seen, within: 1000)
@@ -411,18 +396,18 @@ pub fn tests() -> TestSuite {
             query("SELECT id, title FROM no_such_table")
             |> named("post.list")
             |> all(
-              posts.reader(),
+              reader(),
               with_interceptor(
                 connection,
-                interceptors.answer_with(
+                answer_with(
                   rows([column("id", "int4"), column("title", "text")], [
                     [
-                      codec.field(codec.int, 1),
-                      codec.field(codec.text, "First"),
+                      field(int, 1),
+                      field(text, "First"),
                     ],
                     [
-                      codec.field(codec.int, 2),
-                      codec.field(codec.text, "Second"),
+                      field(int, 2),
+                      field(text, "Second"),
                     ],
                   ]),
                 ),
@@ -438,10 +423,10 @@ pub fn tests() -> TestSuite {
           pools
           |> should
           |> run_on_pool(fn(connection) {
-            client_statements.insert(
+            insert(
               with_interceptor(
                 connection,
-                interceptors.answer_with(Error(refuse("read only"))),
+                answer_with(Error(refuse("read only"))),
               ),
               "no_such_table",
               1,
@@ -460,10 +445,7 @@ pub fn tests() -> TestSuite {
           |> run_on_pool(fn(connection) {
             run_sql(
               "SELECT 1",
-              with_interceptor(
-                connection,
-                interceptors.answer_with(command("SELECT 1")),
-              ),
+              with_interceptor(connection, answer_with(command("SELECT 1"))),
             )
           })
           |> be_error()
@@ -484,10 +466,10 @@ pub fn tests() -> TestSuite {
             query("SELECT 1")
             |> named("post.create")
             |> one(
-              single(codec.int),
+              single(int),
               with_interceptor(
                 connection,
-                interceptors.fail_named(
+                fail_named(
                   "post.create",
                   server_error(DeadlockDetected, "deadlock detected"),
                 ),
@@ -507,15 +489,15 @@ pub fn tests() -> TestSuite {
             transaction(
               with_interceptor(
                 held,
-                interceptors.fail_named(
+                fail_named(
                   "post.create",
                   server_error(DeadlockDetected, "deadlock detected"),
                 ),
               ),
-              database: function.identity,
+              database: identity,
               rollback_also_failed: keep_both_errors,
             )
-            |> step(client_statements.insert(_, "intercepted_rows", 1))
+            |> step(insert(_, "intercepted_rows", 1))
             |> step(fn(transaction_connection) {
               query("INSERT INTO intercepted_rows (id) VALUES (2)")
               |> named("post.create")

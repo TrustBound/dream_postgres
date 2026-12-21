@@ -3,7 +3,7 @@
 
 import dream_postgres/interceptor.{type Outcome, type Request}
 import dream_postgres/pool.{type Connection, with_interceptor}
-import gleam/erlang/process.{type Subject}
+import gleam/erlang/process.{type Subject, send}
 
 /// The connection with one more interceptor, which sends each outcome of
 /// the rest of the chain to `seen`, and gives it unchanged.
@@ -29,6 +29,6 @@ fn send_to(
   next: fn(Request) -> Outcome,
 ) -> Outcome {
   let outcome = next(request)
-  process.send(seen, outcome)
+  send(seen, outcome)
   outcome
 }

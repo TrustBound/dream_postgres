@@ -1,7 +1,7 @@
 //// A matcher that gives the text of the UUID of the chain.
 
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
-import dream_uuid.{type Uuid}
+import dream_uuid.{type Uuid, to_string}
 
 /// Give the text of the UUID: lower case hex in the 8-4-4-4-12 form. The
 /// chain goes on with the text.
@@ -19,6 +19,6 @@ import dream_uuid.{type Uuid}
 pub fn have_uuid_text(result: MatchResult(Uuid)) -> MatchResult(String) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(value) -> MatchOk(dream_uuid.to_string(value))
+    MatchOk(value) -> MatchOk(to_string(value))
   }
 }

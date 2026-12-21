@@ -1,9 +1,9 @@
 //// Binary COPY data for the tests of the stream reader and writer.
 
 import dream_postgres/raw.{type Cell, Binary, Null}
-import gleam/bit_array
-import gleam/int
-import gleam/result
+import gleam/bit_array.{byte_size, slice}
+import gleam/int.{range}
+import gleam/result.{values}
 
 /// The signature of the binary COPY format.
 ///
@@ -27,7 +27,7 @@ pub fn header(flags flags: Int, extension extension: BitArray) -> BitArray {
   <<
     signature():bits,
     flags:size(32),
-    { bit_array.byte_size(extension) }:size(32),
+    { byte_size(extension) }:size(32),
     extension:bits,
   >>
 }
@@ -80,13 +80,8 @@ pub fn stream() -> BitArray {
 /// // -> [<<1>>, <<2>>]
 /// ```
 pub fn one_byte_chunks(bytes: BitArray) -> List(BitArray) {
-  int.range(
-    from: bit_array.byte_size(bytes) - 1,
-    to: -1,
-    with: [],
-    run: fn(chunks, position) {
-      [bit_array.slice(bytes, position, 1), ..chunks]
-    },
-  )
-  |> result.values
+  range(from: byte_size(bytes) - 1, to: -1, with: [], run: fn(chunks, position) {
+    [slice(bytes, position, 1), ..chunks]
+  })
+  |> values
 }

@@ -14,32 +14,29 @@ import dream_postgres/internal/recorder/written_entry.{
 import dream_postgres/internal/secrets.{type Secrets}
 import dream_postgres/raw.{type TypeDescription}
 import dream_postgres/recording.{RecordedEntry}
-import gleam/erlang/process
-import gleam/list
+import gleam/erlang/process.{send}
+import gleam/list.{reverse}
 import gleam/option.{None, Some}
-import gleam/otp/actor
-import gleam/result
+import gleam/otp/actor.{type Next, continue, stop}
+import gleam/result.{map_error}
 
-pub fn handle_message(
-  state: State,
-  message: Message,
-) -> actor.Next(State, Message) {
+pub fn handle_message(state: State, message: Message) -> Next(State, Message) {
   case message {
     Save(request:, outcome:, types:, secrets:, reply:) -> {
       let #(saved, state) = save_copy(state, request, outcome, types, secrets)
-      process.send(reply, saved)
-      actor.continue(state)
+      send(reply, saved)
+      continue(state)
     }
     Take(request:, secrets:, reply:) -> {
       let #(outcome, state) = take(state, request, secrets)
-      process.send(reply, outcome)
-      actor.continue(state)
+      send(reply, outcome)
+      continue(state)
     }
     AbortedBy(reply:) -> {
-      process.send(reply, state.aborted_by)
-      actor.continue(state)
+      send(reply, state.aborted_by)
+      continue(state)
     }
-    Stop | OwnerDown -> actor.stop()
+    Stop | OwnerDown -> stop()
   }
 }
 
@@ -68,8 +65,8 @@ fn save_copy(
     Ok(Some(entry)) -> {
       let saved = [entry, ..state.saved]
       #(
-        write_recording(state.path, list.reverse(saved))
-          |> result.map_error(RecordingNotWritten(state.path, _)),
+        write_recording(state.path, reverse(saved))
+          |> map_error(RecordingNotWritten(state.path, _)),
         State(..state, saved:),
       )
     }

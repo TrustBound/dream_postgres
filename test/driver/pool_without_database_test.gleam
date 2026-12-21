@@ -2,12 +2,14 @@
 //// answers `attachment`, `status` and `catalog`, refuses each hold with
 //// `NoDatabase` at once, dials nothing, and is a transient child.
 
-import dream_postgres/internal/driver/pool/holds as pool_holds
+import dream_postgres/internal/driver/pool/holds.{
+  attachment, catalog, hold, status,
+}
 import dream_postgres/internal/driver/pool/pool_failure.{NoDatabase}
 import dream_postgres/internal/driver/pool/pool_status.{PoolStatus}
-import dream_test/context
+import dream_test/context.{setup}
 import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
-import dream_test/suite.{type TestSuite}
+import dream_test/suite.{type TestSuite, group}
 import dream_test/unit
 import dream_test/unit_context.{describe, it}
 import driver/fake_server.{free_port}
@@ -22,7 +24,7 @@ import gleam/string.{inspect}
 
 /// The tests of a pool with no database.
 pub fn tests() -> TestSuite {
-  suite.group("a pool with no database", [
+  group("a pool with no database", [
     shared_tests(),
     restarted_tests(),
     unit.describe("on a port where nothing listens", [
@@ -39,7 +41,7 @@ pub fn tests() -> TestSuite {
 fn shared_tests() -> TestSuite {
   describe(
     "under a supervisor",
-    context.setup(
+    setup(
       setup: fn() { start_pool_without_database(free_port()) },
       teardown: stop_named_pool,
     ),
@@ -47,14 +49,14 @@ fn shared_tests() -> TestSuite {
       it(
         "gives its attachment through a handle of its name",
         fn(named: NamedPool) {
-          pool_holds.attachment(named.handle)
+          attachment(named.handle)
           |> should
           |> be_equal(Ok("the settings of a pool with no database"))
           |> or_fail_with("Expected the attachment")
         },
       ),
       it("shows no connection in its status", fn(named: NamedPool) {
-        pool_holds.status(named.handle)
+        status(named.handle)
         |> should
         |> be_equal(
           Ok(PoolStatus(
@@ -69,7 +71,7 @@ fn shared_tests() -> TestSuite {
         |> or_fail_with("Expected a status of no connection")
       }),
       it("gives its catalog", fn(named: NamedPool) {
-        pool_holds.catalog(named.handle)
+        catalog(named.handle)
         |> replace(Nil)
         |> should
         |> be_equal(Ok(Nil))
@@ -78,7 +80,7 @@ fn shared_tests() -> TestSuite {
       it("refuses a hold with NoDatabase at once", fn(named: NamedPool) {
         // A wait of one minute would time the test out: the answer comes
         // at once.
-        pool_holds.hold(named.handle, 60_000, fn(_connection) { Nil })
+        hold(named.handle, 60_000, fn(_connection) { Nil })
         |> should
         |> be_equal(Error(NoDatabase))
         |> or_fail_with("Expected NoDatabase")
@@ -99,7 +101,7 @@ fn shared_tests() -> TestSuite {
 fn restarted_tests() -> TestSuite {
   describe(
     "started again by its supervisor",
-    context.setup(
+    setup(
       setup: fn() { start_pool_without_database(free_port()) },
       teardown: stop_named_pool,
     ),
@@ -109,7 +111,7 @@ fn restarted_tests() -> TestSuite {
         fn(named: NamedPool) {
           {
             use Nil <- try(restart_first_child(named.supervisor))
-            pool_holds.attachment(named.handle) |> map_error(inspect)
+            attachment(named.handle) |> map_error(inspect)
           }
           |> should
           |> be_equal(Ok("the settings of a pool with no database"))

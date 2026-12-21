@@ -4,8 +4,9 @@
 
 import dream_postgres/internal/driver/query/copy_step.{
   type CopyState, type CopyStep, CopyConnectionEnded, CopyFinished, CopyRow,
-  CopySend, CopyStarted, CopyWait,
-} as query_copy_step
+  CopySend, CopyStarted, CopyWait, abandon_copy, finish_copy, start_copy,
+  step_copy, stop_at_deadline,
+}
 import dream_postgres/internal/driver/query/step.{
   type CopyDirection, type UnexpectedMessage, UnexpectedMessage,
 }
@@ -14,7 +15,7 @@ import fixtures/copy_step_inputs.{
   type Input, type Seen, AppAbandons, AppFinishes, ConnectionEnded,
   DeadlinePasses, Finished, FromServer, Row, Sent, Started, Unexpected, Waited,
 }
-import gleam/list
+import gleam/list.{fold, reverse}
 
 /// The step after some inputs, what it gave for each, newest first, and
 /// whether it still takes inputs.
@@ -44,20 +45,18 @@ pub fn fed_to_copy_step(
 }
 
 fn feed(inputs: List(Input), direction: CopyDirection) -> List(Seen) {
-  let start = query_copy_step.start_copy("COPY t FROM STDIN", direction)
-  let fed = list.fold(inputs, Fed(start.state, [], True), feed_one)
-  list.reverse(fed.seen)
+  let start = start_copy("COPY t FROM STDIN", direction)
+  let fed = fold(inputs, Fed(start.state, [], True), feed_one)
+  reverse(fed.seen)
 }
 
 fn feed_one(fed: Fed, input: Input) -> Fed {
   case fed.open, input {
     False, _ -> fed
-    True, FromServer(message) ->
-      seen_step(fed, query_copy_step.step_copy(fed.state, message))
-    True, AppFinishes -> app_step(fed, query_copy_step.finish_copy(fed.state))
-    True, AppAbandons -> app_step(fed, query_copy_step.abandon_copy(fed.state))
-    True, DeadlinePasses ->
-      app_step(fed, query_copy_step.stop_at_deadline(fed.state))
+    True, FromServer(message) -> seen_step(fed, step_copy(fed.state, message))
+    True, AppFinishes -> app_step(fed, finish_copy(fed.state))
+    True, AppAbandons -> app_step(fed, abandon_copy(fed.state))
+    True, DeadlinePasses -> app_step(fed, stop_at_deadline(fed.state))
   }
 }
 

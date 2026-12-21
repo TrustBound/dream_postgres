@@ -9,7 +9,8 @@ import dream_errors.{type Error}
 import dream_postgres/codec.{field_to_hidden, hidden_to_field}
 import dream_postgres/error.{
   type PostgresError, type Reason, InterceptorFailed, NoRows, PostgresError,
-  TooManyRows, UnknownType,
+  StatementChangedDuringRun, TooManyRows, UnknownType,
+  postgres_error_to_dream_error,
 }
 import dream_postgres/interceptor.{
   type Answer, type Interceptor, type Outcome, type Request, CopyFromAnswer,
@@ -17,7 +18,9 @@ import dream_postgres/interceptor.{
 }
 import dream_postgres/internal/codec/value_reading.{type TypeLookup}
 import dream_postgres/internal/driver/message.{type Format, TextFormat}
-import dream_postgres/internal/query/definition.{type Query}
+import dream_postgres/internal/query/definition.{
+  type Query, check_values, name, sql, write_values,
+}
 import dream_postgres/internal/row/reader.{
   type CheckedRow, type Row, DescribedColumn,
 }
@@ -26,8 +29,8 @@ import dream_postgres/raw.{
   type StatementDescription, type TypeDescription, Array, Base, Composite,
   Domain, Enum, Multirange, Pseudo, Range,
 }
-import gleam/dict.{type Dict}
-import gleam/list
+import gleam/dict.{type Dict, from_list, get, insert, new}
+import gleam/list.{fold_right, length, map, reverse, try_fold, try_map, zip}
 import gleam/option.{type Option, None, Some}
 import gleam/result
 
@@ -85,7 +88,7 @@ pub fn all(
         check_reader(reader, columns, cache, lookup)
       }),
     )
-    list.try_map(ran.result.rows, fn(cells) {
+    try_map(ran.result.rows, fn(cells) {
       reader.read(ran.checked, cells, ran.lookup)
     })
   }
@@ -119,7 +122,7 @@ pub fn maybe_one(
   case values {
     [] -> Ok(None)
     [value] -> Ok(Some(value))
-    _ -> Error(failure(query, TooManyRows(count: list.length(values))))
+    _ -> Error(failure(query, TooManyRows(count: length(values))))
   }
 }
 
@@ -168,7 +171,7 @@ pub fn intercept(
   last: fn(Request) -> Outcome,
 ) -> Outcome {
   let chain =
-    list.fold_right(interceptors, last, fn(next, outer_interceptor) {
+    fold_right(interceptors, last, fn(next, outer_interceptor) {
       fn(request) { outer_interceptor(request, next) }
     })
   chain(request)
@@ -197,9 +200,9 @@ fn run_command(
 ) -> Result(Ran(checked), Reason) {
   let request =
     Request(
-      sql: definition.sql(query),
-      name: definition.name(query),
-      parameters: definition.values(query) |> list.map(hidden_to_field),
+      sql: sql(query),
+      name: name(query),
+      parameters: definition.values(query) |> map(hidden_to_field),
       kind: Statement,
     )
   use answer <- result.try(
@@ -216,8 +219,8 @@ fn run_command(
     TypeCache(
       describe_type: unknown_type,
       types: types
-        |> list.map(fn(description) { #(description.id, description) })
-        |> dict.from_list,
+        |> map(fn(description) { #(description.id, description) })
+        |> from_list,
     )
   let lookup = lookup_of(cache)
   use #(checked, _formats) <- result.try(check_columns(
@@ -250,7 +253,7 @@ fn unknown_type(type_id: Int) -> Result(TypeDescription, Reason) {
 }
 
 fn lookup_of(cache: TypeCache) -> TypeLookup {
-  fn(type_id) { dict.get(cache.types, type_id) }
+  fn(type_id) { get(cache.types, type_id) }
 }
 
 // Asks the server to describe the SQL of the query now, and checks its
@@ -263,22 +266,22 @@ fn check_statement(
 ) -> Result(Nil, Error(PostgresError)) {
   {
     use description <- result.try(executor.describe_current(
-      definition.sql(query),
-      definition.name(query),
+      sql(query),
+      name(query),
     ))
     use #(parameter_types, cache) <- result.try(describe_all(
-      list.map(description.parameters, fn(parameter) { parameter.type_id }),
-      TypeCache(describe_type: executor.describe_type, types: dict.new()),
+      map(description.parameters, fn(parameter) { parameter.type_id }),
+      TypeCache(describe_type: executor.describe_type, types: new()),
     ))
     // The lookup must hold the types of the columns too, as in a run: the
     // check of an array, a range or a composite type reads the types of its
     // parts from it.
     use #(_column_types, cache) <- result.try(describe_all(
-      list.map(description.columns, fn(column) { column.type_id }),
+      map(description.columns, fn(column) { column.type_id }),
       cache,
     ))
     let lookup = lookup_of(cache)
-    use Nil <- result.try(definition.check_values(
+    use Nil <- result.try(check_values(
       definition.values(query),
       parameter_types,
       lookup,
@@ -324,16 +327,16 @@ fn answer_described(
   is_second_run: Bool,
 ) -> Outcome {
   use #(parameter_types, cache) <- result.try(describe_all(
-    list.map(description.parameters, fn(parameter) { parameter.type_id }),
-    TypeCache(describe_type: executor.describe_type, types: dict.new()),
+    map(description.parameters, fn(parameter) { parameter.type_id }),
+    TypeCache(describe_type: executor.describe_type, types: new()),
   ))
   use #(_column_types, cache) <- result.try(describe_all(
-    list.map(description.columns, fn(column) { column.type_id }),
+    map(description.columns, fn(column) { column.type_id }),
     cache,
   ))
   let lookup = lookup_of(cache)
-  use written <- result.try(definition.write_values(
-    request.parameters |> list.map(field_to_hidden),
+  use written <- result.try(write_values(
+    request.parameters |> map(field_to_hidden),
     parameter_types,
     lookup,
   ))
@@ -350,7 +353,7 @@ fn answer_described(
       Ok(StatementAnswer(description:, types: dict.values(cache.types), result:))
     Error(StatementChanged(description:)), False ->
       answer_described(request, executor, check_columns, description, True)
-    Error(StatementChanged(..)), True -> Error(error.StatementChangedDuringRun)
+    Error(StatementChanged(..)), True -> Error(StatementChangedDuringRun)
     Error(RunFailed(reason:)), _ -> Error(reason)
   }
 }
@@ -362,12 +365,12 @@ fn check_reader(
   lookup: TypeLookup,
 ) -> Result(#(CheckedRow(a), List(Format)), Reason) {
   use #(column_types, _cache) <- result.try(describe_all(
-    list.map(columns, fn(column) { column.type_id }),
+    map(columns, fn(column) { column.type_id }),
     cache,
   ))
   let described =
-    list.zip(columns, column_types)
-    |> list.map(fn(pair) {
+    zip(columns, column_types)
+    |> map(fn(pair) {
       DescribedColumn(column: pair.0, type_description: pair.1)
     })
   use checked <- result.try(reader.check(reader, described, lookup))
@@ -379,7 +382,7 @@ fn no_reader(
   _cache: TypeCache,
   _lookup: TypeLookup,
 ) -> Result(#(Nil, List(Format)), Reason) {
-  Ok(#(Nil, list.map(columns, fn(_column) { TextFormat })))
+  Ok(#(Nil, map(columns, fn(_column) { TextFormat })))
 }
 
 // --- The types of a statement ------------------------------------------------------
@@ -404,7 +407,7 @@ pub fn describe_types(
 ) -> Result(#(List(TypeDescription), TypeLookup), Reason) {
   use #(descriptions, cache) <- result.try(describe_all(
     type_ids,
-    TypeCache(describe_type: executor.describe_type, types: dict.new()),
+    TypeCache(describe_type: executor.describe_type, types: new()),
   ))
   Ok(#(descriptions, lookup_of(cache)))
 }
@@ -417,7 +420,7 @@ pub fn describe_every_type(
 ) -> Result(List(TypeDescription), Reason) {
   use #(_descriptions, cache) <- result.try(describe_all(
     type_ids,
-    TypeCache(describe_type: executor.describe_type, types: dict.new()),
+    TypeCache(describe_type: executor.describe_type, types: new()),
   ))
   Ok(dict.values(cache.types))
 }
@@ -433,8 +436,8 @@ pub fn answer_types(
     TypeCache(
       describe_type: unknown_type,
       types: types
-        |> list.map(fn(description) { #(description.id, description) })
-        |> dict.from_list,
+        |> map(fn(description) { #(description.id, description) })
+        |> from_list,
     )
   use #(descriptions, cache) <- result.try(describe_all(type_ids, cache))
   Ok(#(descriptions, lookup_of(cache)))
@@ -444,27 +447,24 @@ fn describe_all(
   type_ids: List(Int),
   cache: TypeCache,
 ) -> Result(#(List(TypeDescription), TypeCache), Reason) {
-  list.try_fold(type_ids, #([], cache), fn(described, type_id) {
+  try_fold(type_ids, #([], cache), fn(described, type_id) {
     let #(descriptions, cache) = described
     use #(description, cache) <- result.try(describe(type_id, cache))
     Ok(#([description, ..descriptions], cache))
   })
-  |> result.map(fn(described) { #(list.reverse(described.0), described.1) })
+  |> result.map(fn(described) { #(reverse(described.0), described.1) })
 }
 
 fn describe(
   type_id: Int,
   cache: TypeCache,
 ) -> Result(#(TypeDescription, TypeCache), Reason) {
-  case dict.get(cache.types, type_id) {
+  case get(cache.types, type_id) {
     Ok(description) -> Ok(#(description, cache))
     Error(Nil) -> {
       use description <- result.try(cache.describe_type(type_id))
       let cache =
-        TypeCache(
-          ..cache,
-          types: dict.insert(cache.types, type_id, description),
-        )
+        TypeCache(..cache, types: insert(cache.types, type_id, description))
       use #(_parts, cache) <- result.try(describe_all(
         part_type_ids(description),
         cache,
@@ -480,16 +480,12 @@ fn part_type_ids(type_description: TypeDescription) -> List(Int) {
     Domain(base_type_id:) -> [base_type_id]
     Range(element_type_id:) -> [element_type_id]
     Multirange(range_type_id:) -> [range_type_id]
-    Composite(fields:) -> list.map(fields, fn(field) { field.1 })
+    Composite(fields:) -> map(fields, fn(field) { field.1 })
     Base | Enum(..) | Pseudo -> []
   }
 }
 
 fn failure(query: Query, reason: Reason) -> Error(PostgresError) {
-  PostgresError(
-    query_name: definition.name(query),
-    sql: Some(definition.sql(query)),
-    reason:,
-  )
-  |> error.postgres_error_to_dream_error
+  PostgresError(query_name: name(query), sql: Some(sql(query)), reason:)
+  |> postgres_error_to_dream_error
 }

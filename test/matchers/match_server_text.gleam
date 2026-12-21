@@ -6,7 +6,7 @@ import dream_postgres/codec.{type Codec}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import fixtures/probe_sessions.{type ProbeSessions}
+import fixtures/probe_sessions.{type ProbeSessions, chosen, write_text}
 import gleam/option.{None, Some}
 import gleam/result
 
@@ -47,8 +47,8 @@ fn server_text(
   value: a,
   expression: String,
 ) -> Result(String, String) {
-  use session <- result.try(probe_sessions.chosen(sessions))
-  use text <- result.try(probe_sessions.write_text(
+  use session <- result.try(chosen(sessions))
+  use text <- result.try(write_text(
     session,
     codec,
     value,

@@ -1,18 +1,18 @@
 //// Opens transport connections for the tests whose subject is not the
 //// setup deadline, and reads the first answer of a login.
 
-import dream_postgres/internal/driver/deadline
+import dream_postgres/internal/driver/deadline.{from_now}
 import dream_postgres/internal/driver/decode.{decode_backend}
 import dream_postgres/internal/driver/message.{type BackendMessage, Decoded}
 import dream_postgres/internal/driver/session_text.{utf8_text}
 import dream_postgres/internal/driver/transport.{
-  type Connection, type TransportConfig, type TransportError, close, receive,
-  send, server_certificate,
+  type Connection, type TransportConfig, type TransportError, close, connect,
+  receive, send, server_certificate,
 }
 import driver/servers.{database}
 import fixtures/login_message_bytes.{startup_message_bytes}
 import gleam/option.{None}
-import gleam/result.{map_error, try}
+import gleam/result.{map, map_error, try}
 import gleam/string.{inspect}
 
 /// What a login as `dream_trust` got: the first message of the server,
@@ -26,7 +26,7 @@ pub type StartupAnswer {
 pub fn connect_with_minute_deadline(
   config: TransportConfig,
 ) -> Result(Connection, TransportError) {
-  transport.connect(config, deadline.from_now(60_000))
+  connect(config, from_now(60_000))
 }
 
 /// Opens a connection with `config`, logs in as `dream_trust`, reads the
@@ -50,7 +50,7 @@ pub fn read_startup_answer(
   let answer = first_answer(connection)
   let encrypted = server_certificate(connection) != None
   close(connection)
-  use message <- result.map(answer)
+  use message <- map(answer)
   StartupAnswer(message:, encrypted:)
 }
 

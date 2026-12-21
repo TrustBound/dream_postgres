@@ -17,7 +17,7 @@ import dream_postgres/internal/driver/connection/settings.{
   UnnamedStatements,
 }
 import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
-import dream_postgres/internal/driver/connection/statement as connection_statement
+import dream_postgres/internal/driver/connection/statement.{statement}
 import dream_postgres/internal/driver/connection/status.{server_parameter}
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
@@ -26,7 +26,7 @@ import dream_postgres/internal/driver/transport.{
   AuthorityFile, AuthorityFileUnreadable, CheckAuthorityAndHost, ConnectClosed,
   ConnectionReset, DnsLookupFailed, InvalidPort, NoCertificateCheck,
   PostgresNegotiation, RequireTls, ServerRefusedTls, SocketClosed, TlsFailed,
-  address,
+  address, host, port,
 }
 import dream_postgres/raw.{type Cell, Binary, Null, Text}
 import dream_test/context
@@ -59,15 +59,15 @@ import driver/server_pool.{
   wait_for_member_free, wait_for_member_free_count, while_holding,
 }
 import driver/servers.{
-  type Server, driver_servers, first_driver_server, server_without_tls,
+  type Server, driver_servers, first_driver_server, password, server_without_tls,
 }
 import fixtures/driver_tls.{transport_config}
 import fixtures/transport_connect.{connect_with_minute_deadline}
-import gleam/bit_array
+import gleam/bit_array.{from_string}
 import gleam/int.{to_string}
 import gleam/list.{append, map, try_map}
 import gleam/option.{None}
-import gleam/result.{map_error, try}
+import gleam/result.{flatten, map_error, try}
 import gleam/string.{inspect, join}
 import matchers/be_different_parts.{be_different_parts}
 import matchers/extract_changed_column_names.{extract_changed_column_names}
@@ -128,7 +128,7 @@ fn dream_connection(
 /// prints as `<<"dream_md5">>`, so only the password prints as
 /// `<<"dream">>`.
 fn md5_config() -> Result(ConnectionConfig(String), String) {
-  user_config(first_driver_server.port, "dream_md5", servers.password)
+  user_config(first_driver_server.port, "dream_md5", password)
 }
 
 // With a connection of its own ------------------------------------------------
@@ -160,14 +160,7 @@ fn server_tests(server: Server) -> ContextNode(Connection(String)) {
       before_each(start_test_configured(password_function_config(server.port))),
       it("logs in with a password from a function", fn(connection) {
         // Act
-        let outcome =
-          run(
-            connection,
-            connection_statement.statement("SELECT 1"),
-            [],
-            [],
-            deadline,
-          )
+        let outcome = run(connection, statement("SELECT 1"), [], [], deadline)
 
         // Assert
         outcome
@@ -187,13 +180,7 @@ fn server_tests(server: Server) -> ContextNode(Connection(String)) {
         fn(connection) {
           // Act
           let answer =
-            run(
-              connection,
-              connection_statement.statement(terminate_own_session),
-              [],
-              [],
-              deadline,
-            )
+            run(connection, statement(terminate_own_session), [], [], deadline)
 
           // Assert
           answer
@@ -305,14 +292,7 @@ fn setting_test(
     ),
     it(test_case.name, fn(connection) {
       // Act
-      let outcome =
-        run(
-          connection,
-          connection_statement.statement(test_case.sql),
-          [],
-          [],
-          deadline,
-        )
+      let outcome = run(connection, statement(test_case.sql), [], [], deadline)
 
       // Assert
       outcome
@@ -348,11 +328,7 @@ fn request_tests(server: Server) -> List(ContextNode(Connection(String))) {
     it("gives the tag SET for a SET of a reported parameter", fn(connection) {
       // Act
       let outcomes =
-        run_simple_query(
-          connection,
-          connection_statement.statement(set_application_name),
-          deadline,
-        )
+        run_simple_query(connection, statement(set_application_name), deadline)
 
       // Assert
       outcomes
@@ -371,9 +347,7 @@ fn request_tests(server: Server) -> List(ContextNode(Connection(String))) {
       let outcome =
         run(
           connection,
-          connection_statement.statement(
-            "SELECT 1 AS first_column, 'x' AS second_column, 2",
-          ),
+          statement("SELECT 1 AS first_column, 'x' AS second_column, 2"),
           [],
           [],
           deadline,
@@ -412,13 +386,7 @@ fn set_tests() -> List(ContextNode(Connection(String))) {
     it("keeps a SET of a reported parameter as the setting", fn(connection) {
       // Act
       let outcome =
-        run(
-          connection,
-          connection_statement.statement(application_name_setting),
-          [],
-          [],
-          deadline,
-        )
+        run(connection, statement(application_name_setting), [], [], deadline)
 
       // Assert
       outcome
@@ -439,13 +407,7 @@ fn parameter_count_tests() -> List(ContextNode(Connection(String))) {
       fn(connection) {
         // Act
         let answer =
-          run(
-            connection,
-            connection_statement.statement("SELECT $1::int4"),
-            [],
-            [],
-            deadline,
-          )
+          run(connection, statement("SELECT $1::int4"), [], [], deadline)
 
         // Assert
         answer
@@ -461,7 +423,7 @@ fn parameter_count_tests() -> List(ContextNode(Connection(String))) {
       let answer =
         run(
           connection,
-          connection_statement.statement("SELECT $1::int4"),
+          statement("SELECT $1::int4"),
           [Text(<<"1">>), Text(<<"2">>)],
           [],
           deadline,
@@ -480,13 +442,7 @@ fn parameter_count_tests() -> List(ContextNode(Connection(String))) {
       it("gives the NULL of SELECT NULL after the refusal", fn(connection) {
         // Act
         let outcome =
-          run(
-            connection,
-            connection_statement.statement("SELECT NULL"),
-            [],
-            [],
-            deadline,
-          )
+          run(connection, statement("SELECT NULL"), [], [], deadline)
 
         // Assert
         outcome
@@ -510,7 +466,7 @@ fn refusal_tests() -> List(ContextNode(Connection(String))) {
         let answer =
           run(
             connection,
-            connection_statement.statement(unreadable_uuid),
+            statement(unreadable_uuid),
             [Binary(<<1, 2, 3, 4, 5>>)],
             [],
             deadline,
@@ -536,9 +492,7 @@ fn refusal_tests() -> List(ContextNode(Connection(String))) {
         let outcome =
           run(
             connection,
-            connection_statement.statement(
-              "CREATE TEMP TABLE parity_after_refusal (id integer)",
-            ),
+            statement("CREATE TEMP TABLE parity_after_refusal (id integer)"),
             [],
             [],
             deadline,
@@ -565,7 +519,7 @@ fn insert_update_tests() -> List(ContextNode(Connection(String))) {
         // Act
         let outcomes =
           insert_update_statements
-          |> map(connection_statement.statement)
+          |> map(statement)
           |> try_map(run(connection, _, [], [], deadline))
 
         // Assert
@@ -587,9 +541,7 @@ fn insert_update_tests() -> List(ContextNode(Connection(String))) {
         let outcome =
           run(
             connection,
-            connection_statement.statement(
-              "SELECT * FROM parity_rows ORDER BY id",
-            ),
+            statement("SELECT * FROM parity_rows ORDER BY id"),
             [],
             [],
             deadline,
@@ -614,9 +566,7 @@ fn insert_update_tests() -> List(ContextNode(Connection(String))) {
           let outcome =
             run(
               connection,
-              connection_statement.statement(
-                "SELECT some_text, id FROM parity_rows ORDER BY id",
-              ),
+              statement("SELECT some_text, id FROM parity_rows ORDER BY id"),
               [],
               [],
               deadline,
@@ -649,7 +599,7 @@ fn format_tests(server: Server) -> List(ContextNode(Connection(String))) {
       let outcome =
         run(
           connection,
-          connection_statement.statement(
+          statement(
             "SELECT 1::int4, 'dream=r/dream'::aclitem, '[1,2]'::int4range",
           ),
           [],
@@ -679,7 +629,7 @@ fn format_tests(server: Server) -> List(ContextNode(Connection(String))) {
         let outcome =
           run(
             connection,
-            connection_statement.statement("SELECT $1::aclitem::text"),
+            statement("SELECT $1::aclitem::text"),
             [Text(<<"dream=r/dream">>)],
             [],
             deadline,
@@ -700,13 +650,7 @@ fn format_tests(server: Server) -> List(ContextNode(Connection(String))) {
       fn(connection) {
         // Act
         let outcome =
-          run(
-            connection,
-            connection_statement.statement("SELECT $1::aclitem"),
-            [Null],
-            [],
-            deadline,
-          )
+          run(connection, statement("SELECT $1::aclitem"), [Null], [], deadline)
 
         // Assert
         outcome
@@ -727,16 +671,14 @@ fn format_tests(server: Server) -> List(ContextNode(Connection(String))) {
         let outcome = {
           use _inserted <- try(run(
             connection,
-            connection_statement.statement(
-              "INSERT INTO parity_acl (id, acl) VALUES ($1, $2)",
-            ),
+            statement("INSERT INTO parity_acl (id, acl) VALUES ($1, $2)"),
             [Binary(<<7:32>>), Text(<<"dream=arw/dream">>)],
             [],
             deadline,
           ))
           run(
             connection,
-            connection_statement.statement("SELECT id, acl FROM parity_acl"),
+            statement("SELECT id, acl FROM parity_acl"),
             [],
             [BinaryFormat, TextFormat],
             deadline,
@@ -839,13 +781,7 @@ fn cached_change_tests(change: TypeChange) -> ContextNode(Connection(String)) {
       it("gives StatementChanged for " <> change_name(change), fn(connection) {
         // Act
         let answer =
-          run(
-            connection,
-            connection_statement.statement(changing_select),
-            [],
-            [],
-            deadline,
-          )
+          run(connection, statement(changing_select), [], [], deadline)
 
         // Assert
         answer
@@ -863,13 +799,7 @@ fn cached_change_tests(change: TypeChange) -> ContextNode(Connection(String)) {
           fn(connection) {
             // Act
             let outcome =
-              run(
-                connection,
-                connection_statement.statement(changing_select),
-                [],
-                [],
-                deadline,
-              )
+              run(connection, statement(changing_select), [], [], deadline)
 
             // Assert
             outcome
@@ -877,7 +807,7 @@ fn cached_change_tests(change: TypeChange) -> ContextNode(Connection(String)) {
             |> be_ok
             |> extract_command_result
             |> extract_command_rows
-            |> be_equal([[Text(bit_array.from_string(change.expected))]])
+            |> be_equal([[Text(from_string(change.expected))]])
             |> or_fail_with("Expected the value of the new type")
           },
         ),
@@ -895,13 +825,7 @@ fn unnamed_change_tests(change: TypeChange) -> ContextNode(Connection(String)) {
         fn(connection) {
           // Act
           let outcome =
-            run(
-              connection,
-              connection_statement.statement(changing_select),
-              [],
-              [],
-              deadline,
-            )
+            run(connection, statement(changing_select), [], [], deadline)
 
           // Assert
           outcome
@@ -909,7 +833,7 @@ fn unnamed_change_tests(change: TypeChange) -> ContextNode(Connection(String)) {
           |> be_ok
           |> extract_command_result
           |> extract_command_rows
-          |> be_equal([[Text(bit_array.from_string(change.expected))]])
+          |> be_equal([[Text(from_string(change.expected))]])
           |> or_fail_with("Expected the value of the new type")
         },
       ),
@@ -947,13 +871,7 @@ fn schema_tests(server: Server) -> List(ContextNode(Connection(String))) {
           fn(connection) {
             // Act
             let outcome =
-              run(
-                connection,
-                connection_statement.statement(added_select),
-                [],
-                [],
-                deadline,
-              )
+              run(connection, statement(added_select), [], [], deadline)
 
             // Assert
             outcome
@@ -987,13 +905,7 @@ fn cached_returning_tests() -> List(ContextNode(Connection(String))) {
     it(
       "gives the old default from an INSERT RETURNING before the change",
       fn(connection) {
-        run(
-          connection,
-          connection_statement.statement(returning_insert),
-          [],
-          [],
-          deadline,
-        )
+        run(connection, statement(returning_insert), [], [], deadline)
         |> should
         |> be_ok
         |> extract_command_result
@@ -1009,13 +921,7 @@ fn cached_returning_tests() -> List(ContextNode(Connection(String))) {
       it(
         "gives the new default from a changed INSERT RETURNING after StatementChanged",
         fn(connection) {
-          run(
-            connection,
-            connection_statement.statement(returning_insert),
-            [],
-            [],
-            deadline,
-          )
+          run(connection, statement(returning_insert), [], [], deadline)
           |> should
           |> be_ok
           |> extract_command_result
@@ -1029,13 +935,7 @@ fn cached_returning_tests() -> List(ContextNode(Connection(String))) {
         it(
           "inserts one row for each run of a changed INSERT RETURNING",
           fn(connection) {
-            run(
-              connection,
-              connection_statement.statement(returning_count),
-              [],
-              [],
-              deadline,
-            )
+            run(connection, statement(returning_count), [], [], deadline)
             |> should
             |> be_ok
             |> extract_command_result
@@ -1055,13 +955,7 @@ fn unnamed_returning_tests() -> List(ContextNode(Connection(String))) {
     it(
       "gives the old default from an INSERT RETURNING, unnamed",
       fn(connection) {
-        run(
-          connection,
-          connection_statement.statement(returning_insert),
-          [],
-          [],
-          deadline,
-        )
+        run(connection, statement(returning_insert), [], [], deadline)
         |> should
         |> be_ok
         |> extract_command_result
@@ -1076,13 +970,7 @@ fn unnamed_returning_tests() -> List(ContextNode(Connection(String))) {
       it(
         "gives the new default from a changed INSERT RETURNING, unnamed",
         fn(connection) {
-          run(
-            connection,
-            connection_statement.statement(returning_insert),
-            [],
-            [],
-            deadline,
-          )
+          run(connection, statement(returning_insert), [], [], deadline)
           |> should
           |> be_ok
           |> extract_command_result
@@ -1096,13 +984,7 @@ fn unnamed_returning_tests() -> List(ContextNode(Connection(String))) {
         it(
           "inserts one row for each changed INSERT RETURNING, unnamed",
           fn(connection) {
-            run(
-              connection,
-              connection_statement.statement(returning_count),
-              [],
-              [],
-              deadline,
-            )
+            run(connection, statement(returning_count), [], [], deadline)
             |> should
             |> be_ok
             |> extract_command_result
@@ -1169,13 +1051,7 @@ fn added_column_tests(change: AddedColumn) -> ContextNode(Connection(String)) {
       "ALTER TABLE parity_added ADD COLUMN " <> change.added,
     )),
     it(change.changed_name, fn(connection) {
-      run(
-        connection,
-        connection_statement.statement(added_select),
-        [],
-        [],
-        deadline,
-      )
+      run(connection, statement(added_select), [], [], deadline)
       |> should
       |> be_error
       |> extract_changed_column_names
@@ -1185,13 +1061,7 @@ fn added_column_tests(change: AddedColumn) -> ContextNode(Connection(String)) {
     group("after the StatementChanged", [
       before_each(run_failing_statement(added_select)),
       it(change.name, fn(connection) {
-        run(
-          connection,
-          connection_statement.statement(added_select),
-          [],
-          [],
-          deadline,
-        )
+        run(connection, statement(added_select), [], [], deadline)
         |> should
         |> be_ok
         |> extract_command_result
@@ -1218,13 +1088,7 @@ fn transaction_tests() -> List(ContextNode(Connection(String))) {
     it(
       "refuses a changed statement in a transaction with 0A000",
       fn(connection) {
-        run(
-          connection,
-          connection_statement.statement(transaction_select),
-          [],
-          [],
-          deadline,
-        )
+        run(connection, statement(transaction_select), [], [], deadline)
         |> should
         |> be_error
         |> extract_run_refusal_code
@@ -1237,13 +1101,7 @@ fn transaction_tests() -> List(ContextNode(Connection(String))) {
       it(
         "refuses the next statement of the failed transaction with 25P02",
         fn(connection) {
-          run(
-            connection,
-            connection_statement.statement("SELECT 1"),
-            [],
-            [],
-            deadline,
-          )
+          run(connection, statement("SELECT 1"), [], [], deadline)
           |> should
           |> be_error
           |> extract_run_refusal_code
@@ -1257,13 +1115,7 @@ fn transaction_tests() -> List(ContextNode(Connection(String))) {
         it(
           "refuses a changed statement in a transaction, then prepares it",
           fn(connection) {
-            run(
-              connection,
-              connection_statement.statement(transaction_select),
-              [],
-              [],
-              deadline,
-            )
+            run(connection, statement(transaction_select), [], [], deadline)
             |> should
             |> be_ok
             |> extract_command_result
@@ -1368,13 +1220,7 @@ fn reconnected_tests() -> ContextNode(ProxiedConnection) {
     it(
       "runs on a new session after the server ended the last one",
       fn(proxied: ProxiedConnection) {
-        run(
-          proxied.connection,
-          connection_statement.statement("SELECT 1"),
-          [],
-          [],
-          deadline,
-        )
+        run(proxied.connection, statement("SELECT 1"), [], [], deadline)
         |> should
         |> be_ok
         |> extract_command_result
@@ -1386,13 +1232,7 @@ fn reconnected_tests() -> ContextNode(ProxiedConnection) {
     it(
       "runs a statement again on the new session",
       fn(proxied: ProxiedConnection) {
-        run(
-          proxied.connection,
-          connection_statement.statement("SELECT 42"),
-          [],
-          [],
-          deadline,
-        )
+        run(proxied.connection, statement("SELECT 42"), [], [], deadline)
         |> should
         |> be_ok
         |> extract_command_result
@@ -1407,18 +1247,12 @@ fn reconnected_tests() -> ContextNode(ProxiedConnection) {
         // Act
         let outcomes = {
           use _again <- try(
-            run(
-              proxied.connection,
-              connection_statement.statement("SELECT 42"),
-              [],
-              [],
-              deadline,
-            )
+            run(proxied.connection, statement("SELECT 42"), [], [], deadline)
             |> map_error(inspect),
           )
           run_simple_query(
             proxied.connection,
-            connection_statement.statement(prepared_statements),
+            statement(prepared_statements),
             deadline,
           )
           |> map_error(inspect)
@@ -1476,7 +1310,7 @@ fn pool_server_tests(server: Server) -> ContextNode(PoolSession) {
                 while_holding(session.pool, 2, fn(held) {
                   try_map(held, query_text(_, "SELECT 1"))
                 })
-                |> result.flatten,
+                |> flatten,
               )
               use Nil <- try(wait_for_member_free_count(session.pool_events, 2))
               pool_status(session.pool)
@@ -1650,7 +1484,7 @@ fn address_tests() -> List(ContextNode(Nil)) {
       "takes the ports 1 and 65535 and an IP address as the host",
       fn(_nothing) {
         address("127.0.0.1", 1)
-        |> result.map(transport.port)
+        |> result.map(port)
         |> should
         |> be_ok
         |> be_equal(1)
@@ -1661,7 +1495,7 @@ fn address_tests() -> List(ContextNode(Nil)) {
       "takes the IPv6 address ::1 as the host with the port 65535",
       fn(_nothing) {
         address("::1", 65_535)
-        |> result.map(transport.host)
+        |> result.map(host)
         |> should
         |> be_ok
         |> be_equal("::1")

@@ -1,10 +1,10 @@
 //// The wording of the parts of an error message that depend on plain values: a
 //// column, a timeout, and the statements that ran.
 
-import gleam/int
+import gleam/int.{to_string}
 
 pub fn column_text(position: Int, name: String) -> String {
-  "column " <> int.to_string(position) <> " (" <> name <> ")"
+  "column " <> to_string(position) <> " (" <> name <> ")"
 }
 
 pub fn timeout_message(stopped_on_server: Bool) -> String {
@@ -20,7 +20,7 @@ pub fn statements_run_text(statements_run: Int) -> String {
     0 -> ""
     _ ->
       "; the SQL ran "
-      <> int.to_string(statements_run)
+      <> to_string(statements_run)
       <> " of its statements before it, and outside a transaction they are committed"
   }
 }

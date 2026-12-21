@@ -37,7 +37,7 @@ import dream_postgres/internal/driver/connection/settings.{
 import dream_postgres/internal/driver/connection/simple_query.{
   check_connection_works, run_simple_query,
 }
-import dream_postgres/internal/driver/connection/statement as connection_statement
+import dream_postgres/internal/driver/connection/statement.{statement}
 import dream_postgres/internal/driver/connection/status.{
   aborted_by, server_parameter, settled_transaction_status, transaction_status,
 }
@@ -53,7 +53,7 @@ import dream_postgres/raw.{
   Binary, ColumnDescription, CommandResult, Null, ParameterDescription,
   StatementDescription, Text,
 }
-import dream_test/context
+import dream_test/context.{setup}
 import dream_test/matchers.{
   be_equal, be_error, be_none, be_ok, be_some, contain_string, or_fail_with,
   should, start_with,
@@ -98,11 +98,11 @@ import driver/servers.{type Server, driver_servers, first_driver_server}
 import fixtures/backoff_strategies.{capped_delay}
 import fixtures/copy_callbacks.{send_nothing}
 import fixtures/driver_tls.{verify_full}
-import gleam/bit_array
-import gleam/erlang/process
+import gleam/bit_array.{byte_size, concat}
+import gleam/erlang/process.{kill, new_subject}
 import gleam/int.{to_string}
 import gleam/list.{map}
-import gleam/otp/static_supervisor
+import gleam/otp/static_supervisor.{OneForOne, add, new}
 import gleam/result.{map_error, try}
 import gleam/string.{inspect, repeat}
 import matchers/extract_changed_column_names.{extract_changed_column_names}
@@ -196,11 +196,7 @@ fn connection_tests() -> TestSuite {
         it("runs a statement over TLS", fn(connection) {
           // Act
           let outcomes =
-            run_simple_query(
-              connection,
-              connection_statement.statement("SELECT 1"),
-              Within(5000),
-            )
+            run_simple_query(connection, statement("SELECT 1"), Within(5000))
 
           // Assert
           outcomes
@@ -225,13 +221,7 @@ fn connection_tests() -> TestSuite {
             // Act
             suspend_connection(connection)
             let answer =
-              run(
-                connection,
-                connection_statement.statement("SELECT 1"),
-                [],
-                [],
-                Within(10),
-              )
+              run(connection, statement("SELECT 1"), [], [], Within(10))
             resume_connection(connection)
 
             // Assert
@@ -272,7 +262,7 @@ fn connection_tests() -> TestSuite {
             let outcomes =
               run_simple_query(
                 connection,
-                connection_statement.statement("SELECT pg_sleep(0.5)"),
+                statement("SELECT pg_sleep(0.5)"),
                 Unbounded,
               )
 
@@ -312,8 +302,7 @@ fn server_tests(server: Server) -> ContextNode(Connection(String)) {
       let sql = "SELECT relname FROM pg_class WHERE oid = $1"
 
       // Act
-      let description =
-        prepare(connection, connection_statement.statement(sql), Within(5000))
+      let description = prepare(connection, statement(sql), Within(5000))
 
       // Assert
       description
@@ -333,7 +322,7 @@ fn server_tests(server: Server) -> ContextNode(Connection(String)) {
         let outcome =
           run(
             connection,
-            connection_statement.statement("SELECT $1::int4 + 1"),
+            statement("SELECT $1::int4 + 1"),
             [Binary(<<41:32>>)],
             [BinaryFormat],
             Within(5000),
@@ -357,7 +346,7 @@ fn server_tests(server: Server) -> ContextNode(Connection(String)) {
       let outcome =
         run(
           connection,
-          connection_statement.statement("SELECT $1::int4 + 1"),
+          statement("SELECT $1::int4 + 1"),
           [Binary(<<41:32>>)],
           [BinaryFormat],
           Within(5000),
@@ -380,11 +369,7 @@ fn server_tests(server: Server) -> ContextNode(Connection(String)) {
 
         // Act
         let outcomes =
-          run_simple_query(
-            connection,
-            connection_statement.statement(sql),
-            Within(5000),
-          )
+          run_simple_query(connection, statement(sql), Within(5000))
 
         // Assert
         outcomes
@@ -402,7 +387,7 @@ fn server_tests(server: Server) -> ContextNode(Connection(String)) {
       let outcomes =
         run_simple_query(
           connection,
-          connection_statement.statement(notice_simple_query),
+          statement(notice_simple_query),
           Within(5000),
         )
 
@@ -419,7 +404,7 @@ fn server_tests(server: Server) -> ContextNode(Connection(String)) {
       let outcomes =
         run_simple_query(
           connection,
-          connection_statement.statement(notice_and_notify_simple_query),
+          statement(notice_and_notify_simple_query),
           Within(5000),
         )
 
@@ -448,13 +433,7 @@ fn failed_transaction_tests() -> ContextNode(Connection(String)) {
     it("fails the statement with 22012", fn(connection) {
       // Act
       let failed =
-        run(
-          connection,
-          connection_statement.statement("SELECT 1/0"),
-          [],
-          [],
-          Within(5000),
-        )
+        run(connection, statement("SELECT 1/0"), [], [], Within(5000))
 
       // Assert
       failed
@@ -496,11 +475,7 @@ fn failed_transaction_tests() -> ContextNode(Connection(String)) {
         fn(connection) {
           // Act
           let committed =
-            run_simple_query(
-              connection,
-              connection_statement.statement("COMMIT"),
-              Within(5000),
-            )
+            run_simple_query(connection, statement("COMMIT"), Within(5000))
 
           // Assert
           committed
@@ -595,12 +570,7 @@ fn first_server_tests() -> List(ContextNode(Connection(String))) {
     it("gives PrepareFailed for a prepare after it stopped", fn(connection) {
       // Act
       stop(connection)
-      let described =
-        prepare(
-          connection,
-          connection_statement.statement("SELECT 1"),
-          Within(5000),
-        )
+      let described = prepare(connection, statement("SELECT 1"), Within(5000))
 
       // Assert
       described
@@ -630,7 +600,7 @@ fn first_server_tests() -> List(ContextNode(Connection(String))) {
       let copied =
         copy_from(
           connection,
-          connection_statement.statement("COPY items FROM STDIN"),
+          statement("COPY items FROM STDIN"),
           Within(5000),
           send_nothing,
         )
@@ -645,13 +615,7 @@ fn first_server_tests() -> List(ContextNode(Connection(String))) {
     it("refuses SQL with a zero byte before it sends anything", fn(connection) {
       // Act
       let answer =
-        run(
-          connection,
-          connection_statement.statement("SELECT 1\u{0000}"),
-          [],
-          [],
-          Within(5000),
-        )
+        run(connection, statement("SELECT 1\u{0000}"), [], [], Within(5000))
 
       // Assert
       answer
@@ -663,11 +627,7 @@ fn first_server_tests() -> List(ContextNode(Connection(String))) {
     it("refuses a prepare with a zero byte", fn(connection) {
       // Act
       let answer =
-        prepare(
-          connection,
-          connection_statement.statement("SELECT 1\u{0000}"),
-          Within(5000),
-        )
+        prepare(connection, statement("SELECT 1\u{0000}"), Within(5000))
 
       // Assert
       answer
@@ -681,7 +641,7 @@ fn first_server_tests() -> List(ContextNode(Connection(String))) {
       let answer =
         run_simple_query(
           connection,
-          connection_statement.statement("SELECT 1\u{0000}"),
+          statement("SELECT 1\u{0000}"),
           Within(5000),
         )
 
@@ -695,11 +655,7 @@ fn first_server_tests() -> List(ContextNode(Connection(String))) {
     it("refuses a COPY statement with the statement before it", fn(connection) {
       // Act
       let refused =
-        run_simple_query(
-          connection,
-          connection_statement.statement(copy_simple_query),
-          Within(5000),
-        )
+        run_simple_query(connection, statement(copy_simple_query), Within(5000))
 
       // Assert
       refused
@@ -715,11 +671,7 @@ fn first_server_tests() -> List(ContextNode(Connection(String))) {
       it("refuses a COPY statement and stays usable", fn(connection) {
         // Act
         let next =
-          run_simple_query(
-            connection,
-            connection_statement.statement("SELECT 5"),
-            Within(5000),
-          )
+          run_simple_query(connection, statement("SELECT 5"), Within(5000))
 
         // Assert
         next
@@ -735,7 +687,7 @@ fn first_server_tests() -> List(ContextNode(Connection(String))) {
       let answer =
         run_simple_query(
           connection,
-          connection_statement.statement("SELECT 1; SELECT 1/0"),
+          statement("SELECT 1; SELECT 1/0"),
           Within(5000),
         )
 
@@ -753,11 +705,7 @@ fn first_server_tests() -> List(ContextNode(Connection(String))) {
       fn(connection) {
         // Act
         let answer =
-          run_simple_query(
-            connection,
-            connection_statement.statement("SELECT 1/0"),
-            Within(5000),
-          )
+          run_simple_query(connection, statement("SELECT 1/0"), Within(5000))
 
         // Assert
         answer
@@ -775,7 +723,7 @@ fn first_server_tests() -> List(ContextNode(Connection(String))) {
         let answer =
           run_simple_query(
             connection,
-            connection_statement.statement("SELECT 1; SELECT 1/0"),
+            statement("SELECT 1; SELECT 1/0"),
             Within(5000),
           )
 
@@ -793,7 +741,7 @@ fn first_server_tests() -> List(ContextNode(Connection(String))) {
       let answer =
         prepare(
           connection,
-          connection_statement.statement("SELECT * FROM no_such_table"),
+          statement("SELECT * FROM no_such_table"),
           Within(5000),
         )
 
@@ -810,7 +758,7 @@ fn first_server_tests() -> List(ContextNode(Connection(String))) {
       let outcome =
         run(
           connection,
-          connection_statement.statement("SELECT $1::text IS NULL"),
+          statement("SELECT $1::text IS NULL"),
           [Null],
           [],
           Within(5000),
@@ -832,11 +780,7 @@ fn first_server_tests() -> List(ContextNode(Connection(String))) {
       // Act
       let name = {
         use _outcomes <- try(
-          run_simple_query(
-            connection,
-            connection_statement.statement(sql),
-            Within(5000),
-          )
+          run_simple_query(connection, statement(sql), Within(5000))
           |> map_error(inspect),
         )
         server_parameter(connection, "application_name") |> map_error(inspect)
@@ -855,13 +799,7 @@ fn first_server_tests() -> List(ContextNode(Connection(String))) {
       it("refuses COPY FROM STDIN in a run", fn(connection) {
         // Act
         let refused =
-          run(
-            connection,
-            connection_statement.statement("COPY c FROM STDIN"),
-            [],
-            [],
-            Within(5000),
-          )
+          run(connection, statement("COPY c FROM STDIN"), [], [], Within(5000))
 
         // Assert
         refused
@@ -875,11 +813,7 @@ fn first_server_tests() -> List(ContextNode(Connection(String))) {
         it("refuses COPY FROM STDIN in a run and stays usable", fn(connection) {
           // Act
           let next =
-            run_simple_query(
-              connection,
-              connection_statement.statement("SELECT 6"),
-              Within(5000),
-            )
+            run_simple_query(connection, statement("SELECT 6"), Within(5000))
 
           // Assert
           next
@@ -958,7 +892,7 @@ fn stop_start_inputs(inputs: StartInputs) -> Result(Nil, String) {
 fn start_tests() -> TestSuite {
   describe(
     "starting",
-    context.setup(setup: build_start_inputs, teardown: stop_start_inputs),
+    setup(setup: build_start_inputs, teardown: stop_start_inputs),
     [
       it(
         "gives the server's 28P01 for a wrong password",
@@ -1137,8 +1071,8 @@ fn start_tests() -> TestSuite {
       it("starts under a supervisor", fn(inputs: StartInputs) {
         // Arrange
         let supervisor =
-          static_supervisor.new(static_supervisor.OneForOne)
-          |> static_supervisor.add(supervised(inputs.first_server))
+          new(OneForOne)
+          |> add(supervised(inputs.first_server))
 
         // Act
         let started =
@@ -1156,8 +1090,8 @@ fn start_tests() -> TestSuite {
         fn(inputs: StartInputs) {
           // Arrange
           let supervisor =
-            static_supervisor.new(static_supervisor.OneForOne)
-            |> static_supervisor.add(supervised(inputs.no_listener))
+            new(OneForOne)
+            |> add(supervised(inputs.no_listener))
 
           // Act
           let started =
@@ -1214,7 +1148,7 @@ fn cached_proxied_tests() -> List(ContextNode(ProxiedConnection)) {
         let outcomes =
           run_simple_query(
             proxied.connection,
-            connection_statement.statement("SELECT 1"),
+            statement("SELECT 1"),
             Within(5000),
           )
 
@@ -1287,7 +1221,7 @@ fn running_run_lost_test(name: String) -> ContextNode(ProxiedConnection) {
         start_caller(fn() {
           run(
             proxied.connection,
-            connection_statement.statement(advisory_lock_sql(proxied.lock_key)),
+            statement(advisory_lock_sql(proxied.lock_key)),
             [],
             [],
             Within(5000),
@@ -1332,7 +1266,7 @@ fn running_prepare_lost_tests(
           start_caller(fn() {
             prepare(
               proxied.connection,
-              connection_statement.statement("SELECT x FROM " <> table),
+              statement("SELECT x FROM " <> table),
               Within(5000),
             )
           })
@@ -1388,7 +1322,7 @@ fn lost_session_tests() -> ContextNode(ProxiedConnection) {
           let answer =
             run_simple_query(
               proxied.connection,
-              connection_statement.statement("SELECT 1"),
+              statement("SELECT 1"),
               Within(5000),
             )
 
@@ -1412,11 +1346,7 @@ fn lost_session_tests() -> ContextNode(ProxiedConnection) {
         fn(proxied: ProxiedConnection) {
           // Act
           let answer =
-            prepare(
-              proxied.connection,
-              connection_statement.statement("SELECT 1"),
-              Within(5000),
-            )
+            prepare(proxied.connection, statement("SELECT 1"), Within(5000))
 
           // Assert
           answer
@@ -1464,11 +1394,7 @@ fn lost_session_tests() -> ContextNode(ProxiedConnection) {
         // Act
         answer_next_request(proxied.proxy, <<"G", 7:32, 0, 0:16>>)
         let answer =
-          run_simple_query(
-            proxied.connection,
-            connection_statement.statement(large),
-            Within(5000),
-          )
+          run_simple_query(proxied.connection, statement(large), Within(5000))
 
         // Assert
         answer
@@ -1491,7 +1417,7 @@ fn lost_session_tests() -> ContextNode(ProxiedConnection) {
 /// no request, and the parameter has its new value.
 fn idle_message_tests() -> ContextNode(ProxiedConnection) {
   let idle_messages =
-    bit_array.concat([
+    concat([
       frame("N", <<
         "S", "NOTICE":utf8, 0, "V", "NOTICE":utf8, 0, "C", "00000":utf8, 0, "M",
         "an idle notice":utf8, 0, 0,
@@ -1512,7 +1438,7 @@ fn idle_message_tests() -> ContextNode(ProxiedConnection) {
         let outcomes =
           run_simple_query(
             proxied.connection,
-            connection_statement.statement("SELECT 1"),
+            statement("SELECT 1"),
             Within(5000),
           )
 
@@ -1532,7 +1458,7 @@ fn idle_message_tests() -> ContextNode(ProxiedConnection) {
         let outcomes =
           run_simple_query(
             proxied.connection,
-            connection_statement.statement("SELECT 1"),
+            statement("SELECT 1"),
             Within(5000),
           )
 
@@ -1549,7 +1475,7 @@ fn idle_message_tests() -> ContextNode(ProxiedConnection) {
 }
 
 fn frame(type_byte: String, body: BitArray) -> BitArray {
-  <<type_byte:utf8, { bit_array.byte_size(body) + 4 }:32, body:bits>>
+  <<type_byte:utf8, { byte_size(body) + 4 }:32, body:bits>>
 }
 
 /// Each test waits on the advisory lock of its own proxied connection, which
@@ -1592,11 +1518,11 @@ fn lock_tests() -> ContextNode(ProxiedConnection) {
             proxied.control,
             proxied.lock_key,
           ))
-          process.kill(caller.pid)
+          kill(caller.pid)
           use _released <- try(release_advisory_lock(proxied))
           Ok(run(
             proxied.connection,
-            connection_statement.statement("SELECT 2"),
+            statement("SELECT 2"),
             [],
             [],
             Within(5000),
@@ -1665,11 +1591,7 @@ fn lose_and_reconnect(
   let lost = next_event(proxied.events)
   let back = next_event(proxied.events)
   let outcomes =
-    run_simple_query(
-      proxied.connection,
-      connection_statement.statement("SELECT 1"),
-      Within(5000),
-    )
+    run_simple_query(proxied.connection, statement("SELECT 1"), Within(5000))
   Ok(LossAndReconnect(lost:, back:, outcomes:))
 }
 
@@ -1733,7 +1655,7 @@ type RefusedReconnect {
 }
 
 fn start_refused_reconnect() -> Result(RefusedReconnect, String) {
-  let events = process.new_subject()
+  let events = new_subject()
   let port = first_driver_server.port
   use config <- try(user_config(port, "dream_reconnect", "dream"))
   use connection <- try(start_watched(
@@ -1773,10 +1695,7 @@ const restore_password = "ALTER ROLE dream_reconnect PASSWORD 'dream'"
 fn refused_reconnect_tests() -> TestSuite {
   describe(
     "a refused reconnect",
-    context.setup(
-      setup: start_refused_reconnect,
-      teardown: stop_refused_reconnect,
-    ),
+    setup(setup: start_refused_reconnect, teardown: stop_refused_reconnect),
     [
       it(
         "tells of the loss before a refused reconnect",
@@ -1842,11 +1761,7 @@ fn lose_with_requests(
   use _waited <- try(wait_for_lock_waiter(proxied.control, proxied.lock_key))
   let waiting =
     start_caller(fn() {
-      run_simple_query(
-        proxied.connection,
-        connection_statement.statement("SELECT 1"),
-        Within(5000),
-      )
+      run_simple_query(proxied.connection, statement("SELECT 1"), Within(5000))
     })
   use pid <- try(lock_waiter_pid(proxied.control, proxied.lock_key))
   use _terminated <- try(terminate_backend(proxied.control, pid))
@@ -1918,11 +1833,7 @@ fn run_two_requests(proxied: ProxiedConnection) -> Result(TwoRequests, String) {
   use _waited <- try(wait_for_lock_waiter(proxied.control, proxied.lock_key))
   let second =
     start_caller(fn() {
-      run_simple_query(
-        proxied.connection,
-        connection_statement.statement("SELECT 4"),
-        Within(5000),
-      )
+      run_simple_query(proxied.connection, statement("SELECT 4"), Within(5000))
     })
   use _released <- try(release_advisory_lock(proxied))
   Ok(TwoRequests(first: caller_answer(first), second: caller_answer(second)))
@@ -2001,21 +1912,11 @@ fn start_gated_deadline(server: Server) -> Result(GatedDeadline, String) {
     use connection <- try(start_configured(cancel_timeout_config(gated, 5000)))
     {
       let first =
-        run(
-          connection,
-          connection_statement.statement("SELECT pg_sleep(0.3)"),
-          [],
-          [],
-          Within(50),
-        )
+        run(connection, statement("SELECT pg_sleep(0.3)"), [], [], Within(50))
       record_gate(gate)
       use second <- try(
         start_announced_caller(fn() {
-          run_simple_query(
-            connection,
-            connection_statement.statement("SELECT 1"),
-            Within(5000),
-          )
+          run_simple_query(connection, statement("SELECT 1"), Within(5000))
         }),
       )
       use _asked <- try(ask_transaction_status(connection, 20))
@@ -2046,7 +1947,7 @@ fn stop_gated_deadline(shared: GatedDeadline) -> Result(Nil, String) {
 fn gated_deadline_tests(server: Server) -> TestSuite {
   describe(
     "a cancel that the gate holds",
-    context.setup(
+    setup(
       setup: fn() { start_gated_deadline(server) },
       teardown: stop_gated_deadline,
     ),
@@ -2112,19 +2013,11 @@ fn start_cancel_at_deadline(
   {
     use pid <- try(backend_pid(connection))
     let late =
-      run(
-        connection,
-        connection_statement.statement("SELECT pg_sleep(30)"),
-        [],
-        [],
-        Within(300),
-      )
+      run(connection, statement("SELECT pg_sleep(30)"), [], [], Within(300))
     let state =
       run_simple_query(
         control,
-        connection_statement.statement(
-          "SELECT state FROM pg_stat_activity WHERE pid = " <> pid,
-        ),
+        statement("SELECT state FROM pg_stat_activity WHERE pid = " <> pid),
         Within(5000),
       )
     // The next statement runs longer than the cancel timeout, so the
@@ -2132,7 +2025,7 @@ fn start_cancel_at_deadline(
     let next =
       run(
         connection,
-        connection_statement.statement("SELECT pg_sleep(0.3)::text"),
+        statement("SELECT pg_sleep(0.3)::text"),
         [],
         [],
         Within(5000),
@@ -2153,7 +2046,7 @@ fn stop_cancel_at_deadline(shared: CancelAtDeadline) -> Result(Nil, String) {
 fn cancel_at_deadline_tests(server: Server) -> TestSuite {
   describe(
     "a cancel at the deadline",
-    context.setup(
+    setup(
       setup: fn() { start_cancel_at_deadline(server) },
       teardown: stop_cancel_at_deadline,
     ),
@@ -2217,7 +2110,7 @@ type LostCancel {
 
 fn start_lost_cancel(breaking: fn(Proxy) -> Nil) -> Result(LostCancel, String) {
   use #(port, proxy) <- try(start_proxy(first_driver_server.port))
-  let events = process.new_subject()
+  let events = new_subject()
   {
     use config <- try(connection_config(port))
     let watched = watched_config(config, events, 60_000)
@@ -2227,13 +2120,7 @@ fn start_lost_cancel(breaking: fn(Proxy) -> Nil) -> Result(LostCancel, String) {
     ))
     breaking(proxy)
     let answer =
-      run(
-        connection,
-        connection_statement.statement("SELECT pg_sleep(30)"),
-        [],
-        [],
-        Within(100),
-      )
+      run(connection, statement("SELECT pg_sleep(30)"), [], [], Within(100))
     let event = next_event(events)
     Ok(LostCancel(connection:, proxy:, answer:, event:))
   }
@@ -2255,7 +2142,7 @@ fn lost_cancel_tests(
 ) -> TestSuite {
   describe(
     "a cancel that " <> cause,
-    context.setup(
+    setup(
       setup: fn() { start_lost_cancel(breaking) },
       teardown: stop_lost_cancel,
     ),
@@ -2316,7 +2203,7 @@ fn start_test_keyless(
 fn keyless_session_tests() -> TestSuite {
   describe(
     "a session with no cancel key",
-    context.setup(setup: start_keyless_connection, teardown: stop_connection),
+    setup(setup: start_keyless_connection, teardown: stop_connection),
     [
       before_each(start_test_keyless),
       after_each(stop_connection),
@@ -2325,13 +2212,7 @@ fn keyless_session_tests() -> TestSuite {
         fn(connection) {
           // Act
           let answer =
-            run(
-              connection,
-              connection_statement.statement("SELECT 1"),
-              [],
-              [],
-              Within(100),
-            )
+            run(connection, statement("SELECT 1"), [], [], Within(100))
 
           // Assert
           answer
@@ -2355,20 +2236,14 @@ fn keyless_session_tests() -> TestSuite {
             suspend_connection(connection)
             let first =
               start_caller(fn() {
-                run(
-                  connection,
-                  connection_statement.statement("SELECT 1"),
-                  [],
-                  [],
-                  Within(100),
-                )
+                run(connection, statement("SELECT 1"), [], [], Within(100))
               })
             use _first_came <- try(wait_for_message(pid, ["request"], 1_000_000))
             let waiting =
               start_caller(fn() {
                 run_simple_query(
                   connection,
-                  connection_statement.statement("SELECT 2"),
+                  statement("SELECT 2"),
                   Within(5000),
                 )
               })
@@ -2400,13 +2275,7 @@ fn keyless_session_tests() -> TestSuite {
           fn(connection) {
             // Act
             let answer =
-              run(
-                connection,
-                connection_statement.statement("SELECT 1"),
-                [],
-                [],
-                Within(5000),
-              )
+              run(connection, statement("SELECT 1"), [], [], Within(5000))
 
             // Assert
             answer
@@ -2446,11 +2315,7 @@ fn end_waiting_request(
   let first = start_caller(lock_request(proxied))
   use _waited <- try(wait_for_lock_waiter(proxied.control, proxied.lock_key))
   let waiting =
-    run_simple_query(
-      proxied.connection,
-      connection_statement.statement("SELECT 1"),
-      Within(100),
-    )
+    run_simple_query(proxied.connection, statement("SELECT 1"), Within(100))
   use _released <- try(release_advisory_lock(proxied))
   Ok(WaitingAtDeadline(waiting:, first: caller_answer(first)))
 }
@@ -2508,9 +2373,7 @@ fn ask_status_while_waiting(
     start_caller(fn() {
       run_simple_query(
         proxied.connection,
-        connection_statement.statement(
-          "BEGIN; " <> advisory_lock_sql(proxied.lock_key),
-        ),
+        statement("BEGIN; " <> advisory_lock_sql(proxied.lock_key)),
         Within(5000),
       )
     })
@@ -2574,13 +2437,7 @@ fn model_tests(server: Server) -> ContextNode(Connection(String)) {
         fn(connection) {
           // Act
           let outcome =
-            run(
-              connection,
-              connection_statement.statement(pg_class_query),
-              [],
-              [],
-              Within(5000),
-            )
+            run(connection, statement(pg_class_query), [], [], Within(5000))
 
           // Assert
           outcome
@@ -2596,13 +2453,7 @@ fn model_tests(server: Server) -> ContextNode(Connection(String)) {
       it("gives the notice of the rewritten query tree", fn(connection) {
         // Act
         let outcome =
-          run(
-            connection,
-            connection_statement.statement(pg_class_query),
-            [],
-            [],
-            Within(5000),
-          )
+          run(connection, statement(pg_class_query), [], [], Within(5000))
 
         // Assert
         outcome
@@ -2617,13 +2468,7 @@ fn model_tests(server: Server) -> ContextNode(Connection(String)) {
         fn(connection) {
           // Act
           let outcome =
-            run(
-              connection,
-              connection_statement.statement(pg_class_query),
-              [],
-              [],
-              Within(5000),
-            )
+            run(connection, statement(pg_class_query), [], [], Within(5000))
 
           // Assert
           outcome
@@ -2638,13 +2483,7 @@ fn model_tests(server: Server) -> ContextNode(Connection(String)) {
       it("gives the row with the rewritten query tree", fn(connection) {
         // Act
         let outcome =
-          run(
-            connection,
-            connection_statement.statement(pg_class_query),
-            [],
-            [],
-            Within(5000),
-          )
+          run(connection, statement(pg_class_query), [], [], Within(5000))
 
         // Assert
         outcome
@@ -2664,13 +2503,7 @@ fn model_tests(server: Server) -> ContextNode(Connection(String)) {
         fn(connection) {
           // Act
           let outcome =
-            run(
-              connection,
-              connection_statement.statement(noisy_query),
-              [],
-              [],
-              Within(5000),
-            )
+            run(connection, statement(noisy_query), [], [], Within(5000))
 
           // Assert
           outcome
@@ -2686,13 +2519,7 @@ fn model_tests(server: Server) -> ContextNode(Connection(String)) {
         fn(connection) {
           // Act
           let outcome =
-            run(
-              connection,
-              connection_statement.statement(noisy_query),
-              [],
-              [],
-              Within(5000),
-            )
+            run(connection, statement(noisy_query), [], [], Within(5000))
 
           // Assert
           outcome
@@ -2742,7 +2569,7 @@ fn cache_tests(server: Server) -> ContextNode(Connection(String)) {
             let refused =
               run(
                 connection,
-                connection_statement.statement("SELECT 1"),
+                statement("SELECT 1"),
                 list.repeat(Null, 65_536),
                 [],
                 Within(5000),
@@ -2769,18 +2596,12 @@ fn cache_tests(server: Server) -> ContextNode(Connection(String)) {
           // Act
           let statements = {
             use _c <- try(
-              run(
-                connection,
-                connection_statement.statement("SELECT 'c'"),
-                [],
-                [],
-                Within(5000),
-              )
+              run(connection, statement("SELECT 'c'"), [], [], Within(5000))
               |> map_error(inspect),
             )
             run_simple_query(
               connection,
-              connection_statement.statement(prepared_statements),
+              statement(prepared_statements),
               Within(5000),
             )
             |> map_error(inspect)
@@ -2813,28 +2634,16 @@ fn one_statement_cache_tests() -> List(ContextNode(Connection(String))) {
         // Act
         let statements = {
           use _first <- try(
-            run(
-              connection,
-              connection_statement.statement("SELECT 41 + 1"),
-              [],
-              [],
-              Within(5000),
-            )
+            run(connection, statement("SELECT 41 + 1"), [], [], Within(5000))
             |> map_error(inspect),
           )
           use _second <- try(
-            run(
-              connection,
-              connection_statement.statement("SELECT 41 + 1"),
-              [],
-              [],
-              Within(5000),
-            )
+            run(connection, statement("SELECT 41 + 1"), [], [], Within(5000))
             |> map_error(inspect),
           )
           run_simple_query(
             connection,
-            connection_statement.statement(prepared_statements),
+            statement(prepared_statements),
             Within(5000),
           )
           |> map_error(inspect)
@@ -2855,24 +2664,16 @@ fn one_statement_cache_tests() -> List(ContextNode(Connection(String))) {
       // Act
       let statements = {
         use _first <- try(
-          prepare(
-            connection,
-            connection_statement.statement("SELECT 1"),
-            Within(5000),
-          )
+          prepare(connection, statement("SELECT 1"), Within(5000))
           |> map_error(inspect),
         )
         use _second <- try(
-          prepare(
-            connection,
-            connection_statement.statement("SELECT 1"),
-            Within(5000),
-          )
+          prepare(connection, statement("SELECT 1"), Within(5000))
           |> map_error(inspect),
         )
         run_simple_query(
           connection,
-          connection_statement.statement(prepared_statements),
+          statement(prepared_statements),
           Within(5000),
         )
         |> map_error(inspect)
@@ -2890,18 +2691,8 @@ fn one_statement_cache_tests() -> List(ContextNode(Connection(String))) {
     }),
     it("gives the same description for two prepares", fn(connection) {
       // Act
-      let first =
-        prepare(
-          connection,
-          connection_statement.statement("SELECT 1"),
-          Within(5000),
-        )
-      let second =
-        prepare(
-          connection,
-          connection_statement.statement("SELECT 1"),
-          Within(5000),
-        )
+      let first = prepare(connection, statement("SELECT 1"), Within(5000))
+      let second = prepare(connection, statement("SELECT 1"), Within(5000))
 
       // Assert
       second
@@ -2917,13 +2708,7 @@ fn one_statement_cache_tests() -> List(ContextNode(Connection(String))) {
         fn(connection) {
           // Act
           let outcome =
-            run(
-              connection,
-              connection_statement.statement("SELECT 41 + 1"),
-              [],
-              [],
-              Within(5000),
-            )
+            run(connection, statement("SELECT 41 + 1"), [], [], Within(5000))
 
           // Assert
           outcome
@@ -2954,7 +2739,7 @@ fn changed_table_tests() -> List(ContextNode(Connection(String))) {
           let outcome =
             run(
               connection,
-              connection_statement.statement("SELECT * FROM changing"),
+              statement("SELECT * FROM changing"),
               [],
               [],
               Within(5000),
@@ -2976,7 +2761,7 @@ fn changed_table_tests() -> List(ContextNode(Connection(String))) {
           let outcome =
             run(
               connection,
-              connection_statement.statement("SELECT * FROM changing"),
+              statement("SELECT * FROM changing"),
               [],
               [],
               Within(5000),
@@ -3002,7 +2787,7 @@ fn changed_table_tests() -> List(ContextNode(Connection(String))) {
         let failed =
           run(
             connection,
-            connection_statement.statement("SELECT * FROM changing"),
+            statement("SELECT * FROM changing"),
             [],
             [],
             Within(5000),
@@ -3023,7 +2808,7 @@ fn changed_table_tests() -> List(ContextNode(Connection(String))) {
           let failed =
             run(
               connection,
-              connection_statement.statement("SELECT * FROM changing"),
+              statement("SELECT * FROM changing"),
               [],
               [],
               Within(5000),
@@ -3052,11 +2837,7 @@ fn unnamed_statement_tests(
       fn(connection) {
         // Act
         let refused =
-          prepare(
-            connection,
-            connection_statement.statement("SELECT 1\u{0000}"),
-            Within(5000),
-          )
+          prepare(connection, statement("SELECT 1\u{0000}"), Within(5000))
 
         // Assert
         refused
@@ -3069,13 +2850,7 @@ fn unnamed_statement_tests(
     it("refuses a run with a zero byte with UnnamedStatements", fn(connection) {
       // Act
       let refused =
-        run(
-          connection,
-          connection_statement.statement("SELECT 1\u{0000}"),
-          [],
-          [],
-          Within(5000),
-        )
+        run(connection, statement("SELECT 1\u{0000}"), [], [], Within(5000))
 
       // Assert
       refused
@@ -3089,13 +2864,7 @@ fn unnamed_statement_tests(
       fn(connection) {
         // Act
         let refused =
-          run(
-            connection,
-            connection_statement.statement("SELECT 1/0"),
-            [],
-            [],
-            Within(5000),
-          )
+          run(connection, statement("SELECT 1/0"), [], [], Within(5000))
 
         // Assert
         refused
@@ -3110,26 +2879,16 @@ fn unnamed_statement_tests(
       // Act
       let statements = {
         use _first <- try(
-          run(
-            connection,
-            connection_statement.statement("SELECT 1"),
-            [],
-            [],
-            Within(5000),
-          )
+          run(connection, statement("SELECT 1"), [], [], Within(5000))
           |> map_error(inspect),
         )
         use _second <- try(
-          prepare(
-            connection,
-            connection_statement.statement("SELECT 1"),
-            Within(5000),
-          )
+          prepare(connection, statement("SELECT 1"), Within(5000))
           |> map_error(inspect),
         )
         run_simple_query(
           connection,
-          connection_statement.statement(prepared_statements),
+          statement(prepared_statements),
           Within(5000),
         )
         |> map_error(inspect)

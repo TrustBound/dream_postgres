@@ -35,6 +35,14 @@ import gleam/list.{flatten, map}
 import gleam/option.{None, Some}
 import matchers/extract_wrong_cut_answers.{extract_wrong_cut_answers}
 
+type MessageCase {
+  MessageCase(name: String, bytes: BitArray, message: BackendMessage(String))
+}
+
+type ErrorCase {
+  ErrorCase(name: String, bytes: BitArray, error: ProtocolError)
+}
+
 /// The tests of the decoder.
 pub fn tests() -> TestSuite {
   describe("dream_postgres/internal/driver/decode", [
@@ -88,14 +96,6 @@ pub fn tests() -> TestSuite {
       }),
     ]),
   ])
-}
-
-type MessageCase {
-  MessageCase(name: String, bytes: BitArray, message: BackendMessage(String))
-}
-
-type ErrorCase {
-  ErrorCase(name: String, bytes: BitArray, error: ProtocolError)
 }
 
 fn message_test(test_case: MessageCase) {

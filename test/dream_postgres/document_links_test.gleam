@@ -8,7 +8,7 @@ import dream_test/matchers.{
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import fixtures/document_links
+import fixtures/document_links.{heading_anchor, read}
 import matchers/count_relative_links.{count_relative_links}
 import matchers/count_repository_links.{count_repository_links}
 import matchers/links_off_version.{links_off_version}
@@ -24,7 +24,7 @@ pub fn tests() -> TestSuite {
   describe("document links", [
     it("finds the repository links of the documents", fn() {
       // Act
-      let links = document_links.read()
+      let links = read()
 
       // Assert
       links
@@ -36,7 +36,7 @@ pub fn tests() -> TestSuite {
     }),
     it("finds the relative links of the guides", fn() {
       // Act
-      let links = document_links.read()
+      let links = read()
 
       // Assert
       links
@@ -48,7 +48,7 @@ pub fn tests() -> TestSuite {
     }),
     it("links to the files of the package version", fn() {
       // Act
-      let links = document_links.read()
+      let links = read()
 
       // Assert
       links
@@ -60,7 +60,7 @@ pub fn tests() -> TestSuite {
     }),
     it("links the upgrading guide to the package version or 2.0.0", fn() {
       // Act
-      let links = document_links.read()
+      let links = read()
 
       // Assert
       links
@@ -72,7 +72,7 @@ pub fn tests() -> TestSuite {
     }),
     it("links to files that are in the repository", fn() {
       // Act
-      let links = document_links.read()
+      let links = read()
 
       // Assert
       links
@@ -84,7 +84,7 @@ pub fn tests() -> TestSuite {
     }),
     it("reaches the document and heading of every relative link", fn() {
       // Act
-      let links = document_links.read()
+      let links = read()
 
       // Assert
       links
@@ -96,7 +96,7 @@ pub fn tests() -> TestSuite {
     }),
     it("gives a heading the anchor that GitHub gives it", fn() {
       // Act
-      let anchor = document_links.heading_anchor("## Step 2: Make the tables")
+      let anchor = heading_anchor("## Step 2: Make the tables")
 
       // Assert
       anchor
@@ -107,7 +107,7 @@ pub fn tests() -> TestSuite {
     it("leaves the HTML of a badge out of a heading anchor", fn() {
       // Act
       let anchor =
-        document_links.heading_anchor(
+        heading_anchor(
           "### Record, then play back <a href=\"x\"><img alt=\"y\"></a>",
         )
 

@@ -11,15 +11,11 @@ import dream_postgres/internal/driver/connection/request_failure.{
 import dream_postgres/internal/driver/connection/state.{
   type Current, type Running, type State, type Ticket, Current, State,
 }
-import gleam/list
-import gleam/option.{None, Some}
+import gleam/list.{each, partition}
+import gleam/option.{None, Some, map, unwrap}
 
 pub fn deadline_passed(state: State(text)) -> Bool {
-  state.current |> option.map(current_deadline_passed) |> option.unwrap(False)
-}
-
-fn current_deadline_passed(current: Current) -> Bool {
-  current.deadline_passed
+  state.current |> map(current_deadline_passed) |> unwrap(False)
 }
 
 /// After its deadline, a request's caller gets `DeadlinePassed` when its
@@ -39,21 +35,25 @@ pub fn answer_deadline(
 }
 
 pub fn end_waiting(state: State(text), id: Int) -> State(text) {
-  let #(ended, waiting) = list.partition(state.waiting, has_id(_, id))
-  list.each(ended, refuse_ticket(
+  let #(ended, waiting) = partition(state.waiting, has_id(_, id))
+  each(ended, refuse_ticket(
     _,
     RefusedWithFailure(DeadlinePassed(cancelled: False)),
   ))
   State(..state, waiting:)
 }
 
-fn has_id(ticket: Ticket(text), id: Int) -> Bool {
-  ticket.id == id
+pub fn end_current(state: State(text)) -> State(text) {
+  map(state.current, stop_current_timer)
+  State(..state, current: None)
 }
 
-pub fn end_current(state: State(text)) -> State(text) {
-  option.map(state.current, stop_current_timer)
-  State(..state, current: None)
+fn current_deadline_passed(current: Current) -> Bool {
+  current.deadline_passed
+}
+
+fn has_id(ticket: Ticket(text), id: Int) -> Bool {
+  ticket.id == id
 }
 
 fn stop_current_timer(current: Current) -> Nil {

@@ -23,7 +23,7 @@ import dream_postgres/internal/driver/listener.{
 import dream_postgres/internal/driver/listener/process_message.{
   type ListenerConfig, type ListenerMessage, type Subscription, ListenerConfig,
 }
-import dream_test/context.{type Context}
+import dream_test/context.{type Context, setup}
 import driver/listener_gate.{type Gate, start_gate, stop_gate}
 import driver/proxy.{type Proxy, start_proxy, stop_proxy}
 import driver/server_connection.{
@@ -34,10 +34,10 @@ import driver/servers.{type Server}
 import fixtures/backoff_strategies.{capped_delay}
 import fixtures/identity_sink.{identity_sink}
 import fixtures/now_milliseconds.{now_milliseconds}
-import gleam/bit_array
-import gleam/erlang/process.{type Pid, type Subject}
+import gleam/bit_array.{byte_size}
+import gleam/erlang/process.{type Pid, type Subject, new_subject, receive}
 import gleam/int.{parse, to_string}
-import gleam/result.{map_error, replace, try}
+import gleam/result.{map, map_error, replace, try}
 import gleam/string.{inspect, replace as replace_text}
 
 // Listeners -------------------------------------------------------------------
@@ -104,7 +104,7 @@ pub fn unsubscribe_from(
 pub fn receive_message(
   subscriber: Subject(ListenerMessage),
 ) -> Result(ListenerMessage, String) {
-  process.receive(subscriber, 5000)
+  receive(subscriber, 5000)
   |> map_error(fn(_timeout) { "no listener message within 5 seconds" })
 }
 
@@ -158,8 +158,8 @@ fn session_of(
     application_name:,
     channel: "svc827_channel_" <> number,
     other_channel: "svc827_other_" <> number,
-    first: process.new_subject(),
-    second: process.new_subject(),
+    first: new_subject(),
+    second: new_subject(),
   ))
 }
 
@@ -205,7 +205,7 @@ fn unique_number() -> Int
 /// ])
 /// ```
 pub fn listener_session_setup(server: Server) -> Context(ListenerSession) {
-  context.setup(
+  setup(
     setup: fn() { start_listener_session(server, 10) },
     teardown: stop_listener_session,
   )
@@ -294,7 +294,7 @@ pub fn listener_act_setup(
   first_delay: Int,
   act: fn(ListenerSession) -> Result(outcome, String),
 ) -> Context(ListenerOutcome(outcome)) {
-  context.setup(
+  setup(
     setup: fn() {
       start_listener_session(server, first_delay) |> try(run_act(_, act))
     },
@@ -309,7 +309,7 @@ fn run_act(
   act: fn(ListenerSession) -> Result(outcome, String),
 ) -> Result(ListenerOutcome(outcome), String) {
   act(session)
-  |> result.map(ListenerOutcome(session, _))
+  |> map(ListenerOutcome(session, _))
   |> map_error(fn(error) {
     stop_session(session)
     error
@@ -334,14 +334,14 @@ pub fn start_subscribed_listener(
   server: Server,
 ) -> Result(SubscribedListener, String) {
   let number = to_string(unique_number())
-  let subscriber = process.new_subject()
+  let subscriber = new_subject()
   use listener <- try(start_listener(
     server.port,
     "svc827_subscribed_" <> number,
     10,
   ))
   subscribe_to(listener, "svc827_subscribed_" <> number, subscriber)
-  |> result.map(SubscribedListener(listener, subscriber, _))
+  |> map(SubscribedListener(listener, subscriber, _))
   |> map_error(stop_listener_after_error(listener, _))
 }
 
@@ -357,7 +357,7 @@ pub fn stop_subscribed_listener(
 /// one for the tree, which gives the context its first value.
 /// `start_test_subscribed` gives each test its own.
 pub fn subscribed_setup(server: Server) -> Context(SubscribedListener) {
-  context.setup(
+  setup(
     setup: fn() { start_subscribed_listener(server) },
     teardown: stop_subscribed_listener,
   )
@@ -414,12 +414,7 @@ fn start_gated_with(
   use #(port, gate) <- try(start_gate(server.port))
   config(port)
   |> try(start_configured_listener)
-  |> result.map(GatedListener(
-    _,
-    gate,
-    process.new_subject(),
-    process.new_subject(),
-  ))
+  |> map(GatedListener(_, gate, new_subject(), new_subject()))
   |> map_error(fn(error) {
     stop_gate(gate)
     error
@@ -443,7 +438,7 @@ pub fn gated_act_setup(
   server: Server,
   act: fn(GatedListener) -> Result(outcome, String),
 ) -> Context(GatedOutcome(outcome)) {
-  context.setup(
+  setup(
     setup: fn() { start_gated_listener(server) |> try(run_gated_act(_, act)) },
     teardown: fn(shared: GatedOutcome(outcome)) {
       stop_gated_listener(shared.gated)
@@ -457,7 +452,7 @@ pub fn short_gated_act_setup(
   server: Server,
   act: fn(GatedListener) -> Result(outcome, String),
 ) -> Context(GatedOutcome(outcome)) {
-  context.setup(
+  setup(
     setup: fn() {
       start_gated_with(server, short_listener_config)
       |> try(run_gated_act(_, act))
@@ -473,7 +468,7 @@ fn run_gated_act(
   act: fn(GatedListener) -> Result(outcome, String),
 ) -> Result(GatedOutcome(outcome), String) {
   act(gated)
-  |> result.map(GatedOutcome(gated, _))
+  |> map(GatedOutcome(gated, _))
   |> map_error(fn(error) {
     stop_listener_and_gate(gated)
     error
@@ -502,10 +497,10 @@ pub fn start_proxied_listener(
   use #(port, proxy) <- try(start_proxy(server.port))
   short_listener_config(port)
   |> try(start_configured_listener)
-  |> result.map(ProxiedListener(
+  |> map(ProxiedListener(
     _,
     proxy,
-    process.new_subject(),
+    new_subject(),
     "svc895_listen_" <> to_string(unique_number()),
   ))
   |> map_error(stop_proxy_after_error(proxy, _))
@@ -550,7 +545,7 @@ pub fn start_test_proxied_listener(
 /// for the tree, which gives the context its first value.
 /// `start_test_proxied_listener` gives each test its own.
 pub fn proxied_listener_setup(server: Server) -> Context(ProxiedListener) {
-  context.setup(
+  setup(
     setup: fn() { start_proxied_listener(server) },
     teardown: stop_proxied_listener,
   )
@@ -563,7 +558,7 @@ pub fn refusal_bytes() -> BitArray {
     "SERROR":utf8, 0, "VERROR":utf8, 0, "C42501":utf8, 0,
     "Mpermission denied":utf8, 0, 0,
   >>
-  <<"E":utf8, { bit_array.byte_size(body) + 4 }:32, body:bits, "Z", 5:32, "I">>
+  <<"E":utf8, { byte_size(body) + 4 }:32, body:bits, "Z", 5:32, "I">>
 }
 
 /// The bytes of a server that answers one `LISTEN` with a result and then

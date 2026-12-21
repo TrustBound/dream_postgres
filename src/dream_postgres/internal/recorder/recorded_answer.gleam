@@ -7,10 +7,12 @@ import dream_postgres/interceptor.{
   type Interceptor, type Outcome, type Request, CopyFrom, CopyTo, Request, Sql,
   Statement, hidden_to_row_feed, row_feed_to_hidden,
 }
-import dream_postgres/internal/copy/executor
+import dream_postgres/internal/copy/executor.{field_cell, write_row}
 import dream_postgres/internal/copy/request.{type RowFeed}
-import dream_postgres/internal/query/definition.{type Value}
-import dream_postgres/internal/query/runner
+import dream_postgres/internal/query/definition.{
+  type Value, write_values, written_as,
+}
+import dream_postgres/internal/query/runner.{intercept}
 import dream_postgres/internal/recorder/recorder_state.{type State, State}
 import dream_postgres/internal/recorder/written_entry.{
   feed_rows, recorded_outcome, recorded_sql,
@@ -22,11 +24,11 @@ import dream_postgres/recording.{
   RecordedCopyFrom, RecordedCopyTo, RecordedSql, RecordedStatement,
   WrittenParameters, WrittenRows,
 }
-import gleam/dict
-import gleam/erlang/process
-import gleam/list
-import gleam/option.{None, Some}
-import gleam/result
+import gleam/dict.{from_list, get}
+import gleam/erlang/process.{new_subject, receive, send}
+import gleam/list.{map2, try_map, zip}
+import gleam/option.{None, Some, or}
+import gleam/result.{map_error, replace, try, unwrap}
 
 // Runs the interceptors of the recorder on its copy of the request, with
 // `outcome` at the end of the chain. Gives the request that reached the
@@ -37,13 +39,13 @@ pub fn intercepted_copy(
   request: Request,
   outcome: Outcome,
 ) -> #(Request, Outcome) {
-  let reached_end = process.new_subject()
+  let reached_end = new_subject()
   let changed_outcome =
-    runner.intercept(interceptors, request, fn(final_request) {
-      process.send(reached_end, final_request)
+    intercept(interceptors, request, fn(final_request) {
+      send(reached_end, final_request)
       outcome
     })
-  let final_request = process.receive(reached_end, 0) |> result.unwrap(request)
+  let final_request = receive(reached_end, 0) |> unwrap(request)
   #(final_request, changed_outcome)
 }
 
@@ -90,9 +92,9 @@ fn answer_of_entry(
 ) -> Result(Outcome, Reason) {
   let recorded_sql = recorded_sql(entry.request)
   let not_matched = RequestNotMatched(recorded_sql:, sql: request.sql)
-  use written <- result.try(
+  use written <- try(
     written_like(request, entry.request)
-    |> result.map_error(fn(reason) {
+    |> map_error(fn(reason) {
       case request.sql == recorded_sql {
         True -> reason
         False -> not_matched
@@ -122,17 +124,17 @@ fn given(
       State(
         ..state,
         waiting: rest,
-        aborted_by: option.or(state.aborted_by, Some(failure.server_error)),
+        aborted_by: or(state.aborted_by, Some(failure.server_error)),
       )
   }
 }
 
 fn entry_failure(request: RecordedRequest) -> Result(Nil, RecordedFailure) {
   case request {
-    RecordedStatement(outcome:, ..) -> result.replace(outcome, Nil)
-    RecordedSql(outcome:, ..) -> result.replace(outcome, Nil)
-    RecordedCopyFrom(outcome:, ..) -> result.replace(outcome, Nil)
-    RecordedCopyTo(outcome:, ..) -> result.replace(outcome, Nil)
+    RecordedStatement(outcome:, ..) -> replace(outcome, Nil)
+    RecordedSql(outcome:, ..) -> replace(outcome, Nil)
+    RecordedCopyFrom(outcome:, ..) -> replace(outcome, Nil)
+    RecordedCopyTo(outcome:, ..) -> replace(outcome, Nil)
   }
 }
 
@@ -170,11 +172,11 @@ fn parameters_written_like(
       types:,
       ..,
     ) ->
-      definition.write_values(values, parameter_types, lookup_of(types))
+      write_values(values, parameter_types, lookup_of(types))
       |> result.map(fn(written) {
-        list.zip(values, parameter_types)
-        |> list.map2(written.values, fn(pair, cell) {
-          definition.written_as(pair.0, pair.1, cell)
+        zip(values, parameter_types)
+        |> map2(written.values, fn(pair, cell) {
+          written_as(pair.0, pair.1, cell)
         })
       })
     RecordedStatement(parameters: None, ..)
@@ -196,12 +198,12 @@ fn rows_written_like(
       ..,
     ) ->
       feed_rows(rows, [])
-      |> list.try_map(fn(values) {
-        executor.write_row(values, column_types, lookup_of(types), columns)
+      |> try_map(fn(values) {
+        write_row(values, column_types, lookup_of(types), columns)
         |> result.map(fn(fields) {
-          list.zip(values, column_types)
-          |> list.map2(fields, fn(pair, field) {
-            definition.written_as(pair.0, pair.1, executor.field_cell(field))
+          zip(values, column_types)
+          |> map2(fields, fn(pair, field) {
+            written_as(pair.0, pair.1, field_cell(field))
           })
         })
       })
@@ -221,6 +223,6 @@ fn lookup_of(
     |> list.map(fn(type_description) {
       #(type_description.id, type_description)
     })
-    |> dict.from_list
-  dict.get(by_id, _)
+    |> from_list
+  get(by_id, _)
 }

@@ -1,7 +1,7 @@
 //// The connection of `server_text`, which reads the server's own encoding
 //// as bytes, on a UTF-8 and an EUC_JP database of PostgreSQL 16.
 
-import dream_postgres/config
+import dream_postgres/config.{database, password}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
@@ -34,7 +34,7 @@ pub fn tests() -> TestSuite {
     it("gives the query tree of an EUC_JP database in EUC_JP bytes", fn() {
       // Act and assert
       server_pools.config(first_driver_server.port)
-      |> config.database("dream_euc_jp")
+      |> database("dream_euc_jp")
       |> query_tree_bytes(euc_jp_cut_query)
       |> should
       |> be_ok()
@@ -44,7 +44,7 @@ pub fn tests() -> TestSuite {
     it("gives a column name of an EUC_JP database in EUC_JP bytes", fn() {
       // Act and assert
       server_pools.config(first_driver_server.port)
-      |> config.database("dream_euc_jp")
+      |> database("dream_euc_jp")
       |> should
       |> describe_with_server_text(euc_jp_column_query)
       |> be_ok()
@@ -67,7 +67,7 @@ pub fn tests() -> TestSuite {
     it("gives a wrong password as unavailable, as a pool does", fn() {
       // Act and assert
       server_pools.config(first_driver_server.port)
-      |> config.password("wrong")
+      |> password("wrong")
       |> should
       |> describe_with_server_text(<<"SELECT 1":utf8>>)
       |> be_error()

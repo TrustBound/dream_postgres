@@ -49,13 +49,6 @@ pub fn new_state(
   )
 }
 
-fn new_cache(config: ConnectionConfig(text)) -> StatementCache(text) {
-  case config.statements {
-    CacheStatements(limit:) -> statement_cache.new(limit)
-    UnnamedStatements -> statement_cache.new(1)
-  }
-}
-
 /// The state of a session that just logged in. Bytes that came after the
 /// login's ReadyForQuery wait in the buffer, for `read_messages` after
 /// the process told of the login.
@@ -73,4 +66,11 @@ pub fn connected_state(
     cancel_key: session.outcome.cancel_key,
     pending: state.pending,
   )
+}
+
+fn new_cache(config: ConnectionConfig(text)) -> StatementCache(text) {
+  case config.statements {
+    CacheStatements(limit:) -> statement_cache.new(limit)
+    UnnamedStatements -> statement_cache.new(1)
+  }
 }

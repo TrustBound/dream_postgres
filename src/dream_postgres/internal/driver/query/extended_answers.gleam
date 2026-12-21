@@ -17,7 +17,7 @@ import dream_postgres/internal/driver/query/result_rows.{
 import dream_postgres/internal/driver/query/step.{
   type UnexpectedMessage, ReadingSimpleQueryRows,
 }
-import gleam/result
+import gleam/result.{map}
 
 pub fn parse_answer(
   machine: Machine(text),
@@ -83,8 +83,8 @@ pub fn execute_answer(
     DataRow(values:) -> add_row(machine, values)
     CommandComplete(tag:) ->
       complete_command(machine, tag)
-      |> result.map(advance)
-      |> result.map(wait_with)
+      |> map(advance)
+      |> map(wait_with)
     EmptyQueryResponse -> Ok(wait_with(advance(machine)))
     _ -> copy_answer(machine, message)
   }

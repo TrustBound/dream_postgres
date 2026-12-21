@@ -7,8 +7,8 @@ import dream_postgres/row.{single}
 import dream_postgres/transaction.{
   keep_both_errors, run_transaction, transaction,
 }
-import gleam/function
-import gleam/result
+import gleam/function.{identity}
+import gleam/result.{try}
 
 /// Moves the whole balance of an account to another account, and gives
 /// the amount. `Ok` from the callback commits, and `Error` rolls back.
@@ -19,7 +19,7 @@ pub fn move_balance(
 ) -> Result(Int, Error(PostgresError)) {
   transaction(
     connection,
-    database: function.identity,
+    database: identity,
     rollback_also_failed: keep_both_errors,
   )
   |> run_transaction(move_balance_in(_, from_account, to_account))
@@ -30,8 +30,8 @@ fn move_balance_in(
   from_account: Int,
   to_account: Int,
 ) -> Result(Int, Error(PostgresError)) {
-  use amount <- result.try(empty_account(transaction_connection, from_account))
-  use _new_balance <- result.try(add_to_account(
+  use amount <- try(empty_account(transaction_connection, from_account))
+  use _new_balance <- try(add_to_account(
     transaction_connection,
     to_account,
     amount,

@@ -12,15 +12,19 @@ import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
 import dream_postgres/internal/driver/connection/statement.{named, statement}
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/listener.{type Listener}
-import dream_postgres/internal/driver/login/login_config.{PreferChannelBinding}
+import dream_postgres/internal/driver/login/login_config.{
+  PreferChannelBinding, new, no_password,
+}
 import dream_postgres/internal/driver/message.{Protocol30}
-import dream_postgres/internal/driver/pool/holds as pool_holds
+import dream_postgres/internal/driver/pool/holds.{hold} as pool_holds
 import dream_postgres/internal/driver/session_text.{utf8_text}
-import dream_postgres/internal/driver/trace.{SpanQuery, SpanTarget, Worked}
+import dream_postgres/internal/driver/trace.{
+  SpanQuery, SpanTarget, Worked, end, start,
+}
 import dream_postgres/raw.{Text}
-import dream_test/context
+import dream_test/context.{setup}
 import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
-import dream_test/suite.{type TestSuite}
+import dream_test/suite.{type TestSuite, group}
 import dream_test/unit
 import dream_test/unit_context.{describe, it}
 import driver/proxy.{type Proxy, answer_next_request, start_proxy, stop_proxy}
@@ -41,11 +45,11 @@ import driver/test_tracer.{
 import fixtures/copy_callbacks.{collect_row, send_then_fail}
 import fixtures/expected_failure.{expect_failure}
 import fixtures/notice_bytes.{warning_notice_bytes}
-import gleam/bit_array
-import gleam/erlang/process
+import gleam/bit_array.{concat}
+import gleam/erlang/process.{new_subject}
 import gleam/int.{to_string}
 import gleam/option.{None, Some}
-import gleam/result.{map_error, try}
+import gleam/result.{flatten, map, map_error, try}
 import gleam/string.{inspect}
 import matchers/extract_command_result.{extract_command_result}
 import matchers/extract_command_rows.{extract_command_rows}
@@ -55,7 +59,7 @@ import matchers/extract_span_name.{extract_span_name}
 /// The tests of the spans of statements.
 pub fn tests() -> TestSuite {
   install_test_tracer()
-  suite.group("the span of a statement", [
+  group("the span of a statement", [
     statement_tests(),
     copy_tests(),
     prepare_warning_tests(),
@@ -91,32 +95,21 @@ fn watch_fixed_statement() -> Result(FixedStatementRun, String) {
   use _subscription <- try(subscribe_to(
     listener,
     "svc828_channel",
-    process.new_subject(),
+    new_subject(),
   ))
   use Nil <- try(wait_for_member_free_count(proxied.pool_events, 3))
   use types <- try(pool_holds.catalog(proxied.pool) |> map_error(inspect))
   use _int4 <- try(
-    pool_holds.hold(proxied.pool, 5000, catalog.describe(
-      types,
-      _,
-      23,
-      Within(5000),
-    ))
+    hold(proxied.pool, 5000, catalog.describe(types, _, 23, Within(5000)))
     |> map_error(inspect)
-    |> result.map(map_error(_, inspect))
-    |> result.flatten,
+    |> map(map_error(_, inspect))
+    |> flatten,
   )
   use _outcome <- try(
-    pool_holds.hold(proxied.pool, 5000, run(
-      _,
-      statement("SELECT 1"),
-      [],
-      [],
-      Within(5000),
-    ))
+    hold(proxied.pool, 5000, run(_, statement("SELECT 1"), [], [], Within(5000)))
     |> map_error(inspect)
-    |> result.map(map_error(_, inspect))
-    |> result.flatten,
+    |> map(map_error(_, inspect))
+    |> flatten,
   )
   stop_recording_every_process()
   let ports = [to_string(proxied.proxy_port), to_string(listener_port)]
@@ -137,7 +130,7 @@ fn stop_fixed_statement(outcome: FixedStatementRun) -> Result(Nil, String) {
 fn fixed_statement_tests() -> TestSuite {
   describe(
     "of the driver's own statements",
-    context.setup(setup: watch_fixed_statement, teardown: stop_fixed_statement),
+    setup(setup: watch_fixed_statement, teardown: stop_fixed_statement),
     [
       it(
         "leaves only the caller's statement with a span",
@@ -583,7 +576,7 @@ fn prepare_warning_tests() -> TestSuite {
         record_spans_here()
         answer_next_request(
           proxy,
-          bit_array.concat([
+          concat([
             warning_notice_bytes("01000", "while preparing"),
             <<"1":utf8, 4:32, "t":utf8, 6:32, 0:16, "n":utf8, 4:32>>,
             <<"Z":utf8, 5:32, "I":utf8>>,
@@ -758,11 +751,11 @@ fn span_tests() -> TestSuite {
     unit.it("leaves out the default port", fn() {
       {
         record_spans_here()
-        trace.start(
+        start(
           SpanTarget(database: "app", host: "db.example.com", port: 5432),
           SpanQuery(summary: None, text: None),
         )
-        |> trace.end(Worked(operation: None, warning_code: None))
+        |> end(Worked(operation: None, warning_code: None))
         next_span()
       }
       |> should
@@ -783,11 +776,11 @@ fn span_tests() -> TestSuite {
     unit.it("without a summary is named after its operation and target", fn() {
       {
         record_spans_here()
-        trace.start(
+        start(
           SpanTarget(database: "app", host: "db.example.com", port: 5432),
           SpanQuery(summary: None, text: None),
         )
-        |> trace.end(Worked(operation: Some("INSERT"), warning_code: None))
+        |> end(Worked(operation: Some("INSERT"), warning_code: None))
         next_span()
       }
       |> should
@@ -799,11 +792,11 @@ fn span_tests() -> TestSuite {
     unit.it("with a summary keeps the summary as its name", fn() {
       {
         record_spans_here()
-        trace.start(
+        start(
           SpanTarget(database: "app", host: "db.example.com", port: 5432),
           SpanQuery(summary: Some("user.create"), text: None),
         )
-        |> trace.end(Worked(operation: Some("INSERT"), warning_code: None))
+        |> end(Worked(operation: Some("INSERT"), warning_code: None))
         next_span()
       }
       |> should
@@ -815,11 +808,11 @@ fn span_tests() -> TestSuite {
     unit.it("with an empty operation keeps its target as its name", fn() {
       {
         record_spans_here()
-        trace.start(
+        start(
           SpanTarget(database: "app", host: "db.example.com", port: 5432),
           SpanQuery(summary: None, text: None),
         )
-        |> trace.end(Worked(operation: Some(""), warning_code: None))
+        |> end(Worked(operation: Some(""), warning_code: None))
         next_span()
       }
       |> should
@@ -829,16 +822,16 @@ fn span_tests() -> TestSuite {
       |> or_fail_with("Expected the target as the name")
     }),
     unit.it("names the user's database for an empty database", fn() {
-      login_config.new(
+      new(
         user: "app_user",
         database: "",
-        password: login_config.no_password(),
+        password: no_password(),
         parameters: [],
         channel_binding: PreferChannelBinding,
         protocol_version: Protocol30,
         text: utf8_text(),
       )
-      |> result.map(login_config.database)
+      |> map(login_config.database)
       |> should
       |> be_equal(Ok("app_user"))
       |> or_fail_with("Expected the user's name as the database")

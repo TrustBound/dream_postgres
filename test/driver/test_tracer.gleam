@@ -1,7 +1,7 @@
 //// A tracer for the tests of the spans (see `driver_test_tracer_ffi.erl`).
 //// A test process records its own spans only.
 
-import gleam/list
+import gleam/list.{any, contains, filter}
 
 /// A span that the calling process started and ended.
 pub type RecordedSpan {
@@ -49,9 +49,9 @@ pub fn spans_on_ports(
   spans: List(RecordedSpan),
   ports: List(String),
 ) -> List(RecordedSpan) {
-  list.filter(spans, fn(span) {
-    list.any(span.attributes, fn(attribute) {
-      attribute.0 == "server.port" && list.contains(ports, attribute.1)
+  filter(spans, fn(span) {
+    any(span.attributes, fn(attribute) {
+      attribute.0 == "server.port" && contains(ports, attribute.1)
     })
   })
 }

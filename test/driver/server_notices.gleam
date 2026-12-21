@@ -6,7 +6,7 @@ import dream_postgres/internal/driver/connection/settings.{ConnectionConfig}
 import dream_postgres/internal/driver/message.{type ServerReport}
 import driver/server_connection.{connection_config, start_configured}
 import fixtures/identity_sink.{identity_sink}
-import gleam/erlang/process.{type Subject}
+import gleam/erlang/process.{type Subject, receive}
 import gleam/option.{Some}
 import gleam/result.{map, replace_error, try}
 
@@ -27,6 +27,6 @@ pub fn start_noticed_connection(
 pub fn next_notice(
   notices: Subject(ServerReport(String)),
 ) -> Result(ServerReport(String), String) {
-  process.receive(notices, 5000)
+  receive(notices, 5000)
   |> replace_error("no notice within 5 seconds")
 }

@@ -8,7 +8,7 @@ import dream_postgres/transaction.{
   RepeatableRead, commit, isolation, keep_both_errors, read_only, step,
   transaction,
 }
-import gleam/function
+import gleam/function.{identity}
 
 /// The number of users, read in a transaction that sees one snapshot and
 /// writes nothing.
@@ -17,7 +17,7 @@ pub fn user_report(
 ) -> Result(Int, Error(PostgresError)) {
   transaction(
     connection,
-    database: function.identity,
+    database: identity,
     rollback_also_failed: keep_both_errors,
   )
   |> isolation(RepeatableRead)
