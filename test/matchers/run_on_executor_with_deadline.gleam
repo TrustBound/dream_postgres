@@ -4,7 +4,7 @@
 import dream_postgres/internal/driver/deadline.{type RequestDeadline}
 import dream_postgres/internal/query/driver_executor.{executor}
 import dream_postgres/internal/query/runner.{type Executor}
-import dream_postgres/internal/secrets.{secrets}
+import dream_postgres/internal/recorder/secrets.{secrets}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }

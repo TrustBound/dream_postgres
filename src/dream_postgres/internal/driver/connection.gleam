@@ -48,7 +48,7 @@ import dream_postgres/internal/driver/connection/process_message.{
   StopRequest,
 }
 import dream_postgres/internal/driver/connection/reply.{
-  run_process_call_until_answer,
+  CallDeadlinePassed, CallProcessDown, run_process_call_until_answer,
 }
 import dream_postgres/internal/driver/connection/session_state.{new_state}
 import dream_postgres/internal/driver/connection/settings.{type ConnectionConfig}
@@ -185,7 +185,9 @@ fn start_connection_process(
     ))
   {
     Ok(opened) -> opened
-    Error(_process_down) -> Error(SetupExited)
+    // This unbounded call has no deadline of its own. A missing
+    // reply means the process exited before it answered.
+    Error(CallProcessDown) | Error(CallDeadlinePassed) -> Error(SetupExited)
   }
 }
 

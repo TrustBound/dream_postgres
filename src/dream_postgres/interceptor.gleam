@@ -223,7 +223,8 @@ type WrittenAnswer {
 /// ```gleam
 /// import dream_postgres/codec.{type Field, field, int, text}
 /// import dream_postgres/interceptor.{
-///   type Outcome, type Request, column, deserialize_parameter, rows,
+///   type Outcome, type Request, DifferentType, NamedPartNotReadable,
+///   SecretParameter, UnreadableText, column, deserialize_parameter, rows,
 /// }
 /// import gleam/option.{Some}
 ///
@@ -246,7 +247,12 @@ type WrittenAnswer {
 /// ) -> Outcome {
 ///   case deserialize_parameter(id, int) {
 ///     Ok(7) -> rows([column("email", "text")], [[field(text, "ada@example.com")]])
-///     _ -> next(request)
+///     // Secret or unreadable parameters must go to the real database.
+///     Ok(_)
+///     | Error(SecretParameter(..))
+///     | Error(DifferentType(..))
+///     | Error(UnreadableText(..))
+///     | Error(NamedPartNotReadable(..)) -> next(request)
 ///   }
 /// }
 /// ```

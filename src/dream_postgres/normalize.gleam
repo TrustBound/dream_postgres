@@ -52,7 +52,7 @@ import dream_postgres/raw.{
   type StatementDescription, type TypeDescription, Binary, CommandResult, Null,
   Text,
 }
-import dream_uuid
+import dream_uuid.{InvalidCharacter, MissingUrnPrefix, WrongLength}
 import gleam/bit_array.{base16_encode}
 import gleam/dict.{type Dict, get, insert}
 import gleam/erlang/reference.{type Reference}
@@ -604,8 +604,13 @@ fn apply_uuid_candidate(
         apply_uuid_text_change(candidate, change_uuid(candidate)),
         ..done
       ])
-    Error(_not_uuid), Ok(#(first, rest)) ->
-      apply_uuid_replacements_from(rest, change_uuid, [first, ..done])
-    Error(_not_uuid), Error(Nil) -> concat(reverse(done))
+    Error(WrongLength(..)), Ok(#(first, rest))
+    | Error(InvalidCharacter(..)), Ok(#(first, rest))
+    | Error(MissingUrnPrefix), Ok(#(first, rest))
+    -> apply_uuid_replacements_from(rest, change_uuid, [first, ..done])
+    Error(WrongLength(..)), Error(Nil)
+    | Error(InvalidCharacter(..)), Error(Nil)
+    | Error(MissingUrnPrefix), Error(Nil)
+    -> concat(reverse(done))
   }
 }

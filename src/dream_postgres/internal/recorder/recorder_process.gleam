@@ -12,10 +12,10 @@ import dream_postgres/internal/recorder/recorder_state.{
   type Message, type State, AbortedBy, OwnerDown, Save, State, Stop, Take,
 }
 import dream_postgres/internal/recorder/recording_file.{save_recording}
+import dream_postgres/internal/recorder/secrets.{type Secrets}
 import dream_postgres/internal/recorder/written_entry.{
   create_secret_free_outcome, get_recorded_request,
 }
-import dream_postgres/internal/secrets.{type Secrets}
 import dream_postgres/raw.{type TypeDescription}
 import dream_postgres/recording.{RecordedEntry}
 import gleam/erlang/process.{type Subject, send}

@@ -105,7 +105,7 @@ import dream_postgres/internal/query/query_end.{
 import dream_postgres/internal/query/runner.{
   type Executor, type RunFailure, Executor, RunFailed, StatementChanged,
 }
-import dream_postgres/internal/secrets.{type Secrets}
+import dream_postgres/internal/recorder/secrets.{type Secrets}
 import dream_postgres/posix.{type Posix, get_codes, get_name}
 import gleam/erlang/process.{type ExitReason, Abnormal, Killed, Normal}
 import gleam/function.{identity}
@@ -162,7 +162,6 @@ pub fn executor(
 /// one. Each statement that goes to the driver is made here, so this is
 /// the one place where the text of its trace span is set: the SQL with
 /// the text secrets of the config replaced.
-@internal
 pub fn statement(
   sql: String,
   name: Option(String),
@@ -178,7 +177,6 @@ pub fn statement(
 }
 
 // A changed statement goes back to the runner, which checks it again.
-@internal
 pub fn run_failure(
   run_error: RunError(String),
   endpoint: Endpoint,
@@ -194,7 +192,6 @@ pub fn run_failure(
 }
 
 /// The client reason of a request that failed on its connection.
-@internal
 pub fn create_request_failure_reason(
   failure: RequestFailure(text),
   read_text: fn(text) -> String,
@@ -208,7 +205,6 @@ pub fn create_request_failure_reason(
 }
 
 /// The client reason of a connection that ended.
-@internal
 pub fn create_connection_end_reason(
   end: ConnectionEnd(text),
   read_text: fn(text) -> String,
@@ -223,7 +219,6 @@ pub fn create_connection_end_reason(
 }
 
 /// The client reason of a failed `prepare`.
-@internal
 pub fn create_prepare_error_reason(
   prepare_error: PrepareError(text),
   endpoint: Endpoint,
@@ -241,7 +236,6 @@ pub fn create_prepare_error_reason(
 }
 
 /// The client reason of a failed `run`.
-@internal
 pub fn run_error_reason(
   run_error: RunError(String),
   endpoint: Endpoint,
@@ -261,7 +255,6 @@ pub fn run_error_reason(
 }
 
 /// The client reason of a failed `run_simple_query`.
-@internal
 pub fn create_simple_query_error_reason(
   simple_query_error: SimpleQueryError(String),
   endpoint: Endpoint,
@@ -288,7 +281,6 @@ pub fn create_simple_query_error_reason(
 /// The client reason of a failed COPY. The function of the COPY fails
 /// with a client reason already, and a driver error gives the reason that
 /// says the same thing.
-@internal
 pub fn copy_error_reason(
   copy_error: CopyError(Reason, String),
   endpoint: Endpoint,
@@ -308,7 +300,6 @@ pub fn copy_error_reason(
 }
 
 /// The client reason of a chunk that the COPY did not take.
-@internal
 pub fn create_chunk_error_reason(chunk_error: ChunkError(String)) -> Reason {
   case chunk_error {
     ChunkFailed(failure:) -> create_request_failure_reason(failure, identity)
@@ -320,7 +311,6 @@ pub fn create_chunk_error_reason(chunk_error: ChunkError(String)) -> Reason {
 
 /// The client reason of a state question that the connection process did
 /// not answer.
-@internal
 pub fn create_connection_state_error_reason(
   state_error: ConnectionStateError,
 ) -> Reason {
@@ -331,7 +321,6 @@ pub fn create_connection_state_error_reason(
 }
 
 /// The client reason of a failed catalog query.
-@internal
 pub fn create_fixed_statement_error_reason(
   fixed_statement_error: FixedStatementError(String),
   endpoint: Endpoint,
@@ -349,7 +338,6 @@ pub fn create_fixed_statement_error_reason(
 
 /// The client reason of a catalog error. A catalog query that failed on
 /// the connection gives the reason of its run error.
-@internal
 pub fn create_catalog_error_reason(
   catalog_error: CatalogError,
   endpoint: Endpoint,
@@ -368,7 +356,6 @@ pub fn create_catalog_error_reason(
 
 /// The client reason of a checkout that gave no connection. `host` and
 /// `port` are the server of the pool, for a connect error.
-@internal
 pub fn create_checkout_error_reason(
   checkout_error: HoldError,
   host: String,
@@ -384,7 +371,6 @@ pub fn create_checkout_error_reason(
 }
 
 /// The client reason of a pool that did not start.
-@internal
 pub fn start_error_reason(start_error: StartError) -> Reason {
   case start_error {
     InvalidSize(size:) -> InvalidConfig(InvalidPoolSize(size:))
@@ -398,7 +384,6 @@ pub fn start_error_reason(start_error: StartError) -> Reason {
 // --- Listeners --------------------------------------------------------------------
 
 /// The client reason of a `LISTEN` that failed on a session that is up.
-@internal
 pub fn create_listen_failure_reason(failure: ListenFailure) -> Reason {
   case failure {
     ListenRefused(report:, transaction_status: _) ->
@@ -413,7 +398,6 @@ pub fn create_listen_failure_reason(failure: ListenFailure) -> Reason {
 }
 
 /// The client reason of a subscribe that the listener refused.
-@internal
 pub fn create_listener_error_reason(listener_error: ListenerError) -> Reason {
   case listener_error {
     process_message.ChannelTooLong(channel:) -> error.ChannelTooLong(channel:)
@@ -424,7 +408,6 @@ pub fn create_listener_error_reason(listener_error: ListenerError) -> Reason {
 }
 
 /// The client reason of an unsubscribe that failed.
-@internal
 pub fn create_unsubscribe_error_reason(
   unsubscribe_error: UnsubscribeError,
 ) -> Reason {
@@ -435,7 +418,6 @@ pub fn create_unsubscribe_error_reason(
 
 /// The client reason of a listener that did not start. `host` and `port`
 /// are the server of the listener, for a connect error.
-@internal
 pub fn create_listener_start_error_reason(
   start_error: listener.StartError,
   host: String,
@@ -450,7 +432,6 @@ pub fn create_listener_start_error_reason(
 }
 
 /// The config fault of an address that the transport refused.
-@internal
 pub fn address_fault(address_error: AddressError) -> ConfigFault {
   case address_error {
     transport.InvalidHost(host:) -> error.InvalidHost(host:)
@@ -459,7 +440,6 @@ pub fn address_fault(address_error: AddressError) -> ConfigFault {
 }
 
 /// The config fault of login settings that the driver refused.
-@internal
 pub fn login_config_fault(config_error: ConfigError) -> ConfigFault {
   case config_error {
     login_config.EmptyUser -> error.EmptyUser
@@ -476,7 +456,6 @@ pub fn login_config_fault(config_error: ConfigError) -> ConfigFault {
 
 /// The client connect failure of a connect error of the driver. `host`
 /// and `port` are the server that the connection asked for.
-@internal
 pub fn create_connect_failure(
   connect_error: ConnectError(String),
   host: String,
@@ -487,7 +466,6 @@ pub fn create_connect_failure(
 
 /// The client connect failure of a connect error of the driver, with each
 /// text of the session made a `String` by `read_text`.
-@internal
 pub fn get_connect_failure_of(
   connect_error: ConnectError(text),
   host: String,

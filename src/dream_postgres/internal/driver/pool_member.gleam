@@ -26,6 +26,11 @@ import dream_postgres/internal/driver/connection/event.{
   type ConnectError, type ConnectionEnd, type ConnectionEvent, ConnectFailed,
   Connected, Disconnected, ReconnectFailed, Reconnected,
 }
+import dream_postgres/internal/driver/connection/request_failure.{
+  FixedStatementAnswerUnexpected, FixedStatementFailed,
+  FixedStatementNotConnected, FixedStatementRefused, SettleFailed,
+  SettleNotConnected,
+}
 import dream_postgres/internal/driver/connection/settings.{
   type ConnectionConfig, ConnectionConfig,
 }
@@ -36,7 +41,9 @@ import dream_postgres/internal/driver/connection/status.{
   get_settled_transaction_status,
 }
 import dream_postgres/internal/driver/deadline.{Within}
-import dream_postgres/internal/driver/message.{Idle}
+import dream_postgres/internal/driver/message.{
+  Idle, InFailedTransaction, InTransaction,
+}
 import dream_postgres/internal/driver/sink.{
   type Delivery, Delivered, MapFailed, deliver, to,
 }
@@ -287,7 +294,10 @@ fn restore_connection(state: State, held: Connection(String)) -> State {
   let deadline = Within(state.config.rollback_deadline_milliseconds)
   case get_settled_transaction_status(deadline, held) {
     Ok(Idle) -> ready(state)
-    _in_transaction_or_down -> run_rollback(state, held)
+    Ok(InTransaction)
+    | Ok(InFailedTransaction)
+    | Error(SettleFailed(..))
+    | Error(SettleNotConnected(..)) -> run_rollback(state, held)
   }
 }
 
@@ -295,7 +305,11 @@ fn run_rollback(state: State, held: Connection(String)) -> State {
   let deadline = Within(state.config.rollback_deadline_milliseconds)
   case run_transaction_rollback(deadline, held) {
     Ok(_outcomes) -> ready(state)
-    Error(_error) -> replace(state, held)
+    // A failed check or rollback makes the session unsafe to reuse.
+    Error(FixedStatementFailed(..))
+    | Error(FixedStatementNotConnected(..))
+    | Error(FixedStatementRefused(..))
+    | Error(FixedStatementAnswerUnexpected) -> replace(state, held)
   }
 }
 
@@ -303,7 +317,11 @@ fn validate_connection(state: State, idle: Connection(String)) -> State {
   let deadline = Within(state.config.health_check_deadline_milliseconds)
   case validate_connection_health(deadline, idle) {
     Ok(_outcomes) -> ready(state)
-    Error(_error) -> replace(state, idle)
+    // A failed check or rollback makes the session unsafe to reuse.
+    Error(FixedStatementFailed(..))
+    | Error(FixedStatementNotConnected(..))
+    | Error(FixedStatementRefused(..))
+    | Error(FixedStatementAnswerUnexpected) -> replace(state, idle)
   }
 }
 

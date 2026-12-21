@@ -34,7 +34,9 @@ import dream_postgres/internal/driver/encode
 import dream_postgres/internal/driver/transaction.{
   create_aborting_error, get_transaction_status as tracked_status,
 }
-import dream_postgres/internal/driver/transport.{type Connection, close, send}
+import dream_postgres/internal/driver/transport.{
+  type Connection, SendFailed, SendTimedOut, close, send,
+}
 import gleam/option.{type Option, None, Some, map}
 import gleam/otp/actor.{type Next, continue, stop}
 
@@ -96,7 +98,7 @@ fn stop_process(
 /// Terminate is broken already, so closing it is all that is left to do.
 fn terminate(socket: Connection) -> Nil {
   case send(encode.terminate(), socket) {
-    Ok(Nil) | Error(_broken) -> close(socket)
+    Ok(Nil) | Error(SendFailed(..)) | Error(SendTimedOut) -> close(socket)
   }
 }
 

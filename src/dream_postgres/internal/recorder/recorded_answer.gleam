@@ -16,10 +16,10 @@ import dream_postgres/internal/query/definition.{
 }
 import dream_postgres/internal/query/runner.{intercept}
 import dream_postgres/internal/recorder/recorder_state.{type State, State}
+import dream_postgres/internal/recorder/secrets.{type Secrets}
 import dream_postgres/internal/recorder/written_entry.{
   get_recorded_sql, recorded_outcome, run_row_feed,
 }
-import dream_postgres/internal/secrets.{type Secrets}
 import dream_postgres/raw.{type TypeDescription}
 import dream_postgres/recording.{
   type RecordedEntry, type RecordedFailure, type RecordedRequest,

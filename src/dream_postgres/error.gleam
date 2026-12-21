@@ -1396,15 +1396,6 @@ fn format_protocol_step_text(step: ProtocolStep) -> String {
   }
 }
 
-/// The message of a reason, with no query name: for a codec that reads or
-/// writes the parts of a value with the row readers.
-@internal
-pub fn format_reason_message(reason: Reason) -> String {
-  PostgresError(query_name: None, sql: None, reason:)
-  |> postgres_error_to_dream_error
-  |> get_message
-}
-
 fn server_to_dream_error(
   prefix: String,
   server_error: ServerError,

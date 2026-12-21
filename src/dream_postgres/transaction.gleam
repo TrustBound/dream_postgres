@@ -94,16 +94,6 @@ pub opaque type Transaction(value, cause, steps) {
   )
 }
 
-/// The SQL of an isolation level, for `BEGIN`.
-@internal
-pub fn serialize_isolation(isolation: Isolation) -> String {
-  case isolation {
-    ReadCommitted -> "ISOLATION LEVEL READ COMMITTED"
-    RepeatableRead -> "ISOLATION LEVEL REPEATABLE READ"
-    Serializable -> "ISOLATION LEVEL SERIALIZABLE"
-  }
-}
-
 /// Joins the error of a failed step and the error of the `ROLLBACK` after
 /// it into one `PostgresError`, for a transaction where every error is a
 /// database error. The reason `RollbackAlsoFailed` keeps both errors
@@ -665,6 +655,30 @@ pub fn run_transaction(
   execute(plan, callback)
 }
 
+/// What the command tags of the answer to `COMMIT` mean: `COMMIT` is a
+/// commit, and `ROLLBACK` is a rollback, with the report of the
+/// statement that failed the transaction.
+@internal
+pub fn handle_commit_answer(
+  tags: List(String),
+  aborted_by: Option(ServerError),
+) -> Result(Nil, Error(PostgresError)) {
+  case tags {
+    ["COMMIT"] -> Ok(Nil)
+    ["ROLLBACK"] -> Error(rolled_back(aborted_by, "COMMIT"))
+    _ -> Error(failure(None, Some("COMMIT"), UnexpectedCommitAnswer(tags:)))
+  }
+}
+
+/// The SQL of an isolation level, for `BEGIN`.
+fn serialize_isolation(isolation: Isolation) -> String {
+  case isolation {
+    ReadCommitted -> "ISOLATION LEVEL READ COMMITTED"
+    RepeatableRead -> "ISOLATION LEVEL REPEATABLE READ"
+    Serializable -> "ISOLATION LEVEL SERIALIZABLE"
+  }
+}
+
 fn execute(
   plan: Transaction(planned, cause, steps),
   body: fn(Connection) -> Result(value, Error(cause)),
@@ -731,21 +745,6 @@ fn run_commit(held: HeldConnection) -> Result(Nil, Error(PostgresError)) {
   results
   |> list.map(get_command_tag)
   |> handle_commit_answer(get_abort_reason)
-}
-
-/// What the command tags of the answer to `COMMIT` mean: `COMMIT` is a
-/// commit, and `ROLLBACK` is a rollback, with the report of the
-/// statement that failed the transaction.
-@internal
-pub fn handle_commit_answer(
-  tags: List(String),
-  aborted_by: Option(ServerError),
-) -> Result(Nil, Error(PostgresError)) {
-  case tags {
-    ["COMMIT"] -> Ok(Nil)
-    ["ROLLBACK"] -> Error(rolled_back(aborted_by, "COMMIT"))
-    _ -> Error(failure(None, Some("COMMIT"), UnexpectedCommitAnswer(tags:)))
-  }
 }
 
 // The server error that failed the open transaction: from the state of

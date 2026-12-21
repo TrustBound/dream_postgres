@@ -77,10 +77,10 @@ import dream_postgres/internal/recorder/recording_file.{
   is_file, load_recording, save_recording,
 }
 import dream_postgres/internal/recorder/replay.{type Replay, Replay}
+import dream_postgres/internal/recorder/secrets.{type Secrets}
 import dream_postgres/internal/recorder/written_entry.{
   get_every_type, load_all, watched_request, written_request,
 }
-import dream_postgres/internal/secrets.{type Secrets}
 import dream_postgres/raw.{
   type Cell, type StatementDescription, type TypeDescription, Binary, Null, Text,
 }

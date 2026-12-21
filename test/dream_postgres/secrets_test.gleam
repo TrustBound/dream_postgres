@@ -3,7 +3,7 @@
 
 import dream_postgres/codec.{int}
 import dream_postgres/error.{SecretColumnNotReplaced}
-import dream_postgres/internal/secrets.{
+import dream_postgres/internal/recorder/secrets.{
   apply_column_replacements, apply_text_replacements, column, secrets,
 }
 import dream_postgres/pool.{create_named_connection, create_pool_name}

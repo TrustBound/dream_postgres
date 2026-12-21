@@ -19,7 +19,7 @@ import dream_postgres/internal/query/definition.{
 import dream_postgres/internal/recorder/recorder_state.{
   type WriteSeen, WriteSeen,
 }
-import dream_postgres/internal/secrets.{type Secrets}
+import dream_postgres/internal/recorder/secrets.{type Secrets}
 import dream_postgres/raw.{
   type Cell, type CommandResult, type StatementDescription, type TypeDescription,
   CommandResult,

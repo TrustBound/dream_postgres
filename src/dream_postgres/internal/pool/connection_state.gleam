@@ -38,7 +38,7 @@ import dream_postgres/internal/query/runner.{
   type LowestLayer, AnsweringLayer, DatabaseLayer, intercept,
 }
 import dream_postgres/internal/recorder/replay.{type Replay}
-import dream_postgres/internal/secrets.{type Secrets}
+import dream_postgres/internal/recorder/secrets.{type Secrets}
 import dream_postgres/raw.{type CommandResult}
 import dream_postgres/recorder.{type Recorder}
 import gleam/list.{append}

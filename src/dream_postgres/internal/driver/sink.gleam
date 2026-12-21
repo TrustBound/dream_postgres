@@ -92,7 +92,6 @@ pub fn to(subject: Subject(message), map: fn(event) -> message) -> Sink(event) {
 /// - `Delivered`: the subject got the converted event
 /// - `MapFailed`: the map function crashed and the subject got nothing.
 ///   The caller drops the sink.
-@internal
 pub fn deliver(sink: Sink(event), event: event) -> Delivery {
   sink.deliver(event)
 }
@@ -108,7 +107,6 @@ pub fn deliver(sink: Sink(event), event: event) -> Delivery {
 ///
 /// - `Ok(Pid)`: the owner of the subject
 /// - `Error(Nil)`: the subject has a name that no process has now
-@internal
 pub fn owner(sink: Sink(event)) -> Result(Pid, Nil) {
   sink.owner()
 }

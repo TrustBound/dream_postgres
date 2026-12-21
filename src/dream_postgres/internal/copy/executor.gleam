@@ -44,10 +44,10 @@ import dream_postgres/internal/query/runner.{
   type Executor, get_answer_types, get_describe_every_type, get_describe_types,
   intercept,
 }
+import dream_postgres/internal/recorder/secrets.{type Secrets}
 import dream_postgres/internal/row/reader.{
   type CheckedRow, type Row, DescribedColumn,
 }
-import dream_postgres/internal/secrets.{type Secrets}
 import dream_postgres/raw.{
   type Cell, type ColumnDescription, type StatementDescription,
   type TypeDescription, Binary, Null, Text,

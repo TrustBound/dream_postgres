@@ -2,8 +2,9 @@
 //// one at a time.
 
 import dream_errors.{type Error}
-import dream_postgres/codec.{type Field, serialize_hidden_fields}
+import dream_postgres/codec.{type Field}
 import dream_postgres/error.{type PostgresError}
+import dream_postgres/internal/codec/fields.{serialize_hidden_fields}
 import dream_postgres/internal/copy/executor.{copy_from, copy_from_sql, copy_to}
 import dream_postgres/internal/error/failure.{failure}
 import dream_postgres/internal/pool/connection_state.{

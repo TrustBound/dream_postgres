@@ -7,7 +7,6 @@
 //// The codec reads a value with a row reader, the same as a row of a
 //// query, and writes it as a list of fields in the type's order.
 
-import dream_postgres/error.{format_reason_message}
 import dream_postgres/internal/codec/codec_type.{
   type Codec, type Origin, type ReadIssue, FieldsOrigin, NotSameType,
   ReadByParts, coerce, new,
@@ -17,6 +16,7 @@ import dream_postgres/internal/codec/value_reading.{
   serialize_binary_bytes,
 }
 import dream_postgres/internal/driver/message.{BinaryFormat}
+import dream_postgres/internal/error/failure.{format_reason_message}
 import dream_postgres/internal/query/definition.{
   type Value, part, serialize_values,
 }

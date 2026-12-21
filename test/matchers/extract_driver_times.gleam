@@ -1,17 +1,12 @@
 //// A matcher that gives the time settings that a client config gives the
 //// driver pool.
 
-import dream_postgres/config.{type Config}
-import dream_postgres/error.{format_error}
-import dream_test/types.{
-  type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
-}
-import gleam/option.{Some}
+import dream_postgres/config.{type Config, get_connection_settings}
+import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Give the time settings of the driver pool for the config, in
 /// milliseconds: `#(connect timeout, setup timeout, cancel timeout,
-/// health check interval, return rollback timeout)`. The chain fails when
-/// the config gives no driver pool config.
+/// health check interval, return rollback timeout)`.
 ///
 /// ## Example
 ///
@@ -32,23 +27,12 @@ pub fn extract_driver_times(
 }
 
 fn driver_times_of(config: Config) -> MatchResult(#(Int, Int, Int, Int, Int)) {
-  case config.create_driver_pool_config(config, Nil) {
-    Ok(pool_config) ->
-      MatchOk(#(
-        pool_config.connection.transport.connect_timeout_milliseconds,
-        pool_config.connection.setup_timeout_milliseconds,
-        pool_config.connection.cancel_timeout_milliseconds,
-        pool_config.health_check_interval_milliseconds,
-        pool_config.rollback_deadline_milliseconds,
-      ))
-    Error(failure) ->
-      MatchFailed(AssertionFailure(
-        operator: "extract_driver_times",
-        message: "",
-        payload: Some(CustomMatcherFailure(
-          actual: format_error(failure),
-          description: "expected a driver pool config",
-        )),
-      ))
-  }
+  let settings = get_connection_settings(config)
+  MatchOk(#(
+    settings.connect_timeout_milliseconds,
+    settings.setup_timeout_milliseconds,
+    settings.cancel_timeout_milliseconds,
+    settings.health_check_interval_milliseconds,
+    settings.return_rollback_timeout_milliseconds,
+  ))
 }

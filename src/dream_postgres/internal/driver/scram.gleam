@@ -19,7 +19,9 @@ import dream_postgres/internal/driver/crypto.{
   Sha256, apply_exclusive_or, create_pbkdf2_hmac, hash, hmac,
   is_equal_in_constant_time,
 }
-import dream_postgres/internal/driver/saslprep.{saslprep}
+import dream_postgres/internal/driver/saslprep.{
+  EmptyAfterMapping, InvalidBidirectionalText, ProhibitedCodePoint, saslprep,
+}
 import gleam/bit_array.{base64_decode, base64_encode, byte_size, to_string}
 import gleam/bool.{guard}
 import gleam/int.{parse}
@@ -401,7 +403,7 @@ fn get_server_challenge(
 fn parse_iteration_count(text: String) -> Result(Int, ServerFirstError) {
   case parse(text) {
     Ok(count) if count >= 1 -> Ok(count)
-    _ -> Error(InvalidIterationCount(text))
+    Ok(_) | Error(Nil) -> Error(InvalidIterationCount(text))
   }
 }
 
@@ -458,7 +460,9 @@ fn format_final_message(
 fn get_scram_password(password: String) -> String {
   case saslprep(password) {
     Ok(prepared) -> prepared
-    Error(_refused) -> password
+    Error(EmptyAfterMapping)
+    | Error(ProhibitedCodePoint(..))
+    | Error(InvalidBidirectionalText) -> password
   }
 }
 

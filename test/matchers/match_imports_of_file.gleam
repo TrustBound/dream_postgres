@@ -41,11 +41,18 @@ fn compare(
     |> flat_map(import_items)
     |> unique
     |> sort(string.compare)
-  let in_file = case read(path) {
-    Ok(text) -> file_items(text)
-    Error(_) -> []
+  case read(path) {
+    Ok(text) -> compare_imports(mapped, file_items(text))
+    Error(reason) ->
+      MatchFailed(AssertionFailure(
+        operator: "match_imports_of_file",
+        message: "Could not read " <> path,
+        payload: Some(CustomMatcherFailure(
+          actual: inspect(reason),
+          description: "expected a readable Gleam file",
+        )),
+      ))
   }
-  compare_imports(mapped, in_file)
 }
 
 // The import lines of a file, each as one line, then their items.

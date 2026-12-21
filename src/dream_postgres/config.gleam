@@ -45,7 +45,9 @@ import dream_postgres/internal/query/driver_executor.{
   create_connection_end_reason, login_config_fault,
 }
 import dream_postgres/internal/recorder/replay.{type Replay}
-import dream_postgres/internal/secrets.{type Secrets, column, secrets, text}
+import dream_postgres/internal/recorder/secrets.{
+  type Secrets, column, secrets, text,
+}
 import dream_postgres/reconnect.{
   type ReconnectStep, ReconnectStep, get_jitter_delay,
 }
@@ -1234,17 +1236,8 @@ pub fn create_pool_config(
   lowest_interceptors: List(Interceptor),
   replay: Option(Replay),
 ) -> Result(PoolConfig(Settings), Error(PostgresError)) {
-  pool_settings(config, lowest_interceptors, replay)
-  |> create_driver_pool_config(config, _)
-}
-
-/// The config of the driver pool for the config, with `attachment` as the
-/// data of each connection.
-@internal
-pub fn create_driver_pool_config(
-  config: Config,
-  attachment: attachment,
-) -> Result(PoolConfig(attachment), Error(PostgresError)) {
+  let settings = get_connection_settings(config)
+  let attachment = pool_settings(config, lowest_interceptors, replay)
   use address <- try(get_address(config))
   use login_config <- try(create_login_config(config, utf8_text(), []))
   Ok(pool_settings.PoolConfig(
@@ -1254,9 +1247,9 @@ pub fn create_driver_pool_config(
       login_config,
       config.notices,
     ),
-    health_check_interval_milliseconds: config.health_check_interval_milliseconds,
+    health_check_interval_milliseconds: settings.health_check_interval_milliseconds,
     health_check_deadline_milliseconds: 5000,
-    rollback_deadline_milliseconds: config.return_rollback_timeout_milliseconds,
+    rollback_deadline_milliseconds: settings.return_rollback_timeout_milliseconds,
     shutdown_deadline_milliseconds: 5000,
     events: map(
       config.pool_events,
@@ -1294,16 +1287,17 @@ fn create_connection_config(
   login_config: login_config.LoginConfig(text),
   notices: Option(Subject(ServerNotice(text))),
 ) -> ConnectionConfig(text) {
+  let settings = get_connection_settings(config)
   ConnectionConfig(
     transport: TransportConfig(
       address:,
       tls: transport_tls(config.tls),
-      connect_timeout_milliseconds: config.connect_timeout_milliseconds,
+      connect_timeout_milliseconds: settings.connect_timeout_milliseconds,
       send_timeout_milliseconds: 5000,
     ),
     login: login_config,
-    setup_timeout_milliseconds: config.setup_timeout_milliseconds,
-    cancel_timeout_milliseconds: config.cancel_timeout_milliseconds,
+    setup_timeout_milliseconds: settings.setup_timeout_milliseconds,
+    cancel_timeout_milliseconds: settings.cancel_timeout_milliseconds,
     reconnect: Backoff(
       first_delay_milliseconds: config.reconnect_first_delay_milliseconds,
       longest_delay_milliseconds: config.reconnect_longest_delay_milliseconds,

@@ -560,18 +560,6 @@ pub fn field(codec: Codec(a), value: a) -> Field {
   |> Field
 }
 
-/// The fields of a value, as the hidden values that hidden code writes,
-/// for the modules of this package.
-@internal
-pub fn serialize_hidden_fields(
-  value: a,
-  to_fields: fn(a) -> List(Field),
-) -> List(Value) {
-  value
-  |> to_fields
-  |> list.map(field_to_hidden)
-}
-
 /// Each standard codec, as a code generator writes it. A type that two
 /// codecs accept, such as `date`, has its finite codec first. The codecs
 /// that take another codec, such as `nullable`, `array` and `range`, are

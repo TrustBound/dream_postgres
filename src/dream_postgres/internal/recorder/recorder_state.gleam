@@ -7,7 +7,7 @@ import dream_postgres/error.{
 }
 import dream_postgres/interceptor.{type Interceptor, type Outcome, type Request}
 import dream_postgres/internal/query/definition.{type WriteEvent}
-import dream_postgres/internal/secrets.{type Secrets}
+import dream_postgres/internal/recorder/secrets.{type Secrets}
 import dream_postgres/raw.{type TypeDescription}
 import dream_postgres/recording.{type RecordedEntry}
 import gleam/erlang/process.{type Down, type Subject}

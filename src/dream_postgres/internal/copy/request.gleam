@@ -11,7 +11,7 @@ import dream_postgres/internal/copy/binary_format.{serialize_identifier}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/query/definition.{type Value}
 import dream_postgres/internal/query/query_end.{type QueryEnd}
-import dream_postgres/internal/secrets.{type Secrets}
+import dream_postgres/internal/recorder/secrets.{type Secrets}
 import dream_postgres/raw.{type Cell}
 import gleam/list.{append}
 import gleam/option.{type Option, None, Some, map}

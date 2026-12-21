@@ -80,7 +80,6 @@ pub fn column(
 }
 
 /// The text with each secret text replaced.
-@internal
 pub fn apply_text_replacements(declared: Secrets, sql: String) -> String {
   fold(declared.texts, sql, fn(replaced, secret_text) {
     replace(replaced, each: secret_text.secret, with: secret_text.replacement)
@@ -89,7 +88,6 @@ pub fn apply_text_replacements(declared: Secrets, sql: String) -> String {
 
 /// The rows of an answer with the value of each secret column replaced.
 /// `types` holds the type of each column of the description.
-@internal
 pub fn apply_column_replacements(
   declared: Secrets,
   description: StatementDescription(String),

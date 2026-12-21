@@ -148,7 +148,16 @@ fn report(state: SessionState, event: ConnectionEvent(String)) -> Nil {
 /// Sends `UNLISTEN`. Its result changes nothing (see `unlisten`).
 fn run_unlisten(state: SessionState, channel: String) -> Nil {
   case run(state, "UNLISTEN " <> quoted(channel)) {
-    Ok(Nil) | Error(_loss_or_refusal) -> Nil
+    // The registry has already removed the subscriber. Lost sessions
+    // reconnect with the remaining channels. A refused UNLISTEN can
+    // only produce messages the registry no longer delivers.
+    Ok(Nil)
+    | Error(SimpleQueryRequestFailed(..))
+    | Error(SimpleQueryNotConnected(..))
+    | Error(SimpleQueryUnencodable(..))
+    | Error(SimpleQueryRefused(..))
+    | Error(SimpleQueryFailed(..))
+    | Error(SimpleQueryCopyRefused(..)) -> Nil
   }
 }
 

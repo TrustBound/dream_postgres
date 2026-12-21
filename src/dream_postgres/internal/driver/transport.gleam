@@ -658,9 +658,14 @@ fn run_preferred_handshake(
   socket: TcpSocket,
   opening: Opening,
 ) -> Result(Connection, TransportError) {
-  case start_tls(socket, NoCertificateCheck, opening) {
-    Ok(connection) -> Ok(connection)
-    Error(_handshake_failed) -> start_tcp(opening) |> map(PlainConnection)
+  let Address(host:, ..) = opening.config.address
+  let timeout = handle_timeout(opening)
+  case run_tls_connect(socket, SkipCheck, Certificates([]), host, timeout) {
+    Ok(secure) -> Ok(TlsConnection(secure))
+    // Only Prefer retries a failed handshake. Open a new connection
+    // so TLS bytes can never become part of a plaintext session.
+    Error(ReasonAtom(..)) | Error(TlsAlert(..)) | Error(OtherReason(..)) ->
+      start_plain_connection(socket, opening)
   }
 }
 

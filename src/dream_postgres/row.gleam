@@ -4,9 +4,9 @@
 
 import dream_postgres/codec.{
   type Codec, type Field, codec_to_hidden, hidden_to_codec,
-  serialize_hidden_fields,
 }
 import dream_postgres/internal/codec/composite
+import dream_postgres/internal/codec/fields.{serialize_hidden_fields}
 import dream_postgres/internal/row/reader
 
 /// How to read one row of a result into a value.

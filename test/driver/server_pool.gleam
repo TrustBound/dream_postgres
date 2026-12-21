@@ -1081,7 +1081,7 @@ fn wait_for_event(
   case receive(events, 5000) |> map(wanted) {
     Ok(True) -> Ok(Nil)
     Ok(False) -> wait_for_event(events, wanted, name)
-    Error(_timeout) -> Error("no " <> name <> " within 5 seconds")
+    Error(Nil) -> Error("no " <> name <> " within 5 seconds")
   }
 }
 
