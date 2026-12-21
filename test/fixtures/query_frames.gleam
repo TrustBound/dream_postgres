@@ -193,6 +193,17 @@ pub fn read_named_prepare() {
   Ok(description)
 }
 
+/// Verify that a parameter-free Bind has exactly three empty lists.
+pub fn read_empty_bind() {
+  let statement = "DELETE FROM jobs"
+  let bind = frame(66, <<0, slot:utf8, 0, 0:16, 0:16, 0:16>>)
+  let steps = [
+    CheckFrames(prepare_bytes(statement), encode_description(empty())),
+    CheckFrames(<<bind:bits, end_batch:bits>>, completed()),
+  ]
+  run_script(steps, affected(query(statement), _)) |> map_inner
+}
+
 /// A completed command with no parameters or result columns.
 pub fn read_no_data() {
   let steps = [describe_statement(empty()), Execute(completed())]

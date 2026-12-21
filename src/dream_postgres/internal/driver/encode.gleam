@@ -11,13 +11,11 @@
 //// This module is internal to Dream Postgres.
 
 import dream_postgres/error.{
-  type RequestFault, MessageTooLong, NumberOutOfRange, SecretKeyLengthOutOfRange,
-  TooManyItems, ZeroByteInString,
+  type RequestFault, MessageTooLong, TooManyItems, ZeroByteInString,
 }
 import dream_postgres/internal/driver/message.{
-  type Format, type FrontendMessage, type Target, BinaryFormat, Bind,
-  CancelRequest, Close, CopyData, CopyDone, CopyFail, Describe, Execute, Flush,
-  FunctionCall, Parse, Portal, Query, Statement, Sync, Terminate, TextFormat,
+  type Format, type FrontendMessage, type Target, BinaryFormat, Bind, Close,
+  Describe, Execute, Parse, Portal, Query, Statement, Sync, TextFormat,
 }
 import dream_postgres/internal/driver/session_text.{type SessionText, write}
 import dream_postgres/raw.{type Cell, Binary, Null, Text}
@@ -36,14 +34,8 @@ const largest_count = 65_535
 /// The largest length that a 32-bit length field holds.
 const largest_length = 2_147_483_647
 
-/// The largest unsigned 32-bit number: the largest object ID.
-const largest_unsigned_32 = 4_294_967_295
-
 /// The request code of an SslRequest: 1234 and 5679 in two 16-bit halves.
 const ssl_request_code = 80_877_103
-
-/// The request code of a CancelRequest: 1234 and 5678.
-const cancel_request_code = 80_877_102
 
 /// Writes one frontend message as the bytes to send.
 ///
@@ -62,24 +54,14 @@ pub fn encode(
   session_text: SessionText(text),
 ) -> Result(BitArray, RequestFault) {
   case message {
-    CancelRequest(process_id:, secret_key:) ->
-      serialize_cancel_request(process_id, secret_key)
-    Parse(statement:, query:, parameter_type_ids:) ->
-      parse(statement, query, parameter_type_ids, session_text)
-    Bind(portal:, statement:, parameters:, result_formats:) ->
-      bind(portal, statement, parameters, result_formats)
+    Parse(statement:, query:) -> parse(statement, query, session_text)
+    Bind(statement:, parameters:, result_formats:) ->
+      bind(statement, parameters, result_formats)
     Describe(target:) -> serialize_target_message("D", target)
-    Execute(portal:, row_limit:) -> execute(portal, row_limit)
+    Execute -> Ok(<<"E", 9:32, 0, 0:32>>)
     Sync -> Ok(sync())
-    Flush -> Ok(<<"H", 4:32>>)
-    Close(target:) -> serialize_target_message("C", target)
+    Close(statement:) -> serialize_target_message("C", Statement(statement))
     Query(query:) -> serialize_binding(session_text, query)
-    FunctionCall(function_id:, arguments:, result_format:) ->
-      serialize_function_call(function_id, arguments, result_format)
-    CopyData(data:) -> framed(data, "d")
-    CopyDone -> Ok(copy_done())
-    CopyFail(message:) -> serialize_string_message("f", "message", message)
-    Terminate -> Ok(terminate())
   }
 }
 
@@ -202,58 +184,29 @@ fn copy_data_message(piece: BitArray) -> BitArray {
   <<"d", { byte_size(piece) + 4 }:32, piece:bits>>
 }
 
-fn serialize_cancel_request(
-  process_id: Int,
-  secret_key: BitArray,
-) -> Result(BitArray, RequestFault) {
-  use process <- try(serialize_unsigned_32("process_id", process_id))
-  let key_length = byte_size(secret_key)
-  let wrong_length = key_length < 4 || key_length > 256
-  use <- guard(wrong_length, Error(SecretKeyLengthOutOfRange(key_length)))
-  unframed(<<cancel_request_code:32, process:bits, secret_key:bits>>)
-}
-
 fn parse(
   statement: String,
   query: text,
-  parameter_type_ids: List(Int),
   session_text: SessionText(text),
 ) -> Result(BitArray, RequestFault) {
   use name <- try(serialize_string_field("statement", statement))
   use text <- try(serialize_text_field(session_text, "query", query))
-  use count <- try(count_field("parameter_type_ids", parameter_type_ids))
-  use type_ids <- try(try_map(parameter_type_ids, serialize_object_id))
-  framed(<<name:bits, text:bits, count:bits, concat(type_ids):bits>>, "P")
+  framed(<<name:bits, text:bits, 0:16>>, "P")
 }
 
 fn bind(
-  portal: String,
   statement: String,
   parameters: List(Cell),
   result_formats: List(Format),
 ) -> Result(BitArray, RequestFault) {
-  use portal_name <- try(serialize_string_field("portal", portal))
   use statement_name <- try(serialize_string_field("statement", statement))
   use values <- try(cells("parameters", parameters))
   use formats <- try(format_codes("result_formats", result_formats))
   values
   |> prepend(statement_name)
-  |> prepend(portal_name)
+  |> prepend(<<0>>)
   |> append(formats)
   |> serialize_frame_values("B")
-}
-
-fn serialize_function_call(
-  function_id: Int,
-  arguments: List(Cell),
-  result_format: Format,
-) -> Result(BitArray, RequestFault) {
-  use function <- try(serialize_object_id(function_id))
-  use values <- try(cells("arguments", arguments))
-  values
-  |> prepend(function)
-  |> append(<<format_code(result_format):16>>)
-  |> serialize_frame_values("F")
 }
 
 /// Validate the aggregate length before copying any parameter payload.
@@ -330,22 +283,6 @@ fn serialize_target_message(
   framed(<<kind:utf8, name_field:bits>>, type_byte)
 }
 
-fn execute(portal: String, row_limit: Int) -> Result(BitArray, RequestFault) {
-  use name <- try(serialize_string_field("portal", portal))
-  let wrong_limit = row_limit < 0 || row_limit > largest_length
-  use <- guard(wrong_limit, Error(NumberOutOfRange("row_limit", row_limit)))
-  framed(<<name:bits, row_limit:32>>, "E")
-}
-
-fn serialize_string_message(
-  type_byte: String,
-  field: String,
-  text: String,
-) -> Result(BitArray, RequestFault) {
-  use body <- try(serialize_string_field(field, text))
-  framed(body, type_byte)
-}
-
 /// A string as the protocol writes it: its UTF-8 bytes and a zero byte.
 fn serialize_string_field(
   field: String,
@@ -391,33 +328,13 @@ fn count_field(
   Ok(<<count:16>>)
 }
 
-fn serialize_object_id(id: Int) -> Result(BitArray, RequestFault) {
-  serialize_unsigned_32("object id", id)
-}
-
-fn serialize_unsigned_32(
-  field: String,
-  value: Int,
-) -> Result(BitArray, RequestFault) {
-  let out_of_range = value < 0 || value > largest_unsigned_32
-  use <- guard(out_of_range, Error(NumberOutOfRange(field, value)))
-  Ok(<<value:32>>)
-}
-
 /// A message with a type byte: the byte, the length, the body.
 fn framed(body: BitArray, type_byte: String) -> Result(BitArray, RequestFault) {
   use serialize_length_field <- map(serialize_message_length(body))
   <<type_byte:utf8, serialize_length_field:bits, body:bits>>
 }
 
-/// A message without a type byte, as the first messages of a connection
-/// are: the length, then the body.
-fn unframed(body: BitArray) -> Result(BitArray, RequestFault) {
-  use serialize_length_field <- map(serialize_message_length(body))
-  <<serialize_length_field:bits, body:bits>>
-}
-
-/// The length field counts itself and the body, not the type byte.
+/// The length field counts itself and the body, excluding the tag.
 fn serialize_message_length(body: BitArray) -> Result(BitArray, RequestFault) {
   serialize_encoded_length(byte_size(body) + 4)
 }

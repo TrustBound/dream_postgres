@@ -49,45 +49,22 @@ pub type Format {
 /// A message that the client sends to the server. The SQL of a Parse or a
 /// Query is a `text` of the session: a `String` for `utf8_text`.
 pub type FrontendMessage(text) {
-  /// Asks the server, on a new connection, to cancel the query of another
-  /// one. The secret key has 4 bytes in protocol 3.0, and 4 to 256 bytes
-  /// in protocol 3.2.
-  CancelRequest(process_id: Int, secret_key: BitArray)
-  /// Prepares a statement: its name, its SQL, and the type OIDs of the
-  /// first parameters (0 leaves a type for the server to choose).
-  Parse(statement: String, query: text, parameter_type_ids: List(Int))
+  /// Prepare a statement whose parameter types PostgreSQL will infer.
+  Parse(statement: String, query: text)
   /// Binds the parameters of a prepared statement to a portal, and gives
   /// the format of each result column. A cell's own form gives the format
   /// of each parameter.
-  Bind(
-    portal: String,
-    statement: String,
-    parameters: List(Cell),
-    result_formats: List(Format),
-  )
+  Bind(statement: String, parameters: List(Cell), result_formats: List(Format))
   /// Asks for the description of a prepared statement or a portal.
   Describe(target: Target)
-  /// Runs a portal. A row limit of 0 means no limit.
-  Execute(portal: String, row_limit: Int)
+  /// Run the unnamed portal through completion.
+  Execute
   /// Ends an extended query: the server answers each message before it.
   Sync
-  /// Asks the server to send what it has, without ending the query.
-  Flush
-  /// Closes a prepared statement or a portal.
-  Close(target: Target)
+  /// Evict one named statement from the cache.
+  Close(statement: String)
   /// Runs SQL with the simple query protocol.
   Query(query: text)
-  /// Calls a function by its OID, with the format of each argument from
-  /// its cell and the format of the result.
-  FunctionCall(function_id: Int, arguments: List(Cell), result_format: Format)
-  /// Part of the data of a `COPY ... FROM STDIN`.
-  CopyData(data: BitArray)
-  /// The end of the data of a `COPY ... FROM STDIN`.
-  CopyDone
-  /// Stops a `COPY ... FROM STDIN` with an error message.
-  CopyFail(message: String)
-  /// Ends the connection.
-  Terminate
 }
 
 /// One result column of a RowDescription: the description that the client

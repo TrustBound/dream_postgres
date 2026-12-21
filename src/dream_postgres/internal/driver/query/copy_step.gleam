@@ -85,9 +85,9 @@ pub fn start_copy(
     )
   Start(
     messages: [
-      Parse(statement: "", query:, parameter_type_ids: []),
-      Bind(portal: "", statement: "", parameters: [], result_formats: []),
-      Execute(portal: "", row_limit: 0),
+      Parse(statement: "", query:),
+      Bind(statement: "", parameters: [], result_formats: []),
+      Execute,
       Sync,
     ],
     state: CopyState(machine),

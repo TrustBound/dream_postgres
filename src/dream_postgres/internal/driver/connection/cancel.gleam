@@ -5,7 +5,7 @@ import dream_postgres/internal/driver/connection/event.{
 }
 import dream_postgres/internal/driver/connection/process_message.{
   type CancelFailure, type Message, CancelFinished, CancelNotAnswered,
-  CancelNotSent, CancelOver, CancelUnencodable, CancelUnreachable,
+  CancelNotSent, CancelOver, CancelUnreachable,
 }
 import dream_postgres/internal/driver/connection/reconnection.{stop_link}
 import dream_postgres/internal/driver/connection/request_failure.{DeadlinePassed}
@@ -14,15 +14,14 @@ import dream_postgres/internal/driver/connection/state.{
   type Current, type State, Current, Open, State,
 }
 import dream_postgres/internal/driver/deadline.{create_deadline, get_time_left}
-import dream_postgres/internal/driver/encode.{encode}
 import dream_postgres/internal/driver/login.{type CancelKey}
 import dream_postgres/internal/driver/message.{
-  type BackendEvent, CancelRequest, ErrorResponse, Reply,
+  type BackendEvent, ErrorResponse, Reply,
 }
-import dream_postgres/internal/driver/session_text.{utf8_text}
 import dream_postgres/internal/driver/transport.{
   type Connection, ReceiveFailed, SocketClosed, close, connect, receive,
 }
+import gleam/bit_array.{byte_size}
 import gleam/erlang/process.{type Subject, send_after, spawn_unlinked}
 import gleam/option.{None, Some}
 import gleam/result.{map_error, try}
@@ -105,14 +104,18 @@ fn cancel(
   process.send(owner, CancelFinished(id, run_cancel(config, key)))
 }
 
+// The decoder accepts an unsigned 32-bit PID and 4 through 256 secret
+// bytes. The length includes its own four bytes, the code and the PID.
+fn serialize_cancel(key: CancelKey) {
+  let size = 12 + byte_size(key.secret_key)
+  <<size:32, 1234:16, 5678:16, key.process_id:32, key.secret_key:bits>>
+}
+
 fn run_cancel(
   config: ConnectionConfig(text),
   key: CancelKey,
 ) -> Result(Nil, CancelFailure) {
-  use request <- try(
-    encode(CancelRequest(key.process_id, key.secret_key), utf8_text())
-    |> map_error(CancelUnencodable),
-  )
+  let request = serialize_cancel(key)
   // The cancel process ends within half the cancel timeout: its connect
   // and its wait for the server to close the cancel connection, which the
   // server does once it took the cancel, share that one deadline. So a

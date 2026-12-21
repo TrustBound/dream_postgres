@@ -529,7 +529,7 @@ fn start_unnamed(
     PrepareStatement(sql:, reply: reply_to, ..) ->
       start_step(
         state,
-        start_prepare("", sql, []),
+        start_prepare("", sql),
         RunningPrepare(_, reply_to),
         socket,
         run: handle_statement_encoding_error(statement, _),
@@ -539,7 +539,6 @@ fn start_unnamed(
         state,
         start_prepare_and_run(
           details.sql,
-          [],
           details.parameters,
           details.result_formats,
         ),
@@ -738,7 +737,7 @@ fn run_named_prepare(
   let #(cache, closing) = remove_stale_entries(cache)
   start_step(
     State(..state, cache:),
-    start_prepare_closing(closing, name, statement_sql(statement), []),
+    start_prepare_closing(closing, name, statement_sql(statement)),
     RunningNamedPrepare(_, statement, name),
     socket,
     run: handle_statement_encoding_error(statement, _),

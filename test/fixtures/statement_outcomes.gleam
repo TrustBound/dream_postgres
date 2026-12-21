@@ -19,6 +19,7 @@ import fixtures/query_peer.{
   cancel_request, check_bind, describe_statement, reject_stale_binding,
   run_configured, run_script,
 }
+import gleam/bit_array.{concat}
 import gleam/erlang/process.{sleep}
 import gleam/int.{parse, to_string}
 import gleam/list.{fold, repeat}
@@ -125,6 +126,52 @@ pub fn read_oversized_binding() {
     ),
   )
   answer
+}
+
+/// Prove that the client's count and all formats survive the unsigned
+/// 16-bit boundary. The peer describes a parameter for every value.
+pub fn check_input_count(count) {
+  let fields = StatementDescription(repeat(ParameterDescription(23), count), [])
+  let request =
+    repeat(7, count)
+    |> fold(query("SELECT 1"), fn(request, value) {
+      parameter(request, int, value)
+    })
+  let codes = concat(repeat(<<1:16>>, count))
+  let values = concat(repeat(<<4:32, 7:32>>, count))
+  let expected = <<count:16, codes:bits, count:16, values:bits, 0:16>>
+  run_count(fields, request, expected)
+}
+
+/// All columns are text for affected. Check the full output list on Bind.
+pub fn check_output_count(count) {
+  let fields = StatementDescription([], repeat(new("n", 23), count))
+  let expected = <<0:16, 0:16, count:16, 0:size(count * 16)>>
+  run_count(fields, query("SELECT 1"), expected)
+}
+
+/// PostgreSQL cannot describe 65,536 parameters in one statement.
+/// Refuse a mismatched request before any parameter count could wrap.
+pub fn read_excess_parameters() {
+  let request =
+    repeat(7, 65_536)
+    |> fold(query("SELECT 1"), fn(request, value) {
+      parameter(request, int, value)
+    })
+  let response = describe_statement(StatementDescription([], []))
+  use answer <- try(run_script([response], affected(request, _)))
+  failure(answer)
+}
+
+fn run_count(fields, request, expected) {
+  let steps = [describe_statement(fields), check_bind(expected, [])]
+  use answer <- try(
+    run_configured(set_query_timeout(_, TimeoutAfter(5000)), steps, affected(
+      request,
+      _,
+    )),
+  )
+  map_error(answer, inspect)
 }
 
 fn check_binding(request, pool) {

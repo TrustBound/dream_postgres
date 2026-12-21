@@ -52,8 +52,6 @@ pub opaque type PrepareAndRunState(text) {
 /// - `statement`: the name of the statement, or the empty name for the
 ///   unnamed statement
 /// - `query`: the SQL of one statement
-/// - `parameter_type_ids`: the type OIDs of the first parameters, where 0
-///   leaves a type for the server to choose
 ///
 /// ## Returns
 ///
@@ -61,9 +59,8 @@ pub opaque type PrepareAndRunState(text) {
 pub fn start_prepare(
   statement: String,
   query: text,
-  parameter_type_ids: List(Int),
 ) -> Start(PrepareState(text), text) {
-  start_prepare_closing([], statement, query, parameter_type_ids)
+  start_prepare_closing([], statement, query)
 }
 
 /// Starts to prepare a statement, after a Close of each named statement
@@ -76,8 +73,6 @@ pub fn start_prepare(
 /// - `closing`: the names of the statements to close first
 /// - `statement`: the name of the statement to prepare
 /// - `query`: the SQL of one statement
-/// - `parameter_type_ids`: the type OIDs of the first parameters, where 0
-///   leaves a type for the server to choose
 ///
 /// ## Returns
 ///
@@ -86,7 +81,6 @@ pub fn start_prepare_closing(
   closing: List(String),
   statement: String,
   query: text,
-  parameter_type_ids: List(Int),
 ) -> Start(PrepareState(text), text) {
   let #(first_phase, next_phases) = case closing {
     [] -> #(AwaitingParseComplete, [
@@ -107,7 +101,7 @@ pub fn start_prepare_closing(
     new_machine(ExtendedProtocol, first_phase, next_phases, BoundFormats([]))
   Start(
     messages: append(closes, [
-      Parse(statement:, query:, parameter_type_ids:),
+      Parse(statement:, query:),
       Describe(Statement(statement)),
       Sync,
     ]),
@@ -172,8 +166,8 @@ pub fn start_run(
     )
   Start(
     messages: [
-      Bind(portal: "", statement:, parameters:, result_formats:),
-      Execute(portal: "", row_limit: 0),
+      Bind(statement:, parameters:, result_formats:),
+      Execute,
       Sync,
     ],
     state: RunState(machine),
@@ -212,8 +206,6 @@ pub fn handle_run(
 /// ## Parameters
 ///
 /// - `query`: the SQL of one statement
-/// - `parameter_type_ids`: the type OIDs of the first parameters, where 0
-///   leaves a type for the server to choose
 /// - `parameters`: each parameter's cell; its form gives its format
 /// - `result_formats`: the result formats, by the rule of Bind
 ///
@@ -222,16 +214,15 @@ pub fn handle_run(
 /// The messages to send and the state for `step_prepare_and_run`.
 pub fn start_prepare_and_run(
   query: text,
-  parameter_type_ids: List(Int),
   parameters: List(Cell),
   result_formats: List(Format),
 ) -> Start(PrepareAndRunState(text), text) {
   Start(
     messages: [
-      Parse(statement: "", query:, parameter_type_ids:),
-      Bind(portal: "", statement: "", parameters:, result_formats:),
+      Parse(statement: "", query:),
+      Bind(statement: "", parameters:, result_formats:),
       Describe(Portal("")),
-      Execute(portal: "", row_limit: 0),
+      Execute,
       Sync,
     ],
     state: prepare_and_run_state(result_formats),
@@ -308,7 +299,7 @@ fn close_phase(_name: String) -> Phase {
 }
 
 fn close_message(name: String) -> FrontendMessage(text) {
-  Close(Statement(name))
+  Close(name)
 }
 
 fn prepare_and_run_state(

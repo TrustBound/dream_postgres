@@ -1,7 +1,6 @@
 //// The messages that a connection process receives, and the requests that they
 //// carry.
 
-import dream_postgres/error.{type RequestFault}
 import dream_postgres/internal/driver/connection/copy_exchange.{
   type CopyNotice, type CopyPush, type CopyStartError,
 }
@@ -153,5 +152,4 @@ pub type CancelFailure {
   CancelUnreachable(error: TransportError)
   CancelNotSent(error: SendError)
   CancelNotAnswered(error: ReceiveError)
-  CancelUnencodable(error: RequestFault)
 }
