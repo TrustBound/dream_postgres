@@ -37,14 +37,13 @@ pub fn read_refused_endpoint(
   use pool <- try(
     config(port) |> set_pool_size(1) |> start_pool |> map_error(inspect),
   )
-  let result = request(operation, pool)
+  let result = request(operation, query("SELECT 1"), pool)
   stop_pool(pool)
   use reason <- try(result)
   Ok(#(reason, ConnectFailed(ConnectionRefused("localhost", port))))
 }
 
-fn request(operation, pool) {
-  let command = query("SELECT 1")
+fn request(operation, command, pool) {
   case operation {
     PrepareQuery ->
       check_prepare(validate_queries([[command_check(command)]], pool))

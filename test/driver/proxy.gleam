@@ -23,6 +23,8 @@ pub type Exchange {
   Portal(BitArray)
   /// Close only after receiving the complete unnamed portal request.
   ClosePortal
+  /// Verify all bytes from the start of the batch through Query or Sync.
+  CheckFrames(expected: BitArray, reply: BitArray)
   /// Observe the exact simple query of the pool health check.
   CheckHealth(BitArray)
   /// Interrupt the health check after receiving the expected SQL.

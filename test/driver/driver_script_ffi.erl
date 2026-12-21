@@ -71,6 +71,13 @@ finish_copy({Owner, Ref}, [{$S, <<>>}, {$c, <<>>} | Chunks], Reply) ->
     {ok, Reply};
 finish_copy(_Watch, _Frames, _Reply) -> {error, incomplete_copy}.
 
+answer({check_frames, Expected, Reply}, Frames, _Listen) ->
+    Bytes = << <<Tag, (byte_size(Payload) + 4):32, Payload/binary>>
+               || {Tag, Payload} <- Frames >>,
+    case Bytes of
+        Expected -> {ok, Reply};
+        _ -> {error, wrong_frontend_bytes}
+    end;
 answer({describe_bytes, Sql, Reply}, [{$P, Parse}, {$D, _}, {$S, _}], _Listen) ->
     case binary:split(Parse, <<0>>, [global]) of
         [_Name, Sql, <<>>, <<>>, <<>>] -> {ok, Reply};
