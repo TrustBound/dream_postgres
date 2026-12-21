@@ -16,7 +16,7 @@ import dream_test/unit.{describe, group, it}
 import driver/fake_server.{Answer, start_fake_server}
 import fixtures/auth_peer.{
   Bound, Plain, Startup, Unbound, check_options, check_startup,
-  read_early_success, verify_login,
+  read_early_success, read_unconfigured, verify_login,
 }
 import fixtures/login_message_bytes.{
   password_message_bytes, startup_message_bytes,
@@ -236,11 +236,15 @@ fn password_tests() {
     proof_test("sends the y flag without PLUS over TLS", Unbound, 110),
     password_test("no cleartext password", <<3:32>>, "cleartext password"),
     password_test("empty MD5 password", <<5:32, 1, 2, 3, 4>>, "MD5"),
-    password_test(
-      "no SCRAM password",
-      <<10:32, "SCRAM-SHA-256", 0, 0>>,
-      "SCRAM-SHA-256",
-    ),
+    it("no SCRAM password", fn() {
+      // Act
+      let actual = read_unconfigured()
+      // Assert
+      actual
+      |> should
+      |> be_equal(Ok(ConnectFailed(PasswordRequired("SCRAM-SHA-256"))))
+      |> or_fail_with("Expected an absent password to stop the client proof")
+    }),
     it("refuses one byte beyond the password limit", fn() {
       // Act
       let actual = long_password()
@@ -295,6 +299,11 @@ fn read_missing_password(challenge) {
 
 fn message_tests() {
   [
+    refusal_test(
+      "ReadyForQuery instead of authentication after a password",
+      <<"R", 8:32, 3:32, "Z", 5:32, "I">>,
+      UnexpectedLoginMessage(ReadyForQuery),
+    ),
     refusal_test(
       "Kerberos V5",
       frame(82, <<2:32>>),

@@ -123,6 +123,19 @@ pub fn read_missing() {
   observe_connection(connection(port, Plain, ""), "")
 }
 
+/// Omit the password entirely and reach the server's SCRAM salt challenge.
+pub fn read_unconfigured() {
+  use #(port, _reference) <- try(start_fixture(Plain, ""))
+  let settings =
+    config.default_config()
+    |> host("127.0.0.1")
+    |> config.port(port)
+    |> user("fixture,=user")
+    |> database("shop")
+    |> tls(config.TlsOff)
+  observe_connection(settings, "")
+}
+
 /// Reject a real TLS peer with an unsupported certificate signature.
 pub fn read_unsupported_certificate() {
   use #(port, _reference) <- try(start_fixture(EdIssuer, "fixture"))

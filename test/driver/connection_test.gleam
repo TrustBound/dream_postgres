@@ -2,8 +2,8 @@
 //// PostgreSQL or a loopback peer. The tests use no driver records.
 
 import dream_postgres/error.{
-  ClosedByServer, ConnectionLost, ConnectionProcessDown, CopyStatementRefused,
-  QueryTimeout, RequestNotWritable, ZeroByteInString,
+  ClosedAfterDeadline, ClosedByServer, ConnectionLost, ConnectionProcessDown,
+  CopyStatementRefused, QueryTimeout, RequestNotWritable, ZeroByteInString,
 }
 import dream_postgres/raw.{ColumnDescription, Text}
 import dream_test/matchers.{be_equal, or_fail_with, should}
@@ -27,6 +27,10 @@ import fixtures/member_health.{
 }
 import fixtures/pool_faults.{read_lost_command, read_lost_statement}
 import fixtures/reconnect.{read_prepared, read_restart}
+import fixtures/session_faults.{
+  read_bind_loss, read_catalog_exit, read_idle_setting, read_keyless,
+  read_start_loss, read_unnamed_error,
+}
 import gleam/int.{to_string}
 import gleam/list.{map}
 
@@ -34,10 +38,51 @@ import gleam/list.{map}
 pub fn tests() -> TestSuite {
   describe("dream_postgres/internal/driver/connection", [
     group("sessions", map(driver_servers(), server_tests)),
+    group("operation boundaries", boundary_tests()),
     group("process lifetime", process_tests()),
     group("statement cache", cache_tests()),
     group("request validation", validation_tests()),
   ])
+}
+
+fn boundary_tests() {
+  [
+    observation("closes a keyless session at the deadline", read_keyless, #(
+      QueryTimeout(False),
+      ConnectionLost(ClosedAfterDeadline),
+    )),
+    observation("accepts an idle ParameterStatus", read_idle_setting, 42),
+    observation(
+      "retains a server error from an unnamed Bind",
+      read_unnamed_error,
+      "22012",
+    ),
+    observation(
+      "loses the process during a catalog lookup",
+      read_catalog_exit,
+      ConnectionProcessDown,
+    ),
+    observation(
+      "loses the process before Bind",
+      fn() { read_bind_loss(True) },
+      ConnectionProcessDown,
+    ),
+    observation(
+      "loses the socket before Bind",
+      fn() { read_bind_loss(False) },
+      ConnectionLost(ClosedByServer),
+    ),
+    observation(
+      "loses the process before COPY",
+      fn() { read_start_loss(True) },
+      ConnectionProcessDown,
+    ),
+    observation(
+      "loses the socket before COPY",
+      fn() { read_start_loss(False) },
+      ConnectionLost(ClosedByServer),
+    ),
+  ]
 }
 
 fn server_tests(server: Server) {

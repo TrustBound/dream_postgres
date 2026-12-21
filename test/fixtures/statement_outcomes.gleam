@@ -4,8 +4,8 @@
 import dream_errors.{type Error, get_cause}
 import dream_postgres/codec.{bytea, custom, int}
 import dream_postgres/config.{
-  NoStatementCache, TimeoutAfter, set_cancel_timeout, set_query_timeout,
-  set_statement_cache,
+  CacheStatements, NoStatementCache, TimeoutAfter, set_cancel_timeout,
+  set_query_timeout, set_statement_cache,
 }
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{run_with_connection}
@@ -97,12 +97,17 @@ pub fn read_repeated_change() {
 }
 
 /// The peer describes an unnamed statement with 1024 bytea parameters.
-/// Bind includes the length, two empty names, three 16-bit counts, and
+/// Bind includes the length, two terminated names, three 16-bit counts, and
 /// six bytes per cell (format and size). Share one buffer and shorten
 /// the last parameter by exactly that overhead.
-pub fn read_oversized_binding() {
+pub fn read_oversized_binding(cached) {
   let count = 1024
-  let overhead = 12 + 6 * count
+  // Named Bind includes the statement name before its zero terminator.
+  let #(cache, name_bytes) = case cached {
+    True -> #(CacheStatements(32), 16)
+    False -> #(NoStatementCache, 0)
+  }
+  let overhead = 12 + name_bytes + 6 * count
   let size = 2_097_152
   let block = <<0:size(size * 8)>>
   let tail = <<0:size({ size - overhead } * 8)>>
@@ -119,11 +124,10 @@ pub fn read_oversized_binding() {
     )
   let steps = [describe_statement(description)]
   use answer <- try(
-    run_configured(
-      set_statement_cache(_, NoStatementCache),
-      steps,
-      check_binding(request, _),
-    ),
+    run_configured(set_statement_cache(_, cache), steps, check_binding(
+      request,
+      _,
+    )),
   )
   answer
 }

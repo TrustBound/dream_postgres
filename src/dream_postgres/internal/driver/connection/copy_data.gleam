@@ -2,7 +2,7 @@
 //// FROM STDIN, and the next row to the caller for a COPY TO STDOUT.
 
 import dream_postgres/internal/driver/connection/copy_exchange.{
-  type CopySession, type EndedCopy, CopySession,
+  type CopySession, type EndedCopy, CopySession, EndedCopy,
 }
 import dream_postgres/internal/driver/connection/copy_process.{
   create_chunk_answer, get_running_copy, handle_chunk_refusal,
@@ -70,7 +70,10 @@ pub fn handle_chunk_received(
     Some(RunningCopy(state: copy_state, session:)), _, Open(socket:, ..)
       if session.id == id
     -> get_send_copy_chunk(state, copy_state, session, chunk, reply_to, socket)
-    _, Some(ended), _ if ended.id == id ->
+    // Only an earlier failure has more information than CopyNotRunning.
+    // A successfully completed stream refuses late data like any other
+    // stream that is no longer active.
+    _, Some(EndedCopy(result: Error(_), ..) as ended), _ if ended.id == id ->
       handle_chunk_answer(reply_to, ended, state)
     _, _, _ -> handle_refused_chunk(reply_to, state)
   }

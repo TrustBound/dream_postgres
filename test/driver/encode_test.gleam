@@ -302,7 +302,7 @@ fn error_tests() {
     }),
     it("rejects a frame one byte above the 32-bit length limit", fn() {
       // Act
-      let answer = read_oversized_binding()
+      let answer = read_oversized_binding(False)
       // Assert
       answer
       |> should

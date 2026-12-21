@@ -188,6 +188,10 @@ pub fn read_memory(importing) {
   let settings =
     config(first_driver_server.port) |> set_query_timeout(TimeoutAfter(60_000))
   use held, session <- run_observed_session(settings, _)
+  // Finish reclaiming the one-time catalog and pool setup before measuring.
+  // Neither process is forced to collect during the transfer.
+  let _session_ready = collect_setup(session)
+  let _caller_ready = collect_setup(self())
   case importing {
     True -> load_batches(held, session)
     False -> read_million(held, session)
@@ -346,6 +350,9 @@ fn count_and_sample(session, result, pair) {
     }
   }
 }
+
+@external(erlang, "erlang", "garbage_collect")
+fn collect_setup(pid: Pid) -> Bool
 
 @external(erlang, "driver_copy_test_ffi", "memory_of")
 fn memory_of(pid: Pid) -> Result(#(Int, Int), String)

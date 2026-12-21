@@ -159,8 +159,11 @@ pub fn handle_socket_error(
 /// request is done: its timer stops, and the oldest waiting request
 /// starts, if one waits.
 pub fn run_next_request(state: State(text)) -> State(text) {
-  use <- guard(is_some(state.copy), state)
-  run_pending_request(state)
+  case state.running, state.current {
+    Some(_running), _ -> state
+    None, Some(Current(deadline_passed: True, cancel_done: False, ..)) -> state
+    None, _ -> start_waiting(stop_current(state))
+  }
 }
 
 pub fn sent(
@@ -874,6 +877,10 @@ fn start_step(
 }
 
 fn start_waiting(state: State(text)) -> State(text) {
+  // The server and its cancellation are done. A caller can still be
+  // holding a COPY row. Keep its result, but retire the request first so
+  // that a late cancel timer cannot disconnect the settled backend.
+  use <- guard(is_some(state.copy), state)
   case reverse(state.waiting) {
     [oldest, ..others] ->
       handle_request(State(..state, waiting: reverse(others)), oldest)
@@ -921,14 +928,6 @@ fn handle_refusal(
 ) {
   handle_ticket_refusal(ticket, refusal)
   state
-}
-
-fn run_pending_request(state: State(text)) {
-  case state.running, state.current {
-    Some(_running), _ -> state
-    None, Some(Current(deadline_passed: True, cancel_done: False, ..)) -> state
-    None, _ -> start_waiting(stop_current(state))
-  }
 }
 
 fn is_stale_plan(report: ServerReport(text)) -> Bool {

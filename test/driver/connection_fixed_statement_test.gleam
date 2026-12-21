@@ -64,6 +64,17 @@ pub fn tests() -> TestSuite {
       |> be_equal(UnreadableCatalog(UnexpectedCatalogAnswer))
       |> or_fail_with("Expected a rejected catalog answer")
     }),
+    it("replaces a member on a refused health check", fn() {
+      // Arrange
+      let response = CheckHealth(<<{ refusal() }:bits, "Z", 5:32, "I">>)
+      // Act
+      let result = check_replacement(response)
+      // Assert
+      result
+      |> should
+      |> be_equal(Ok(42))
+      |> or_fail_with("Expected a usable replacement after refusal")
+    }),
     it("replaces a member when a health check receives two answers", fn() {
       // Arrange
       let response =

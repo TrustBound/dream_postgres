@@ -2056,7 +2056,7 @@ pub fn mapping_tests() -> TestSuite {
     ]),
     unit.it("rejects a Bind one byte beyond the signed length limit", fn() {
       // Act
-      let answer = read_oversized_binding()
+      let answer = read_oversized_binding(True)
 
       // Assert
       answer

@@ -3,8 +3,9 @@
 //// transaction and backend must reflect what the server actually saw.
 
 import dream_postgres/error.{
-  ConnectionProcessDown, CopyNotRunning, CopyNotStarted, EncodeFailed,
-  QueryTimeout, RequestNotWritable, Server, ZeroByteInString,
+  ClosedByServer, ConnectionLost, ConnectionProcessDown, CopyNotRunning,
+  CopyNotStarted, EncodeFailed, QueryTimeout, RequestNotWritable, Server,
+  ZeroByteInString,
 }
 import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -12,7 +13,8 @@ import dream_test/types.{Test}
 import dream_test/unit.{describe, group, it}
 import driver/servers.{type Server as Database, driver_servers}
 import fixtures/copy_boundary.{
-  read_ended_caller, read_interrupted, read_slow_export,
+  read_ended_caller, read_ended_import, read_failed_write, read_interrupted,
+  read_slow_export,
 }
 import fixtures/copy_callbacks.{
   read_aborted, read_binary, read_completed, read_drain, read_failed_rows,
@@ -255,6 +257,28 @@ fn failure_tests() {
 
 fn interruption_tests() {
   [
+    it(
+      "expires a waiter and removes a cancelled stream when the writer exits",
+      fn() {
+        // Act
+        let outcome = read_ended_import()
+        // Assert
+        outcome
+        |> should
+        |> be_equal(Ok(#(QueryTimeout(False), True)))
+        |> or_fail_with("Expected a timed out waiter and the same backend")
+      },
+    ),
+    failure_test(
+      "keeps the final server report on a failed write",
+      fn() { read_failed_write(False) },
+      Server(shutdown_error()),
+    ),
+    failure_test(
+      "reports TLS loss while writing a queued chunk",
+      fn() { read_failed_write(True) },
+      ConnectionLost(ClosedByServer),
+    ),
     failure_test(
       "stopped during a write",
       fn() { read_interrupted(True, True) },

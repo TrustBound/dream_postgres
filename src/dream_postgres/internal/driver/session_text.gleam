@@ -12,7 +12,7 @@ import dream_postgres/internal/driver/replacement_text.{
 }
 import gleam/bit_array.{from_string, to_string}
 import gleam/function.{identity}
-import gleam/option.{type Option, Some, from_result}
+import gleam/option.{type Option, from_result}
 
 /// The texts of a session: the `client_encoding` it starts with, how
 /// bytes become a text and a text becomes bytes, how the text of an error
@@ -24,7 +24,6 @@ pub opaque type SessionText(text) {
     read: fn(BitArray) -> Result(text, Nil),
     write: fn(text) -> BitArray,
     read_report: fn(BitArray) -> text,
-    span_sql: fn(text) -> Option(String),
   )
 }
 
@@ -37,7 +36,6 @@ pub fn utf8_text() -> SessionText(String) {
     read: to_string,
     write: from_string,
     read_report: get_text_with_replacements,
-    span_sql: Some,
   )
 }
 
@@ -51,7 +49,6 @@ pub fn server_encoded_text() -> SessionText(BitArray) {
     read: Ok,
     write: identity,
     read_report: identity,
-    span_sql: get_utf8_sql,
   )
 }
 
@@ -95,9 +92,5 @@ pub fn get_span_sql(
   session_text: SessionText(text),
   sql: text,
 ) -> Option(String) {
-  session_text.span_sql(sql)
-}
-
-fn get_utf8_sql(sql: BitArray) -> Option(String) {
-  to_string(sql) |> from_result
+  write(session_text, sql) |> to_string |> from_result
 }
