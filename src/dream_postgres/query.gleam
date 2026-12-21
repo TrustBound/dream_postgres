@@ -45,7 +45,7 @@ import dream_postgres/error.{type PostgresError}
 import dream_postgres/interceptor.{type Interceptor}
 import dream_postgres/internal/error/failure.{failure}
 import dream_postgres/internal/pool/connection_state.{
-  chain_of, hold, lowest_layer, run_held_sql, secret_free_error,
+  get_chain_of, hold, lowest_layer, run_held_sql, secret_free_error,
 }
 import dream_postgres/internal/query/definition.{values}
 import dream_postgres/internal/query/runner.{type LowestLayer}
@@ -173,9 +173,9 @@ pub fn parameter(query: Query, codec: Codec(a), value: a) -> Query {
 ///   |> one(single(bool), connection)
 /// }
 /// ```
-pub fn secret_parameter(query: Query, codec: Codec(a), value: a) -> Query {
+pub fn add_secret_parameter(query: Query, codec: Codec(a), value: a) -> Query {
   query.hidden
-  |> definition.secret_parameter(codec_to_hidden(codec), value)
+  |> definition.add_secret_parameter(codec_to_hidden(codec), value)
   |> Query
 }
 
@@ -192,7 +192,7 @@ pub fn all(
   reader: Row(a),
   connection: Connection,
 ) -> Result(List(a), Error(PostgresError)) {
-  use executor, interceptors <- with_executor(connection, query)
+  use executor, interceptors <- run_with_executor(query, connection)
   runner.all(query.hidden, row_to_hidden(reader), executor, interceptors)
 }
 
@@ -204,19 +204,24 @@ pub fn one(
   reader: Row(a),
   connection: Connection,
 ) -> Result(a, Error(PostgresError)) {
-  use executor, interceptors <- with_executor(connection, query)
+  use executor, interceptors <- run_with_executor(query, connection)
   runner.one(query.hidden, row_to_hidden(reader), executor, interceptors)
 }
 
 /// Runs a query that gives at most one row, and reads it. More than one
 /// row is `Failed`.
-pub fn maybe_one(
+pub fn load_optional_row(
   query: Query,
   reader: Row(a),
   connection: Connection,
 ) -> Result(Option(a), Error(PostgresError)) {
-  use executor, interceptors <- with_executor(connection, query)
-  runner.maybe_one(query.hidden, row_to_hidden(reader), executor, interceptors)
+  use executor, interceptors <- run_with_executor(query, connection)
+  runner.load_optional_row(
+    query.hidden,
+    row_to_hidden(reader),
+    executor,
+    interceptors,
+  )
 }
 
 /// Runs a command and gives the row count of its tag, for example 3 for
@@ -225,7 +230,7 @@ pub fn affected(
   query: Query,
   connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
-  use executor, interceptors <- with_executor(connection, query)
+  use executor, interceptors <- run_with_executor(query, connection)
   runner.affected(query.hidden, executor, interceptors)
 }
 
@@ -238,20 +243,21 @@ pub fn run_sql(
   sql: String,
   connection: Connection,
 ) -> Result(Nil, Error(PostgresError)) {
-  hold(connection_to_hidden(connection), run_held_sql(_, sql))
+  hold(connection_to_hidden(connection), run: run_held_sql(_, sql))
   |> map_error(failure(None, Some(sql), _))
   |> flatten
-  |> map_error(secret_free_error(connection_to_hidden(connection), _))
+  |> map_error(secret_free_error(_, connection_to_hidden(connection)))
   |> replace(Nil)
 }
 
-fn with_executor(
-  connection: Connection,
+fn run_with_executor(
   query: Query,
-  body: fn(LowestLayer, List(Interceptor)) -> Result(a, Error(PostgresError)),
+  connection: Connection,
+  run body: fn(LowestLayer, List(Interceptor)) ->
+    Result(a, Error(PostgresError)),
 ) -> Result(a, Error(PostgresError)) {
-  hold(connection_to_hidden(connection), fn(held) {
-    body(lowest_layer(held), chain_of(held))
+  hold(connection_to_hidden(connection), run: fn(held) {
+    body(lowest_layer(held), get_chain_of(held))
   })
   |> map_error(failure(
     definition.name(query.hidden),
@@ -259,5 +265,5 @@ fn with_executor(
     _,
   ))
   |> flatten
-  |> map_error(secret_free_error(connection_to_hidden(connection), _))
+  |> map_error(secret_free_error(_, connection_to_hidden(connection)))
 }

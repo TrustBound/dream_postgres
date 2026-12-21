@@ -4,7 +4,9 @@ import dream_postgres/error.{type Reason}
 import dream_postgres/internal/driver/connection/request_failure.{
   type RequestFailure,
 }
-import dream_postgres/internal/query/driver_executor.{request_failure_reason}
+import dream_postgres/internal/query/driver_executor.{
+  create_request_failure_reason,
+}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/function.{identity}
 
@@ -25,6 +27,6 @@ pub fn map_request_failure(
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(request_failure) ->
-      MatchOk(request_failure_reason(request_failure, identity))
+      MatchOk(create_request_failure_reason(request_failure, identity))
   }
 }

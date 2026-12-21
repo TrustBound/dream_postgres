@@ -17,6 +17,6 @@ pub fn failure(
 }
 
 /// The failure of a call that has no query, such as a bad config.
-pub fn failure_with_no_query(reason: Reason) -> Error(PostgresError) {
+pub fn create_queryless_failure(reason: Reason) -> Error(PostgresError) {
   failure(None, None, reason)
 }

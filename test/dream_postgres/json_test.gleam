@@ -1,7 +1,7 @@
 //// The JSON document type.
 
 import dream_postgres/json.{
-  decode_json, gleam_json_to_json, json_to_string, parse_json,
+  deserialize_json, gleam_json_to_json, json_to_string, parse_json,
 }
 import dream_test/matchers.{be_equal, be_ok, be_true, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -51,7 +51,7 @@ pub fn tests() -> TestSuite {
       let document = gleam_json_to_json(gleam_json.int(7))
 
       // Act
-      let value = decode_json(document, decode.int)
+      let value = deserialize_json(document, decode.int)
 
       // Assert
       value

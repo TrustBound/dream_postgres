@@ -40,11 +40,11 @@ pub type CertificateError {
 ///   signature algorithm
 /// - `Error(CertificateError)`: the bytes are not a certificate, or its
 ///   signature algorithm names no hash that RFC 5929 can use
-pub fn server_end_point_hash(
+pub fn create_server_end_point_hash(
   certificate: BitArray,
 ) -> Result(BitArray, CertificateError) {
   use identifier <- try(
-    certificate_hash_identifier(certificate)
+    get_certificate_hash_identifier(certificate)
     |> replace_error(InvalidCertificate),
   )
   use algorithm <- try(
@@ -100,4 +100,6 @@ const hash_of_identifier: List(#(List(Int), HashAlgorithm)) = [
 ]
 
 @external(erlang, "dream_postgres_driver_ffi", "certificate_hash_identifier")
-fn certificate_hash_identifier(certificate: BitArray) -> Result(List(Int), Nil)
+fn get_certificate_hash_identifier(
+  certificate: BitArray,
+) -> Result(List(Int), Nil)

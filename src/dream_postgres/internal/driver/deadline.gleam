@@ -59,7 +59,7 @@ pub fn extend(
 /// ## Returns
 ///
 /// The deadline.
-pub fn from_now(milliseconds: Int) -> Deadline {
+pub fn create_deadline(milliseconds: Int) -> Deadline {
   Deadline(at_milliseconds: monotonic_milliseconds() + milliseconds)
 }
 
@@ -72,7 +72,7 @@ pub fn from_now(milliseconds: Int) -> Deadline {
 /// ## Returns
 ///
 /// The milliseconds until the deadline, or 0 when it has passed.
-pub fn time_left(deadline: Deadline) -> Int {
+pub fn get_time_left(deadline: Deadline) -> Int {
   max(deadline.at_milliseconds - monotonic_milliseconds(), 0)
 }
 
@@ -87,8 +87,8 @@ pub fn time_left(deadline: Deadline) -> Int {
 /// ## Returns
 ///
 /// The shorter of the two, in milliseconds.
-pub fn bounded_wait(deadline: Deadline, timeout_milliseconds: Int) -> Int {
-  min(timeout_milliseconds, time_left(deadline))
+pub fn get_bounded_wait(deadline: Deadline, timeout_milliseconds: Int) -> Int {
+  min(timeout_milliseconds, get_time_left(deadline))
 }
 
 /// Says whether the deadline has passed.
@@ -101,7 +101,7 @@ pub fn bounded_wait(deadline: Deadline, timeout_milliseconds: Int) -> Int {
 ///
 /// `True` when no time is left.
 pub fn has_passed(deadline: Deadline) -> Bool {
-  time_left(deadline) == 0
+  get_time_left(deadline) == 0
 }
 
 @external(erlang, "dream_postgres_driver_ffi", "monotonic_milliseconds")

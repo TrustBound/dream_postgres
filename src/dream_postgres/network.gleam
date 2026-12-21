@@ -44,7 +44,7 @@ pub type NotAMacAddress {
 /// Whether each part of a network is in range: the address parts, and a
 /// prefix length of at most 32 (IPv4) or 128 (IPv6).
 pub fn is_valid(network: IpNetwork) -> Bool {
-  valid_ip_network(network)
+  is_valid_ip_network(network)
 }
 
 /// The network of a text such as `10.0.0.0/8`, `::1` or `192.168.0.1`.
@@ -69,7 +69,7 @@ pub fn ip_network_to_string(value: IpNetwork) -> String {
 pub fn ip_address_to_string(address: IpAddress) -> String {
   case address {
     Ipv4(a, b, c, d) -> join(list.map([a, b, c, d], to_string), ".")
-    Ipv6(a, b, c, d, e, f, g, h) -> ipv6_text([a, b, c, d, e, f, g, h])
+    Ipv6(a, b, c, d, e, f, g, h) -> format_ipv6_text([a, b, c, d, e, f, g, h])
   }
 }
 
@@ -122,7 +122,7 @@ pub fn parse_mac_address(text: String) -> Result(MacAddress, NotAMacAddress) {
     False -> ":"
   }
   split(text, separator)
-  |> try_map(hex_byte)
+  |> try_map(serialize_hex_byte)
   |> replace_error(NotAMacAddress)
   |> try(fn(bytes) {
     fold(bytes, <<>>, fn(all, byte) { <<all:bits, byte>> })
@@ -132,8 +132,8 @@ pub fn parse_mac_address(text: String) -> Result(MacAddress, NotAMacAddress) {
 
 /// The text of a MAC address, as PostgreSQL writes it: `08:00:2b:01:02:03`.
 pub fn mac_address_to_string(value: MacAddress) -> String {
-  bytes_of(mac_address_to_bit_array(value))
-  |> list.map(hex_text)
+  get_bytes(mac_address_to_bit_array(value))
+  |> list.map(format_hex_text)
   |> join(":")
 }
 
@@ -151,7 +151,7 @@ fn parse_network_text(text: String) -> Result(IpNetwork, Nil) {
     Ok(#(address_text, length_text)) -> {
       use address <- try(parse_address(address_text))
       use length <- try(parse(length_text))
-      checked_network(
+      validate_network(
         IpNetwork(address: address, prefix_length: length),
         length_text,
       )
@@ -167,12 +167,13 @@ fn parse_network_text(text: String) -> Result(IpNetwork, Nil) {
   }
 }
 
-fn checked_network(
+fn validate_network(
   network: IpNetwork,
   length_text: String,
 ) -> Result(IpNetwork, Nil) {
   case
-    to_string(network.prefix_length) == length_text && valid_ip_network(network)
+    to_string(network.prefix_length) == length_text
+    && is_valid_ip_network(network)
   {
     True -> Ok(network)
     False -> Error(Nil)
@@ -182,18 +183,18 @@ fn checked_network(
 @external(erlang, "dream_postgres_network_ffi", "parse_address")
 fn parse_address(text: String) -> Result(IpAddress, Nil)
 
-fn valid_ip_network(value: IpNetwork) -> Bool {
+fn is_valid_ip_network(value: IpNetwork) -> Bool {
   case value.address {
     Ipv4(a, b, c, d) ->
-      list.all([a, b, c, d], in_range(_, 0, 255))
-      && in_range(value.prefix_length, 0, 32)
+      list.all([a, b, c, d], is_in_range(_, 0, 255))
+      && is_in_range(value.prefix_length, 0, 32)
     Ipv6(a, b, c, d, e, f, g, h) ->
-      list.all([a, b, c, d, e, f, g, h], in_range(_, 0, 65_535))
-      && in_range(value.prefix_length, 0, 128)
+      list.all([a, b, c, d, e, f, g, h], is_in_range(_, 0, 65_535))
+      && is_in_range(value.prefix_length, 0, 128)
   }
 }
 
-fn in_range(value: Int, lowest: Int, highest: Int) -> Bool {
+fn is_in_range(value: Int, lowest: Int, highest: Int) -> Bool {
   value >= lowest && value <= highest
 }
 
@@ -201,14 +202,14 @@ fn in_range(value: Int, lowest: Int, highest: Int) -> Bool {
 // two or more zero parts, the first one of two runs of the same length,
 // becomes `::`. When the run is the first 6 parts, or the first 5 parts
 // before a part `ffff`, the last 2 parts are an IPv4 address.
-fn ipv6_text(parts: List(Int)) -> String {
-  let #(start, length) = longest_zero_run(parts, 0, #(0, 0), #(0, 0))
+fn format_ipv6_text(parts: List(Int)) -> String {
+  let #(start, length) = find_longest_zero_run(parts, 0, #(0, 0), #(0, 0))
   let ipv4_end =
     start == 0
     && {
       length == 6 || { length == 5 && drop(parts, 5) |> first == Ok(0xffff) }
     }
-  let text = ipv6_parts_text(parts, 0, start, length, ipv4_end, "")
+  let text = format_ipv6_parts_text(parts, 0, start, length, ipv4_end, "")
   case length > 0 && start + length == 8 {
     True -> text <> ":"
     False -> text
@@ -218,36 +219,44 @@ fn ipv6_text(parts: List(Int)) -> String {
 // The start and the length of the longest run of zero parts, from `index`
 // on. `best` and `current` are the runs that the parts before gave. A run
 // of 1 part does not count.
-fn longest_zero_run(
+fn find_longest_zero_run(
   parts: List(Int),
   index: Int,
   best: #(Int, Int),
   current: #(Int, Int),
 ) -> #(Int, Int) {
   case parts {
-    [] -> zero_run_worth_shortening(longer_run(best, current))
+    [] -> get_compressible_run(get_longer_run(best, current))
     [0, ..rest] ->
-      longest_zero_run(rest, index + 1, best, extended_run(current, index))
+      find_longest_zero_run(
+        rest,
+        index + 1,
+        best,
+        create_extended_run(current, index),
+      )
     [_, ..rest] ->
-      longest_zero_run(rest, index + 1, longer_run(best, current), #(0, 0))
+      find_longest_zero_run(rest, index + 1, get_longer_run(best, current), #(
+        0,
+        0,
+      ))
   }
 }
 
-fn zero_run_worth_shortening(run: #(Int, Int)) -> #(Int, Int) {
+fn get_compressible_run(run: #(Int, Int)) -> #(Int, Int) {
   case run.1 >= 2 {
     True -> run
     False -> #(0, 0)
   }
 }
 
-fn extended_run(current: #(Int, Int), index: Int) -> #(Int, Int) {
+fn create_extended_run(current: #(Int, Int), index: Int) -> #(Int, Int) {
   case current.1 {
     0 -> #(index, 1)
     length -> #(current.0, length + 1)
   }
 }
 
-fn longer_run(best: #(Int, Int), current: #(Int, Int)) -> #(Int, Int) {
+fn get_longer_run(best: #(Int, Int), current: #(Int, Int)) -> #(Int, Int) {
   case current.1 > best.1 {
     True -> current
     False -> best
@@ -261,14 +270,14 @@ fn run_colon(text: String, at_start: Bool) -> String {
   }
 }
 
-fn part_separator(index: Int) -> String {
+fn get_part_separator(index: Int) -> String {
   case index {
     0 -> ""
     _ -> ":"
   }
 }
 
-fn ipv6_parts_text(
+fn format_ipv6_parts_text(
   parts: List(Int),
   index: Int,
   start: Int,
@@ -279,7 +288,7 @@ fn ipv6_parts_text(
   case parts {
     [] -> text
     [_, ..rest] if index >= start && index < start + length ->
-      ipv6_parts_text(
+      format_ipv6_parts_text(
         rest,
         index + 1,
         start,
@@ -295,29 +304,29 @@ fn ipv6_parts_text(
         ".",
       )
     [part, ..rest] -> {
-      let text = text <> part_separator(index) <> lowercase(to_base16(part))
-      ipv6_parts_text(rest, index + 1, start, length, ipv4_end, text)
+      let text = text <> get_part_separator(index) <> lowercase(to_base16(part))
+      format_ipv6_parts_text(rest, index + 1, start, length, ipv4_end, text)
     }
   }
 }
 
-fn hex_byte(text: String) -> Result(Int, Nil) {
+fn serialize_hex_byte(text: String) -> Result(Int, Nil) {
   use byte <- try(base_parse(text, 16))
-  case lowercase(text) == hex_text(byte) {
+  case lowercase(text) == format_hex_text(byte) {
     True -> Ok(byte)
     False -> Error(Nil)
   }
 }
 
-fn hex_text(byte: Int) -> String {
+fn format_hex_text(byte: Int) -> String {
   to_base16(byte)
   |> lowercase
   |> pad_start(to: 2, with: "0")
 }
 
-fn bytes_of(bytes: BitArray) -> List(Int) {
+fn get_bytes(bytes: BitArray) -> List(Int) {
   case bytes {
-    <<byte, rest:bytes>> -> [byte, ..bytes_of(rest)]
+    <<byte, rest:bytes>> -> [byte, ..get_bytes(rest)]
     _ -> []
   }
 }

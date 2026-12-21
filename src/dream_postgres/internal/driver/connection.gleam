@@ -37,7 +37,7 @@
 //// This module is internal to Dream Postgres.
 
 import dream_postgres/internal/driver/connection/call.{
-  type Connection, Connection, call, send_request,
+  type Connection, Connection, call, run_process_request,
 }
 import dream_postgres/internal/driver/connection/event.{
   type ConnectError, SetupExited, SetupTimedOut,
@@ -48,7 +48,7 @@ import dream_postgres/internal/driver/connection/process_message.{
   StopRequest,
 }
 import dream_postgres/internal/driver/connection/reply.{
-  call_process_until_answer,
+  run_process_call_until_answer,
 }
 import dream_postgres/internal/driver/connection/session_state.{new_state}
 import dream_postgres/internal/driver/connection/settings.{type ConnectionConfig}
@@ -147,7 +147,7 @@ pub fn supervised(
 ///
 /// `Nil`, also when the process is gone already.
 pub fn stop(connection: Connection(text)) -> Nil {
-  call(connection, StopRequest, Within(5000)) |> unwrap(Nil)
+  call(StopRequest, Within(5000), connection) |> unwrap(Nil)
 }
 
 fn started_connection(started: Started(Connection(text))) -> Connection(text) {
@@ -171,17 +171,17 @@ fn start_process(
     |> actor.start
     |> map_error(start_failure),
   )
-  open_process(started.data) |> replace(started)
+  start_connection_process(started.data) |> replace(started)
 }
 
-fn open_process(
+fn start_connection_process(
   connection: Connection(text),
 ) -> Result(Nil, ConnectError(text)) {
   case
-    call_process_until_answer(connection.pid, send_request(
-      connection,
+    run_process_call_until_answer(connection.pid, run_process_request(
       OpenRequest,
       _,
+      connection,
     ))
   {
     Ok(opened) -> opened

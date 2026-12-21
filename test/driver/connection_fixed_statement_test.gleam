@@ -13,7 +13,7 @@ import dream_postgres/internal/driver/connection/request_failure.{
   ConnectionEnded, FixedStatementAnswerUnexpected, FixedStatementFailed,
 }
 import dream_postgres/internal/driver/connection/simple_query.{
-  check_connection_works,
+  validate_connection_health,
 }
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/transport.{SocketClosed}
@@ -35,10 +35,10 @@ import gleam/result.{try}
 pub fn tests() -> TestSuite {
   describe(
     "the fixed statements of a proxied connection",
-    proxied_setup(first_driver_server, 60_000),
+    proxied_setup(60_000, first_driver_server),
     [
       after_each(stop_proxied),
-      before_each(start_test_proxied(first_driver_server, 60_000)),
+      before_each(start_test_proxied(60_000, first_driver_server)),
       it(
         "gives FixedStatementAnswerUnexpected when a fixed statement run gets a COPY",
         fn(proxied: ProxiedConnection) {
@@ -49,7 +49,7 @@ pub fn tests() -> TestSuite {
           >>)
 
           // Act
-          let answer = load_built_in_types(proxied.connection, Within(5000))
+          let answer = load_built_in_types(Within(5000), proxied.connection)
 
           // Assert
           answer
@@ -66,7 +66,8 @@ pub fn tests() -> TestSuite {
           answer_next_request(proxied.proxy, result_then_refusal_bytes())
 
           // Act
-          let answer = check_connection_works(proxied.connection, Within(5000))
+          let answer =
+            validate_connection_health(Within(5000), proxied.connection)
 
           // Assert
           answer
@@ -84,7 +85,7 @@ pub fn tests() -> TestSuite {
             let kept = freeze(proxied.proxy)
             let running =
               start_caller(fn() {
-                load_built_in_types(proxied.connection, Within(5000))
+                load_built_in_types(Within(5000), proxied.connection)
               })
             use _run <- try(next_kept(kept))
             close_client(proxied.proxy)
@@ -118,7 +119,8 @@ fn lost_session_tests() -> ContextNode(ProxiedConnection) {
       "fails a fixed statement simple query while the connection is lost",
       fn(proxied: ProxiedConnection) {
         // Act
-        let answer = check_connection_works(proxied.connection, Within(5000))
+        let answer =
+          validate_connection_health(Within(5000), proxied.connection)
 
         // Assert
         answer

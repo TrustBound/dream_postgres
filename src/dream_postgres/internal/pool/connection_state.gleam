@@ -19,7 +19,7 @@ import dream_postgres/internal/copy/executor.{
 import dream_postgres/internal/driver/catalog.{type Catalog}
 import dream_postgres/internal/driver/connection/call as connection_call
 import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
-import dream_postgres/internal/driver/connection/status.{aborted_by}
+import dream_postgres/internal/driver/connection/status.{get_abort_reason}
 import dream_postgres/internal/driver/deadline.{type RequestDeadline}
 import dream_postgres/internal/driver/pool as driver_pool
 import dream_postgres/internal/driver/pool/holds.{attachment} as pool_holds
@@ -29,8 +29,9 @@ import dream_postgres/internal/driver/pool/pool_failure.{
 import dream_postgres/internal/driver/pool/pool_message.{type Pool}
 import dream_postgres/internal/error/failure.{failure}
 import dream_postgres/internal/query/driver_executor.{
-  type Endpoint, Endpoint, checkout_error_reason, connection_state_error_reason,
-  simple_query_error_reason, statement,
+  type Endpoint, Endpoint, create_checkout_error_reason,
+  create_connection_state_error_reason, create_simple_query_error_reason,
+  statement,
 }
 import dream_postgres/internal/query/runner.{
   type LowestLayer, AnsweringLayer, DatabaseLayer, intercept,
@@ -125,11 +126,11 @@ pub type Placement {
 // When no pool runs under the name of a connection, its secrets are not
 // known, so the error keeps no SQL.
 pub fn secret_free_error(
-  connection: Connection,
   failed: Error(PostgresError),
+  connection: Connection,
 ) -> Error(PostgresError) {
-  let secret_free_sql = case connection_secrets(connection) {
-    Ok(known) -> option.map(_, secrets.replace_text(known, _))
+  let secret_free_sql = case get_connection_secrets(connection) {
+    Ok(known) -> option.map(_, secrets.apply_text_replacements(known, _))
     Error(PoolNotRunning) -> fn(_sql) { None }
   }
   map_cause(failed, fn(cause) {
@@ -138,7 +139,7 @@ pub fn secret_free_error(
 }
 
 // The interceptors of a held connection, then its lowest interceptors.
-pub fn chain_of(held: HeldConnection) -> List(Interceptor) {
+pub fn get_chain_of(held: HeldConnection) -> List(Interceptor) {
   case held.session {
     DatabaseSession(settings:, ..) ->
       append(held.interceptors, settings.lowest_interceptors)
@@ -150,11 +151,11 @@ pub fn lowest_layer(held: HeldConnection) -> LowestLayer {
   case held.session {
     DatabaseSession(connection:, catalog:, settings:) ->
       DatabaseLayer(driver_executor.executor(
-        connection,
         catalog,
-        endpoint_of(settings),
+        get_endpoint_of(settings),
         settings.secrets,
         settings.query_deadline,
+        connection,
       ))
     ReplaySession(replay:, ..) -> AnsweringLayer(replay.answer)
   }
@@ -164,11 +165,11 @@ pub fn copy_from_end(held: HeldConnection) -> fn(Request) -> Outcome {
   case held.session {
     DatabaseSession(connection:, catalog:, settings:) ->
       copy_from_database(
-        connection,
         catalog,
-        endpoint_of(settings),
+        get_endpoint_of(settings),
         settings.secrets,
         settings.query_deadline,
+        connection,
       )
     ReplaySession(replay:, ..) -> replay.answer
   }
@@ -178,11 +179,11 @@ pub fn copy_to_end(held: HeldConnection) -> fn(Request) -> Outcome {
   case held.session {
     DatabaseSession(connection:, catalog:, settings:) ->
       copy_to_database(
-        connection,
         catalog,
-        endpoint_of(settings),
+        get_endpoint_of(settings),
         settings.secrets,
         settings.query_deadline,
+        connection,
       )
     ReplaySession(replay:, ..) -> replay.answer
   }
@@ -193,11 +194,11 @@ pub fn copy_to_end(held: HeldConnection) -> fn(Request) -> Outcome {
 /// connection.
 pub fn hold(
   connection: Connection,
-  callback: fn(HeldConnection) -> a,
+  run callback: fn(HeldConnection) -> a,
 ) -> Result(a, Reason) {
   case connection {
     Pooled(pool:, added_interceptors:) ->
-      hold_pooled(pool, added_interceptors, callback)
+      run_pooled_hold(pool, added_interceptors, callback)
     OneConnection(held:, transaction_level: _) -> Ok(callback(held))
     Replayed(replay:, interceptors:, secrets: replay_secrets, ..) ->
       Ok(
@@ -226,11 +227,11 @@ pub fn run_held_sql_with_postgres_error(
   sql: String,
 ) -> Result(List(CommandResult), PostgresError) {
   intercept(
-    chain_of(held),
+    get_chain_of(held),
     Request(sql:, name: None, parameters: [], kind: Sql),
     sql_answer_from_session(held.session, _),
   )
-  |> try(sql_answer)
+  |> try(create_sql_answer)
   |> map_error(fn(reason) {
     error.PostgresError(query_name: None, sql: Some(sql), reason:)
   })
@@ -263,17 +264,17 @@ pub fn new_settings(
 }
 
 /// The host of the server of the settings.
-pub fn settings_host(settings: Settings) -> String {
+pub fn get_host(settings: Settings) -> String {
   settings.host
 }
 
 /// The port of the server of the settings.
-pub fn settings_port(settings: Settings) -> Int {
+pub fn get_port(settings: Settings) -> Int {
   settings.port
 }
 
 /// The deadline of each request of a query, in the settings.
-pub fn settings_query_deadline(settings: Settings) -> RequestDeadline {
+pub fn get_query_deadline(settings: Settings) -> RequestDeadline {
   settings.query_deadline
 }
 
@@ -299,7 +300,7 @@ pub fn replayed(
 
 /// The connection of a transaction that is open on the held connection,
 /// inside `savepoints` savepoints of nested transactions.
-pub fn in_open_transaction(
+pub fn create_transaction_connection(
   held: HeldConnection,
   savepoints: Int,
 ) -> Connection {
@@ -319,14 +320,14 @@ pub fn placement(connection: Connection) -> Placement {
 
 /// The report of the statement that failed the open transaction of the held
 /// connection: from the state of the connection, or from the replay.
-pub fn failed_statement(
+pub fn get_failed_statement(
   held: HeldConnection,
 ) -> Result(Option(ServerError), Reason) {
   case held.session {
     DatabaseSession(connection:, ..) ->
-      aborted_by(connection)
+      get_abort_reason(connection)
       |> result.map(option.map(_, report_to_server_error))
-      |> map_error(connection_state_error_reason)
+      |> map_error(create_connection_state_error_reason)
     ReplaySession(replay:, ..) -> replay.aborted_by()
   }
 }
@@ -352,8 +353,8 @@ pub fn stop(connection: Connection) -> Nil {
 /// The connection with an interceptor added after its other interceptors.
 /// The connection that was given does not change.
 pub fn add_interceptor(
-  connection: Connection,
   added_interceptor: Interceptor,
+  connection: Connection,
 ) -> Connection {
   case connection {
     Pooled(pool:, added_interceptors:) ->
@@ -380,19 +381,21 @@ pub fn add_interceptor(
 /// Holds one connection for the callback, which gets it as a connection with
 /// no transaction open. On a connection that is held already, the callback
 /// gets that connection.
-pub fn hold_for_callback(
+pub fn run_with_hold(
   connection: Connection,
-  callback: fn(Connection) -> a,
+  run callback: fn(Connection) -> a,
 ) -> Result(a, Error(PostgresError)) {
   case connection {
     Pooled(..) | Replayed(..) ->
-      hold(connection, fn(held) { callback(OneConnection(held, NoTransaction)) })
+      hold(connection, run: fn(held) {
+        callback(OneConnection(held, NoTransaction))
+      })
       |> map_error(failure(None, None, _))
     OneConnection(..) -> Ok(callback(connection))
   }
 }
 
-fn connection_secrets(
+fn get_connection_secrets(
   connection: Connection,
 ) -> Result(Secrets, PoolNotRunning) {
   case connection {
@@ -411,14 +414,14 @@ fn session_secrets(session: Session) -> Secrets {
   }
 }
 
-fn endpoint_of(settings: Settings) -> Endpoint {
+fn get_endpoint_of(settings: Settings) -> Endpoint {
   Endpoint(host: settings.host, port: settings.port)
 }
 
 // The settings and the catalog are read from the pool one time for each
 // call. Both fail only when no pool runs. The interceptors that were added
 // to the connection run after the interceptors of the config.
-fn hold_pooled(
+fn run_pooled_hold(
   pool: Pool(Settings),
   added_interceptors: List(Interceptor),
   callback: fn(HeldConnection) -> a,
@@ -433,12 +436,12 @@ fn hold_pooled(
           interceptors:,
         )),
       )
-    None -> hold_database(pool, settings, interceptors, callback)
+    None -> run_database_hold(pool, settings, interceptors, callback)
   }
 }
 
 // Holds a connection of a pool that has a database.
-fn hold_database(
+fn run_database_hold(
   pool: Pool(Settings),
   settings: Settings,
   interceptors: List(Interceptor),
@@ -459,7 +462,7 @@ fn hold_database(
       ))
     },
   )
-  |> map_error(checkout_error_reason(_, settings.host, settings.port))
+  |> map_error(create_checkout_error_reason(_, settings.host, settings.port))
 }
 
 // The end of the chain of a `run_sql` call: runs its SQL on the connection, or
@@ -468,19 +471,22 @@ fn sql_answer_from_session(session: Session, request: Request) -> Outcome {
   case session {
     DatabaseSession(connection:, catalog: _, settings:) ->
       run_simple_query(
-        connection,
         statement(request.sql, None, settings.secrets),
         settings.query_deadline,
+        connection,
       )
       |> result.map(fn(outcomes) {
         SqlAnswer(results: list.map(outcomes, fn(outcome) { outcome.result }))
       })
-      |> map_error(simple_query_error_reason(_, endpoint_of(settings)))
+      |> map_error(create_simple_query_error_reason(
+        _,
+        get_endpoint_of(settings),
+      ))
     ReplaySession(replay:, ..) -> replay.answer(request)
   }
 }
 
-fn sql_answer(answer: Answer) -> Result(List(CommandResult), Reason) {
+fn create_sql_answer(answer: Answer) -> Result(List(CommandResult), Reason) {
   case answer {
     SqlAnswer(results:) -> Ok(results)
     StatementAnswer(..) | CopyFromAnswer(..) | CopyToAnswer(..) ->

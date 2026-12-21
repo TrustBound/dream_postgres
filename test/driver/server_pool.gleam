@@ -25,7 +25,7 @@ import dream_postgres/internal/driver/connection/request_failure.{
 import dream_postgres/internal/driver/connection/settings.{ConnectionConfig} as connection_settings
 import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
 import dream_postgres/internal/driver/connection/statement.{statement}
-import dream_postgres/internal/driver/connection/status.{transaction_status}
+import dream_postgres/internal/driver/connection/status.{get_transaction_status}
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/message.{type TransactionStatus}
 import dream_postgres/internal/driver/pool
@@ -228,9 +228,9 @@ pub fn stop_pool(pool: Pool(attachment)) -> Result(Nil, String) {
 /// Starts a pool of `size` connections with `config`, with its events sent
 /// to a new subject, and a control connection to `server`.
 pub fn start_pool_session(
-  server: Server,
   config: Result(PoolConfig(Nil), String),
   size: Int,
+  server: Server,
 ) -> Result(PoolSession, String) {
   use config <- try(config)
   let events = new_subject()
@@ -280,7 +280,7 @@ pub fn stop_pool_session(session: PoolSession) -> Result(Nil, String) {
 pub fn pool_session_setup(server: Server) -> Context(PoolSession) {
   setup(
     setup: fn() {
-      start_pool_session(server, dream_pool_config(server.port), 1)
+      start_pool_session(dream_pool_config(server.port), 1, server)
     },
     teardown: stop_pool_session,
   )
@@ -289,32 +289,32 @@ pub fn pool_session_setup(server: Server) -> Context(PoolSession) {
 /// A `before_each` hook that starts a pool of `size` connections as
 /// `dream` to `server` for the test.
 pub fn start_test_pool(
-  server: Server,
   size: Int,
+  server: Server,
 ) -> fn(PoolSession) -> Result(PoolSession, String) {
-  start_test_pool_configured(server, dream_pool_config(server.port), size)
+  start_test_pool_configured(dream_pool_config(server.port), size, server)
 }
 
 /// A `before_each` hook that starts a pool of `size` connections with
 /// `config` for the test, with a control connection to `server`.
 pub fn start_test_pool_configured(
-  server: Server,
   config: Result(PoolConfig(Nil), String),
   size: Int,
+  server: Server,
 ) -> fn(PoolSession) -> Result(PoolSession, String) {
-  fn(_tree_session) { start_pool_session(server, config, size) }
+  fn(_tree_session) { start_pool_session(config, size, server) }
 }
 
 /// Starts a pool of one connection to `server` through a new proxy, with
 /// the dream config that `configure` changes, and a control connection.
 pub fn start_proxied_pool(
   server: Server,
-  configure: fn(PoolConfig(Nil)) -> PoolConfig(Nil),
+  run configure: fn(PoolConfig(Nil)) -> PoolConfig(Nil),
 ) -> Result(ProxiedPool, String) {
   use #(port, proxy) <- try(start_proxy(server.port))
   {
     use config <- try(dream_pool_config(port))
-    use session <- try(start_pool_session(server, Ok(configure(config)), 1))
+    use session <- try(start_pool_session(Ok(configure(config)), 1, server))
     Ok(ProxiedPool(
       pool: session.pool,
       proxy:,
@@ -344,7 +344,7 @@ pub fn stop_proxied_pool(proxied: ProxiedPool) -> Result(Nil, String) {
 /// `start_test_proxied_pool` gives each test its own.
 pub fn proxied_pool_setup(server: Server) -> Context(ProxiedPool) {
   setup(
-    setup: fn() { start_proxied_pool(server, unchanged_config) },
+    setup: fn() { start_proxied_pool(server, run: unchanged_config) },
     teardown: stop_proxied_pool,
   )
 }
@@ -354,16 +354,16 @@ pub fn proxied_pool_setup(server: Server) -> Context(ProxiedPool) {
 pub fn start_test_proxied_pool(
   server: Server,
 ) -> fn(ProxiedPool) -> Result(ProxiedPool, String) {
-  start_test_proxied_pool_configured(server, unchanged_config)
+  start_test_proxied_pool_configured(server, run: unchanged_config)
 }
 
 /// A `before_each` hook that starts a proxied pool with the dream config
 /// that `configure` changes for the test.
 pub fn start_test_proxied_pool_configured(
   server: Server,
-  configure: fn(PoolConfig(Nil)) -> PoolConfig(Nil),
+  run configure: fn(PoolConfig(Nil)) -> PoolConfig(Nil),
 ) -> fn(ProxiedPool) -> Result(ProxiedPool, String) {
-  fn(_tree_proxied) { start_proxied_pool(server, configure) }
+  fn(_tree_proxied) { start_proxied_pool(server, run: configure) }
 }
 
 /// The config as it is: for a proxied pool with the dream config.
@@ -391,11 +391,11 @@ pub fn unchanged_config(
 /// ```
 pub fn pool_act_setup(
   server: Server,
-  act: fn(PoolSession) -> Result(outcome, String),
+  run act: fn(PoolSession) -> Result(outcome, String),
 ) -> Context(ActOutcome(PoolSession, outcome)) {
   act_setup(
     start: fn() {
-      start_pool_session(server, dream_pool_config(server.port), 1)
+      start_pool_session(dream_pool_config(server.port), 1, server)
     },
     stop: stop_pool_session,
     act:,
@@ -405,12 +405,12 @@ pub fn pool_act_setup(
 /// An `act_setup` whose act runs on a new proxied pool to `server` with
 /// the dream config that `configure` changes.
 pub fn proxied_pool_act_setup(
-  server: Server,
   configure: fn(PoolConfig(Nil)) -> PoolConfig(Nil),
-  act: fn(ProxiedPool) -> Result(outcome, String),
+  server: Server,
+  run act: fn(ProxiedPool) -> Result(outcome, String),
 ) -> Context(ActOutcome(ProxiedPool, outcome)) {
   act_setup(
-    start: fn() { start_proxied_pool(server, configure) },
+    start: fn() { start_proxied_pool(server, run: configure) },
     stop: stop_proxied_pool,
     act:,
   )
@@ -451,7 +451,7 @@ pub fn held_transaction_status(
 pub fn connection_status(
   connection: Connection(String),
 ) -> Result(TransactionStatus, String) {
-  transaction_status(connection)
+  get_transaction_status(connection)
   |> map_error(fn(error) {
     "could not ask for the transaction status: " <> inspect(error)
   })
@@ -461,7 +461,7 @@ pub fn connection_status(
 pub fn begin_transaction(
   connection: Connection(String),
 ) -> Result(TransactionStatus, String) {
-  use _begun <- try(run_control_simple_query(connection, "BEGIN"))
+  use _begun <- try(run_control_simple_query("BEGIN", connection))
   connection_status(connection)
 }
 
@@ -469,7 +469,7 @@ pub fn begin_transaction(
 pub fn begin_on_backend(
   connection: Connection(String),
 ) -> Result(String, String) {
-  use _begun <- try(run_control_simple_query(connection, "BEGIN"))
+  use _begun <- try(run_control_simple_query("BEGIN", connection))
   backend_pid(connection)
 }
 
@@ -498,7 +498,7 @@ pub fn backend_pid_and_time(
   connection: Connection(String),
 ) -> Result(#(String, String), String) {
   use pid <- try(backend_pid(connection))
-  use time <- try(query_text(connection, "SELECT clock_timestamp()::text"))
+  use time <- try(query_text("SELECT clock_timestamp()::text", connection))
   Ok(#(pid, time))
 }
 
@@ -522,7 +522,7 @@ pub fn query_in_hold(
   pool: Pool(attachment),
   sql: String,
 ) -> fn() -> Result(String, String) {
-  fn() { hold_connection(pool, query_text(_, sql)) }
+  fn() { hold_connection(pool, query_text(sql, _)) }
 }
 
 /// The call that holds a connection of the pool and runs the simple query `sql`
@@ -532,7 +532,7 @@ pub fn simple_query_in_hold(
   sql: String,
 ) -> fn() ->
   Result(Result(List(Outcome(String)), SimpleQueryError(String)), HoldError) {
-  fn() { hold(pool, 5000, run_simple_query(_, statement(sql), Within(5000))) }
+  fn() { hold(pool, 5000, run_simple_query(statement(sql), Within(5000), _)) }
 }
 
 /// The callback of a hold that stops the pool of `handle` with a deadline
@@ -556,7 +556,7 @@ pub fn start_holder(
   let answer = new_subject()
   let pid =
     spawn_unlinked(fn() {
-      send(answer, hold(pool, 5000, keep_held(_, prepare, ready)))
+      send(answer, hold(pool, 5000, keep_held(prepare, ready, _)))
     })
   receive(ready, 5000)
   |> map(fn(held) { Holder(held.0, held.1, answer, pid) })
@@ -613,7 +613,7 @@ pub fn leave_transaction_open(
 /// A hook that takes the advisory lock `session.lock_key` on the control
 /// connection. The stop of the control connection gives the lock back.
 pub fn hold_pool_lock(session: PoolSession) -> Result(PoolSession, String) {
-  run_control_simple_query(session.control, advisory_lock_sql(session.lock_key))
+  run_control_simple_query(advisory_lock_sql(session.lock_key), session.control)
   |> replace(session)
 }
 
@@ -621,8 +621,8 @@ pub fn hold_pool_lock(session: PoolSession) -> Result(PoolSession, String) {
 /// connection.
 pub fn release_pool_lock(session: PoolSession) -> Result(Nil, String) {
   run_control_simple_query(
-    session.control,
     "SELECT pg_advisory_unlock(" <> to_string(session.lock_key) <> ")",
+    session.control,
   )
 }
 
@@ -660,8 +660,8 @@ pub fn exit_after_supervisor_kill(
 /// Starts a supervisor of a pool of `size` connections to `server` under
 /// a new name, in an owner process that is not linked to the test.
 pub fn start_named_pool(
-  server: Server,
   size: Int,
+  server: Server,
 ) -> Result(NamedPool, String) {
   use config <- try(dream_pool_config(server.port))
   let pool_events = new_subject()
@@ -740,14 +740,14 @@ pub fn stop_named_pool_after_error(named: NamedPool, error: String) -> String {
 /// for the tree, which gives the context its first value.
 /// `start_test_named_pool` gives each test its own.
 pub fn named_pool_setup(server: Server) -> Context(NamedPool) {
-  setup(setup: fn() { start_named_pool(server, 1) }, teardown: stop_named_pool)
+  setup(setup: fn() { start_named_pool(1, server) }, teardown: stop_named_pool)
 }
 
 /// A `before_each` hook that starts a pool under a new name for the test.
 pub fn start_test_named_pool(
   server: Server,
 ) -> fn(NamedPool) -> Result(NamedPool, String) {
-  fn(_tree_named) { start_named_pool(server, 1) }
+  fn(_tree_named) { start_named_pool(1, server) }
 }
 
 /// Kills the manager process of the name, and waits until it is down, so
@@ -873,11 +873,11 @@ pub fn connection_events_until_disconnected(
 /// it. It asks the control connection again each time, until 5 seconds
 /// passed: no sleep.
 pub fn wait_for_last_query(
-  control: Connection(String),
   pid: String,
   wanted: String,
+  control: Connection(String),
 ) -> Result(String, String) {
-  wait_for_last_query_until(control, pid, wanted, now_milliseconds() + 5000)
+  wait_for_last_query_until(pid, wanted, now_milliseconds() + 5000, control)
 }
 
 /// Starts a pool with no database on `port`, where nothing listens, asks
@@ -929,9 +929,9 @@ fn hold_more(
 }
 
 fn keep_held(
-  connection: Connection(String),
   prepare: fn(Connection(String)) -> prepared,
   ready: Subject(#(prepared, Subject(Nil))),
+  connection: Connection(String),
 ) -> Result(Nil, Nil) {
   let release = new_subject()
   send(ready, #(prepare(connection), release))
@@ -984,7 +984,7 @@ fn start_named_child(
   )
   Ok(NamedPool(
     name:,
-    handle: pool.from_name(name),
+    handle: pool.create_from_name(name),
     config:,
     owner:,
     supervisor:,
@@ -1090,18 +1090,18 @@ fn wait_for_event(
 }
 
 fn wait_for_last_query_until(
-  control: Connection(String),
   pid: String,
   wanted: String,
   deadline: Int,
+  control: Connection(String),
 ) -> Result(String, String) {
   let sql = "SELECT query FROM pg_stat_activity WHERE pid = " <> pid
   let expired = now_milliseconds() > deadline
-  case query_text(control, sql), expired {
+  case query_text(sql, control), expired {
     Ok(query), _ if query == wanted -> Ok(query)
     Error(error), _ -> Error(error)
     Ok(query), True -> Error("last query " <> query <> " within 5 seconds")
     Ok(_query), False ->
-      wait_for_last_query_until(control, pid, wanted, deadline)
+      wait_for_last_query_until(pid, wanted, deadline, control)
   }
 }

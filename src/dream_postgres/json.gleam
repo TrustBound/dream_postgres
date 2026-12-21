@@ -32,6 +32,9 @@ pub fn json_to_string(value: Json) -> String {
 }
 
 /// Decodes a document with a `gleam/dynamic/decode` decoder.
-pub fn decode_json(value: Json, decoder: Decoder(a)) -> Result(a, DecodeError) {
+pub fn deserialize_json(
+  value: Json,
+  decoder: Decoder(a),
+) -> Result(a, DecodeError) {
   parse(value.text, decoder)
 }

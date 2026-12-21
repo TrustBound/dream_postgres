@@ -30,6 +30,6 @@ pub fn write_parameters(
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(subject) ->
-      MatchOk(definition.write_parameters(subject, parameter_types, lookup))
+      MatchOk(definition.serialize_parameters(subject, parameter_types, lookup))
   }
 }

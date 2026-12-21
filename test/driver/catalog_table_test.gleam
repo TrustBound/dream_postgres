@@ -3,7 +3,7 @@
 
 import dream_postgres/internal/driver/catalog_table.{
   type CatalogTable, CircularDomain, MissingPart, UnknownTypeKind, UnreadableRow,
-  empty, find, from_rows,
+  create_catalog, empty, find,
 }
 import dream_postgres/raw.{
   type Cell, type TypeDescription, type TypeKind, Array, Base, Binary, Composite,
@@ -126,7 +126,7 @@ fn kind_tests() {
       let rows = [int4_row()]
 
       // Act
-      let table = from_rows(rows)
+      let table = create_catalog(rows)
 
       // Assert
       table
@@ -145,7 +145,7 @@ fn kind_tests() {
       ]
 
       // Act
-      let table = from_rows(rows)
+      let table = create_catalog(rows)
 
       // Assert
       table
@@ -166,7 +166,7 @@ fn kind_tests() {
         ]
 
         // Act
-        let table = from_rows(rows)
+        let table = create_catalog(rows)
 
         // Assert
         table
@@ -189,7 +189,7 @@ fn kind_tests() {
       ]
 
       // Act
-      let table = from_rows(rows)
+      let table = create_catalog(rows)
 
       // Assert
       table
@@ -209,7 +209,7 @@ fn kind_tests() {
       let rows = [type_row(901, "nothing", "c", "C")]
 
       // Act
-      let table = from_rows(rows)
+      let table = create_catalog(rows)
 
       // Assert
       table
@@ -230,7 +230,7 @@ fn kind_tests() {
       ]
 
       // Act
-      let table = from_rows(rows)
+      let table = create_catalog(rows)
 
       // Assert
       table
@@ -249,7 +249,7 @@ fn kind_tests() {
       ]
 
       // Act
-      let table = from_rows(rows)
+      let table = create_catalog(rows)
 
       // Assert
       table
@@ -268,7 +268,7 @@ fn kind_tests() {
       ]
 
       // Act
-      let table = from_rows(rows)
+      let table = create_catalog(rows)
 
       // Assert
       table
@@ -288,7 +288,7 @@ fn kind_tests() {
       ]
 
       // Act
-      let table = from_rows(rows)
+      let table = create_catalog(rows)
 
       // Assert
       table
@@ -304,7 +304,7 @@ fn kind_tests() {
       let rows = [type_row(2278, "void", "p", "P")]
 
       // Act
-      let table = from_rows(rows)
+      let table = create_catalog(rows)
 
       // Assert
       table
@@ -346,7 +346,7 @@ fn lookup_tests() {
     }),
     it("finds no type for an OID that the rows do not have", fn() {
       // Act
-      let table = from_rows([int4_row()])
+      let table = create_catalog([int4_row()])
 
       // Assert
       table
@@ -358,7 +358,7 @@ fn lookup_tests() {
     }),
     it("follows a chain of domains to the range at its end", fn() {
       // Act
-      let table = from_rows(domain_chain_rows())
+      let table = create_catalog(domain_chain_rows())
 
       // Assert
       table
@@ -373,7 +373,7 @@ fn lookup_tests() {
       "gives the type itself as the underlying type of a type that is not a domain",
       fn() {
         // Act
-        let table = from_rows(domain_chain_rows())
+        let table = create_catalog(domain_chain_rows())
 
         // Assert
         table
@@ -387,7 +387,7 @@ fn lookup_tests() {
     ),
     it("finds no underlying type for an OID that the rows do not have", fn() {
       // Act
-      let table = from_rows(domain_chain_rows())
+      let table = create_catalog(domain_chain_rows())
 
       // Assert
       table
@@ -409,7 +409,7 @@ fn error_tests() {
       let row = [text("type"), number(23)]
 
       // Act
-      let outcome = from_rows([row])
+      let outcome = create_catalog([row])
 
       // Assert
       outcome
@@ -423,7 +423,7 @@ fn error_tests() {
       let row = [Binary(<<"type">>), number(23)]
 
       // Act
-      let outcome = from_rows([row])
+      let outcome = create_catalog([row])
 
       // Assert
       outcome
@@ -449,7 +449,7 @@ fn error_tests() {
       ]
 
       // Act
-      let outcome = from_rows([row])
+      let outcome = create_catalog([row])
 
       // Assert
       outcome
@@ -475,7 +475,7 @@ fn error_tests() {
       ]
 
       // Act
-      let outcome = from_rows([row])
+      let outcome = create_catalog([row])
 
       // Assert
       outcome
@@ -501,7 +501,7 @@ fn error_tests() {
       ]
 
       // Act
-      let outcome = from_rows([row])
+      let outcome = create_catalog([row])
 
       // Assert
       outcome
@@ -527,7 +527,7 @@ fn error_tests() {
       ]
 
       // Act
-      let outcome = from_rows([row])
+      let outcome = create_catalog([row])
 
       // Assert
       outcome
@@ -538,7 +538,7 @@ fn error_tests() {
     }),
     it("refuses a type kind that PostgreSQL does not have", fn() {
       // Act
-      let outcome = from_rows([type_row(920, "strange", "x", "X")])
+      let outcome = create_catalog([type_row(920, "strange", "x", "X")])
 
       // Assert
       outcome
@@ -550,7 +550,7 @@ fn error_tests() {
     it("refuses a part that is not a type of the rows", fn() {
       // Act
       let outcome =
-        from_rows([type_row_with(1007, "_int4", "b", "A", #(23, 0, 0, 0))])
+        create_catalog([type_row_with(1007, "_int4", "b", "A", #(23, 0, 0, 0))])
 
       // Assert
       outcome
@@ -562,7 +562,7 @@ fn error_tests() {
     it("refuses a composite field of a type that the rows do not have", fn() {
       // Act
       let outcome =
-        from_rows([
+        create_catalog([
           type_row(900, "pair", "c", "C"),
           field_row(900, "1", "a", 23),
         ])
@@ -582,7 +582,7 @@ fn error_tests() {
       ]
 
       // Act
-      let outcome = from_rows(rows)
+      let outcome = create_catalog(rows)
 
       // Assert
       outcome

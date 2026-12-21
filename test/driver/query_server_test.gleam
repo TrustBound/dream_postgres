@@ -6,11 +6,11 @@ import dream_postgres/internal/driver/message.{
   BinaryFormat, Idle, InFailedTransaction, TextFormat,
 }
 import dream_postgres/internal/driver/query/extended_query.{
-  start_prepare, start_prepare_and_run, start_run, step_prepare,
-  step_prepare_and_run, step_run,
+  handle_prepare_and_run, handle_prepare_step, handle_run, start_prepare,
+  start_prepare_and_run, start_run,
 }
 import dream_postgres/internal/driver/query/simple_query.{
-  start_simple_query, step_simple_query,
+  handle_simple_query, start_simple_query,
 }
 import dream_postgres/internal/driver/query/step.{CopyNotSupported}
 import dream_postgres/raw.{
@@ -62,7 +62,7 @@ fn server_tests(server: Server) {
       actual_value
       |> should
       |> be_ok
-      |> extract_session_step(start_prepare("", sql, []), step_prepare)
+      |> extract_session_step(start_prepare("", sql, []), handle_prepare_step)
       |> extract_step_outcome
       |> extract_outcome_result
       |> be_ok
@@ -94,12 +94,12 @@ fn server_tests(server: Server) {
       |> be_ok
       |> extract_session_step(
         start_prepare("find_class", sql, []),
-        step_prepare,
+        handle_prepare_step,
       )
       |> extract_next_session
       |> extract_session_step(
         start_run("find_class", parameters, [BinaryFormat, TextFormat]),
-        step_run,
+        handle_run,
       )
       |> extract_step_outcome
       |> extract_outcome_result
@@ -124,10 +124,10 @@ fn server_tests(server: Server) {
       |> be_ok
       |> extract_session_step(
         start_prepare("is_null", "SELECT $1::text IS NULL", []),
-        step_prepare,
+        handle_prepare_step,
       )
       |> extract_next_session
-      |> extract_session_step(start_run("is_null", [Null], []), step_run)
+      |> extract_session_step(start_run("is_null", [Null], []), handle_run)
       |> extract_step_outcome
       |> extract_outcome_result
       |> be_ok
@@ -148,7 +148,7 @@ fn server_tests(server: Server) {
       actual_value
       |> should
       |> be_ok
-      |> extract_session_step(start_simple_query(sql), step_simple_query)
+      |> extract_session_step(start_simple_query(sql), handle_simple_query)
       |> extract_step_outcome
       |> extract_outcome_result
       |> be_ok
@@ -169,7 +169,7 @@ fn server_tests(server: Server) {
       |> be_ok
       |> extract_session_step(
         start_prepare("", "SELECT * FROM no_such_table", []),
-        step_prepare,
+        handle_prepare_step,
       )
       |> extract_step_outcome
       |> extract_outcome_result
@@ -191,10 +191,13 @@ fn server_tests(server: Server) {
       |> be_ok
       |> extract_session_step(
         start_prepare("", "SELECT * FROM no_such_table", []),
-        step_prepare,
+        handle_prepare_step,
       )
       |> extract_next_session
-      |> extract_session_step(start_simple_query("SELECT 1"), step_simple_query)
+      |> extract_session_step(
+        start_simple_query("SELECT 1"),
+        handle_simple_query,
+      )
       |> extract_step_outcome
       |> extract_outcome_result
       |> be_ok
@@ -247,7 +250,7 @@ fn server_tests(server: Server) {
       actual_value
       |> should
       |> be_ok
-      |> extract_session_step(start_simple_query(sql), step_simple_query)
+      |> extract_session_step(start_simple_query(sql), handle_simple_query)
       |> extract_step_outcome
       |> extract_asynchronous_messages
       |> extract_notice_texts
@@ -267,7 +270,7 @@ fn server_tests(server: Server) {
       |> be_ok
       |> extract_session_step(
         start_simple_query("SET application_name = 'driver test'"),
-        step_simple_query,
+        handle_simple_query,
       )
       |> extract_step_outcome
       |> extract_asynchronous_messages
@@ -288,7 +291,7 @@ fn server_tests(server: Server) {
       |> be_ok
       |> extract_session_step(
         start_simple_query("LISTEN jobs; NOTIFY jobs, 'done'"),
-        step_simple_query,
+        handle_simple_query,
       )
       |> extract_step_outcome
       |> extract_asynchronous_messages
@@ -309,7 +312,7 @@ fn server_tests(server: Server) {
       |> be_ok
       |> extract_session_step(
         start_prepare_and_run("COPY (SELECT 1) TO STDOUT", [], [], []),
-        step_prepare_and_run,
+        handle_prepare_and_run,
       )
       |> extract_step_outcome
       |> extract_outcome_result
@@ -330,10 +333,13 @@ fn server_tests(server: Server) {
       |> be_ok
       |> extract_session_step(
         start_prepare_and_run("COPY (SELECT 1) TO STDOUT", [], [], []),
-        step_prepare_and_run,
+        handle_prepare_and_run,
       )
       |> extract_next_session
-      |> extract_session_step(start_simple_query("SELECT 1"), step_simple_query)
+      |> extract_session_step(
+        start_simple_query("SELECT 1"),
+        handle_simple_query,
+      )
       |> extract_step_outcome
       |> extract_outcome_result
       |> be_ok
@@ -354,12 +360,12 @@ fn server_tests(server: Server) {
       |> be_ok
       |> extract_session_step(
         start_simple_query("CREATE TEMP TABLE c (x int)"),
-        step_simple_query,
+        handle_simple_query,
       )
       |> extract_next_session
       |> extract_session_step(
         start_prepare_and_run("COPY c FROM STDIN", [], [], []),
-        step_prepare_and_run,
+        handle_prepare_and_run,
       )
       |> extract_step_outcome
       |> extract_outcome_result
@@ -381,17 +387,17 @@ fn server_tests(server: Server) {
       |> be_ok
       |> extract_session_step(
         start_simple_query("CREATE TEMP TABLE c (x int)"),
-        step_simple_query,
+        handle_simple_query,
       )
       |> extract_next_session
       |> extract_session_step(
         start_prepare_and_run("COPY c FROM STDIN", [], [], []),
-        step_prepare_and_run,
+        handle_prepare_and_run,
       )
       |> extract_next_session
       |> extract_session_step(
         start_simple_query("SELECT count(*) FROM c"),
-        step_simple_query,
+        handle_simple_query,
       )
       |> extract_step_outcome
       |> extract_outcome_result

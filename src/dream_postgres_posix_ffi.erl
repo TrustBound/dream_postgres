@@ -5,7 +5,7 @@
 %% lists it (a variant is its atom), and {unlisted, Name} for any other
 %% atom, such as errno_N or a name of the C library.
 from_reason(Reason) when is_atom(Reason) ->
-    case lists:member(Reason, 'dream_postgres@posix':posix_codes()) of
+    case lists:member(Reason, 'dream_postgres@posix':get_codes()) of
         true -> {ok, Reason};
         false -> {ok, {unlisted, atom_to_binary(Reason)}}
     end;

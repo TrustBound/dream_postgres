@@ -19,14 +19,14 @@ import dream_postgres/internal/driver/login.{
   LoginOutcome, Md5Login, PasswordHasZeroByte, PasswordRequired, PasswordTooLong,
   SaslLogin, ScramLogin, ScramServerFinalFailed, ScramServerFirstFailed,
   ServerRejectedLogin, SspiLogin, TrustLogin, UnexpectedMessage,
-  UnsupportedLoginMethod, UnsupportedProtocolVersion, client_nonce,
+  UnsupportedLoginMethod, UnsupportedProtocolVersion, get_client_nonce,
 }
 import dream_postgres/internal/driver/login/login_config.{
   type ChannelBindingSetting, type ConfigError, type LoginConfig,
   DisableChannelBinding, DuplicateParameter, EmptyParameterName, EmptyUser,
   PreferChannelBinding, RequireChannelBinding, StartupMessageTooLong,
-  UnsupportedClientEncoding, ZeroByteInParameter, ZeroByteInPassword, new,
-  no_password, password, password_function,
+  UnsupportedClientEncoding, ZeroByteInParameter, ZeroByteInPassword,
+  get_password_function, new, no_password, password,
 }
 import dream_postgres/internal/driver/message.{
   type BackendMessage, type ProtocolVersion, AuthenticationCleartextPassword,
@@ -281,7 +281,7 @@ fn build(settings: Settings) -> Result(LoginConfig(String), ConfigError) {
     database: settings.database,
     password: case settings.password {
       TextPassword(text:) -> password(text)
-      FunctionPassword(read:) -> password_function(read)
+      FunctionPassword(read:) -> get_password_function(read)
       NoPasswordGiven -> no_password()
     },
     parameters: settings.parameters,
@@ -553,7 +553,7 @@ fn config_error_cases() -> List(ConfigCase) {
 fn client_nonce_test() {
   it("refuses a client nonce of 17 bytes", fn() {
     // Act
-    let made = client_nonce(<<0:136>>)
+    let made = get_client_nonce(<<0:136>>)
 
     // Assert
     made
@@ -567,7 +567,7 @@ fn client_nonce_test() {
 fn client_nonce_too_long_test() {
   it("refuses a client nonce of 619 bytes, one more than the longest", fn() {
     // Act
-    let made = client_nonce(<<0:size(4952)>>)
+    let made = get_client_nonce(<<0:size(4952)>>)
 
     // Assert
     made

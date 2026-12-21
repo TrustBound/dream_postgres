@@ -60,8 +60,10 @@ import dream_postgres/error.{
 import dream_postgres/internal/codec/codec_type.{
   type ReadIssue, NamedPart, NotSameType, SecretValue,
 }
-import dream_postgres/internal/copy/request.{RecordedRows, copy_rows, next_row}
-import dream_postgres/internal/query/definition.{read, write_values}
+import dream_postgres/internal/copy/request.{
+  RecordedRows, copy_rows, get_next_row,
+}
+import dream_postgres/internal/query/definition.{read, serialize_values}
 import dream_postgres/raw.{
   type Cell, type ColumnDescription, type CommandResult,
   type StatementDescription, type TypeDescription, Base, ColumnDescription,
@@ -245,7 +247,7 @@ type WrittenAnswer {
 ///   }
 /// }
 /// ```
-pub fn read_parameter(
+pub fn deserialize_parameter(
   parameter: Parameter,
   codec: Codec(a),
 ) -> Result(a, ParameterReadError) {
@@ -271,8 +273,8 @@ pub fn hidden_to_row_feed(hidden: request.RowFeed) -> RowFeed {
 /// after it, or `None` after the last row. Each read makes the rows again
 /// from the rows of the app, so reading the rows does not use them up: the
 /// COPY still sends every row.
-pub fn next_copy_row(rows: RowFeed) -> Option(#(List(Field), RowFeed)) {
-  case next_row(rows.hidden) {
+pub fn get_next_copy_row(rows: RowFeed) -> Option(#(List(Field), RowFeed)) {
+  case get_next_row(rows.hidden) {
     Some(#(values, rest)) ->
       Some(#(list.map(values, hidden_to_field), RowFeed(hidden: rest)))
     None -> None
@@ -333,7 +335,7 @@ pub fn column(name: String, type_name: String) -> Column {
 /// }
 /// ```
 pub fn rows(columns: List(Column), values: List(List(Field))) -> Outcome {
-  use written <- result.map(write_answer_rows(columns, values))
+  use written <- result.map(serialize_answer_rows(columns, values))
   let count = length(written.rows)
   StatementAnswer(
     description: written.description,
@@ -379,7 +381,7 @@ pub fn copy_to_rows(
   columns: List(Column),
   values: List(List(Field)),
 ) -> Outcome {
-  use written <- result.map(write_answer_rows(columns, values))
+  use written <- result.map(serialize_answer_rows(columns, values))
   CopyToAnswer(
     description: written.description,
     types: written.types,
@@ -444,7 +446,7 @@ pub fn command(tag: String) -> Outcome {
 ///   }
 /// }
 /// ```
-pub fn server_error(sql_state: SqlState, message: String) -> Reason {
+pub fn create_server_error(sql_state: SqlState, message: String) -> Reason {
   Server(
     ServerError(
       severity: ErrorSeverity,
@@ -544,7 +546,7 @@ fn parameter_read_error(
   codec: Codec(a),
   issue: ReadIssue,
 ) -> ParameterReadError {
-  let field_codec = definition.codec_name(field_to_hidden(parameter))
+  let field_codec = definition.format_codec_name(field_to_hidden(parameter))
   case issue {
     SecretValue -> SecretParameter(codec_name: field_codec)
     NotSameType ->
@@ -558,13 +560,13 @@ fn parameter_read_error(
 
 /// Writes each row of an answer with the codecs of its fields, checked
 /// against the base type of each column.
-fn write_answer_rows(
+fn serialize_answer_rows(
   columns: List(Column),
   values: List(List(Field)),
 ) -> Result(WrittenAnswer, Reason) {
-  let types = index_map(columns, column_type)
+  let types = index_map(columns, get_column_type)
   use rows <- result.map(
-    try_map(values, fn(row_values) { write_answer_row(row_values, types) }),
+    try_map(values, fn(row_values) { serialize_answer_row(row_values, types) }),
   )
   WrittenAnswer(
     description: StatementDescription(
@@ -577,7 +579,7 @@ fn write_answer_rows(
 }
 
 /// The base type of the column at `index`, numbered from 1.
-fn column_type(result_column: Column, index: Int) -> TypeDescription {
+fn get_column_type(result_column: Column, index: Int) -> TypeDescription {
   TypeDescription(
     id: index + 1,
     schema: "pg_catalog",
@@ -603,12 +605,12 @@ fn column_description(
 /// The cells of one row of an answer, each field written for the type of
 /// its column. Each column type is a base type, which has no parts to look
 /// up.
-fn write_answer_row(
+fn serialize_answer_row(
   row_values: List(Field),
   types: List(TypeDescription),
 ) -> Result(List(Cell), Reason) {
   row_values
   |> list.map(field_to_hidden)
-  |> write_values(types, fn(_type_id) { Error(Nil) })
+  |> serialize_values(types, fn(_type_id) { Error(Nil) })
   |> result.map(fn(written) { written.values })
 }

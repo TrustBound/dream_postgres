@@ -1796,11 +1796,11 @@ pub fn get_sql_state_class(sql_state: SqlState) -> Class {
     InternalError -> InternalErrorClass
     DataCorrupted -> InternalErrorClass
     IndexCorrupted -> InternalErrorClass
-    Unlisted(code) -> class_of_code(slice(code, at_index: 0, length: 2))
+    Unlisted(code) -> get_code_class(slice(code, at_index: 0, length: 2))
   }
 }
 
-fn class_of_code(class_code: String) -> Class {
+fn get_code_class(class_code: String) -> Class {
   case class_code {
     "00" -> SuccessfulCompletionClass
     "01" -> WarningClass

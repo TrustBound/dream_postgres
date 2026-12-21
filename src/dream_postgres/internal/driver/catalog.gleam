@@ -38,12 +38,12 @@
 //// This module is internal to Dream Postgres.
 
 import dream_postgres/internal/driver/catalog_table.{
-  type CatalogTable, type RowError, empty, find, find_underlying, from_rows,
+  type CatalogTable, type RowError, create_catalog, empty, find, find_underlying,
   merge,
 }
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/connection/extended_query.{
-  load_built_in_types, look_up_type,
+  find_type, load_built_in_types,
 }
 import dream_postgres/internal/driver/connection/outcome.{type Outcome}
 import dream_postgres/internal/driver/connection/request_failure.{
@@ -242,11 +242,11 @@ pub fn stop(catalog: Catalog) -> Nil {
 ///   catalog is gone
 pub fn describe(
   catalog: Catalog,
-  connection: Connection(String),
   type_id: Int,
   deadline: RequestDeadline,
+  connection: Connection(String),
 ) -> Result(TypeDescription, CatalogError) {
-  describe_with(catalog, connection, type_id, deadline, AsNamed)
+  load_type_with_resolution(catalog, type_id, deadline, AsNamed, connection)
 }
 
 /// The description of the type that holds the values of a type: for a
@@ -266,13 +266,19 @@ pub fn describe(
 /// - `Ok(TypeDescription)`: the description of the underlying type
 /// - `Error(CatalogError)`: the type is unknown, the load failed, or the
 ///   catalog is gone
-pub fn describe_underlying(
+pub fn load_underlying_type(
   catalog: Catalog,
-  connection: Connection(String),
   type_id: Int,
   deadline: RequestDeadline,
+  connection: Connection(String),
 ) -> Result(TypeDescription, CatalogError) {
-  describe_with(catalog, connection, type_id, deadline, ThroughDomains)
+  load_type_with_resolution(
+    catalog,
+    type_id,
+    deadline,
+    ThroughDomains,
+    connection,
+  )
 }
 
 fn start_process(
@@ -300,14 +306,14 @@ fn initialise(
   let selector =
     new_selector()
     |> select(subject)
-    |> select_monitors(connection_down)
+    |> select_monitors(handle_connection_down)
   initialised(state)
   |> selecting(selector)
   |> returning(subject)
   |> Ok
 }
 
-fn connection_down(down: Down) -> Message {
+fn handle_connection_down(down: Down) -> Message {
   ConnectionDown(down.monitor)
 }
 
@@ -322,12 +328,12 @@ fn started_catalog(started: Started(Catalog)) -> Catalog {
   started.data
 }
 
-fn describe_with(
+fn load_type_with_resolution(
   catalog: Catalog,
-  connection: Connection(String),
   type_id: Int,
   deadline: RequestDeadline,
   resolution: Resolution,
+  connection: Connection(String),
 ) -> Result(TypeDescription, CatalogError) {
   let lookup = TypeLookup(connection:, type_id:, deadline:, resolution:)
   use answer <- try(
@@ -338,7 +344,7 @@ fn describe_with(
     LoadNeeded(load: BuiltInTypes, load_number:) ->
       load_built_in_and_find(catalog, lookup, load_number)
     LoadNeeded(load: UserType, load_number: _) ->
-      look_up_and_find(catalog, lookup)
+      find_catalog_entry(catalog, lookup)
   }
 }
 
@@ -351,9 +357,9 @@ fn load_built_in_and_find(
 ) -> Result(TypeDescription, CatalogError) {
   use table <- try(
     lookup.connection
-    |> load_built_in_types(lookup.deadline)
+    |> load_built_in_types(lookup.deadline, _)
     |> map_error(LoadFailed)
-    |> try(read_table),
+    |> try(parse_table),
   )
   ask(catalog, InstallBuiltInAndFind(
     load_number,
@@ -368,15 +374,15 @@ fn load_built_in_and_find(
 /// Looks up the one type and its parts on the caller's connection, gives
 /// the table to the catalog for this connection, and looks up the type
 /// again in this connection's user types.
-fn look_up_and_find(
+fn find_catalog_entry(
   catalog: Catalog,
   lookup: TypeLookup,
 ) -> Result(TypeDescription, CatalogError) {
   use table <- try(
     lookup.connection
-    |> look_up_type(lookup.type_id, lookup.deadline)
+    |> find_type(lookup.type_id, lookup.deadline, _)
     |> map_error(LoadFailed)
-    |> try(read_table),
+    |> try(parse_table),
   )
   ask(catalog, RememberAndFind(
     lookup.connection.pid,
@@ -388,8 +394,8 @@ fn look_up_and_find(
   |> try(to_result(_, UnknownType(lookup.type_id)))
 }
 
-fn read_table(outcome: Outcome(String)) -> Result(CatalogTable, CatalogError) {
-  from_rows(outcome.result.rows) |> map_error(UnreadableCatalog)
+fn parse_table(outcome: Outcome(String)) -> Result(CatalogTable, CatalogError) {
+  create_catalog(outcome.result.rows) |> map_error(UnreadableCatalog)
 }
 
 /// Sends a message to the catalog and waits for the answer, or for the
@@ -405,13 +411,13 @@ fn ask(
   let answer =
     new_selector()
     |> select_map(answers, Ok)
-    |> select_specific_monitor(monitor, catalog_down)
+    |> select_specific_monitor(monitor, handle_catalog_down)
     |> selector_receive_forever
   demonitor_process(monitor)
   answer
 }
 
-fn catalog_down(_down: Down) -> Result(reply, CatalogError) {
+fn handle_catalog_down(_down: Down) -> Result(reply, CatalogError) {
   Error(CatalogProcessDown)
 }
 
@@ -420,15 +426,16 @@ fn catalog_down(_down: Down) -> Result(reply, CatalogError) {
 fn handle_message(state: State, message: Message) -> Next(State, Message) {
   case message {
     Lookup(connection:, type_id:, resolution:, reply:) ->
-      continue(look_up(state, connection, type_id, resolution, reply))
+      continue(find_catalog_type(state, connection, type_id, resolution, reply))
     InstallBuiltInAndFind(load_number:, table:, type_id:, resolution:, reply:) -> {
-      let state = install_built_in(state, load_number, table)
+      let state = add_built_in_types(state, load_number, table)
       send(reply, find_in(state.built_in, type_id, resolution))
       continue(state)
     }
     RememberAndFind(connection:, table:, type_id:, resolution:, reply:) -> {
       let state = remember(state, connection, table)
-      let found = find_in(user_types_of(state, connection), type_id, resolution)
+      let found =
+        find_in(get_user_types_of(state, connection), type_id, resolution)
       send(reply, found)
       continue(state)
     }
@@ -441,14 +448,14 @@ fn handle_message(state: State, message: Message) -> Next(State, Message) {
 }
 
 /// Answers with the description, or with the load that a caller runs.
-fn look_up(
+fn find_catalog_type(
   state: State,
   connection: Pid,
   type_id: Int,
   resolution: Resolution,
   reply: Subject(LookupAnswer),
 ) -> State {
-  let #(table, load) = table_for(state, connection, type_id)
+  let #(table, load) = get_table_for(state, connection, type_id)
   case find_in(table, type_id, resolution) {
     Some(description) -> {
       send(reply, Found(description))
@@ -464,25 +471,25 @@ fn look_up(
 }
 
 /// The table that holds a type, and the load that fills it.
-fn table_for(
+fn get_table_for(
   state: State,
   connection: Pid,
   type_id: Int,
 ) -> #(CatalogTable, Load) {
   case type_id < first_user_type_id {
     True -> #(state.built_in, BuiltInTypes)
-    False -> #(user_types_of(state, connection), UserType)
+    False -> #(get_user_types_of(state, connection), UserType)
   }
 }
 
-fn user_types_of(state: State, connection: Pid) -> CatalogTable {
+fn get_user_types_of(state: State, connection: Pid) -> CatalogTable {
   get(state.user_types, connection)
   |> unwrap(empty())
 }
 
 /// The table replaces the built-in types only when its load started after
 /// the load of the built-in types that the catalog has.
-fn install_built_in(
+fn add_built_in_types(
   state: State,
   load_number: Int,
   table: CatalogTable,

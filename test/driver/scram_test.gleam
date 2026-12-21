@@ -11,8 +11,8 @@ import dream_postgres/internal/driver/scram.{
   InvalidIterationCount, InvalidSalt, InvalidServerFinalMessage,
   InvalidServerFirstMessage, MandatoryExtension, ServerEndPoint,
   ServerNonceMismatch, ServerNonceTooLong, ServerReportedError,
-  ServerSignatureMismatch, ServerWithoutChannelBinding, client_final,
-  client_first, client_first_message,
+  ServerSignatureMismatch, ServerWithoutChannelBinding, client_first,
+  format_client_first_message, get_client_final,
 }
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -88,7 +88,7 @@ pub fn tests() -> TestSuite {
         let first = client_first("user", rfc_nonce, ClientWithoutChannelBinding)
 
         // Act
-        let message = client_first_message(first)
+        let message = format_client_first_message(first)
 
         // Assert
         message
@@ -101,7 +101,7 @@ pub fn tests() -> TestSuite {
         let first = client_first("user", rfc_nonce, ClientWithoutChannelBinding)
 
         // Act
-        let final = client_final(first, "pencil", <<rfc_server_first:utf8>>)
+        let final = get_client_final(first, "pencil", <<rfc_server_first:utf8>>)
 
         // Assert
         final
@@ -119,7 +119,7 @@ pub fn tests() -> TestSuite {
         let server_final = <<"v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=">>
 
         // Act
-        let final = client_final(first, "pencil", <<rfc_server_first:utf8>>)
+        let final = get_client_final(first, "pencil", <<rfc_server_first:utf8>>)
 
         // Assert
         final
@@ -136,7 +136,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let final =
-          client_final(first, "pen\u{00AD}cil", <<rfc_server_first:utf8>>)
+          get_client_final(first, "pen\u{00AD}cil", <<rfc_server_first:utf8>>)
 
         // Assert
         final
@@ -156,7 +156,7 @@ pub fn tests() -> TestSuite {
           client_first("a=b,c", <<1, 2, 3>>, ClientWithoutChannelBinding)
 
         // Act
-        let message = client_first_message(first)
+        let message = format_client_first_message(first)
 
         // Assert
         message
@@ -169,7 +169,7 @@ pub fn tests() -> TestSuite {
         let first = client_first("", nonce, ServerWithoutChannelBinding)
 
         // Act
-        let message = client_first_message(first)
+        let message = format_client_first_message(first)
 
         // Assert
         message
@@ -182,7 +182,7 @@ pub fn tests() -> TestSuite {
         let first = client_first("", nonce, ServerWithoutChannelBinding)
 
         // Act
-        let final = client_final(first, "pencil", <<server_first:utf8>>)
+        let final = get_client_final(first, "pencil", <<server_first:utf8>>)
 
         // Assert
         final
@@ -199,7 +199,7 @@ pub fn tests() -> TestSuite {
         let first = client_first("", nonce, ServerEndPoint(certificate_hash))
 
         // Act
-        let message = client_first_message(first)
+        let message = format_client_first_message(first)
 
         // Assert
         message
@@ -214,7 +214,7 @@ pub fn tests() -> TestSuite {
         let first = client_first("", nonce, ServerEndPoint(certificate_hash))
 
         // Act
-        let final = client_final(first, "pencil", <<server_first:utf8>>)
+        let final = get_client_final(first, "pencil", <<server_first:utf8>>)
 
         // Assert
         final
@@ -233,7 +233,8 @@ pub fn tests() -> TestSuite {
         let first = client_first("", nonce, ClientWithoutChannelBinding)
 
         // Act
-        let final = client_final(first, "pen\u{0007}cil", <<server_first:utf8>>)
+        let final =
+          get_client_final(first, "pen\u{0007}cil", <<server_first:utf8>>)
 
         // Assert
         final
@@ -253,7 +254,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let final =
-          client_final(first, "pencil", <<
+          get_client_final(first, "pencil", <<
             rfc_server_first:utf8,
             ",x=later-extension",
           >>)
@@ -278,7 +279,7 @@ pub fn tests() -> TestSuite {
         >>
 
         // Act
-        let final = client_final(first, "pencil", <<rfc_server_first:utf8>>)
+        let final = get_client_final(first, "pencil", <<rfc_server_first:utf8>>)
 
         // Assert
         final
@@ -303,7 +304,7 @@ pub fn tests() -> TestSuite {
           >>
 
           // Act
-          let final = client_final(first, "pencil", message)
+          let final = get_client_final(first, "pencil", message)
 
           // Assert
           final
@@ -335,7 +336,7 @@ fn server_first_test(test_case: ServerMessageCase(ServerFirstError)) {
     let first = client_first("user", rfc_nonce, ClientWithoutChannelBinding)
 
     // Act
-    let final = client_final(first, "pencil", test_case.message)
+    let final = get_client_final(first, "pencil", test_case.message)
 
     // Assert
     final
@@ -406,7 +407,7 @@ fn server_final_test(test_case: ServerMessageCase(ServerFinalError)) {
     let first = client_first("user", rfc_nonce, ClientWithoutChannelBinding)
 
     // Act
-    let final = client_final(first, "pencil", <<rfc_server_first:utf8>>)
+    let final = get_client_final(first, "pencil", <<rfc_server_first:utf8>>)
 
     // Assert
     final

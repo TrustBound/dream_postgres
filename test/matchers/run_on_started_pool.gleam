@@ -2,7 +2,7 @@
 //// it, and stops it.
 
 import dream_postgres/config.{type Config}
-import dream_postgres/error.{describe_error}
+import dream_postgres/error.{format_error}
 import dream_postgres/pool.{type Connection, start_pool, stop_pool}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
@@ -49,7 +49,7 @@ fn run_on_pool_of(config: Config, work: fn(Connection) -> a) -> MatchResult(a) {
         operator: "run_on_started_pool",
         message: "",
         payload: Some(CustomMatcherFailure(
-          actual: describe_error(failure),
+          actual: format_error(failure),
           description: "expected the pool to start",
         )),
       ))

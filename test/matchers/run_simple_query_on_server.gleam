@@ -48,9 +48,9 @@ fn run_on_chosen(
   let ran = {
     use session <- result.try(chosen(sessions))
     run_simple_query(
-      session.connection,
       statement(sql),
       Within(deadline_milliseconds),
+      session.connection,
     )
     |> result.map_error(inspect)
   }

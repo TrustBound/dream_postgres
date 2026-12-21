@@ -3,7 +3,7 @@
 
 import dream_postgres/config.{default_config, record}
 import dream_postgres/pool.{
-  type Connection, create_pool_name, named_connection, start_pool,
+  type Connection, create_named_connection, create_pool_name, start_pool,
 }
 import dream_postgres/recorder.{start_recorder}
 import dream_postgres/recording.{Recording, format_recording}
@@ -48,5 +48,7 @@ pub fn connection() -> Connection {
     |> start_pool
     |> map_error(inspect)
   }
-  |> lazy_unwrap(fn() { named_connection(create_pool_name("no_database")) })
+  |> lazy_unwrap(fn() {
+    create_named_connection(create_pool_name("no_database"))
+  })
 }

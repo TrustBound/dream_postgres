@@ -4,7 +4,9 @@ import dream_postgres/error.{type Reason}
 import dream_postgres/internal/driver/listener/process_message.{
   type ListenerError,
 }
-import dream_postgres/internal/query/driver_executor.{listener_error_reason}
+import dream_postgres/internal/query/driver_executor.{
+  create_listener_error_reason,
+}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Map a refused subscribe of the driver to its client reason. The chain goes on with the result.
@@ -23,6 +25,6 @@ pub fn map_listener_error(
 ) -> MatchResult(Reason) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(value) -> MatchOk(listener_error_reason(value))
+    MatchOk(value) -> MatchOk(create_listener_error_reason(value))
   }
 }

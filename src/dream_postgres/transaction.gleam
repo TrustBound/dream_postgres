@@ -47,8 +47,8 @@ import dream_postgres/error.{
 import dream_postgres/internal/error/failure.{failure}
 import dream_postgres/internal/pool/connection_state.{
   type HeldConnection, HeldInsideTransaction, HeldOutsideTransaction, NotHeld,
-  failed_statement, hold, in_open_transaction, placement, run_held_sql,
-  run_held_sql_with_postgres_error,
+  create_transaction_connection, get_failed_statement, hold, placement,
+  run_held_sql, run_held_sql_with_postgres_error,
 }
 import dream_postgres/pool.{
   type Connection, connection_to_hidden, hidden_to_connection,
@@ -95,7 +95,7 @@ pub opaque type Transaction(value, cause, steps) {
 
 /// The SQL of an isolation level, for `BEGIN`.
 @internal
-pub fn isolation_sql(isolation: Isolation) -> String {
+pub fn serialize_isolation(isolation: Isolation) -> String {
   case isolation {
     ReadCommitted -> "ISOLATION LEVEL READ COMMITTED"
     RepeatableRead -> "ISOLATION LEVEL REPEATABLE READ"
@@ -107,7 +107,7 @@ pub fn isolation_sql(isolation: Isolation) -> String {
 /// it into one `PostgresError`, for a transaction where every error is a
 /// database error. The reason `RollbackAlsoFailed` keeps both errors
 /// whole, and `error.sql_state` gives the SQLSTATE of the step.
-pub fn keep_both_errors(
+pub fn create_rollback_failure(
   step_error: Error(PostgresError),
   rollback_error: PostgresError,
 ) -> PostgresError {
@@ -178,9 +178,9 @@ pub fn step(
 }
 
 /// Adds a database step that takes the value of the step before it.
-pub fn step_with(
+pub fn add_dependent_step(
   plan: Transaction(before, cause, HasSteps),
-  database_step: fn(Connection, before) -> Result(value, Error(PostgresError)),
+  database_step: fn(before, Connection) -> Result(value, Error(PostgresError)),
 ) -> Transaction(value, cause, HasSteps) {
   let Transaction(
     connection:,
@@ -198,7 +198,7 @@ pub fn step_with(
     read_only:,
     body: fn(transaction_connection) {
       use before <- try(body(transaction_connection))
-      database_step(transaction_connection, before)
+      database_step(before, transaction_connection)
       |> map_error(map_cause(_, database))
     },
   )
@@ -240,7 +240,7 @@ pub fn isolation(
 /// Makes the transaction read only: a write in it fails. A transaction
 /// inside a transaction cannot set it, and gives
 /// `OptionsInNestedTransaction`.
-pub fn read_only(
+pub fn set_read_only(
   plan: Transaction(value, cause, steps),
 ) -> Transaction(value, cause, steps) {
   Transaction(..plan, read_only: True)
@@ -274,7 +274,11 @@ fn execute(
 ) -> Result(value, Error(cause)) {
   case placement(connection_to_hidden(plan.connection)) {
     NotHeld ->
-      hold(connection_to_hidden(plan.connection), run_outermost(_, plan, body))
+      hold(connection_to_hidden(plan.connection), run: run_outermost(
+        _,
+        plan,
+        body,
+      ))
       |> map_error(fn(reason) { plan_error(plan, failure(None, None, reason)) })
       |> flatten
     HeldOutsideTransaction(held:) -> run_outermost(held, plan, body)
@@ -298,21 +302,21 @@ fn run_outermost(
   body: fn(Connection) -> Result(value, Error(cause)),
 ) -> Result(value, Error(cause)) {
   use _begun <- try(
-    run_held_sql(held, begin_sql(plan)) |> map_error(plan_error(plan, _)),
+    run_held_sql(held, create_begin_sql(plan)) |> map_error(plan_error(plan, _)),
   )
-  case body(hidden_to_connection(in_open_transaction(held, 0))) {
+  case body(hidden_to_connection(create_transaction_connection(held, 0))) {
     Ok(value) ->
-      commit_held(held)
+      run_commit(held)
       |> replace(value)
       |> map_error(plan_error(plan, _))
     Error(step_error) -> undo(held, plan, "ROLLBACK", step_error)
   }
 }
 
-fn begin_sql(plan: Transaction(planned, cause, steps)) -> String {
+fn create_begin_sql(plan: Transaction(planned, cause, steps)) -> String {
   let modes =
     [
-      option.map(plan.isolation, isolation_sql),
+      option.map(plan.isolation, serialize_isolation),
       case plan.read_only {
         True -> Some("READ ONLY")
         False -> None
@@ -327,19 +331,19 @@ fn begin_sql(plan: Transaction(planned, cause, steps)) -> String {
 
 // Sends COMMIT. The report of a failed statement clears when the
 // transaction ends, so it is read before the COMMIT.
-fn commit_held(held: HeldConnection) -> Result(Nil, Error(PostgresError)) {
-  use aborted_by <- try(aborted_by(held, "COMMIT"))
+fn run_commit(held: HeldConnection) -> Result(Nil, Error(PostgresError)) {
+  use get_abort_reason <- try(get_abort_reason(held, "COMMIT"))
   use results <- try(run_held_sql(held, "COMMIT"))
   results
   |> list.map(fn(command_result) { command_result.tag })
-  |> commit_answer(aborted_by)
+  |> handle_commit_answer(get_abort_reason)
 }
 
 /// What the command tags of the answer to `COMMIT` mean: `COMMIT` is a
 /// commit, and `ROLLBACK` is a rollback, with the report of the
 /// statement that failed the transaction.
 @internal
-pub fn commit_answer(
+pub fn handle_commit_answer(
   tags: List(String),
   aborted_by: Option(ServerError),
 ) -> Result(Nil, Error(PostgresError)) {
@@ -352,11 +356,11 @@ pub fn commit_answer(
 
 // The server error that failed the open transaction: from the state of
 // the connection, or from the replay.
-fn aborted_by(
+fn get_abort_reason(
   held: HeldConnection,
   sql: String,
 ) -> Result(Option(ServerError), Error(PostgresError)) {
-  failed_statement(held)
+  get_failed_statement(held)
   |> map_error(failure(None, Some(sql), _))
 }
 
@@ -397,21 +401,25 @@ fn run_nested(
     Some(_), _ | None, True ->
       Error(plan_error(plan, failure(None, None, OptionsInNestedTransaction)))
   })
-  let name = savepoint_name(savepoints + 1)
+  let name = create_savepoint_name(savepoints + 1)
   use _saved <- try(
     run_held_sql(held, "SAVEPOINT " <> name)
     |> map_error(plan_error(plan, _)),
   )
-  case body(hidden_to_connection(in_open_transaction(held, savepoints + 1))) {
+  case
+    body(
+      hidden_to_connection(create_transaction_connection(held, savepoints + 1)),
+    )
+  {
     Ok(value) ->
-      release_savepoint(held, plan, name)
+      run_release_savepoint(held, plan, name)
       |> replace(value)
     Error(step_error) -> undo(held, plan, rollback_to_sql(name), step_error)
   }
 }
 
 // The name of the savepoint at a depth. It never comes from the app.
-fn savepoint_name(depth: Int) -> String {
+fn create_savepoint_name(depth: Int) -> String {
   "dream_postgres_savepoint_" <> to_string(depth)
 }
 
@@ -422,16 +430,16 @@ fn rollback_to_sql(name: String) -> String {
 // Releases the savepoint of a nested transaction that succeeded. When a
 // statement in it failed, the savepoint is rolled back instead, so the
 // outer transaction can go on, and the result is `CommitRolledBack`.
-fn release_savepoint(
+fn run_release_savepoint(
   held: HeldConnection,
   plan: Transaction(planned, cause, steps),
   name: String,
 ) -> Result(Nil, Error(cause)) {
   let release_sql = "RELEASE SAVEPOINT " <> name
-  use aborted_by <- try(
-    aborted_by(held, release_sql) |> map_error(plan_error(plan, _)),
+  use get_abort_reason <- try(
+    get_abort_reason(held, release_sql) |> map_error(plan_error(plan, _)),
   )
-  case aborted_by {
+  case get_abort_reason {
     None ->
       run_held_sql(held, release_sql)
       |> replace(Nil)
@@ -441,7 +449,7 @@ fn release_savepoint(
         held,
         plan,
         rollback_to_sql(name),
-        plan_error(plan, rolled_back(aborted_by, release_sql)),
+        plan_error(plan, rolled_back(get_abort_reason, release_sql)),
       )
   }
 }

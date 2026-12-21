@@ -182,14 +182,14 @@ pub fn receive_message(
 /// `first_delay` milliseconds, and a control connection. The application
 /// name and the channels get a number that no other test uses.
 pub fn start_listener_session(
-  server: Server,
   first_delay: Int,
+  server: Server,
 ) -> Result(ListenerSession, String) {
   let number = to_string(unique_number())
   let application_name = "svc827_listener_" <> number
   use listener <- try(start_listener(server.port, application_name, first_delay))
   start_connection(server.port)
-  |> try(session_of(listener, _, application_name, number))
+  |> try(session_of(listener, application_name, number, _))
   |> map_error(stop_listener_after_error(listener, _))
 }
 
@@ -222,7 +222,7 @@ pub fn stop_listener_session(session: ListenerSession) -> Result(Nil, String) {
 /// ```
 pub fn listener_session_setup(server: Server) -> Context(ListenerSession) {
   setup(
-    setup: fn() { start_listener_session(server, 10) },
+    setup: fn() { start_listener_session(10, server) },
     teardown: stop_listener_session,
   )
 }
@@ -230,10 +230,10 @@ pub fn listener_session_setup(server: Server) -> Context(ListenerSession) {
 /// A `before_each` hook that starts a listener session on `server` for the
 /// test. The session in the context it gets stays as it is.
 pub fn start_test_listener(
-  server: Server,
   first_delay: Int,
+  server: Server,
 ) -> fn(ListenerSession) -> Result(ListenerSession, String) {
-  fn(_tree_session) { start_listener_session(server, first_delay) }
+  fn(_tree_session) { start_listener_session(first_delay, server) }
 }
 
 /// A hook that subscribes the first subscriber to the session's channel.
@@ -285,7 +285,7 @@ pub fn subscribe_and_unsubscribe_first(
 pub fn end_session_backend(
   session: ListenerSession,
 ) -> Result(ListenerSession, String) {
-  end_listener_backend(session.control, session.application_name)
+  end_listener_backend(session.application_name, session.control)
   |> replace(session)
 }
 
@@ -301,13 +301,13 @@ pub fn wait_for_first_message(
 /// `act` on it once, and the teardown stops the session. Use it when the
 /// act waits in real time, so the wait happens once.
 pub fn listener_act_setup(
-  server: Server,
   first_delay: Int,
-  act: fn(ListenerSession) -> Result(outcome, String),
+  server: Server,
+  run act: fn(ListenerSession) -> Result(outcome, String),
 ) -> Context(ListenerOutcome(outcome)) {
   setup(
     setup: fn() {
-      start_listener_session(server, first_delay) |> try(run_act(_, act))
+      start_listener_session(first_delay, server) |> try(run_act(_, act))
     },
     teardown: fn(shared: ListenerOutcome(outcome)) {
       stop_listener_session(shared.session)
@@ -368,7 +368,7 @@ pub fn end_subscription(
 
 /// Starts a gate proxy to `server` and a listener through it.
 pub fn start_gated_listener(server: Server) -> Result(GatedListener, String) {
-  start_gated_with(server, gated_listener_config)
+  start_gated_with(server, run: gated_listener_config)
 }
 
 /// Stops the listener and the gate proxy.
@@ -381,7 +381,7 @@ pub fn stop_gated_listener(gated: GatedListener) -> Result(Nil, String) {
 /// `server` and runs `act` once, and the teardown stops it.
 pub fn gated_act_setup(
   server: Server,
-  act: fn(GatedListener) -> Result(outcome, String),
+  run act: fn(GatedListener) -> Result(outcome, String),
 ) -> Context(GatedOutcome(outcome)) {
   setup(
     setup: fn() { start_gated_listener(server) |> try(run_gated_act(_, act)) },
@@ -395,11 +395,11 @@ pub fn gated_act_setup(
 /// `start_proxied_listener`: each `LISTEN` has 100 milliseconds.
 pub fn short_gated_act_setup(
   server: Server,
-  act: fn(GatedListener) -> Result(outcome, String),
+  run act: fn(GatedListener) -> Result(outcome, String),
 ) -> Context(GatedOutcome(outcome)) {
   setup(
     setup: fn() {
-      start_gated_with(server, short_listener_config)
+      start_gated_with(server, run: short_listener_config)
       |> try(run_gated_act(_, act))
     },
     teardown: fn(shared: GatedOutcome(outcome)) {
@@ -506,17 +506,17 @@ pub fn backend_process_id(
 
 /// Sends a notification on `channel` from the control connection.
 pub fn send_notification(
-  control: Connection(String),
   channel: String,
   payload: String,
+  control: Connection(String),
 ) -> Result(Nil, String) {
   query_text(
-    control,
     "SELECT pg_notify("
       <> literal(channel)
       <> ", "
       <> literal(payload)
       <> ")::text",
+    control,
   )
   |> replace(Nil)
 }
@@ -524,54 +524,54 @@ pub fn send_notification(
 /// The last statement of the session with the application name
 /// `application_name`.
 pub fn listener_statement(
-  control: Connection(String),
   application_name: String,
+  control: Connection(String),
 ) -> Result(String, String) {
   query_text(
-    control,
     "SELECT query FROM pg_stat_activity WHERE application_name = "
       <> literal(application_name),
+    control,
   )
 }
 
 /// Asks the control connection again and again, without a sleep, until the
 /// listener's last statement is `expected`, and gives the last statement.
 pub fn wait_for_statement(
-  control: Connection(String),
   application_name: String,
   expected: String,
+  control: Connection(String),
 ) -> Result(String, String) {
   wait_for_expected_statement(
-    control,
     application_name,
     expected,
     now_milliseconds() + 5000,
+    control,
   )
 }
 
 /// Ends the listener's backend from the control connection, and waits
 /// until the server has no backend of the listener left.
 pub fn end_listener_backend(
-  control: Connection(String),
   application_name: String,
+  control: Connection(String),
 ) -> Result(Nil, String) {
   use _ended <- try(query_text(
-    control,
     "SELECT bool_and(pg_terminate_backend(pid))::text FROM pg_stat_activity"
       <> " WHERE application_name = "
       <> literal(application_name),
+    control,
   ))
-  wait_for_no_backend(control, application_name, now_milliseconds() + 5000)
+  wait_for_no_backend(application_name, now_milliseconds() + 5000, control)
 }
 
 fn session_of(
   listener: Listener,
-  control: Connection(String),
   application_name: String,
   number: String,
+  control: Connection(String),
 ) -> Result(ListenerSession, String) {
   use control_process_id <- try(
-    backend_process_id(control) |> map_error(stop_after_error(control, _)),
+    backend_process_id(control) |> map_error(stop_after_error(_, control)),
   )
   Ok(ListenerSession(
     listener:,
@@ -617,7 +617,7 @@ fn gated_listener_config(port: Int) -> Result(ListenerConfig, String) {
 
 fn start_gated_with(
   server: Server,
-  config: fn(Int) -> Result(ListenerConfig, String),
+  run config: fn(Int) -> Result(ListenerConfig, String),
 ) -> Result(GatedListener, String) {
   use #(port, gate) <- try(start_gate(server.port))
   config(port)
@@ -677,39 +677,39 @@ fn resume(pid: Pid) -> Nil
 fn connection_pid(listener: Listener) -> Pid
 
 fn wait_for_expected_statement(
-  control: Connection(String),
   application_name: String,
   expected: String,
   deadline: Int,
+  control: Connection(String),
 ) -> Result(String, String) {
-  let statement = listener_statement(control, application_name)
+  let statement = listener_statement(application_name, control)
   let reached = statement == Ok(expected)
   let expired = now_milliseconds() > deadline
   case reached, expired {
     True, _ -> statement
     False, True -> statement
     False, False ->
-      wait_for_expected_statement(control, application_name, expected, deadline)
+      wait_for_expected_statement(application_name, expected, deadline, control)
   }
 }
 
 fn wait_for_no_backend(
-  control: Connection(String),
   application_name: String,
   deadline: Int,
+  control: Connection(String),
 ) -> Result(Nil, String) {
   let count =
     query_text(
-      control,
       "SELECT count(*)::text FROM pg_stat_activity WHERE application_name = "
         <> literal(application_name),
+      control,
     )
   let expired = now_milliseconds() > deadline
   case count, expired {
     Ok("0"), _ -> Ok(Nil)
     Error(error), _ -> Error(error)
     _, True -> Error("the backend of the listener did not end within 5 seconds")
-    _, False -> wait_for_no_backend(control, application_name, deadline)
+    _, False -> wait_for_no_backend(application_name, deadline, control)
   }
 }
 

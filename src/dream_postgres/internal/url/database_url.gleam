@@ -56,17 +56,17 @@ pub fn parse(url: String) -> Result(DatabaseUrl, UrlFault) {
   use #(scheme, after_scheme) <- try(
     split_once(url, "://") |> replace_error(MissingScheme),
   )
-  use Nil <- try(check_scheme(scheme))
+  use Nil <- try(validate_scheme(scheme))
   let #(before_query, query) = split_at_first(after_scheme, "?")
   let #(authority, path) = split_at_first(before_query, "/")
   let #(user_information, host_and_port) = split_at_last(authority, "@")
-  use #(user, password) <- try(read_user_information(user_information))
-  use #(host, port) <- try(read_host_and_port(host_and_port))
-  use database <- try(decode_part(unwrap(path, ""), UrlDatabase))
-  use parameters <- try(read_parameters(query))
-  use ssl_mode <- try(read_ssl_mode(get(parameters, "sslmode")))
+  use #(user, password) <- try(parse_user_information(user_information))
+  use #(host, port) <- try(parse_host_and_port(host_and_port))
+  use database <- try(deserialize_part(unwrap(path, ""), UrlDatabase))
+  use parameters <- try(parse_parameters(query))
+  use ssl_mode <- try(parse_ssl_mode(get(parameters, "sslmode")))
   use direct_negotiation <- try(
-    read_negotiation(get(parameters, "sslnegotiation")),
+    parse_negotiation(get(parameters, "sslnegotiation")),
   )
   Ok(DatabaseUrl(
     user:,
@@ -80,7 +80,7 @@ pub fn parse(url: String) -> Result(DatabaseUrl, UrlFault) {
   ))
 }
 
-fn check_scheme(scheme: String) -> Result(Nil, UrlFault) {
+fn validate_scheme(scheme: String) -> Result(Nil, UrlFault) {
   case scheme {
     "postgres" | "postgresql" -> Ok(Nil)
     _ -> Error(UnsupportedScheme(scheme:))
@@ -112,50 +112,50 @@ fn split_at_last(text: String, separator: String) -> #(Option(String), String) {
   }
 }
 
-fn read_user_information(
+fn parse_user_information(
   user_information: Option(String),
 ) -> Result(#(Option(String), Option(String)), UrlFault) {
   let #(user_text, password_text) =
     split_at_first(unwrap(user_information, ""), ":")
-  use user <- try(decode_part(user_text, UrlUser))
-  use password <- try(decode_part(unwrap(password_text, ""), UrlPassword))
+  use user <- try(deserialize_part(user_text, UrlUser))
+  use password <- try(deserialize_part(unwrap(password_text, ""), UrlPassword))
   Ok(#(user, password))
 }
 
-fn read_host_and_port(
+fn parse_host_and_port(
   host_and_port: String,
 ) -> Result(#(Option(String), Option(Int)), UrlFault) {
   case contains(host_and_port, ","), host_and_port {
     True, _ -> Error(MultipleHosts)
-    False, "[" <> bracketed -> read_bracketed_host(bracketed)
-    False, _ -> read_named_host(host_and_port)
+    False, "[" <> bracketed -> parse_bracketed_host(bracketed)
+    False, _ -> parse_named_host(host_and_port)
   }
 }
 
 // An IPv6 address in square brackets, with an optional port after it.
-fn read_bracketed_host(
+fn parse_bracketed_host(
   bracketed: String,
 ) -> Result(#(Option(String), Option(Int)), UrlFault) {
   case split_once(bracketed, "]") {
     Ok(#(address, "")) -> Ok(#(Some(address), None))
     Ok(#(address, ":" <> port_text)) ->
-      read_port(port_text) |> map(fn(port) { #(Some(address), port) })
+      parse_port(port_text) |> map(fn(port) { #(Some(address), port) })
     Ok(#(_address, _text_after_bracket)) | Error(Nil) ->
       Error(MalformedBracketedHost)
   }
 }
 
-fn read_named_host(
+fn parse_named_host(
   host_and_port: String,
 ) -> Result(#(Option(String), Option(Int)), UrlFault) {
   let #(host_text, port_text) = split_at_first(host_and_port, ":")
-  use host <- try(decode_part(host_text, UrlHost))
-  use Nil <- try(check_host(host))
-  use port <- try(read_port(unwrap(port_text, "")))
+  use host <- try(deserialize_part(host_text, UrlHost))
+  use Nil <- try(validate_host(host))
+  use port <- try(parse_port(unwrap(port_text, "")))
   Ok(#(host, port))
 }
 
-fn check_host(host: Option(String)) -> Result(Nil, UrlFault) {
+fn validate_host(host: Option(String)) -> Result(Nil, UrlFault) {
   case host {
     Some("/" <> directory) -> Error(UnixSocketHost(path: "/" <> directory))
     None -> Error(UnixSocketNotSupported)
@@ -165,15 +165,15 @@ fn check_host(host: Option(String)) -> Result(Nil, UrlFault) {
 
 // An empty port is the default port, as in libpq. A port is only digits,
 // with no sign and no leading zero.
-fn read_port(text: String) -> Result(Option(Int), UrlFault) {
-  case text, int.parse(text) |> try(only_digits(_, text)) {
+fn parse_port(text: String) -> Result(Option(Int), UrlFault) {
+  case text, int.parse(text) |> try(parse_digits(_, text)) {
     "", _ -> Ok(None)
     _, Ok(port) if port >= 1 && port <= 65_535 -> Ok(Some(port))
     _, Ok(_) | _, Error(Nil) -> Error(InvalidUrlPort(port: text))
   }
 }
 
-fn only_digits(port: Int, text: String) -> Result(Int, Nil) {
+fn parse_digits(port: Int, text: String) -> Result(Int, Nil) {
   case to_string(port) == text {
     True -> Ok(port)
     False -> Error(Nil)
@@ -181,7 +181,7 @@ fn only_digits(port: Int, text: String) -> Result(Int, Nil) {
 }
 
 // The percent-decoded text, or `None` when it is empty.
-fn decode_part(
+fn deserialize_part(
   text: String,
   part: UrlPart,
 ) -> Result(Option(String), UrlFault) {
@@ -192,7 +192,7 @@ fn decode_part(
   }
 }
 
-fn read_parameters(
+fn parse_parameters(
   query: Option(String),
 ) -> Result(Dict(String, String), UrlFault) {
   case query {
@@ -212,30 +212,30 @@ fn add_parameter(
     split_once(text, "=")
     |> replace_error(ParameterWithoutValue(name: text)),
   )
-  use name <- try(decode_parameter(encoded_name))
-  use value <- try(decode_parameter(encoded_value))
-  use Nil <- try(check_parameter_name(name))
+  use name <- try(deserialize_parameter(encoded_name))
+  use value <- try(deserialize_parameter(encoded_value))
+  use Nil <- try(validate_parameter_name(name))
   case has_key(parameters, name) {
     True -> Error(ParameterGivenTwice(name:))
     False -> Ok(insert(parameters, name, value))
   }
 }
 
-fn decode_parameter(text: String) -> Result(String, UrlFault) {
+fn deserialize_parameter(text: String) -> Result(String, UrlFault) {
   percent_decode(text)
   |> replace_error(InvalidPercentEncoding(part: UrlParameters))
 }
 
 // The parameters of libpq that a config has a setting for. A config has no
 // connect timeout, so `connect_timeout` is not one of them.
-fn check_parameter_name(name: String) -> Result(Nil, UrlFault) {
+fn validate_parameter_name(name: String) -> Result(Nil, UrlFault) {
   case name {
     "sslmode" | "sslrootcert" | "sslnegotiation" -> Ok(Nil)
     _ -> Error(UnsupportedParameter(name:))
   }
 }
 
-fn read_ssl_mode(mode: Result(String, Nil)) -> Result(SslMode, UrlFault) {
+fn parse_ssl_mode(mode: Result(String, Nil)) -> Result(SslMode, UrlFault) {
   case mode {
     Ok("disable") -> Ok(Disable)
     Ok("prefer") -> Ok(Prefer)
@@ -247,7 +247,7 @@ fn read_ssl_mode(mode: Result(String, Nil)) -> Result(SslMode, UrlFault) {
   }
 }
 
-fn read_negotiation(
+fn parse_negotiation(
   negotiation: Result(String, Nil),
 ) -> Result(Bool, UrlFault) {
   case negotiation {

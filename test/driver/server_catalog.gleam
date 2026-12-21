@@ -119,14 +119,14 @@ pub fn received_catalog_events(
 /// with them, and stops both: the answer of a catalog that no other lookup
 /// used.
 pub fn describe_in_new_catalog(
-  server: Server,
   type_id: Int,
+  server: Server,
 ) -> Result(Result(TypeDescription, CatalogError), String) {
   use connection <- try(start_connection(server.port))
   use type_catalog <- try(
     start_catalog(None) |> map_error(stop_after_error([connection], _)),
   )
-  let description = describe(type_catalog, connection, type_id, Within(5000))
+  let description = describe(type_catalog, type_id, Within(5000), connection)
   catalog.stop(type_catalog)
   stop(connection)
   Ok(description)
@@ -136,12 +136,12 @@ pub fn describe_in_new_catalog(
 
 /// The OID of the type `type_name`, as the connection sees it.
 pub fn type_oid(
-  connection: Connection(String),
   type_name: String,
+  connection: Connection(String),
 ) -> Result(Int, String) {
   use text <- try(query_text(
-    connection,
     "SELECT '" <> type_name <> "'::regtype::oid::text",
+    connection,
   ))
   parse(text) |> map_error(fn(_nil) { "expected an OID: " <> text })
 }
@@ -149,35 +149,35 @@ pub fn type_oid(
 /// Begins a transaction on the connection, makes the schema `schema` and
 /// runs `statements` in it. Each `{schema}` in `statements` is the schema.
 pub fn begin_in_schema(
-  connection: Connection(String),
   schema: String,
   statements: String,
+  connection: Connection(String),
 ) -> Result(Nil, String) {
   run_control_simple_query(
-    connection,
     "BEGIN; CREATE SCHEMA "
       <> schema
       <> "; "
       <> replace_text(statements, "{schema}", schema),
+    connection,
   )
 }
 
 /// Rolls back the transaction of the connection, so no type that the test
 /// made stays on the server.
 pub fn roll_back(connection: Connection(String)) -> Result(Nil, String) {
-  run_control_simple_query(connection, "ROLLBACK")
+  run_control_simple_query("ROLLBACK", connection)
 }
 
 /// Starts a connection to `server` and a catalog with no subscriber.
 pub fn start_catalog_session(server: Server) -> Result(CatalogSession, String) {
-  session_with(server, new_subject(), None)
+  session_with(new_subject(), None, server)
 }
 
 /// Starts a connection to `server` and a catalog that sends its events to
 /// the session's `events`.
 pub fn start_watched_session(server: Server) -> Result(CatalogSession, String) {
   let events = new_subject()
-  session_with(server, events, Some(events))
+  session_with(events, Some(events), server)
 }
 
 /// Rolls back the transaction of the session, and stops its catalog and
@@ -235,7 +235,7 @@ pub fn begin_with_types(
   statements: String,
 ) -> fn(CatalogSession) -> Result(CatalogSession, String) {
   fn(session: CatalogSession) {
-    begin_in_schema(session.connection, session.schema, statements)
+    begin_in_schema(session.schema, statements, session.connection)
     |> replace(session)
   }
 }
@@ -284,7 +284,7 @@ pub fn load_unknown_type(
   type_id: Int,
 ) -> fn(CatalogSession) -> Result(CatalogSession, String) {
   fn(session: CatalogSession) {
-    describe(session.catalog, session.connection, type_id, Within(5000))
+    describe(session.catalog, type_id, Within(5000), session.connection)
     |> require_unknown(session, type_id)
   }
 }
@@ -306,12 +306,12 @@ pub fn block_connection(
   key: Int,
 ) -> Result(BlockedConnection, String) {
   let lock = advisory_lock_sql(key)
-  use _locked <- try(run_control_simple_query(control, lock))
+  use _locked <- try(run_control_simple_query(lock, control))
   let blocker =
     start_caller(fn() {
-      run_simple_query(blocked, statement(lock), Within(10_000))
+      run_simple_query(statement(lock), Within(10_000), blocked)
     })
-  use _waited <- try(wait_for_lock_waiter(control, key))
+  use _waited <- try(wait_for_lock_waiter(key, control))
   Ok(BlockedConnection(control:, blocked:, key:, blocker:))
 }
 
@@ -319,13 +319,13 @@ pub fn block_connection(
 /// lets the lock go on it too.
 pub fn unblock_connection(blocked: BlockedConnection) -> Result(Nil, String) {
   let unlock = "SELECT pg_advisory_unlock(" <> to_string(blocked.key) <> ")"
-  use _unlocked <- try(run_control_simple_query(blocked.control, unlock))
+  use _unlocked <- try(run_control_simple_query(unlock, blocked.control))
   use answer <- try(caller_answer(blocked.blocker))
   use _outcomes <- try(
     answer
     |> map_error(fn(error) { "the blocked lock failed: " <> inspect(error) }),
   )
-  run_control_simple_query(blocked.blocked, unlock)
+  run_control_simple_query(unlock, blocked.blocked)
 }
 
 /// Starts a load race on `server`.
@@ -370,7 +370,7 @@ pub fn stop_load_race(race: LoadRace) -> Result(Nil, String) {
 /// the wait happens once for all the tests.
 pub fn race_act_setup(
   server: Server,
-  act: fn(LoadRace) -> Result(outcome, String),
+  run act: fn(LoadRace) -> Result(outcome, String),
 ) -> Context(RaceOutcome(outcome)) {
   setup(
     setup: fn() { start_load_race(server) |> try(run_race_act(_, act)) },
@@ -396,9 +396,9 @@ fn unique_schema() -> String {
 }
 
 fn session_with(
-  server: Server,
   events: Subject(CatalogEvent),
   subscriber: Option(Subject(CatalogEvent)),
+  server: Server,
 ) -> Result(CatalogSession, String) {
   use connection <- try(start_connection(server.port))
   use type_catalog <- try(
@@ -419,8 +419,8 @@ fn session_type_oid(
   type_name: String,
 ) -> Result(Int, String) {
   type_oid(
-    session.connection,
     replace_text(type_name, "{schema}", session.schema),
+    session.connection,
   )
 }
 
@@ -428,7 +428,7 @@ fn describe_in_session(
   session: CatalogSession,
   type_id: Int,
 ) -> Result(CatalogSession, String) {
-  describe(session.catalog, session.connection, type_id, Within(5000))
+  describe(session.catalog, type_id, Within(5000), session.connection)
   |> replace(session)
   |> map_error(fn(error) {
     "could not describe " <> to_string(type_id) <> ": " <> inspect(error)

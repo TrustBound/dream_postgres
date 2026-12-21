@@ -1,13 +1,13 @@
 //// Runs simple queries on a session, and tracks the transaction after each one.
 
 import dream_postgres/internal/driver/query/simple_query.{
-  start_simple_query, step_simple_query,
+  handle_simple_query, start_simple_query,
 }
 import dream_postgres/internal/driver/query/step.{
   type Outcome, type SimpleQueryFailure, type StatementResult,
 }
 import dream_postgres/internal/driver/transaction.{
-  type TransactionTracker, new_tracker, track_simple_query,
+  type TransactionTracker, apply_simple_query, new_tracker,
 }
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
@@ -47,7 +47,7 @@ fn track_each(
     [] -> MatchOk(tracker)
     [sql, ..rest] ->
       track_next(
-        run_step(session, start_simple_query(sql), step_simple_query),
+        run_step(session, start_simple_query(sql), handle_simple_query),
         tracker,
         rest,
       )
@@ -67,7 +67,7 @@ fn track_next(
 ) -> MatchResult(TransactionTracker(String)) {
   case stepped {
     Ok(#(outcome, session)) ->
-      track_each(session, track_simple_query(tracker, outcome), rest)
+      track_each(session, apply_simple_query(tracker, outcome), rest)
     Error(failure) ->
       MatchFailed(AssertionFailure(
         operator: "extract_simple_query_tracker",

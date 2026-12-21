@@ -131,7 +131,7 @@ fn reconnect_badly(
     ),
     events,
   ))
-  watch_reconnect(connection, server, events)
+  watch_reconnect(server, events, connection)
   |> map_error(fn(error) {
     connection.stop(connection)
     error
@@ -139,13 +139,13 @@ fn reconnect_badly(
 }
 
 fn watch_reconnect(
-  connection: Connection(String),
   server: ReconnectServer,
   events: Subject(ConnectionEvent(String)),
+  connection: Connection(String),
 ) -> Result(BadReconnect, String) {
   use Nil <- try(wait_for_second_connection(server))
   let waiting_answer =
-    run_simple_query(connection, statement("SELECT 1"), Within(5000))
+    run_simple_query(statement("SELECT 1"), Within(5000), connection)
     |> replace(Nil)
   use lost <- try(next_event(events) |> map_error(no_event))
   use reconnect_end <- try(next_event(events) |> map_error(no_event))

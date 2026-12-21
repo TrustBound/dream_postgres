@@ -3,13 +3,15 @@
 
 import dream_postgres/error.{type Reason, RecordingNotWritten}
 import dream_postgres/interceptor.{type Outcome, type Request, Request}
-import dream_postgres/internal/recorder/recorded_answer.{intercepted_copy, take}
+import dream_postgres/internal/recorder/recorded_answer.{
+  get_intercepted_copy, take,
+}
 import dream_postgres/internal/recorder/recorder_state.{
   type Message, type State, AbortedBy, OwnerDown, Save, State, Stop, Take,
 }
-import dream_postgres/internal/recorder/recording_file.{write_recording}
+import dream_postgres/internal/recorder/recording_file.{save_recording}
 import dream_postgres/internal/recorder/written_entry.{
-  recorded_request, secret_free_outcome,
+  create_secret_free_outcome, get_recorded_request,
 }
 import dream_postgres/internal/secrets.{type Secrets}
 import dream_postgres/raw.{type TypeDescription}
@@ -51,21 +53,21 @@ fn save_copy(
   secrets: Secrets,
 ) -> #(Result(Nil, Reason), State) {
   let entry = {
-    use secret_free <- result.map(secret_free_outcome(secrets, outcome))
+    use secret_free <- result.map(create_secret_free_outcome(secrets, outcome))
     let #(final_request, final_outcome) =
-      intercepted_copy(
+      get_intercepted_copy(
         state.interceptors,
-        Request(..copy, sql: secrets.replace_text(secrets, copy.sql)),
+        Request(..copy, sql: secrets.apply_text_replacements(secrets, copy.sql)),
         secret_free,
       )
-    recorded_request(final_request, final_outcome, types)
+    get_recorded_request(final_request, final_outcome, types)
     |> option.map(RecordedEntry(key: state.key(final_request), request: _))
   }
   case entry {
     Ok(Some(entry)) -> {
       let saved = [entry, ..state.saved]
       #(
-        write_recording(state.path, reverse(saved))
+        save_recording(state.path, reverse(saved))
           |> map_error(RecordingNotWritten(state.path, _)),
         State(..state, saved:),
       )

@@ -1,6 +1,6 @@
 //// Decodes bytes into the backend messages they hold.
 
-import dream_postgres/internal/driver/decode.{decode_backend}
+import dream_postgres/internal/driver/decode.{deserialize_backend}
 import dream_postgres/internal/driver/message.{
   type BackendMessage, type ProtocolError, Decoded, NeedMoreBytes,
 }
@@ -35,7 +35,7 @@ fn decode_all(
   bytes: BitArray,
   collected: List(BackendMessage(String)),
 ) -> MatchResult(List(BackendMessage(String))) {
-  case decode_backend(bytes, utf8_text()) {
+  case deserialize_backend(bytes, utf8_text()) {
     Ok(Decoded(message, rest)) -> decode_all(rest, [message, ..collected])
     Ok(NeedMoreBytes) -> end_of(bytes, collected)
     Error(error) -> protocol_error(error)

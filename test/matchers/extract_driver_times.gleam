@@ -2,7 +2,7 @@
 //// driver pool.
 
 import dream_postgres/config.{type Config}
-import dream_postgres/error.{describe_error}
+import dream_postgres/error.{format_error}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
@@ -32,7 +32,7 @@ pub fn extract_driver_times(
 }
 
 fn driver_times_of(config: Config) -> MatchResult(#(Int, Int, Int, Int, Int)) {
-  case config.driver_pool_config(config, Nil) {
+  case config.create_driver_pool_config(config, Nil) {
     Ok(pool_config) ->
       MatchOk(#(
         pool_config.connection.transport.connect_timeout_milliseconds,
@@ -46,7 +46,7 @@ fn driver_times_of(config: Config) -> MatchResult(#(Int, Int, Int, Int, Int)) {
         operator: "extract_driver_times",
         message: "",
         payload: Some(CustomMatcherFailure(
-          actual: describe_error(failure),
+          actual: format_error(failure),
           description: "expected a driver pool config",
         )),
       ))

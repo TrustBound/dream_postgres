@@ -17,9 +17,9 @@ import dream_postgres/row.{single}
 /// // -> Ok(1)
 /// ```
 pub fn insert(
-  connection: Connection,
   table: String,
   id: Int,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   query("INSERT INTO " <> table <> " (id) VALUES ($1)")
   |> parameter(int, id)
@@ -35,8 +35,8 @@ pub fn insert(
 /// // -> Ok([1, 2])
 /// ```
 pub fn ids(
-  connection: Connection,
   table: String,
+  connection: Connection,
 ) -> Result(List(Int), Error(PostgresError)) {
   query("SELECT id FROM " <> table <> " ORDER BY id")
   |> all(single(int), connection)
@@ -66,8 +66,8 @@ pub fn divide_by_zero(
 /// // -> Ok("read committed")
 /// ```
 pub fn setting(
-  connection: Connection,
   name: String,
+  connection: Connection,
 ) -> Result(String, Error(PostgresError)) {
   query("SELECT current_setting($1)")
   |> parameter(text, name)

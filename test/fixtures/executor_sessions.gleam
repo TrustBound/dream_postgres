@@ -6,7 +6,9 @@
 
 import dream_postgres/internal/driver/catalog.{type Catalog}
 import dream_postgres/internal/driver/connection
-import dream_postgres/internal/driver/connection/backoff.{Backoff, full_jitter}
+import dream_postgres/internal/driver/connection/backoff.{
+  Backoff, get_jitter_delay,
+}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/connection/settings.{
   CacheStatements, ConnectionConfig,
@@ -131,7 +133,7 @@ fn start_session(server: Server) -> Result(ExecutorSession, String) {
       login: login_config,
       setup_timeout_milliseconds: 5000,
       cancel_timeout_milliseconds: 2000,
-      reconnect: Backoff(10, 60_000, full_jitter),
+      reconnect: Backoff(10, 60_000, get_jitter_delay),
       events: None,
       notifications: None,
       notices: None,

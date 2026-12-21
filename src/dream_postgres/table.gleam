@@ -1,7 +1,7 @@
 //// The table that `copy.copy_from` stores its rows in, found through the
 //// search path or named in a schema.
 
-import dream_postgres/internal/copy/request.{table_name, table_schema}
+import dream_postgres/internal/copy/request.{get_name_from_table, get_schema}
 import gleam/option.{type Option}
 
 /// The table that `copy.copy_from` stores its rows in.
@@ -18,8 +18,8 @@ pub fn table(name: String) -> Table {
 
 /// A table in a schema, such as `table_in_schema("billing", "invoices")`.
 /// The schema and the name are each quoted on their own.
-pub fn table_in_schema(schema: String, name: String) -> Table {
-  request.table_in_schema(schema, name)
+pub fn create_table_in_schema(schema: String, name: String) -> Table {
+  request.create_table_in_schema(schema, name)
   |> Table
 }
 
@@ -38,7 +38,7 @@ pub fn table_in_schema(schema: String, name: String) -> Table {
 /// }
 /// ```
 pub fn get_table_name(table: Table) -> String {
-  table_name(table.hidden)
+  get_name_from_table(table.hidden)
 }
 
 /// Gets the schema of a table.
@@ -61,7 +61,7 @@ pub fn get_table_name(table: Table) -> String {
 /// }
 /// ```
 pub fn get_table_schema(table: Table) -> Option(String) {
-  table_schema(table.hidden)
+  get_schema(table.hidden)
 }
 
 /// The hidden table inside the table, for the modules of this package.

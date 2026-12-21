@@ -1,8 +1,8 @@
 //// A matcher that holds one connection of the client pool of the chosen
 //// version, with a new temporary table, for some work.
 
-import dream_postgres/error.{describe_error}
-import dream_postgres/pool.{type Connection, with_connection}
+import dream_postgres/error.{format_error}
+import dream_postgres/pool.{type Connection, run_with_connection}
 import dream_postgres/query.{run_sql}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
@@ -54,10 +54,10 @@ fn run_on_chosen(
 ) -> MatchResult(TableRun(a)) {
   let ran = {
     use pool <- result.try(chosen(pools))
-    with_connection(pool.connection, fn(held) {
-      run_on_table(held, table, work)
+    run_with_connection(pool.connection, run: fn(held) {
+      run_on_table(table, held, run: work)
     })
-    |> result.map_error(describe_error)
+    |> result.map_error(format_error)
     |> result.flatten
   }
   case ran {
@@ -75,19 +75,19 @@ fn run_on_chosen(
 }
 
 fn run_on_table(
-  held: Connection,
   table: String,
-  work: fn(Connection) -> a,
+  held: Connection,
+  run work: fn(Connection) -> a,
 ) -> Result(TableRun(a), String) {
   use Nil <- result.try(
     run_sql("CREATE TEMPORARY TABLE " <> table <> " (id int4)", held)
-    |> result.map_error(describe_error),
+    |> result.map_error(format_error),
   )
   let outcome = work(held)
-  use rows <- result.try(ids(held, table) |> result.map_error(describe_error))
+  use rows <- result.try(ids(table, held) |> result.map_error(format_error))
   use Nil <- result.try(
     run_sql("DROP TABLE " <> table, held)
-    |> result.map_error(describe_error),
+    |> result.map_error(format_error),
   )
   Ok(TableRun(outcome:, rows:))
 }

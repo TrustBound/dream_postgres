@@ -11,7 +11,7 @@ import dream_postgres/internal/pool/connection_state.{
   type HeldConnection, hold, lowest_layer,
 }
 import dream_postgres/internal/query/runner.{
-  type Executor, AnsweringLayer, DatabaseLayer, check_command, check_rows,
+  type Executor, AnsweringLayer, DatabaseLayer, validate_command, validate_rows,
 }
 import dream_postgres/pool.{type Connection, connection_to_hidden}
 import dream_postgres/query.{
@@ -363,7 +363,11 @@ CROSS JOIN LATERAL (
 /// }
 /// ```
 pub fn query_check(query: Query, reader: Row(a)) -> QueryCheck {
-  QueryCheck(check: check_rows(query_to_hidden(query), row_to_hidden(reader), _))
+  QueryCheck(check: validate_rows(
+    query_to_hidden(query),
+    row_to_hidden(reader),
+    _,
+  ))
 }
 
 /// The check of a command whose rows are not read, as `affected` runs it.
@@ -396,7 +400,7 @@ pub fn query_check(query: Query, reader: Row(a)) -> QueryCheck {
 /// }
 /// ```
 pub fn command_check(query: Query) -> QueryCheck {
-  QueryCheck(check: check_command(query_to_hidden(query), _))
+  QueryCheck(check: validate_command(query_to_hidden(query), _))
 }
 
 /// Checks each query against the live database, as a run of the query
@@ -434,12 +438,15 @@ pub fn command_check(query: Query) -> QueryCheck {
 ///
 /// A failure reads, for example, `user.find: column 2 (email) is int4, and
 /// the query reads it with the text codec`.
-pub fn verify_queries(
-  connection: Connection,
+pub fn validate_queries(
   checks: List(List(QueryCheck)),
+  connection: Connection,
 ) -> Result(Nil, List(Error(PostgresError))) {
   case
-    hold(connection_to_hidden(connection), check_on_held(_, flatten(checks)))
+    hold(connection_to_hidden(connection), run: validate_on_held(
+      _,
+      flatten(checks),
+    ))
   {
     Ok(outcome) -> outcome
     Error(reason) -> Error([failure(None, None, reason)])
@@ -457,17 +464,17 @@ pub fn verify_queries(
 /// and PostgreSQL 18 and later keep the NOT NULL of a column as a
 /// constraint, so the hash differs between those versions. Generate the
 /// modules on the major version that the app uses.
-pub fn schema_fingerprint(
-  connection: Connection,
+pub fn load_schema_fingerprint(
   tables: List(String),
   types: List(String),
+  connection: Connection,
 ) -> Result(String, Error(PostgresError)) {
   query(schema_fingerprint_sql)
   |> named("dream_postgres.schema_fingerprint")
   |> parameter(array(text), tables)
   |> parameter(array(text), types)
   |> one(single(text), connection)
-  |> result.map(sha256_hex)
+  |> result.map(serialize_sha256_hex)
 }
 
 /// Compares the hash of each module with the database, at boot. The error
@@ -500,27 +507,27 @@ pub fn schema_fingerprint(
 ///   check_schema(connection, [user_schema])
 /// }
 /// ```
-pub fn check_schema(
-  connection: Connection,
+pub fn validate_schema(
   fingerprints: List(SchemaFingerprint),
+  connection: Connection,
 ) -> Result(Nil, List(Error(PostgresError))) {
-  case filter_map(fingerprints, schema_problem(connection, _)) {
+  case filter_map(fingerprints, find_schema_problem(_, connection)) {
     [] -> Ok(Nil)
     problems -> Error(problems)
   }
 }
 
-fn check_on_held(
+fn validate_on_held(
   held: HeldConnection,
   checks: List(QueryCheck),
 ) -> Result(Nil, List(Error(PostgresError))) {
   case lowest_layer(held) {
-    DatabaseLayer(executor:) -> check_each(checks, executor)
+    DatabaseLayer(executor:) -> validate_each_query(checks, executor)
     AnsweringLayer(..) -> Error([failure(None, None, NoDatabaseToVerify)])
   }
 }
 
-fn check_each(
+fn validate_each_query(
   checks: List(QueryCheck),
   executor: Executor,
 ) -> Result(Nil, List(Error(PostgresError))) {
@@ -534,11 +541,11 @@ fn check_each(
   }
 }
 
-fn schema_problem(
-  connection: Connection,
+fn find_schema_problem(
   expected: SchemaFingerprint,
+  connection: Connection,
 ) -> Result(Error(PostgresError), Nil) {
-  case schema_fingerprint(connection, expected.tables, expected.types) {
+  case load_schema_fingerprint(expected.tables, expected.types, connection) {
     Ok(hash) if hash == expected.hash -> Error(Nil)
     Ok(_) ->
       Ok(failure(
@@ -554,7 +561,7 @@ fn schema_problem(
   }
 }
 
-fn sha256_hex(canonical: String) -> String {
+fn serialize_sha256_hex(canonical: String) -> String {
   crypto.hash(Sha256, from_string(canonical))
   |> base16_encode
   |> lowercase

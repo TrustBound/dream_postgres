@@ -11,7 +11,7 @@ import dream_postgres/error.{
   InvalidCheckoutTimeout, InvalidConfig, InvalidConnectTimeout,
   InvalidHealthCheckInterval, InvalidQueryTimeout, InvalidReconnectDelays,
   InvalidReturnRollbackTimeout, InvalidSetupTimeout, InvalidStatementCacheLimit,
-  severity_from_string,
+  parse_severity,
 }
 import dream_postgres/interceptor.{type Interceptor}
 import dream_postgres/internal/driver/connection/backoff.{
@@ -36,17 +36,19 @@ import dream_postgres/internal/driver/transport.{
   type Address, type TlsNegotiation, DirectNegotiation, NoTls,
   PostgresNegotiation, PreferTls, RequireTls, TransportConfig,
 }
-import dream_postgres/internal/error/failure.{failure, failure_with_no_query}
+import dream_postgres/internal/error/failure.{create_queryless_failure, failure}
 import dream_postgres/internal/pool/connection_state.{
   type Settings, new_settings,
 }
 import dream_postgres/internal/query/driver_executor.{
-  address_fault, checkout_error_reason, connect_failure, connection_end_reason,
-  login_config_fault,
+  address_fault, create_checkout_error_reason, create_connect_failure,
+  create_connection_end_reason, login_config_fault,
 }
 import dream_postgres/internal/recorder/replay.{type Replay}
 import dream_postgres/internal/secrets.{type Secrets, column, secrets, text}
-import dream_postgres/reconnect.{type ReconnectStep, ReconnectStep, full_jitter}
+import dream_postgres/reconnect.{
+  type ReconnectStep, ReconnectStep, get_jitter_delay,
+}
 import dream_postgres/recorder.{type Attachment, type Recorder, PlainPool}
 import dream_postgres/sql_state.{type SqlState, parse_sql_state}
 import gleam/erlang/process.{type Subject}
@@ -321,7 +323,7 @@ pub fn default_config() -> Config {
     recorder: None,
     reconnect_first_delay_milliseconds: 100,
     reconnect_longest_delay_milliseconds: 10_000,
-    reconnect_strategy: full_jitter,
+    reconnect_strategy: get_jitter_delay,
     tls: TlsRequired(
       check: CheckAuthorityAndHost(SystemAuthorities),
       direct: False,
@@ -363,7 +365,7 @@ pub fn password(config: Config, password: String) -> Config {
 }
 
 /// Sets the number of connections of the pool.
-pub fn pool_size(config: Config, pool_size: Int) -> Config {
+pub fn set_pool_size(config: Config, pool_size: Int) -> Config {
   Config(..config, pool_size:)
 }
 
@@ -387,21 +389,21 @@ pub fn pool_size(config: Config, pool_size: Int) -> Config {
 ///   |> query_timeout(NoTimeout)
 /// }
 /// ```
-pub fn query_timeout(config: Config, timeout: QueryTimeout) -> Config {
+pub fn set_query_timeout(config: Config, timeout: QueryTimeout) -> Config {
   Config(..config, query_timeout: timeout)
 }
 
 /// Sets the longest time in milliseconds that a call waits for a free
 /// connection. The default is 5000. A value below 1 is `InvalidConfig` at
 /// `start_pool` and at `supervised_pool`.
-pub fn checkout_timeout(config: Config, milliseconds: Int) -> Config {
+pub fn set_checkout_timeout(config: Config, milliseconds: Int) -> Config {
   Config(..config, checkout_timeout_milliseconds: milliseconds)
 }
 
 /// Sets the longest time in milliseconds of each TCP connect, TLS answer
 /// and TLS handshake of a new connection. The default is 5000. A value
 /// below 1 is `InvalidConfig` at `start_pool` and at `supervised_pool`.
-pub fn connect_timeout(config: Config, milliseconds: Int) -> Config {
+pub fn set_connect_timeout(config: Config, milliseconds: Int) -> Config {
   Config(..config, connect_timeout_milliseconds: milliseconds)
 }
 
@@ -409,7 +411,7 @@ pub fn connect_timeout(config: Config, milliseconds: Int) -> Config {
 /// connection: the TCP connect, TLS and the login together. The default
 /// is 10_000. A value below 1 is `InvalidConfig` at `start_pool` and at
 /// `supervised_pool`.
-pub fn setup_timeout(config: Config, milliseconds: Int) -> Config {
+pub fn set_setup_timeout(config: Config, milliseconds: Int) -> Config {
   Config(..config, setup_timeout_milliseconds: milliseconds)
 }
 
@@ -417,7 +419,7 @@ pub fn setup_timeout(config: Config, milliseconds: Int) -> Config {
 /// timeout. When the cancel takes longer, the pool closes and replaces
 /// the connection. The default is 2000. A value below 1 is
 /// `InvalidConfig` at `start_pool` and at `supervised_pool`.
-pub fn cancel_timeout(config: Config, milliseconds: Int) -> Config {
+pub fn set_cancel_timeout(config: Config, milliseconds: Int) -> Config {
   Config(..config, cancel_timeout_milliseconds: milliseconds)
 }
 
@@ -425,7 +427,7 @@ pub fn cancel_timeout(config: Config, milliseconds: Int) -> Config {
 /// connection that was free and unused for the whole interval. The
 /// default is 30_000. A value below 1 is `InvalidConfig` at `start_pool` and
 /// at `supervised_pool`.
-pub fn health_check_interval(config: Config, milliseconds: Int) -> Config {
+pub fn set_health_check_interval(config: Config, milliseconds: Int) -> Config {
   Config(..config, health_check_interval_milliseconds: milliseconds)
 }
 
@@ -434,7 +436,10 @@ pub fn health_check_interval(config: Config, milliseconds: Int) -> Config {
 /// When the rollback takes longer, the pool replaces the connection. The
 /// default is 5000. A value below 1 is `InvalidConfig` at `start_pool` and at
 /// `supervised_pool`.
-pub fn return_rollback_timeout(config: Config, milliseconds: Int) -> Config {
+pub fn set_return_rollback_timeout(
+  config: Config,
+  milliseconds: Int,
+) -> Config {
   Config(..config, return_rollback_timeout_milliseconds: milliseconds)
 }
 
@@ -443,7 +448,7 @@ pub fn return_rollback_timeout(config: Config, milliseconds: Int) -> Config {
 /// The default is 100 and 10_000. A first delay below 1, or a longest delay
 /// below the first, is `InvalidConfig` at `start_pool` and at
 /// `supervised_pool`, with the fault `InvalidReconnectDelays`.
-pub fn reconnect_delays(
+pub fn set_reconnect_delays(
   config: Config,
   first_delay_milliseconds first: Int,
   longest_delay_milliseconds longest: Int,
@@ -459,7 +464,7 @@ pub fn reconnect_delays(
 /// The function gets the step and gives the wait in milliseconds; the
 /// wait is kept between 0 and the longest delay. The default is
 /// `full_jitter`.
-pub fn reconnect_strategy(
+pub fn set_reconnect_strategy(
   config: Config,
   strategy: fn(ReconnectStep) -> Int,
 ) -> Config {
@@ -517,7 +522,7 @@ pub fn intercept(config: Config, added_interceptor: Interceptor) -> Config {
 ///   |> secret_column("token", text, with: "token-redacted")
 /// }
 /// ```
-pub fn secret_text(
+pub fn add_secret_text(
   config: Config,
   secret: String,
   with replacement: String,
@@ -545,7 +550,7 @@ pub fn secret_text(
 ///   |> secret_column("token", text, with: "token-redacted")
 /// }
 /// ```
-pub fn secret_column(
+pub fn add_secret_column(
   config: Config,
   name: String,
   codec: Codec(a),
@@ -653,7 +658,7 @@ pub fn tls(config: Config, tls: Tls) -> Config {
 ///   |> start_pool
 /// }
 /// ```
-pub fn statement_cache(
+pub fn set_statement_cache(
   config: Config,
   statement_cache: StatementCache,
 ) -> Config {
@@ -712,7 +717,7 @@ pub fn notices(
 ///   |> start_pool
 /// }
 /// ```
-pub fn pool_events(config: Config, subject: Subject(PoolEvent)) -> Config {
+pub fn set_pool_events(config: Config, subject: Subject(PoolEvent)) -> Config {
   Config(..config, pool_events: Some(subject))
 }
 
@@ -757,59 +762,61 @@ pub fn get_connection_settings(config: Config) -> ConnectionSettings {
 
 /// The most connections the pool of the config holds.
 @internal
-pub fn connection_count(config: Config) -> Int {
+pub fn get_connection_count(config: Config) -> Int {
   config.pool_size
 }
 
 /// Refuses a time setting below 1 millisecond, before anything starts. A
 /// query timeout of `NoTimeout` has no time to check.
 @internal
-pub fn check_times(config: Config) -> Result(Nil, Error(PostgresError)) {
-  use <- refuse_query_timeout_below_one(config.query_timeout)
-  use <- refuse_below_one(
+pub fn validate_times(config: Config) -> Result(Nil, Error(PostgresError)) {
+  use <- handle_query_timeout_below_one_refusal(config.query_timeout)
+  use <- handle_below_one_refusal(
     config.checkout_timeout_milliseconds,
     InvalidCheckoutTimeout,
   )
-  use <- refuse_below_one(
+  use <- handle_below_one_refusal(
     config.connect_timeout_milliseconds,
     InvalidConnectTimeout,
   )
-  use <- refuse_below_one(
+  use <- handle_below_one_refusal(
     config.setup_timeout_milliseconds,
     InvalidSetupTimeout,
   )
-  use <- refuse_below_one(
+  use <- handle_below_one_refusal(
     config.cancel_timeout_milliseconds,
     InvalidCancelTimeout,
   )
-  use <- refuse_below_one(
+  use <- handle_below_one_refusal(
     config.health_check_interval_milliseconds,
     InvalidHealthCheckInterval,
   )
-  use <- refuse_below_one(
+  use <- handle_below_one_refusal(
     config.return_rollback_timeout_milliseconds,
     InvalidReturnRollbackTimeout,
   )
-  use <- refuse_reconnect_delays(
+  use <- handle_reconnect_delays_refusal(
     config.reconnect_first_delay_milliseconds,
     config.reconnect_longest_delay_milliseconds,
   )
-  refuse_statement_cache_limit(config.statement_cache)
+  handle_statement_cache_limit_refusal(config.statement_cache)
 }
 
-fn refuse_statement_cache_limit(
+fn handle_statement_cache_limit_refusal(
   statement_cache: StatementCache,
 ) -> Result(Nil, Error(PostgresError)) {
   case statement_cache {
     CacheStatements(limit:) if limit < 1 ->
       Error(
-        failure_with_no_query(InvalidConfig(InvalidStatementCacheLimit(limit:))),
+        create_queryless_failure(
+          InvalidConfig(InvalidStatementCacheLimit(limit:)),
+        ),
       )
     CacheStatements(..) | NoStatementCache -> Ok(Nil)
   }
 }
 
-fn refuse_reconnect_delays(
+fn handle_reconnect_delays_refusal(
   first: Int,
   longest: Int,
   next: fn() -> Result(Nil, Error(PostgresError)),
@@ -817,7 +824,7 @@ fn refuse_reconnect_delays(
   case first < 1 || longest < first {
     True ->
       Error(
-        failure_with_no_query(
+        create_queryless_failure(
           InvalidConfig(InvalidReconnectDelays(first:, longest:)),
         ),
       )
@@ -825,24 +832,24 @@ fn refuse_reconnect_delays(
   }
 }
 
-fn refuse_query_timeout_below_one(
+fn handle_query_timeout_below_one_refusal(
   timeout: QueryTimeout,
   next: fn() -> Result(Nil, Error(PostgresError)),
 ) -> Result(Nil, Error(PostgresError)) {
   case timeout {
     TimeoutAfter(milliseconds:) ->
-      refuse_below_one(milliseconds, InvalidQueryTimeout, next)
+      handle_below_one_refusal(milliseconds, InvalidQueryTimeout, next)
     NoTimeout -> next()
   }
 }
 
-fn refuse_below_one(
+fn handle_below_one_refusal(
   milliseconds: Int,
   fault: fn(Int) -> ConfigFault,
   next: fn() -> Result(Nil, Error(PostgresError)),
 ) -> Result(Nil, Error(PostgresError)) {
   case milliseconds < 1 {
-    True -> Error(failure_with_no_query(InvalidConfig(fault(milliseconds))))
+    True -> Error(create_queryless_failure(InvalidConfig(fault(milliseconds))))
     False -> next()
   }
 }
@@ -865,7 +872,7 @@ pub fn pool_settings(
   new_settings(
     host: config.host,
     port: config.port,
-    query_deadline: request_deadline(config.query_timeout),
+    query_deadline: create_request_deadline(config.query_timeout),
     checkout_timeout_milliseconds: config.checkout_timeout_milliseconds,
     interceptors: config.interceptors,
     lowest_interceptors:,
@@ -878,7 +885,7 @@ pub fn pool_settings(
 /// The deadline that the driver gives each request of a query.
 /// The deadline of the driver for a query timeout.
 @internal
-pub fn request_deadline(timeout: QueryTimeout) -> RequestDeadline {
+pub fn create_request_deadline(timeout: QueryTimeout) -> RequestDeadline {
   case timeout {
     TimeoutAfter(milliseconds:) -> Within(milliseconds:)
     NoTimeout -> Unbounded
@@ -888,26 +895,26 @@ pub fn request_deadline(timeout: QueryTimeout) -> RequestDeadline {
 /// The config of the driver pool for the config, with its settings as the
 /// data of each connection.
 @internal
-pub fn pool_config(
+pub fn create_pool_config(
   config: Config,
   lowest_interceptors: List(Interceptor),
   replay: Option(Replay),
 ) -> Result(PoolConfig(Settings), Error(PostgresError)) {
   pool_settings(config, lowest_interceptors, replay)
-  |> driver_pool_config(config, _)
+  |> create_driver_pool_config(config, _)
 }
 
 /// The config of the driver pool for the config, with `attachment` as the
 /// data of each connection.
 @internal
-pub fn driver_pool_config(
+pub fn create_driver_pool_config(
   config: Config,
   attachment: attachment,
 ) -> Result(PoolConfig(attachment), Error(PostgresError)) {
-  use address <- try(address_of(config))
-  use login_config <- try(login_config_of(config, utf8_text(), []))
+  use address <- try(get_address(config))
+  use login_config <- try(create_login_config(config, utf8_text(), []))
   Ok(pool_settings.PoolConfig(
-    connection: connection_config_of(
+    connection: create_connection_config(
       config,
       address,
       login_config,
@@ -925,14 +932,14 @@ pub fn driver_pool_config(
   ))
 }
 
-fn address_of(config: Config) -> Result(Address, Error(PostgresError)) {
+fn get_address(config: Config) -> Result(Address, Error(PostgresError)) {
   transport.address(config.host, config.port)
   |> map_error(fn(address_error) {
-    failure_with_no_query(error.InvalidConfig(address_fault(address_error)))
+    create_queryless_failure(error.InvalidConfig(address_fault(address_error)))
   })
 }
 
-fn login_config_of(
+fn create_login_config(
   config: Config,
   text: SessionText(text),
   parameters: List(#(String, String)),
@@ -940,18 +947,20 @@ fn login_config_of(
   login_config.new(
     user: config.user,
     database: config.database,
-    password: login_password(config.password),
+    password: get_login_password(config.password),
     parameters:,
     channel_binding: login_config.PreferChannelBinding,
     protocol_version: message.Protocol30,
     text:,
   )
   |> map_error(fn(config_error) {
-    failure_with_no_query(error.InvalidConfig(login_config_fault(config_error)))
+    create_queryless_failure(
+      error.InvalidConfig(login_config_fault(config_error)),
+    )
   })
 }
 
-fn connection_config_of(
+fn create_connection_config(
   config: Config,
   address: Address,
   login_config: login_config.LoginConfig(text),
@@ -970,7 +979,7 @@ fn connection_config_of(
     reconnect: Backoff(
       first_delay_milliseconds: config.reconnect_first_delay_milliseconds,
       longest_delay_milliseconds: config.reconnect_longest_delay_milliseconds,
-      strategy: reconnect_strategy_of(config),
+      strategy: get_reconnect_strategy(config),
     ),
     events: None,
     notifications: None,
@@ -983,16 +992,16 @@ fn connection_config_of(
 /// bytes, for `server_text`: `client_encoding` is `SQL_ASCII`, `options`
 /// are its startup options, and each notice goes to `notices`.
 @internal
-pub fn server_text_connection_config(
+pub fn create_server_text_connection_config(
   config: Config,
   options: String,
   notices: Subject(ServerNotice(BitArray)),
 ) -> Result(ConnectionConfig(BitArray), Error(PostgresError)) {
-  use address <- try(address_of(config))
+  use address <- try(get_address(config))
   use login_config <- try(
-    login_config_of(config, server_encoded_text(), [#("options", options)]),
+    create_login_config(config, server_encoded_text(), [#("options", options)]),
   )
-  Ok(connection_config_of(config, address, login_config, Some(notices)))
+  Ok(create_connection_config(config, address, login_config, Some(notices)))
 }
 
 /// The TLS setting of the driver for the TLS of the config.
@@ -1068,7 +1077,7 @@ pub fn server_notice(report: ServerReport(text)) -> ServerNotice(text) {
     other_fields:,
   ) = report
   ServerNotice(
-    severity: severity_from_string(severity),
+    severity: parse_severity(severity),
     sql_state: parse_sql_state(code),
     message:,
     detail:,
@@ -1103,7 +1112,7 @@ pub fn pool_event(
     pool_event.MemberDisconnected(slot:, error: end) ->
       Disconnected(
         slot:,
-        reason: failure(None, None, connection_end_reason(end, identity)),
+        reason: failure(None, None, create_connection_end_reason(end, identity)),
       )
     pool_event.MemberReconnected(slot:) -> Reconnected(slot:)
     pool_event.MemberConnectFailed(slot:, error: connect_error) ->
@@ -1112,7 +1121,7 @@ pub fn pool_event(
         error: failure(
           None,
           None,
-          error.ConnectFailed(connect_failure(connect_error, host, port)),
+          error.ConnectFailed(create_connect_failure(connect_error, host, port)),
         ),
       )
     pool_event.MemberReplacing(slot:) -> Replacing(slot:)
@@ -1124,13 +1133,13 @@ pub fn pool_event(
       Refused(error: failure(
         None,
         None,
-        checkout_error_reason(hold_error, host, port),
+        create_checkout_error_reason(hold_error, host, port),
       ))
     pool_event.PoolStopping -> Stopping
   }
 }
 
-fn reconnect_strategy_of(config: Config) -> fn(BackoffStep) -> Int {
+fn get_reconnect_strategy(config: Config) -> fn(BackoffStep) -> Int {
   fn(step: BackoffStep) {
     config.reconnect_strategy(ReconnectStep(
       attempt: step.attempt,
@@ -1140,7 +1149,7 @@ fn reconnect_strategy_of(config: Config) -> fn(BackoffStep) -> Int {
   }
 }
 
-fn login_password(password: Option(String)) -> login_config.Password {
+fn get_login_password(password: Option(String)) -> login_config.Password {
   case password {
     Some(text) -> login_config.password(text)
     None -> login_config.no_password()
@@ -1151,7 +1160,7 @@ fn login_password(password: Option(String)) -> login_config.Password {
 /// URL does not give keeps the default, except the database: with no
 /// database, the database is the user, as in libpq.
 @internal
-pub fn config_with_url_parts(
+pub fn apply_url_parts(
   host host: Option(String),
   port port: Option(Int),
   user user: Option(String),

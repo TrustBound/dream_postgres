@@ -15,7 +15,7 @@ import dream_postgres/internal/driver/message.{
 }
 import dream_postgres/internal/driver/query/step.{
   type Failure, type Outcome, type SimpleQueryFailure, SimpleQueryFailure,
-  failure_report,
+  create_failure_report,
 }
 import gleam/option.{type Option, None, or}
 
@@ -76,11 +76,11 @@ pub fn track(
 /// ## Returns
 ///
 /// The tracker after the step, as `track` gives it.
-pub fn track_step(
+pub fn apply_step(
   tracker: TransactionTracker(text),
   outcome: Outcome(value, Failure(text), text),
 ) -> TransactionTracker(text) {
-  track(tracker, outcome.status, step_error(outcome.result))
+  track(tracker, outcome.status, handle_error(outcome.result))
 }
 
 /// Updates the tracker from the outcome of a simple query step.
@@ -93,11 +93,11 @@ pub fn track_step(
 /// ## Returns
 ///
 /// The tracker after the step, as `track` gives it.
-pub fn track_simple_query(
+pub fn apply_simple_query(
   tracker: TransactionTracker(text),
   outcome: Outcome(value, SimpleQueryFailure(text), text),
 ) -> TransactionTracker(text) {
-  track(tracker, outcome.status, simple_query_error(outcome.result))
+  track(tracker, outcome.status, create_simple_query_error(outcome.result))
 }
 
 /// The transaction status of the last step.
@@ -109,7 +109,7 @@ pub fn track_simple_query(
 /// ## Returns
 ///
 /// The status of the last ReadyForQuery, or `Idle` before any step.
-pub fn transaction_status(
+pub fn get_transaction_status(
   tracker: TransactionTracker(text),
 ) -> TransactionStatus {
   tracker.status
@@ -126,26 +126,26 @@ pub fn transaction_status(
 /// - `Some(report)`: the transaction is failed, and this error aborted it
 /// - `None`: the transaction is not failed, or no tracked step saw the
 ///   error that aborted it
-pub fn aborting_error(
+pub fn create_aborting_error(
   tracker: TransactionTracker(text),
 ) -> Option(ServerReport(text)) {
   tracker.aborting_error
 }
 
-fn step_error(
+fn handle_error(
   step_result: Result(value, Failure(text)),
 ) -> Option(ServerReport(text)) {
   case step_result {
     Ok(_) -> None
-    Error(failure) -> failure_report(failure)
+    Error(failure) -> create_failure_report(failure)
   }
 }
 
-fn simple_query_error(
+fn create_simple_query_error(
   simple_query_result: Result(value, SimpleQueryFailure(text)),
 ) -> Option(ServerReport(text)) {
   case simple_query_result {
     Ok(_) -> None
-    Error(SimpleQueryFailure(failure:, ..)) -> failure_report(failure)
+    Error(SimpleQueryFailure(failure:, ..)) -> create_failure_report(failure)
   }
 }

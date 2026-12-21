@@ -50,7 +50,7 @@ fn server_tests(server: Server) {
       let test_login = plain("dream_trust", "")
 
       // Act
-      let outcome = log_in(server, test_login)
+      let outcome = log_in(test_login, server)
 
       // Assert
       outcome
@@ -65,7 +65,7 @@ fn server_tests(server: Server) {
       let test_login = plain("dream_cleartext", "dream")
 
       // Act
-      let outcome = log_in(server, test_login)
+      let outcome = log_in(test_login, server)
 
       // Assert
       outcome
@@ -80,7 +80,7 @@ fn server_tests(server: Server) {
       let test_login = plain("dream_md5", "dream")
 
       // Act
-      let outcome = log_in(server, test_login)
+      let outcome = log_in(test_login, server)
 
       // Assert
       outcome
@@ -95,7 +95,7 @@ fn server_tests(server: Server) {
       let test_login = plain("dream", "dream")
 
       // Act
-      let outcome = log_in(server, test_login)
+      let outcome = log_in(test_login, server)
 
       // Assert
       outcome
@@ -110,7 +110,7 @@ fn server_tests(server: Server) {
       let test_login = over_tls("dream", DisableChannelBinding)
 
       // Act
-      let outcome = log_in(server, test_login)
+      let outcome = log_in(test_login, server)
 
       // Assert
       outcome
@@ -125,7 +125,7 @@ fn server_tests(server: Server) {
       let test_login = over_tls("dream_tls", RequireChannelBinding)
 
       // Act
-      let outcome = log_in(server, test_login)
+      let outcome = log_in(test_login, server)
 
       // Assert
       outcome
@@ -140,7 +140,7 @@ fn server_tests(server: Server) {
       let test_login = plain("dream", "dream")
 
       // Act
-      let outcome = log_in_with_nonce(server, test_login, <<0:size(4944)>>)
+      let outcome = log_in_with_nonce(test_login, <<0:size(4944)>>, server)
 
       // Assert
       outcome
@@ -155,7 +155,7 @@ fn server_tests(server: Server) {
       let test_login = over_tls("dream_tls", RequireChannelBinding)
 
       // Act
-      let outcome = log_in_with_nonce(server, test_login, <<0:size(4944)>>)
+      let outcome = log_in_with_nonce(test_login, <<0:size(4944)>>, server)
 
       // Assert
       outcome
@@ -170,7 +170,7 @@ fn server_tests(server: Server) {
       let test_login = plain("dream", "wrong")
 
       // Act
-      let outcome = log_in(server, test_login)
+      let outcome = log_in(test_login, server)
 
       // Assert
       outcome
@@ -185,7 +185,7 @@ fn server_tests(server: Server) {
       let test_login = plain("dream_md5", "wrong")
 
       // Act
-      let outcome = log_in(server, test_login)
+      let outcome = log_in(test_login, server)
 
       // Assert
       outcome
@@ -200,7 +200,7 @@ fn server_tests(server: Server) {
       let test_login = plain("dream_tls", "dream")
 
       // Act
-      let outcome = log_in(server, test_login)
+      let outcome = log_in(test_login, server)
 
       // Assert
       outcome
@@ -227,7 +227,7 @@ fn protocol_test(server: Server) {
       TestLogin(..plain("dream_trust", ""), protocol_version: Protocol32)
 
     // Act
-    let outcome = log_in(server, test_login)
+    let outcome = log_in(test_login, server)
 
     // Assert
     outcome

@@ -2,7 +2,7 @@
 
 import dream_postgres/internal/driver/login.{
   type ClientNonce, type LoginMessage, type LoginStartError, type LoginState,
-  client_nonce, start,
+  get_client_nonce, start,
 }
 import dream_postgres/internal/driver/login/login_config.{type LoginConfig}
 import dream_test/types.{
@@ -38,7 +38,7 @@ pub fn extract_login_start(
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(config) ->
-      start_with_nonce(config, client_nonce(nonce), certificate_file)
+      start_with_nonce(config, get_client_nonce(nonce), certificate_file)
   }
 }
 

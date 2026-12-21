@@ -4,8 +4,8 @@
 //// joins both lists here.
 
 import dream_postgres/internal/driver/fixed_statement.{
-  built_in_types_load, health_check, prepare_and_run_messages, query_message,
-  rollback, type_lookup,
+  built_in_types_load, format_query_message, get_prepare_and_run_messages,
+  health_check, rollback, type_lookup,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -34,7 +34,7 @@ pub fn tests() -> TestSuite {
       ]
 
       // Act
-      let messages = map(statements, query_message)
+      let messages = map(statements, format_query_message)
 
       // Assert
       messages
@@ -54,7 +54,7 @@ pub fn tests() -> TestSuite {
         let statements = [built_in_types_load, health_check, rollback]
 
         // Act
-        let messages = map(statements, prepare_and_run_messages(_, []))
+        let messages = map(statements, get_prepare_and_run_messages(_, []))
 
         // Assert
         messages
@@ -81,7 +81,7 @@ pub fn tests() -> TestSuite {
       let type_id = 287_145
 
       // Act
-      let messages = prepare_and_run_messages(type_lookup, [type_id])
+      let messages = get_prepare_and_run_messages(type_lookup, [type_id])
 
       // Assert
       messages

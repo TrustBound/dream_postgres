@@ -1,8 +1,10 @@
 //// The reconnect backoff of the config: the default strategy, and a
 //// strategy the app gives.
 
-import dream_postgres/config.{pool_size, reconnect_delays, reconnect_strategy}
-import dream_postgres/reconnect.{ReconnectStep, full_jitter}
+import dream_postgres/config.{
+  set_pool_size, set_reconnect_delays, set_reconnect_strategy,
+}
+import dream_postgres/reconnect.{ReconnectStep, get_jitter_delay}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
@@ -22,7 +24,7 @@ pub fn tests() -> TestSuite {
           capped_delay_milliseconds: 0,
           previous_wait_milliseconds: 0,
         )
-        |> full_jitter
+        |> get_jitter_delay
 
       // Assert
       actual_value
@@ -37,12 +39,12 @@ pub fn tests() -> TestSuite {
       // Act
       let actual_value =
         server_pools.config(free_port())
-        |> pool_size(1)
-        |> reconnect_delays(
+        |> set_pool_size(1)
+        |> set_reconnect_delays(
           first_delay_milliseconds: 5,
           longest_delay_milliseconds: 40,
         )
-        |> reconnect_strategy(fn(step) {
+        |> set_reconnect_strategy(fn(step) {
           send(steps, step)
           0
         })

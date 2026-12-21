@@ -328,7 +328,7 @@ pub type EncodeError {
 
 /// The report with each text of the session made a `String` by
 /// `read_text`.
-pub fn report_with_string_texts(
+pub fn get_report_with_string_texts(
   report: ServerReport(text),
   read_text: fn(text) -> String,
 ) -> ServerReport(String) {
@@ -352,11 +352,11 @@ pub fn report_with_string_texts(
     file: read_optional(report.file),
     line: report.line,
     routine: read_optional(report.routine),
-    other_fields: list.map(report.other_fields, read_field(_, read_text)),
+    other_fields: list.map(report.other_fields, parse_field(_, read_text)),
   )
 }
 
-fn read_field(
+fn parse_field(
   field: #(Int, text),
   read_text: fn(text) -> String,
 ) -> #(Int, String) {

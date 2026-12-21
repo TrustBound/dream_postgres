@@ -2,7 +2,9 @@
 //// stop.
 
 import dream_postgres/internal/driver/catalog
-import dream_postgres/internal/driver/pool/checkouts.{refuse_waiters, settle}
+import dream_postgres/internal/driver/pool/checkouts.{
+  handle_waiters_refusal, settle,
+}
 import dream_postgres/internal/driver/pool/pool_event.{PoolStopping}
 import dream_postgres/internal/driver/pool/pool_failure.{PoolStopped}
 import dream_postgres/internal/driver/pool/pool_message.{
@@ -52,7 +54,7 @@ pub fn drain(
     phase: Draining,
     stop_replies: append(replies, state.stop_replies),
   )
-  |> refuse_waiters(PoolStopped)
+  |> handle_waiters_refusal(PoolStopped)
 }
 
 /// The exit of the members' supervisor or of the catalog ends the pool
@@ -78,7 +80,7 @@ pub fn shut_down(
   let monitor = process.monitor(state.supervisor)
   send_abnormal_exit(state.supervisor, create("shutdown"))
   new_selector()
-  |> select_specific_monitor(monitor, ignore_down)
+  |> select_specific_monitor(monitor, handle_untracked_down)
   |> selector_receive_forever
   catalog.stop(state.catalog)
   each(state.stop_replies, send(_, Nil))
@@ -104,6 +106,6 @@ fn stop_with_error(
   stop_abnormal(reason)
 }
 
-fn ignore_down(_down: Down) -> Nil {
+fn handle_untracked_down(_down: Down) -> Nil {
   Nil
 }

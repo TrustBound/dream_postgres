@@ -22,6 +22,6 @@ pub fn extract_receive_result(
 ) -> MatchResult(Result(BitArray, ReceiveError)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(connection) -> MatchOk(receive(connection, timeout))
+    MatchOk(connection) -> MatchOk(receive(timeout, connection))
   }
 }

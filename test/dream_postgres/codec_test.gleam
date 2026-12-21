@@ -70,7 +70,7 @@ pub fn tests() -> TestSuite {
         let subject = nullable(codec.text)
 
         // Act
-        let gleam_type = codec_type.gleam_type(codec_to_hidden(subject))
+        let gleam_type = codec_type.get_gleam_type(codec_to_hidden(subject))
 
         // Assert
         gleam_type

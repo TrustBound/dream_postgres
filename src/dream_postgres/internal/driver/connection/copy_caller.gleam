@@ -2,14 +2,14 @@
 //// process keeps the socket.
 
 import dream_postgres/internal/driver/connection/call.{
-  type Connection, call, call_failure, request_message,
+  type Connection, call, handle_call_error, request_message,
 }
 import dream_postgres/internal/driver/connection/copy_exchange.{
   type CopyDone, type CopyEnding, type CopyFault, type CopyNotice, type CopyPush,
   type CopyStartError, AbandonCopy, CallerLeft, CompleteCopy, CopyDone,
   CopyFaultFailed, CopyFaultNotStarted, CopyFaultRefused, Finish, PushedEnd,
-  PushedRow, RowTaken, StartEnded, StartRefused, StartUnencodable, close_pushes,
-  open_pushes, receive_end, receive_push,
+  PushedRow, RowTaken, StartEnded, StartRefused, StartUnencodable, handle_end,
+  handle_push, start_pushes, stop_pushes,
 }
 import dream_postgres/internal/driver/connection/process_message.{
   CopyNotice, CopyRequest, SendChunk,
@@ -21,7 +21,7 @@ import dream_postgres/internal/driver/connection/request_failure.{
   RefusedNotConnected, RefusedWithFailure,
 }
 import dream_postgres/internal/driver/connection/statement.{
-  type Statement, recorded_text,
+  type Statement, set_recorded_text,
 }
 import dream_postgres/internal/driver/connection/tracing.{copy_ending, traced}
 import dream_postgres/internal/driver/deadline.{type RequestDeadline, extend}
@@ -86,25 +86,26 @@ pub opaque type CopySender(text) {
 /// - `Error(CopyFailed(failure))`: the deadline passed, or the request
 ///   failed on its connection
 pub fn copy_from(
-  connection: Connection(text),
   statement: Statement(text),
   deadline: RequestDeadline,
-  produce: fn(CopySender(text)) -> Result(Nil, reason),
+  connection: Connection(text),
+  run produce: fn(CopySender(text)) -> Result(Nil, reason),
 ) -> Result(Int, CopyError(reason, text)) {
   {
     use <-
       traced(
-        connection,
         statement,
-        recorded_text(statement, connection.session_text),
+        set_recorded_text(statement, connection.session_text),
         _,
-        copy_ending,
+        connection,
+        run: copy_ending,
       )
-    use sender <- with_sender(connection, deadline)
+    use sender <- run_with_sender(deadline, connection)
     use Nil <- try(start_copy(sender, CopyFrom, statement.sql, deadline))
     case produce(sender) {
-      Ok(Nil) -> end_copy(sender, CompleteCopy)
-      Error(reason) -> end_copy(sender, AbandonCopy) |> abandoned(reason)
+      Ok(Nil) -> stop_copy_session(sender, CompleteCopy)
+      Error(reason) ->
+        stop_copy_session(sender, AbandonCopy) |> abandoned(reason)
     }
   }
   |> result.map(fn(done) { done.value })
@@ -131,11 +132,11 @@ pub fn copy_from(
 ///
 /// After an error the server takes no more data: give `Error` from
 /// `produce`.
-pub fn send_chunk(
+pub fn run_chunk_write(
   sender: CopySender(text),
   chunk: BitArray,
 ) -> Result(Nil, ChunkError(text)) {
-  call(sender.connection, SendChunk(sender.id, chunk, _), sender.wait)
+  call(SendChunk(sender.id, chunk, _), sender.wait, sender.connection)
   |> map_error(ChunkFailed)
   |> result.flatten
 }
@@ -177,44 +178,44 @@ pub fn send_chunk(
 /// - `Error(CopyFailed(failure))`: the deadline passed, or the request
 ///   failed on its connection
 pub fn copy_to(
-  connection: Connection(text),
   statement: Statement(text),
   deadline: RequestDeadline,
   initial: value,
-  fold: fn(value, BitArray) -> Result(value, reason),
+  connection: Connection(text),
+  run fold: fn(value, BitArray) -> Result(value, reason),
 ) -> Result(value, CopyError(reason, text)) {
   {
     use <-
       traced(
-        connection,
         statement,
-        recorded_text(statement, connection.session_text),
+        set_recorded_text(statement, connection.session_text),
         _,
-        copy_ending,
+        connection,
+        run: copy_ending,
       )
-    use sender <- with_sender(connection, deadline)
+    use sender <- run_with_sender(deadline, connection)
     use Nil <- try(start_copy(sender, CopyTo, statement.sql, deadline))
-    read_rows(sender, initial, fold)
+    parse_rows(sender, initial, fold)
   }
   |> result.map(fn(done) { done.value })
 }
 
 /// Runs `copy` with a new sender, and turns the sender's pushes off after
 /// it, on every path, so no push stays in the caller's mailbox.
-fn with_sender(
-  connection: Connection(text),
+fn run_with_sender(
   deadline: RequestDeadline,
-  copy: fn(CopySender(text)) -> Result(value, CopyError(reason, text)),
+  connection: Connection(text),
+  run copy: fn(CopySender(text)) -> Result(value, CopyError(reason, text)),
 ) -> Result(value, CopyError(reason, text)) {
   let sender =
     CopySender(
       connection:,
       id: new(),
       wait: extend(deadline, by: connection.reply_margin_milliseconds),
-      pushes: open_pushes(connection.pid),
+      pushes: start_pushes(connection.pid),
     )
   let copied = copy(sender)
-  close_pushes(sender.pushes)
+  stop_pushes(sender.pushes)
   copied
 }
 
@@ -226,16 +227,16 @@ fn start_copy(
 ) -> Result(Nil, CopyError(reason, text)) {
   let caller = self()
   call(
-    sender.connection,
     request_message(
       CopyRequest(sender.id, direction, sql, caller, sender.pushes, _),
       deadline,
       _,
     ),
     extend(deadline, by: sender.connection.reply_margin_milliseconds),
+    sender.connection,
   )
   |> copy_started
-  |> map_error(leave_copy(sender, _))
+  |> map_error(stop_copy_stream(sender, _))
 }
 
 fn copy_started(
@@ -273,17 +274,17 @@ fn notify(sender: CopySender(text), notice: CopyNotice) -> Nil {
 /// Waits for the next push of the COPY of `sender`. The wait ends with a
 /// push, with the end of the connection process, or after the wait of the
 /// sender.
-fn next_push(
+fn get_next_push(
   sender: CopySender(text),
 ) -> Result(CopyPush(text), CopyError(reason, text)) {
-  receive_push(sender.pushes, sender.wait)
-  |> map_error(call_failure)
+  handle_push(sender.pushes, sender.wait)
+  |> map_error(handle_call_error)
   |> map_error(CopyFailed)
 }
 
 /// The caller stops: the connection process ends the COPY, if it still
 /// runs, and drops its end.
-fn leave_copy(
+fn stop_copy_stream(
   sender: CopySender(text),
   error: CopyError(reason, text),
 ) -> CopyError(reason, text) {
@@ -292,23 +293,23 @@ fn leave_copy(
 }
 
 /// Folds each row that the process pushes, up to the end of the COPY.
-fn read_rows(
+fn parse_rows(
   sender: CopySender(text),
   accumulator: value,
   fold: fn(value, BitArray) -> Result(value, reason),
 ) -> Result(CopyDone(value), CopyError(reason, text)) {
-  case next_push(sender) {
-    Ok(PushedRow(row:)) -> fold_row(sender, fold(accumulator, row), fold)
+  case get_next_push(sender) {
+    Ok(PushedRow(row:)) -> apply_fold(sender, fold(accumulator, row), fold)
     Ok(PushedEnd(result:, warning_code:)) ->
-      take_end(sender, result)
+      parse_end(sender, result)
       |> result.replace(CopyDone(accumulator, warning_code))
-    Error(error) -> Error(leave_copy(sender, error))
+    Error(error) -> Error(stop_copy_stream(sender, error))
   }
 }
 
 /// A fold that took its row tells the process, which reads the next row
 /// only then. A fold that failed ends the COPY.
-fn fold_row(
+fn apply_fold(
   sender: CopySender(text),
   folded: Result(value, reason),
   fold: fn(value, BitArray) -> Result(value, reason),
@@ -316,15 +317,15 @@ fn fold_row(
   case folded {
     Ok(accumulator) -> {
       notify(sender, RowTaken)
-      read_rows(sender, accumulator, fold)
+      parse_rows(sender, accumulator, fold)
     }
-    Error(reason) -> end_copy(sender, AbandonCopy) |> abandoned(reason)
+    Error(reason) -> stop_copy_session(sender, AbandonCopy) |> abandoned(reason)
   }
 }
 
 /// The caller of a `COPY ... TO STDOUT` has the end: it finishes its side,
 /// so the connection serves the next request.
-fn take_end(
+fn parse_end(
   sender: CopySender(text),
   ended: Result(Int, CopyFault(text)),
 ) -> Result(Int, CopyError(reason, text)) {
@@ -352,17 +353,17 @@ fn abandoned(
 /// Ends the caller's side of the COPY, and waits for the end that the
 /// process pushes. The wait ends with the end, with the end of the
 /// connection process, or after the wait of the sender.
-fn end_copy(
+fn stop_copy_session(
   sender: CopySender(text),
   ending: CopyEnding,
 ) -> Result(CopyDone(Int), CopyError(reason, text)) {
   notify(sender, Finish(ending))
-  case receive_end(sender.pushes, sender.wait) {
+  case handle_end(sender.pushes, sender.wait) {
     Ok(#(ended, warning_code)) ->
       ended
       |> result.map(CopyDone(_, warning_code))
       |> map_error(copy_fault_error)
     Error(failure) ->
-      Error(leave_copy(sender, CopyFailed(call_failure(failure))))
+      Error(stop_copy_stream(sender, CopyFailed(handle_call_error(failure))))
   }
 }

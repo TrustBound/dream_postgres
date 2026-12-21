@@ -42,7 +42,7 @@ import dream_postgres/internal/driver/connection/event.{
   ServerStoppedReading, SetupExited, SocketFailed, TransportRefused,
 } as connection_event
 import dream_postgres/internal/driver/connection/extended_query.{
-  describe_current, prepare, run,
+  load_current_type, prepare, run,
 }
 import dream_postgres/internal/driver/connection/outcome.{
   type Violation, UndecodableMessage,
@@ -61,7 +61,7 @@ import dream_postgres/internal/driver/connection/request_failure.{
   SimpleQueryUnencodable,
 } as connection_request_failure
 import dream_postgres/internal/driver/connection/statement.{
-  type Statement, named, span_text,
+  type Statement, named, set_span_text,
 } as connection_statement
 import dream_postgres/internal/driver/deadline.{type RequestDeadline}
 import dream_postgres/internal/driver/listener.{
@@ -81,7 +81,7 @@ import dream_postgres/internal/driver/login.{
 import dream_postgres/internal/driver/login/login_config.{type ConfigError}
 import dream_postgres/internal/driver/message.{
   type BackendMessage, type EncodeError, type ProtocolError, type ServerReport,
-  report_with_string_texts,
+  get_report_with_string_texts,
 }
 import dream_postgres/internal/driver/pool/pool_failure.{
   type HoldError, type StartError, HoldDeadlinePassed, InvalidSize, NoDatabase,
@@ -100,13 +100,13 @@ import dream_postgres/internal/driver/transport.{
   SendFailed, ServerRefusedTls, SocketClosed,
 }
 import dream_postgres/internal/query/query_end.{
-  from_deadline, next_call_deadline,
+  get_from_deadline, get_next_call_deadline,
 }
 import dream_postgres/internal/query/runner.{
   type Executor, type RunFailure, Executor, RunFailed, StatementChanged,
 }
 import dream_postgres/internal/secrets.{type Secrets}
-import dream_postgres/posix.{type Posix, posix_codes, posix_name}
+import dream_postgres/posix.{type Posix, get_codes, get_name}
 import gleam/erlang/process.{type ExitReason, Abnormal, Killed, Normal}
 import gleam/function.{identity}
 import gleam/list.{find}
@@ -128,39 +128,43 @@ pub type Endpoint {
 /// until the server answers. The name of a query goes to the driver with
 /// its SQL, so the span of the statement carries it.
 pub fn executor(
-  connection: Connection(String),
   catalog: Catalog,
   endpoint: Endpoint,
   secrets: Secrets,
   deadline: RequestDeadline,
+  connection: Connection(String),
 ) -> Executor {
-  let query_end = from_deadline(deadline)
+  let query_end = get_from_deadline(deadline)
   Executor(
     prepare: fn(sql, name) {
-      use call_deadline <- try(next_call_deadline(query_end))
-      prepare(connection, statement(sql, name, secrets), call_deadline)
-      |> map_error(prepare_error_reason(_, endpoint, identity))
+      use call_deadline <- try(get_next_call_deadline(query_end))
+      prepare(statement(sql, name, secrets), call_deadline, connection)
+      |> map_error(create_prepare_error_reason(_, endpoint, identity))
     },
     describe_current: fn(sql, name) {
-      use call_deadline <- try(next_call_deadline(query_end))
-      describe_current(connection, statement(sql, name, secrets), call_deadline)
-      |> map_error(prepare_error_reason(_, endpoint, identity))
+      use call_deadline <- try(get_next_call_deadline(query_end))
+      load_current_type(
+        statement(sql, name, secrets),
+        call_deadline,
+        connection,
+      )
+      |> map_error(create_prepare_error_reason(_, endpoint, identity))
     },
     describe_type: fn(type_id) {
-      use call_deadline <- try(next_call_deadline(query_end))
-      catalog.describe(catalog, connection, type_id, call_deadline)
-      |> map_error(catalog_error_reason(_, endpoint))
+      use call_deadline <- try(get_next_call_deadline(query_end))
+      catalog.describe(catalog, type_id, call_deadline, connection)
+      |> map_error(create_catalog_error_reason(_, endpoint))
     },
     run: fn(sql, name, parameters, result_formats) {
       use call_deadline <- try(
-        next_call_deadline(query_end) |> map_error(RunFailed),
+        get_next_call_deadline(query_end) |> map_error(RunFailed),
       )
       run(
-        connection,
         statement(sql, name, secrets),
         parameters,
         result_formats,
         call_deadline,
+        connection,
       )
       |> map(fn(outcome) { outcome.result })
       |> map_error(run_failure(_, endpoint))
@@ -180,7 +184,7 @@ pub fn statement(
 ) -> Statement(String) {
   let spanned =
     connection_statement.statement(sql)
-    |> span_text(text: secrets.replace_text(secrets, sql))
+    |> set_span_text(text: secrets.apply_text_replacements(secrets, sql))
   case name {
     Some(name) -> named(spanned, name)
     None -> spanned
@@ -205,7 +209,7 @@ pub fn run_failure(
 
 /// The client reason of a request that failed on its connection.
 @internal
-pub fn request_failure_reason(
+pub fn create_request_failure_reason(
   failure: RequestFailure(text),
   read_text: fn(text) -> String,
 ) -> Reason {
@@ -213,39 +217,40 @@ pub fn request_failure_reason(
     connection_request_failure.ConnectionProcessDown ->
       error.ConnectionProcessDown
     DeadlinePassed(cancelled:) -> QueryTimeout(stopped_on_server: cancelled)
-    ConnectionEnded(end:) -> connection_end_reason(end, read_text)
+    ConnectionEnded(end:) -> create_connection_end_reason(end, read_text)
   }
 }
 
 /// The client reason of a connection that ended.
 @internal
-pub fn connection_end_reason(
+pub fn create_connection_end_reason(
   end: ConnectionEnd(text),
   read_text: fn(text) -> String,
 ) -> Reason {
   case end {
     connection_event.ConnectionLost(reason:) ->
       error.ConnectionLost(loss_reason(reason))
-    ServerEndedConnection(report:) -> Server(server_error(report, read_text))
-    ProtocolViolation(violation:) -> violation_reason(violation)
+    ServerEndedConnection(report:) ->
+      Server(create_server_error(report, read_text))
+    ProtocolViolation(violation:) -> create_violation_reason(violation)
   }
 }
 
 /// The client reason of a failed `prepare`.
 @internal
-pub fn prepare_error_reason(
+pub fn create_prepare_error_reason(
   prepare_error: PrepareError(text),
   endpoint: Endpoint,
   read_text: fn(text) -> String,
 ) -> Reason {
   case prepare_error {
-    PrepareFailed(failure:) -> request_failure_reason(failure, read_text)
+    PrepareFailed(failure:) -> create_request_failure_reason(failure, read_text)
     PrepareNotConnected(error: connect_error) ->
-      not_connected_reason(connect_error, endpoint, read_text)
+      create_not_connected_reason(connect_error, endpoint, read_text)
     PrepareUnencodable(error: encode_error) ->
       RequestNotWritable(request_fault(encode_error))
     PrepareRefused(report:, transaction_status: _) ->
-      Server(server_error(report, read_text))
+      Server(create_server_error(report, read_text))
   }
 }
 
@@ -257,9 +262,9 @@ pub fn run_error_reason(
 ) -> Reason {
   case run_error {
     connection_request_failure.RunFailed(failure:) ->
-      request_failure_reason(failure, identity)
+      create_request_failure_reason(failure, identity)
     RunNotConnected(error: connect_error) ->
-      not_connected_reason(connect_error, endpoint, identity)
+      create_not_connected_reason(connect_error, endpoint, identity)
     RunUnencodable(error: encode_error) ->
       RequestNotWritable(request_fault(encode_error))
     RunRefused(report:, transaction_status: _) ->
@@ -271,15 +276,15 @@ pub fn run_error_reason(
 
 /// The client reason of a failed `run_simple_query`.
 @internal
-pub fn simple_query_error_reason(
+pub fn create_simple_query_error_reason(
   simple_query_error: SimpleQueryError(String),
   endpoint: Endpoint,
 ) -> Reason {
   case simple_query_error {
     SimpleQueryRequestFailed(failure:) ->
-      request_failure_reason(failure, identity)
+      create_request_failure_reason(failure, identity)
     SimpleQueryNotConnected(error: connect_error) ->
-      not_connected_reason(connect_error, endpoint, identity)
+      create_not_connected_reason(connect_error, endpoint, identity)
     SimpleQueryUnencodable(error: encode_error) ->
       RequestNotWritable(request_fault(encode_error))
     SimpleQueryRefused(report:, transaction_status: _) ->
@@ -304,9 +309,9 @@ pub fn copy_error_reason(
 ) -> Reason {
   case copy_error {
     AppFailed(reason:) -> reason
-    CopyFailed(failure:) -> request_failure_reason(failure, identity)
+    CopyFailed(failure:) -> create_request_failure_reason(failure, identity)
     CopyNotConnected(error: connect_error) ->
-      not_connected_reason(connect_error, endpoint, identity)
+      create_not_connected_reason(connect_error, endpoint, identity)
     CopyUnencodable(error: encode_error) ->
       RequestNotWritable(request_fault(encode_error))
     CopyRefused(report:, transaction_status: _) ->
@@ -318,9 +323,9 @@ pub fn copy_error_reason(
 
 /// The client reason of a chunk that the COPY did not take.
 @internal
-pub fn chunk_error_reason(chunk_error: ChunkError(String)) -> Reason {
+pub fn create_chunk_error_reason(chunk_error: ChunkError(String)) -> Reason {
   case chunk_error {
-    ChunkFailed(failure:) -> request_failure_reason(failure, identity)
+    ChunkFailed(failure:) -> create_request_failure_reason(failure, identity)
     ChunkCopyNotRunning -> CopyNotRunning
     ChunkRefused(report:, transaction_status: _) ->
       Server(report_to_server_error(report))
@@ -330,7 +335,7 @@ pub fn chunk_error_reason(chunk_error: ChunkError(String)) -> Reason {
 /// The client reason of a state question that the connection process did
 /// not answer.
 @internal
-pub fn connection_state_error_reason(
+pub fn create_connection_state_error_reason(
   state_error: ConnectionStateError,
 ) -> Reason {
   case state_error {
@@ -341,14 +346,15 @@ pub fn connection_state_error_reason(
 
 /// The client reason of a failed catalog query.
 @internal
-pub fn fixed_statement_error_reason(
+pub fn create_fixed_statement_error_reason(
   fixed_statement_error: FixedStatementError(String),
   endpoint: Endpoint,
 ) -> Reason {
   case fixed_statement_error {
-    FixedStatementFailed(failure:) -> request_failure_reason(failure, identity)
+    FixedStatementFailed(failure:) ->
+      create_request_failure_reason(failure, identity)
     FixedStatementNotConnected(error: connect_error) ->
-      not_connected_reason(connect_error, endpoint, identity)
+      create_not_connected_reason(connect_error, endpoint, identity)
     FixedStatementRefused(report:, transaction_status: _) ->
       Server(report_to_server_error(report))
     FixedStatementAnswerUnexpected -> UnreadableCatalog(UnexpectedCatalogAnswer)
@@ -358,14 +364,14 @@ pub fn fixed_statement_error_reason(
 /// The client reason of a catalog error. A catalog query that failed on
 /// the connection gives the reason of its run error.
 @internal
-pub fn catalog_error_reason(
+pub fn create_catalog_error_reason(
   catalog_error: CatalogError,
   endpoint: Endpoint,
 ) -> Reason {
   case catalog_error {
     catalog.UnknownType(type_id:) -> UnknownType(type_id:)
     catalog.LoadFailed(error: fixed_statement_error) ->
-      fixed_statement_error_reason(fixed_statement_error, endpoint)
+      create_fixed_statement_error_reason(fixed_statement_error, endpoint)
     catalog.UnreadableCatalog(error: row_error) ->
       UnreadableCatalog(catalog_fault(row_error))
     catalog.CatalogProcessDown -> CatalogProcessDown
@@ -377,7 +383,7 @@ pub fn catalog_error_reason(
 /// The client reason of a checkout that gave no connection. `host` and
 /// `port` are the server of the pool, for a connect error.
 @internal
-pub fn checkout_error_reason(
+pub fn create_checkout_error_reason(
   checkout_error: HoldError,
   host: String,
   port: Int,
@@ -385,7 +391,7 @@ pub fn checkout_error_reason(
   case checkout_error {
     HoldDeadlinePassed -> NoConnection
     pool_failure.ConnectFailed(error: connect_error) ->
-      error.ConnectFailed(connect_failure(connect_error, host, port))
+      error.ConnectFailed(create_connect_failure(connect_error, host, port))
     pool_failure.PoolStopped -> error.PoolStopped
     NoDatabase -> PoolHasNoDatabase
   }
@@ -407,7 +413,7 @@ pub fn start_error_reason(start_error: StartError) -> Reason {
 
 /// The client reason of a `LISTEN` that failed on a session that is up.
 @internal
-pub fn listen_failure_reason(failure: ListenFailure) -> Reason {
+pub fn create_listen_failure_reason(failure: ListenFailure) -> Reason {
   case failure {
     ListenRefused(report:, transaction_status: _) ->
       Server(report_to_server_error(report))
@@ -422,18 +428,20 @@ pub fn listen_failure_reason(failure: ListenFailure) -> Reason {
 
 /// The client reason of a subscribe that the listener refused.
 @internal
-pub fn listener_error_reason(listener_error: ListenerError) -> Reason {
+pub fn create_listener_error_reason(listener_error: ListenerError) -> Reason {
   case listener_error {
     process_message.ChannelTooLong(channel:) -> error.ChannelTooLong(channel:)
     process_message.SubscriberHasNoProcess -> error.SubscriberHasNoProcess
-    SubscribeFailed(error: failure) -> listen_failure_reason(failure)
+    SubscribeFailed(error: failure) -> create_listen_failure_reason(failure)
     ListenerProcessDown -> ListenerStopped
   }
 }
 
 /// The client reason of an unsubscribe that failed.
 @internal
-pub fn unsubscribe_error_reason(unsubscribe_error: UnsubscribeError) -> Reason {
+pub fn create_unsubscribe_error_reason(
+  unsubscribe_error: UnsubscribeError,
+) -> Reason {
   case unsubscribe_error {
     ListenerGone -> ListenerStopped
   }
@@ -442,14 +450,14 @@ pub fn unsubscribe_error_reason(unsubscribe_error: UnsubscribeError) -> Reason {
 /// The client reason of a listener that did not start. `host` and `port`
 /// are the server of the listener, for a connect error.
 @internal
-pub fn listener_start_error_reason(
+pub fn create_listener_start_error_reason(
   start_error: listener.StartError,
   host: String,
   port: Int,
 ) -> Reason {
   case start_error {
     listener.ConnectFailed(error: connect_error) ->
-      error.ConnectFailed(connect_failure(connect_error, host, port))
+      error.ConnectFailed(create_connect_failure(connect_error, host, port))
     ListenerNotStarted(error: actor_error) ->
       ListenerStartFailed(listener_start_failure(actor_error))
   }
@@ -483,18 +491,18 @@ pub fn login_config_fault(config_error: ConfigError) -> ConfigFault {
 /// The client connect failure of a connect error of the driver. `host`
 /// and `port` are the server that the connection asked for.
 @internal
-pub fn connect_failure(
+pub fn create_connect_failure(
   connect_error: ConnectError(String),
   host: String,
   port: Int,
 ) -> ConnectFailure {
-  connect_failure_of(connect_error, host, port, identity)
+  get_connect_failure_of(connect_error, host, port, identity)
 }
 
 /// The client connect failure of a connect error of the driver, with each
 /// text of the session made a `String` by `read_text`.
 @internal
-pub fn connect_failure_of(
+pub fn get_connect_failure_of(
   connect_error: ConnectError(text),
   host: String,
   port: Int,
@@ -502,14 +510,14 @@ pub fn connect_failure_of(
 ) -> ConnectFailure {
   case connect_error {
     TransportRefused(error: transport_error) ->
-      transport_connect_failure(transport_error, host, port)
+      create_transport_connect_failure(transport_error, host, port)
     LoginSocketFailed(error: socket_error) ->
       ConnectionBroke(socket_lost_reason(socket_error))
     connection_event.LoginSendFailed(error: send_error) ->
       error.LoginSendFailed(send_lost_reason(send_error))
     LoginRequiresTls -> ChannelBindingRequiresTls
     connection_event.LoginRefused(error: login_error) ->
-      login_failure(login_error, read_text)
+      create_login_failure(login_error, read_text)
     LoginUndecodable(error: protocol_error) ->
       UndecodableLoginMessage(message_fault(protocol_error))
     connection_event.SetupTimedOut -> error.SetupTimedOut
@@ -519,20 +527,20 @@ pub fn connect_failure_of(
 
 /// The server error of a report, with each text of the session made a
 /// `String` by `read_text`.
-fn server_error(
+fn create_server_error(
   report: ServerReport(text),
   read_text: fn(text) -> String,
 ) -> ServerError {
-  report_with_string_texts(report, read_text)
+  get_report_with_string_texts(report, read_text)
   |> report_to_server_error
 }
 
-fn not_connected_reason(
+fn create_not_connected_reason(
   connect_error: ConnectError(text),
   endpoint: Endpoint,
   read_text: fn(text) -> String,
 ) -> Reason {
-  error.ConnectFailed(connect_failure_of(
+  error.ConnectFailed(get_connect_failure_of(
     connect_error,
     endpoint.host,
     endpoint.port,
@@ -553,7 +561,7 @@ fn socket_lost_reason(socket_error: SocketError) -> LostReason {
     SocketClosed -> ClosedByServer
     ConnectionReset -> Reset
     transport.TlsAlertRaised(alert:) -> error.TlsAlertRaised(alert:)
-    transport.Unlisted(reason:) -> OsError(posix_error(reason))
+    transport.Unlisted(reason:) -> OsError(create_posix_error(reason))
   }
 }
 
@@ -566,9 +574,9 @@ fn send_lost_reason(send_error: SendError) -> LostReason {
 
 // The posix error of an error name, for example `ehostunreach`. A name
 // that the type does not list is `Unlisted(name)`.
-fn posix_error(name: String) -> Posix {
-  posix_codes()
-  |> find(fn(code) { posix_name(code) == name })
+fn create_posix_error(name: String) -> Posix {
+  get_codes()
+  |> find(fn(code) { get_name(code) == name })
   |> unwrap(posix.Unlisted(name:))
 }
 
@@ -584,7 +592,7 @@ fn tls_failure(failure: TlsFailure) -> error.TlsFailure {
   }
 }
 
-fn violation_reason(violation: Violation(text)) -> Reason {
+fn create_violation_reason(violation: Violation(text)) -> Reason {
   case violation {
     UndecodableMessage(error: protocol_error) ->
       UndecodableServerMessage(message_fault(protocol_error))
@@ -710,11 +718,11 @@ fn pool_start_failure(start_error: actor.StartError) -> PoolStartFailure {
     InitTimeout -> PoolStartTimedOut
     InitFailed(message) -> PoolInitFailed(message:)
     InitExited(exit_reason) ->
-      PoolProcessExited(reason: exit_reason_text(exit_reason))
+      PoolProcessExited(reason: format_exit_reason_text(exit_reason))
   }
 }
 
-fn exit_reason_text(exit_reason: ExitReason) -> String {
+fn format_exit_reason_text(exit_reason: ExitReason) -> String {
   case exit_reason {
     Normal -> "normal"
     Killed -> "killed"
@@ -729,11 +737,11 @@ fn listener_start_failure(
     InitTimeout -> ListenerStartTimedOut
     InitFailed(message) -> ListenerInitFailed(message:)
     InitExited(exit_reason) ->
-      ListenerProcessExited(reason: exit_reason_text(exit_reason))
+      ListenerProcessExited(reason: format_exit_reason_text(exit_reason))
   }
 }
 
-fn transport_connect_failure(
+fn create_transport_connect_failure(
   transport_error: TransportError,
   host: String,
   port: Int,
@@ -751,27 +759,27 @@ fn transport_connect_failure(
     BytesBeforeTls -> error.TlsFailed(BytesBeforeTlsHandshake)
     transport.ConnectClosed -> error.ConnectClosed(host:, port:)
     transport.ConnectReset -> error.ConnectReset(host:, port:)
-    ConnectUnlisted(reason:) -> OsRefused(posix_error(reason))
+    ConnectUnlisted(reason:) -> OsRefused(create_posix_error(reason))
   }
 }
 
-fn login_failure(
+fn create_login_failure(
   login_error: LoginError(text),
   read_text: fn(text) -> String,
 ) -> ConnectFailure {
   case login_error {
     ServerRejectedLogin(report:) ->
-      error.LoginRefused(server_error(report, read_text))
+      error.LoginRefused(create_server_error(report, read_text))
     UnexpectedMessage(message:) ->
       UnexpectedLoginMessage(server_message_kind(message))
     login.UnsupportedLoginMethod(method:) ->
-      error.UnsupportedLoginMethod(name: login_method_name(method))
+      error.UnsupportedLoginMethod(name: format_login_method_name(method))
     login.PasswordRequired(method:) ->
-      error.PasswordRequired(method: login_method_name(method))
+      error.PasswordRequired(method: format_login_method_name(method))
     login.PasswordHasZeroByte -> error.PasswordHasZeroByte
     login.PasswordTooLong(length:) -> error.PasswordTooLong(length:)
     login.ChannelBindingNotOffered(method:) ->
-      error.ChannelBindingNotOffered(method: login_method_name(method))
+      error.ChannelBindingNotOffered(method: format_login_method_name(method))
     login.ChannelBindingOfferedWithoutTls ->
       error.ChannelBindingOfferedWithoutTls
     login.CertificateHashFailed(error: certificate_error) ->
@@ -785,7 +793,7 @@ fn login_failure(
   }
 }
 
-fn login_method_name(method: LoginMethod) -> String {
+fn format_login_method_name(method: LoginMethod) -> String {
   case method {
     TrustLogin -> "trust"
     CleartextLogin -> "cleartext password"

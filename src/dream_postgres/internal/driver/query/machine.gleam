@@ -120,7 +120,7 @@ pub fn keep(
   machine: Machine(text),
   message: AsynchronousMessage(text),
 ) -> Transition(text) {
-  wait_with(Machine(..machine, messages: [message, ..machine.messages]))
+  get_wait_with(Machine(..machine, messages: [message, ..machine.messages]))
 }
 
 /// An ErrorResponse ends the work of the step: the server skips to the
@@ -133,7 +133,7 @@ pub fn copy_in_open(machine: Machine(text)) -> Bool {
   machine.phase == CopyingIn && !machine.copy_in_ended
 }
 
-pub fn with_phase(machine: Machine(text), phase: Phase) -> Machine(text) {
+pub fn get_with_phase(machine: Machine(text), phase: Phase) -> Machine(text) {
   Machine(..machine, phase:)
 }
 
@@ -144,7 +144,7 @@ pub fn advance(machine: Machine(text)) -> Machine(text) {
   }
 }
 
-pub fn wait_with(machine: Machine(text)) -> Transition(text) {
+pub fn get_wait_with(machine: Machine(text)) -> Transition(text) {
   Continue(send: <<>>, machine:)
 }
 
@@ -159,7 +159,7 @@ pub fn unexpected(
   ))
 }
 
-pub fn server_error(
+pub fn create_server_error(
   machine: Machine(text),
   report: ServerReport(text),
 ) -> Result(Transition(text), UnexpectedMessage(text)) {
@@ -193,7 +193,7 @@ pub fn outcome(
   )
 }
 
-pub fn step_result(
+pub fn handle_result(
   machine: Machine(text),
   value: value,
 ) -> Result(value, Failure(text)) {

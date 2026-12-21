@@ -18,7 +18,7 @@ import dream_postgres/internal/driver/connection/settings.{
 }
 import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
 import dream_postgres/internal/driver/connection/statement.{statement}
-import dream_postgres/internal/driver/connection/status.{server_parameter}
+import dream_postgres/internal/driver/connection/status.{get_server_parameter}
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/internal/driver/pool/pool_status.{PoolStatus}
@@ -218,8 +218,8 @@ pub fn tests() -> TestSuite {
 /// A `before_each` hook that starts a connection as `dream` to `server`,
 /// with the session time zone UTC and the statement caching `caching`.
 fn dream_connection(
-  server: Server,
   caching: StatementCaching,
+  server: Server,
 ) -> fn(Connection(String)) -> Result(Connection(String), String) {
   start_test_configured(
     parameter_config(server.port, "TimeZone", "UTC")
@@ -268,7 +268,7 @@ fn server_tests(server: Server) -> ContextNode(Connection(String)) {
       before_each(start_test_configured(password_function_config(server.port))),
       it("logs in with a password from a function", fn(connection) {
         // Act
-        let outcome = run(connection, statement("SELECT 1"), [], [], deadline)
+        let outcome = run(statement("SELECT 1"), [], [], deadline, connection)
 
         // Assert
         outcome
@@ -280,15 +280,15 @@ fn server_tests(server: Server) -> ContextNode(Connection(String)) {
         |> or_fail_with("Expected the login to work and the query to run")
       }),
     ]),
-    group("startup parameters", map(setting_cases(), setting_test(server, _))),
+    group("startup parameters", map(setting_cases(), setting_test(_, server))),
     group("sessions that the server ends", [
-      before_each(dream_connection(server, CacheStatements(512))),
+      before_each(dream_connection(CacheStatements(512), server)),
       it(
         "gives the 57P01 of a session that the server ends during a run",
         fn(connection) {
           // Act
           let answer =
-            run(connection, statement(terminate_own_session), [], [], deadline)
+            run(statement(terminate_own_session), [], [], deadline, connection)
 
           // Assert
           answer
@@ -306,11 +306,11 @@ fn server_tests(server: Server) -> ContextNode(Connection(String)) {
     group("requests", request_tests(server)),
     group("the format of each column and parameter", format_tests(server)),
     group("a column type that changes, with named statements", [
-      before_each(dream_connection(server, CacheStatements(512))),
+      before_each(dream_connection(CacheStatements(512), server)),
       ..map(type_changes(), cached_change_tests)
     ]),
     group("a column type that changes, with unnamed statements", [
-      before_each(dream_connection(server, UnnamedStatements)),
+      before_each(dream_connection(UnnamedStatements, server)),
       ..map(type_changes(), unnamed_change_tests)
     ]),
     group("statements after a schema change", schema_tests(server)),
@@ -366,8 +366,8 @@ fn setting_cases() -> List(SettingCase) {
 }
 
 fn setting_test(
-  server: Server,
   test_case: SettingCase,
+  server: Server,
 ) -> ContextNode(Connection(String)) {
   group(test_case.setup, [
     before_each(
@@ -375,7 +375,7 @@ fn setting_test(
     ),
     it(test_case.name, fn(connection) {
       // Act
-      let outcome = run(connection, statement(test_case.sql), [], [], deadline)
+      let outcome = run(statement(test_case.sql), [], [], deadline, connection)
 
       // Assert
       outcome
@@ -391,11 +391,11 @@ fn setting_test(
 
 fn request_tests(server: Server) -> List(ContextNode(Connection(String))) {
   [
-    before_each(dream_connection(server, CacheStatements(512))),
+    before_each(dream_connection(CacheStatements(512), server)),
     it("gives the tag SET for a SET of a reported parameter", fn(connection) {
       // Act
       let outcomes =
-        run_simple_query(connection, statement(set_application_name), deadline)
+        run_simple_query(statement(set_application_name), deadline, connection)
 
       // Assert
       outcomes
@@ -413,11 +413,11 @@ fn request_tests(server: Server) -> List(ContextNode(Connection(String))) {
       // Act
       let outcome =
         run(
-          connection,
           statement("SELECT 1 AS first_column, 'x' AS second_column, 2"),
           [],
           [],
           deadline,
+          connection,
         )
 
       // Assert
@@ -439,7 +439,7 @@ fn set_tests() -> List(ContextNode(Connection(String))) {
       "keeps a SET of a reported parameter as the server parameter",
       fn(connection) {
         // Act
-        let parameter = server_parameter(connection, "application_name")
+        let parameter = get_server_parameter("application_name", connection)
 
         // Assert
         parameter
@@ -453,7 +453,7 @@ fn set_tests() -> List(ContextNode(Connection(String))) {
     it("keeps a SET of a reported parameter as the setting", fn(connection) {
       // Act
       let outcome =
-        run(connection, statement(application_name_setting), [], [], deadline)
+        run(statement(application_name_setting), [], [], deadline, connection)
 
       // Assert
       outcome
@@ -474,7 +474,7 @@ fn parameter_count_tests() -> List(ContextNode(Connection(String))) {
       fn(connection) {
         // Act
         let answer =
-          run(connection, statement("SELECT $1::int4"), [], [], deadline)
+          run(statement("SELECT $1::int4"), [], [], deadline, connection)
 
         // Assert
         answer
@@ -489,11 +489,11 @@ fn parameter_count_tests() -> List(ContextNode(Connection(String))) {
       // Act
       let answer =
         run(
-          connection,
           statement("SELECT $1::int4"),
           [Text(<<"1">>), Text(<<"2">>)],
           [],
           deadline,
+          connection,
         )
 
       // Assert
@@ -509,7 +509,7 @@ fn parameter_count_tests() -> List(ContextNode(Connection(String))) {
       it("gives the NULL of SELECT NULL after the refusal", fn(connection) {
         // Act
         let outcome =
-          run(connection, statement("SELECT NULL"), [], [], deadline)
+          run(statement("SELECT NULL"), [], [], deadline, connection)
 
         // Assert
         outcome
@@ -532,11 +532,11 @@ fn refusal_tests() -> List(ContextNode(Connection(String))) {
         // Act
         let answer =
           run(
-            connection,
             statement(unreadable_uuid),
             [Binary(<<1, 2, 3, 4, 5>>)],
             [],
             deadline,
+            connection,
           )
 
         // Assert
@@ -558,11 +558,11 @@ fn refusal_tests() -> List(ContextNode(Connection(String))) {
         // Act
         let outcome =
           run(
-            connection,
             statement("CREATE TEMP TABLE parity_after_refusal (id integer)"),
             [],
             [],
             deadline,
+            connection,
           )
 
         // Assert
@@ -587,7 +587,7 @@ fn insert_update_tests() -> List(ContextNode(Connection(String))) {
         let outcomes =
           insert_update_statements
           |> map(statement)
-          |> try_map(run(connection, _, [], [], deadline))
+          |> try_map(run(_, [], [], deadline, connection))
 
         // Assert
         outcomes
@@ -607,11 +607,11 @@ fn insert_update_tests() -> List(ContextNode(Connection(String))) {
         // Act
         let outcome =
           run(
-            connection,
             statement("SELECT * FROM parity_rows ORDER BY id"),
             [],
             [],
             deadline,
+            connection,
           )
 
         // Assert
@@ -632,11 +632,11 @@ fn insert_update_tests() -> List(ContextNode(Connection(String))) {
           // Act
           let outcome =
             run(
-              connection,
               statement("SELECT some_text, id FROM parity_rows ORDER BY id"),
               [],
               [],
               deadline,
+              connection,
             )
 
           // Assert
@@ -660,18 +660,18 @@ fn insert_update_tests() -> List(ContextNode(Connection(String))) {
 
 fn format_tests(server: Server) -> List(ContextNode(Connection(String))) {
   [
-    before_each(dream_connection(server, CacheStatements(512))),
+    before_each(dream_connection(CacheStatements(512), server)),
     it("gives each column in the format the caller asks for it", fn(connection) {
       // Act
       let outcome =
         run(
-          connection,
           statement(
             "SELECT 1::int4, 'dream=r/dream'::aclitem, '[1,2]'::int4range",
           ),
           [],
           [BinaryFormat, TextFormat, BinaryFormat],
           deadline,
+          connection,
         )
 
       // Assert
@@ -695,11 +695,11 @@ fn format_tests(server: Server) -> List(ContextNode(Connection(String))) {
         // Act
         let outcome =
           run(
-            connection,
             statement("SELECT $1::aclitem::text"),
             [Text(<<"dream=r/dream">>)],
             [],
             deadline,
+            connection,
           )
 
         // Assert
@@ -717,7 +717,7 @@ fn format_tests(server: Server) -> List(ContextNode(Connection(String))) {
       fn(connection) {
         // Act
         let outcome =
-          run(connection, statement("SELECT $1::aclitem"), [Null], [], deadline)
+          run(statement("SELECT $1::aclitem"), [Null], [], deadline, connection)
 
         // Assert
         outcome
@@ -737,18 +737,18 @@ fn format_tests(server: Server) -> List(ContextNode(Connection(String))) {
         // Act
         let outcome = {
           use _inserted <- try(run(
-            connection,
             statement("INSERT INTO parity_acl (id, acl) VALUES ($1, $2)"),
             [Binary(<<7:32>>), Text(<<"dream=arw/dream">>)],
             [],
             deadline,
+            connection,
           ))
           run(
-            connection,
             statement("SELECT id, acl FROM parity_acl"),
             [],
             [BinaryFormat, TextFormat],
             deadline,
+            connection,
           )
         }
 
@@ -832,7 +832,7 @@ fn cached_change_tests(change: TypeChange) -> ContextNode(Connection(String)) {
       it("gives StatementChanged for " <> change_name(change), fn(connection) {
         // Act
         let answer =
-          run(connection, statement(changing_select), [], [], deadline)
+          run(statement(changing_select), [], [], deadline, connection)
 
         // Assert
         answer
@@ -850,7 +850,7 @@ fn cached_change_tests(change: TypeChange) -> ContextNode(Connection(String)) {
           fn(connection) {
             // Act
             let outcome =
-              run(connection, statement(changing_select), [], [], deadline)
+              run(statement(changing_select), [], [], deadline, connection)
 
             // Assert
             outcome
@@ -876,7 +876,7 @@ fn unnamed_change_tests(change: TypeChange) -> ContextNode(Connection(String)) {
         fn(connection) {
           // Act
           let outcome =
-            run(connection, statement(changing_select), [], [], deadline)
+            run(statement(changing_select), [], [], deadline, connection)
 
           // Assert
           outcome
@@ -897,7 +897,7 @@ fn unnamed_change_tests(change: TypeChange) -> ContextNode(Connection(String)) {
 fn schema_tests(server: Server) -> List(ContextNode(Connection(String))) {
   [
     group("with a cache of 512 statements", [
-      before_each(dream_connection(server, CacheStatements(512))),
+      before_each(dream_connection(CacheStatements(512), server)),
       group("a changed INSERT RETURNING", cached_returning_tests()),
       group(
         "a column added to a table",
@@ -906,7 +906,7 @@ fn schema_tests(server: Server) -> List(ContextNode(Connection(String))) {
       group("a changed statement in a transaction", transaction_tests()),
     ]),
     group("with unnamed statements", [
-      before_each(dream_connection(server, UnnamedStatements)),
+      before_each(dream_connection(UnnamedStatements, server)),
       group("a changed INSERT RETURNING", unnamed_returning_tests()),
       group("a column added to an aclitem column", [
         before_each(run_setup_simple_query(
@@ -922,7 +922,7 @@ fn schema_tests(server: Server) -> List(ContextNode(Connection(String))) {
           fn(connection) {
             // Act
             let outcome =
-              run(connection, statement(added_select), [], [], deadline)
+              run(statement(added_select), [], [], deadline, connection)
 
             // Assert
             outcome
@@ -947,7 +947,7 @@ fn cached_returning_tests() -> List(ContextNode(Connection(String))) {
       fn(connection) {
         // Act
         let actual_value =
-          run(connection, statement(returning_insert), [], [], deadline)
+          run(statement(returning_insert), [], [], deadline, connection)
 
         // Assert
         actual_value
@@ -968,7 +968,7 @@ fn cached_returning_tests() -> List(ContextNode(Connection(String))) {
         fn(connection) {
           // Act
           let actual_value =
-            run(connection, statement(returning_insert), [], [], deadline)
+            run(statement(returning_insert), [], [], deadline, connection)
 
           // Assert
           actual_value
@@ -987,7 +987,7 @@ fn cached_returning_tests() -> List(ContextNode(Connection(String))) {
           fn(connection) {
             // Act
             let actual_value =
-              run(connection, statement(returning_count), [], [], deadline)
+              run(statement(returning_count), [], [], deadline, connection)
 
             // Assert
             actual_value
@@ -1012,7 +1012,7 @@ fn unnamed_returning_tests() -> List(ContextNode(Connection(String))) {
       fn(connection) {
         // Act
         let actual_value =
-          run(connection, statement(returning_insert), [], [], deadline)
+          run(statement(returning_insert), [], [], deadline, connection)
 
         // Assert
         actual_value
@@ -1032,7 +1032,7 @@ fn unnamed_returning_tests() -> List(ContextNode(Connection(String))) {
         fn(connection) {
           // Act
           let actual_value =
-            run(connection, statement(returning_insert), [], [], deadline)
+            run(statement(returning_insert), [], [], deadline, connection)
 
           // Assert
           actual_value
@@ -1051,7 +1051,7 @@ fn unnamed_returning_tests() -> List(ContextNode(Connection(String))) {
           fn(connection) {
             // Act
             let actual_value =
-              run(connection, statement(returning_count), [], [], deadline)
+              run(statement(returning_count), [], [], deadline, connection)
 
             // Assert
             actual_value
@@ -1107,7 +1107,7 @@ fn added_column_tests(change: AddedColumn) -> ContextNode(Connection(String)) {
     it(change.changed_name, fn(connection) {
       // Act
       let actual_value =
-        run(connection, statement(added_select), [], [], deadline)
+        run(statement(added_select), [], [], deadline, connection)
 
       // Assert
       actual_value
@@ -1122,7 +1122,7 @@ fn added_column_tests(change: AddedColumn) -> ContextNode(Connection(String)) {
       it(change.name, fn(connection) {
         // Act
         let actual_value =
-          run(connection, statement(added_select), [], [], deadline)
+          run(statement(added_select), [], [], deadline, connection)
 
         // Assert
         actual_value
@@ -1152,7 +1152,7 @@ fn transaction_tests() -> List(ContextNode(Connection(String))) {
       fn(connection) {
         // Act
         let actual_value =
-          run(connection, statement(transaction_select), [], [], deadline)
+          run(statement(transaction_select), [], [], deadline, connection)
 
         // Assert
         actual_value
@@ -1170,7 +1170,7 @@ fn transaction_tests() -> List(ContextNode(Connection(String))) {
         fn(connection) {
           // Act
           let actual_value =
-            run(connection, statement("SELECT 1"), [], [], deadline)
+            run(statement("SELECT 1"), [], [], deadline, connection)
 
           // Assert
           actual_value
@@ -1189,7 +1189,7 @@ fn transaction_tests() -> List(ContextNode(Connection(String))) {
           fn(connection) {
             // Act
             let actual_value =
-              run(connection, statement(transaction_select), [], [], deadline)
+              run(statement(transaction_select), [], [], deadline, connection)
 
             // Assert
             actual_value
@@ -1211,7 +1211,7 @@ fn transaction_tests() -> List(ContextNode(Connection(String))) {
 fn proxied_tests() -> TestSuite {
   describe(
     "with a proxied connection of its own",
-    proxied_setup(first_driver_server, 10),
+    proxied_setup(10, first_driver_server),
     [
       after_each(stop_proxied),
       group("on each driver server", map(driver_servers(), session_tests)),
@@ -1221,7 +1221,7 @@ fn proxied_tests() -> TestSuite {
 
 fn session_tests(server: Server) -> ContextNode(ProxiedConnection) {
   group("PostgreSQL " <> to_string(server.version), [
-    before_each(start_test_proxied(server, 10)),
+    before_each(start_test_proxied(10, server)),
     group("sessions that the server ends", [
       it(
         "connects again when the server ends an idle session",
@@ -1229,7 +1229,7 @@ fn session_tests(server: Server) -> ContextNode(ProxiedConnection) {
           // Act
           let backends = {
             use old <- try(backend_pid(proxied.connection))
-            use _ended <- try(terminate_backend(proxied.control, old))
+            use _ended <- try(terminate_backend(old, proxied.control))
             use _back <- try(wait_for_reconnect(proxied.events))
             use new <- try(backend_pid(proxied.connection))
             Ok(#(old, new))
@@ -1294,7 +1294,7 @@ fn reconnected_tests() -> ContextNode(ProxiedConnection) {
       fn(proxied: ProxiedConnection) {
         // Act
         let actual_value =
-          run(proxied.connection, statement("SELECT 1"), [], [], deadline)
+          run(statement("SELECT 1"), [], [], deadline, proxied.connection)
 
         // Assert
         actual_value
@@ -1311,7 +1311,7 @@ fn reconnected_tests() -> ContextNode(ProxiedConnection) {
       fn(proxied: ProxiedConnection) {
         // Act
         let actual_value =
-          run(proxied.connection, statement("SELECT 42"), [], [], deadline)
+          run(statement("SELECT 42"), [], [], deadline, proxied.connection)
 
         // Assert
         actual_value
@@ -1329,13 +1329,13 @@ fn reconnected_tests() -> ContextNode(ProxiedConnection) {
         // Act
         let outcomes = {
           use _again <- try(
-            run(proxied.connection, statement("SELECT 42"), [], [], deadline)
+            run(statement("SELECT 42"), [], [], deadline, proxied.connection)
             |> map_error(inspect),
           )
           run_simple_query(
-            proxied.connection,
             statement(prepared_statements),
             deadline,
+            proxied.connection,
           )
           |> map_error(inspect)
         }
@@ -1367,10 +1367,10 @@ fn pool_server_tests(server: Server) -> ContextNode(PoolSession) {
   group("PostgreSQL " <> to_string(server.version), [
     group("the pool", [
       group("with one connection", [
-        before_each(start_test_pool(server, 1)),
+        before_each(start_test_pool(1, server)),
         it("runs a query on a held connection", fn(session: PoolSession) {
           // Act
-          let answer = hold_connection(session.pool, query_text(_, "SELECT 1"))
+          let answer = hold_connection(session.pool, query_text("SELECT 1", _))
 
           // Assert
           answer
@@ -1381,7 +1381,7 @@ fn pool_server_tests(server: Server) -> ContextNode(PoolSession) {
         }),
       ]),
       group("with two connections", [
-        before_each(start_test_pool(server, 2)),
+        before_each(start_test_pool(2, server)),
         it(
           "gives each connection back when its hold ends",
           fn(session: PoolSession) {
@@ -1390,7 +1390,7 @@ fn pool_server_tests(server: Server) -> ContextNode(PoolSession) {
               use Nil <- try(wait_for_member_free_count(session.pool_events, 2))
               use _answers <- try(
                 while_holding(session.pool, 2, fn(held) {
-                  try_map(held, query_text(_, "SELECT 1"))
+                  try_map(held, query_text("SELECT 1", _))
                 })
                 |> flatten,
               )

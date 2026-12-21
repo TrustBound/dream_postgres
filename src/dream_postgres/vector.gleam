@@ -2,7 +2,7 @@
 //// `halfvec` and `sparsevec`. Each type is opaque, so a value always holds
 //// what pgvector takes: from 1 to 16000 dimensions of finite floats.
 
-import dream_postgres/internal/text_form/float_text.{float4_text}
+import dream_postgres/internal/text_form/float_text.{format_float4_text}
 import gleam/bit_array.{byte_size}
 import gleam/dict.{type Dict, from_list, to_list}
 import gleam/int.{compare, to_string}
@@ -72,13 +72,13 @@ pub const placeholder_sparse_vector = SparseVector(1, <<>>, <<>>)
 
 /// A vector of the floats, each rounded to the nearest float of 4 bytes.
 pub fn list_to_vector(floats: List(Float)) -> Result(Vector, VectorError) {
-  pack_floats(floats, FourBytes, max_float4)
+  serialize_floats(floats, FourBytes, max_float4)
   |> result.map(Vector)
 }
 
 /// The floats of a vector, in order.
 pub fn vector_to_list(vector: Vector) -> List(Float) {
-  unpack_floats(vector.floats, FourBytes, [])
+  deserialize_floats(vector.floats, FourBytes, [])
 }
 
 /// Gets the number of dimensions of a vector.
@@ -104,13 +104,13 @@ pub fn get_vector_dimensions(vector: Vector) -> Int {
 pub fn list_to_half_vector(
   floats: List(Float),
 ) -> Result(HalfVector, VectorError) {
-  pack_floats(floats, TwoBytes, max_float2)
+  serialize_floats(floats, TwoBytes, max_float2)
   |> result.map(HalfVector)
 }
 
 /// The floats of a half vector, in order.
 pub fn half_vector_to_list(vector: HalfVector) -> List(Float) {
-  unpack_floats(vector.floats, TwoBytes, [])
+  deserialize_floats(vector.floats, TwoBytes, [])
 }
 
 /// Gets the number of dimensions of a half vector.
@@ -139,15 +139,15 @@ pub fn dict_to_sparse_vector(
 ) -> Result(SparseVector, SparseVectorError) {
   case dimensions < 1 || dimensions > max_sparse_dimensions {
     True -> Error(DimensionsOutOfRange(dimensions, max_sparse_dimensions))
-    False -> pack_sparse(dimensions, elements)
+    False -> serialize_sparse(dimensions, elements)
   }
 }
 
 /// The elements of a sparse vector that are not zero, by 0-based index.
 pub fn sparse_vector_to_dict(vector: SparseVector) -> Dict(Int, Float) {
   zip(
-    unpack_indices(vector.indices, []),
-    unpack_floats(vector.floats, FourBytes, []),
+    deserialize_indices(vector.indices, []),
+    deserialize_floats(vector.floats, FourBytes, []),
   )
   |> from_list
 }
@@ -175,13 +175,13 @@ pub fn get_sparse_vector_dimensions(vector: SparseVector) -> Int {
 /// float has the fewest digits that read back as the same float of 4
 /// bytes, so `0.1` is `0.1` and not `0.10000000149011612`.
 pub fn vector_to_string(vector: Vector) -> String {
-  floats_text(vector_to_list(vector))
+  format_floats_text(vector_to_list(vector))
 }
 
 /// The text of a half vector, as pgvector writes it: each float of 2 bytes
 /// as the float of 4 bytes it is, so `0.1` is `0.099975586`.
 pub fn half_vector_to_string(vector: HalfVector) -> String {
-  floats_text(half_vector_to_list(vector))
+  format_floats_text(half_vector_to_list(vector))
 }
 
 /// The text of a sparse vector, as pgvector writes it: each element that
@@ -190,10 +190,10 @@ pub fn half_vector_to_string(vector: HalfVector) -> String {
 pub fn sparse_vector_to_string(vector: SparseVector) -> String {
   let elements =
     zip(
-      unpack_indices(vector.indices, []),
-      unpack_floats(vector.floats, FourBytes, []),
+      deserialize_indices(vector.indices, []),
+      deserialize_floats(vector.floats, FourBytes, []),
     )
-    |> list.map(sparse_element_text)
+    |> list.map(format_sparse_element_text)
     |> join(",")
   "{" <> elements <> "}/" <> to_string(vector.dimensions)
 }
@@ -202,49 +202,53 @@ pub fn sparse_vector_to_string(vector: SparseVector) -> String {
 
 /// The floats of a vector, 4 bytes each.
 @internal
-pub fn vector_bytes(vector: Vector) -> BitArray {
+pub fn get_vector_bytes(vector: Vector) -> BitArray {
   vector.floats
 }
 
 /// The vector of packed floats of 4 bytes, if each is finite.
 @internal
-pub fn vector_of_bytes(floats: BitArray) -> Result(Vector, Nil) {
-  check_floats(floats, FourBytes) |> replace(Vector(floats))
+pub fn create_vector_from_bytes(floats: BitArray) -> Result(Vector, Nil) {
+  validate_floats(floats, FourBytes) |> replace(Vector(floats))
 }
 
 /// The floats of a half vector, 2 bytes each.
 @internal
-pub fn half_vector_bytes(vector: HalfVector) -> BitArray {
+pub fn get_half_vector_bytes(vector: HalfVector) -> BitArray {
   vector.floats
 }
 
 /// The half vector of packed floats of 2 bytes, if each is finite.
 @internal
-pub fn half_vector_of_bytes(floats: BitArray) -> Result(HalfVector, Nil) {
-  check_floats(floats, TwoBytes) |> replace(HalfVector(floats))
+pub fn create_half_vector_from_bytes(
+  floats: BitArray,
+) -> Result(HalfVector, Nil) {
+  validate_floats(floats, TwoBytes) |> replace(HalfVector(floats))
 }
 
 /// The dimensions, the indices (4 bytes each) and the floats (4 bytes
 /// each) of a sparse vector.
 @internal
-pub fn sparse_vector_parts(vector: SparseVector) -> #(Int, BitArray, BitArray) {
+pub fn get_sparse_vector_parts(
+  vector: SparseVector,
+) -> #(Int, BitArray, BitArray) {
   #(vector.dimensions, vector.indices, vector.floats)
 }
 
 /// The sparse vector of its parts, if the indices go up and are less than
 /// the dimensions, and the floats are finite.
 @internal
-pub fn sparse_vector_of_parts(
+pub fn create_sparse_vector(
   dimensions: Int,
   indices: BitArray,
   floats: BitArray,
 ) -> Result(SparseVector, Nil) {
-  use Nil <- try(check_indices(indices, -1, dimensions))
-  check_floats(floats, FourBytes)
+  use Nil <- try(validate_indices(indices, -1, dimensions))
+  validate_floats(floats, FourBytes)
   |> replace(SparseVector(dimensions, indices, floats))
 }
 
-fn pack_sparse(
+fn serialize_sparse(
   dimensions: Int,
   elements: Dict(Int, Float),
 ) -> Result(SparseVector, SparseVectorError) {
@@ -254,7 +258,7 @@ fn pack_sparse(
     |> try_fold(#(0, <<>>, <<>>), fn(packed, element) {
       let #(count, indices, floats) = packed
       let #(index, value) = element
-      case index < 0 || index >= dimensions, float_bits(value, FourBytes) {
+      case index < 0 || index >= dimensions, get_float_bits(value, FourBytes) {
         True, _ -> Error(IndexOutOfRange(index, dimensions))
         False, Error(Nil) -> Error(ElementTooLarge(index, value, max_float4))
         // 0.0 and -0.0
@@ -272,16 +276,16 @@ fn pack_sparse(
   }
 }
 
-fn floats_text(floats: List(Float)) -> String {
-  "[" <> join(list.map(floats, float4_text), ",") <> "]"
+fn format_floats_text(floats: List(Float)) -> String {
+  "[" <> join(list.map(floats, format_float4_text), ",") <> "]"
 }
 
-fn sparse_element_text(element: #(Int, Float)) -> String {
+fn format_sparse_element_text(element: #(Int, Float)) -> String {
   let #(index, value) = element
-  to_string(index + 1) <> ":" <> float4_text(value)
+  to_string(index + 1) <> ":" <> format_float4_text(value)
 }
 
-fn check_indices(
+fn validate_indices(
   bits: BitArray,
   previous: Int,
   dimensions: Int,
@@ -289,12 +293,12 @@ fn check_indices(
   case bits {
     <<>> -> Ok(Nil)
     <<index:size(32), rest:bits>> if index > previous && index < dimensions ->
-      check_indices(rest, index, dimensions)
+      validate_indices(rest, index, dimensions)
     _ -> Error(Nil)
   }
 }
 
-fn pack_floats(
+fn serialize_floats(
   floats: List(Float),
   size: FloatSize,
   maximum: Float,
@@ -307,19 +311,19 @@ fn pack_floats(
     _ ->
       index_fold(floats, Ok(<<>>), fn(packed, value, position) {
         use packed <- try(packed)
-        append_float(packed, value, position, size, maximum)
+        get_append_float(packed, value, position, size, maximum)
       })
   }
 }
 
-fn append_float(
+fn get_append_float(
   packed: BitArray,
   value: Float,
   position: Int,
   size: FloatSize,
   maximum: Float,
 ) -> Result(BitArray, VectorError) {
-  case float_bits(value, size) {
+  case get_float_bits(value, size) {
     Ok(bits) -> Ok(<<packed:bits, bits:bits>>)
     Error(Nil) -> Error(FloatTooLarge(position, value, maximum))
   }
@@ -328,31 +332,31 @@ fn append_float(
 // The float as a float of `size`, rounded to the nearest one. A float
 // larger than the largest finite float of `size` is an error, as pgvector
 // refuses it. A Gleam float on the BEAM is never NaN or infinity.
-fn float_bits(value: Float, size: FloatSize) -> Result(BitArray, Nil) {
+fn get_float_bits(value: Float, size: FloatSize) -> Result(BitArray, Nil) {
   case size, value >. max_float2 || value <. 0.0 -. max_float2 {
     TwoBytes, True -> Error(Nil)
     TwoBytes, False -> Ok(<<value:float-size(16)>>)
-    FourBytes, _ -> four_byte_float_bits(value)
+    FourBytes, _ -> get_four_byte_float_bits(value)
   }
 }
 
-fn four_byte_float_bits(value: Float) -> Result(BitArray, Nil) {
+fn get_four_byte_float_bits(value: Float) -> Result(BitArray, Nil) {
   case value >. max_float4 || value <. 0.0 -. max_float4 {
     True -> Error(Nil)
     False -> Ok(<<value:float-size(32)>>)
   }
 }
 
-fn check_floats(bits: BitArray, size: FloatSize) -> Result(Nil, Nil) {
+fn validate_floats(bits: BitArray, size: FloatSize) -> Result(Nil, Nil) {
   case size, bits {
     _, <<>> -> Ok(Nil)
-    TwoBytes, <<_:float-size(16), rest:bits>> -> check_floats(rest, size)
-    FourBytes, <<_:float-size(32), rest:bits>> -> check_floats(rest, size)
+    TwoBytes, <<_:float-size(16), rest:bits>> -> validate_floats(rest, size)
+    FourBytes, <<_:float-size(32), rest:bits>> -> validate_floats(rest, size)
     TwoBytes, _ | FourBytes, _ -> Error(Nil)
   }
 }
 
-fn unpack_floats(
+fn deserialize_floats(
   bits: BitArray,
   size: FloatSize,
   floats: List(Float),
@@ -360,14 +364,14 @@ fn unpack_floats(
   case size, bits {
     TwoBytes, <<value:float-size(16), rest:bits>>
     | FourBytes, <<value:float-size(32), rest:bits>>
-    -> unpack_floats(rest, size, [value, ..floats])
+    -> deserialize_floats(rest, size, [value, ..floats])
     TwoBytes, _ | FourBytes, _ -> reverse(floats)
   }
 }
 
-fn unpack_indices(bits: BitArray, indices: List(Int)) -> List(Int) {
+fn deserialize_indices(bits: BitArray, indices: List(Int)) -> List(Int) {
   case bits {
-    <<index:32, rest:bits>> -> unpack_indices(rest, [index, ..indices])
+    <<index:32, rest:bits>> -> deserialize_indices(rest, [index, ..indices])
     _ -> reverse(indices)
   }
 }

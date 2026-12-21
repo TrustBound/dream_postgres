@@ -10,7 +10,8 @@ import dream_postgres/internal/driver/message.{
   TextFormat,
 }
 import dream_postgres/internal/driver/query/copy_step.{
-  accepts_copy_data, copy_data, finish_copy, start_copy, stop_at_deadline,
+  copy_data, handle_copy_completion, is_copy_data_allowed, start_copy,
+  stop_at_deadline,
 }
 import dream_postgres/internal/driver/query/step.{
   AwaitingParseComplete, CopyCompleted, CopyFrom, CopyNotSupported, CopyTo,
@@ -161,7 +162,7 @@ fn copy_in_tests() {
 
       // Act
       let #(state, _bytes) = stop_at_deadline(started)
-      let accepts = accepts_copy_data(state)
+      let accepts = is_copy_data_allowed(state)
 
       // Assert
       accepts
@@ -185,7 +186,7 @@ fn copy_in_tests() {
     it("takes no data before the start of a COPY FROM STDIN", fn() {
       // Act
       let start = start_copy("COPY t FROM STDIN", CopyFrom)
-      let accepts = accepts_copy_data(start.state)
+      let accepts = is_copy_data_allowed(start.state)
 
       // Assert
       accepts
@@ -198,7 +199,7 @@ fn copy_in_tests() {
       let started = started_copy_in()
 
       // Act
-      let accepts = accepts_copy_data(started)
+      let accepts = is_copy_data_allowed(started)
 
       // Assert
       accepts
@@ -211,8 +212,8 @@ fn copy_in_tests() {
       let started = started_copy_in()
 
       // Act
-      let #(finished_state, _bytes) = finish_copy(started)
-      let accepts = accepts_copy_data(finished_state)
+      let #(finished_state, _bytes) = handle_copy_completion(started)
+      let accepts = is_copy_data_allowed(finished_state)
 
       // Assert
       accepts

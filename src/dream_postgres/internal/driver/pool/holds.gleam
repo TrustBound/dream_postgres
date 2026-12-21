@@ -44,9 +44,9 @@ pub fn hold(
   deadline_milliseconds: Int,
   callback: fn(Connection(String)) -> value,
 ) -> Result(value, HoldError) {
-  use lease <- map(check_out(pool, deadline_milliseconds))
+  use lease <- map(run_check_out(pool, deadline_milliseconds))
   let value = callback(lease.connection)
-  check_in_lease(lease)
+  run_check_in(lease)
   value
 }
 
@@ -113,14 +113,14 @@ pub fn ask(
   pool: Pool(attachment),
   make: fn(Subject(reply)) -> PoolMessage(attachment),
 ) -> Result(reply, PoolNotRunning) {
-  use manager <- try(manager_pid(pool))
+  use manager <- try(get_manager_pid(pool))
   let reply_to = new_subject()
   let monitor = process.monitor(manager)
   deliver(manager, make(reply_to))
   let answer =
     new_selector()
     |> select_map(reply_to, Ok)
-    |> select_specific_monitor(monitor, pool_down)
+    |> select_specific_monitor(monitor, handle_pool_down)
     |> selector_receive_forever
   demonitor_process(monitor)
   answer
@@ -128,29 +128,29 @@ pub fn ask(
 
 /// Ends the hold at the manager that gave the lease. When that manager is
 /// gone, the message is dropped, and there is nothing to end.
-fn check_in_lease(lease: Lease) -> Nil {
+fn run_check_in(lease: Lease) -> Nil {
   deliver(lease.manager, CheckIn(lease.id))
 }
 
-fn check_out(
+fn run_check_out(
   pool: Pool(attachment),
   deadline_milliseconds: Int,
 ) -> Result(Lease, HoldError) {
   ask(pool, CheckOut(self(), deadline_milliseconds, _))
-  |> map_error(stopped_hold)
+  |> map_error(get_stopped_hold)
   |> flatten
 }
 
 /// A pool that does not run refuses a hold with `PoolStopped`.
-fn stopped_hold(_not_running: PoolNotRunning) -> HoldError {
+fn get_stopped_hold(_not_running: PoolNotRunning) -> HoldError {
   PoolStopped
 }
 
 /// The manager process of the pool, or of its name now.
-fn manager_pid(pool: Pool(attachment)) -> Result(Pid, PoolNotRunning) {
+fn get_manager_pid(pool: Pool(attachment)) -> Result(Pid, PoolNotRunning) {
   subject_owner(pool.subject) |> replace_error(PoolNotRunning)
 }
 
-fn pool_down(_down: Down) -> Result(reply, PoolNotRunning) {
+fn handle_pool_down(_down: Down) -> Result(reply, PoolNotRunning) {
   Error(PoolNotRunning)
 }

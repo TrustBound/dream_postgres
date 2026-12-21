@@ -4,18 +4,22 @@
 //// This module is internal to Dream Postgres.
 
 import dream_postgres/internal/codec/value_reading.{
-  type DecodeIssue, type TypeLookup, binary_bytes, is_base, wrong_size,
+  type DecodeIssue, type TypeLookup, create_size_error, is_base,
+  serialize_binary_bytes,
 }
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
 import dream_postgres/tid.{type Tid, Tid}
 import gleam/int.{to_string}
 import gleam/result.{try}
 
-pub fn accepts_tid(description: TypeDescription, _lookup: TypeLookup) -> Bool {
+pub fn is_tid_accepted(
+  description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Bool {
   is_base(description, ["tid"])
 }
 
-pub fn encode_tid(
+pub fn serialize_tid(
   value: Tid,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -34,14 +38,14 @@ pub fn encode_tid(
   }
 }
 
-pub fn decode_tid(
+pub fn deserialize_tid(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Tid, DecodeIssue) {
-  use bytes <- try(binary_bytes(value))
+  use bytes <- try(serialize_binary_bytes(value))
   case bytes {
     <<block:size(32), offset:size(16)>> -> Ok(Tid(block:, offset:))
-    _ -> Error(wrong_size(description, bytes))
+    _ -> Error(create_size_error(description, bytes))
   }
 }

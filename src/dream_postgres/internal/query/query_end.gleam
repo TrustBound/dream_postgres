@@ -19,7 +19,7 @@ pub type QueryEnd {
 }
 
 /// The end of a query that starts now, with the deadline of the settings.
-pub fn from_deadline(deadline: RequestDeadline) -> QueryEnd {
+pub fn get_from_deadline(deadline: RequestDeadline) -> QueryEnd {
   case deadline {
     Within(milliseconds:) ->
       EndsAt(at_milliseconds: monotonic_milliseconds() + milliseconds)
@@ -30,12 +30,12 @@ pub fn from_deadline(deadline: RequestDeadline) -> QueryEnd {
 /// The deadline of the next call of the query: the time that is left until
 /// its end, or `Unbounded` for a query with no end. A query whose end has
 /// passed starts no call: it is `QueryTimeout`.
-pub fn next_call_deadline(
+pub fn get_next_call_deadline(
   query_end: QueryEnd,
 ) -> Result(RequestDeadline, Reason) {
   case query_end {
     EndsAt(at_milliseconds:) ->
-      remaining_milliseconds(at_milliseconds) |> map(Within)
+      get_remaining_milliseconds(at_milliseconds) |> map(Within)
     NoEnd -> Ok(Unbounded)
   }
 }
@@ -46,7 +46,7 @@ pub fn monotonic_milliseconds() -> Int
 
 // The milliseconds that are left until `at_milliseconds`, or `QueryTimeout`
 // when none are.
-fn remaining_milliseconds(at_milliseconds: Int) -> Result(Int, Reason) {
+fn get_remaining_milliseconds(at_milliseconds: Int) -> Result(Int, Reason) {
   let remaining = at_milliseconds - monotonic_milliseconds()
   case remaining > 0 {
     True -> Ok(remaining)

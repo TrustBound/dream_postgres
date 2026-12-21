@@ -1,6 +1,8 @@
 //// A statement, and the names that a caller gives it for its span.
 
-import dream_postgres/internal/driver/session_text.{type SessionText, span_sql}
+import dream_postgres/internal/driver/session_text.{
+  type SessionText, get_span_sql,
+}
 import gleam/option.{type Option, None, Some}
 
 /// The text of a statement, and the caller's name of it for its span.
@@ -72,7 +74,7 @@ pub fn named(statement: Statement(text), name: String) -> Statement(text) {
 /// ## Returns
 ///
 /// The statement with the span text.
-pub fn span_text(
+pub fn set_span_text(
   statement: Statement(text),
   text text: String,
 ) -> Statement(text) {
@@ -82,12 +84,12 @@ pub fn span_text(
 /// The text that the span of a statement records: its span text when the
 /// caller set one, else the SQL as the session's text lets a span record
 /// it (the SQL itself for `utf8_text`).
-pub fn recorded_text(
+pub fn set_recorded_text(
   statement: Statement(text),
   session_text: SessionText(text),
 ) -> Option(String) {
   case statement.span_text {
     Some(span) -> Some(span)
-    None -> span_sql(session_text, statement.sql)
+    None -> get_span_sql(session_text, statement.sql)
   }
 }

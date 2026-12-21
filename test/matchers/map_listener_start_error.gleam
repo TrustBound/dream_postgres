@@ -3,7 +3,7 @@
 import dream_postgres/error.{type Reason}
 import dream_postgres/internal/driver/listener.{type StartError}
 import dream_postgres/internal/query/driver_executor.{
-  listener_start_error_reason,
+  create_listener_start_error_reason,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
@@ -25,6 +25,7 @@ pub fn map_listener_start_error(
 ) -> MatchResult(Reason) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(value) -> MatchOk(listener_start_error_reason(value, host, port))
+    MatchOk(value) ->
+      MatchOk(create_listener_start_error_reason(value, host, port))
   }
 }

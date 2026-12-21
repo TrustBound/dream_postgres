@@ -3,9 +3,9 @@
 //// gate and the pool of that server, and stops the supervisor and the
 //// gate.
 
-import dream_postgres/config.{reconnect_delays}
-import dream_postgres/error.{describe_error}
-import dream_postgres/listener.{type ListenerName, supervised_listener}
+import dream_postgres/config.{set_reconnect_delays}
+import dream_postgres/error.{format_error}
+import dream_postgres/listener.{type ListenerName, create_listener_child}
 import dream_postgres/pool.{type Connection}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
@@ -63,7 +63,8 @@ fn run_on_chosen(
   use pool <- result.try(chosen(pools))
   use #(gate_port, gate) <- result.try(start_gate(pool.port))
   break_gate(gate)
-  let outcome = run_behind_gate(gate_port, gate, pool.connection, name, work)
+  let outcome =
+    run_behind_gate(gate_port, gate, name, pool.connection, run: work)
   stop_gate(gate)
   outcome
 }
@@ -71,18 +72,18 @@ fn run_on_chosen(
 fn run_behind_gate(
   gate_port: Int,
   gate: Gate,
-  connection: Connection,
   name: ListenerName,
-  work: fn(Gate, Connection) -> Result(a, String),
+  connection: Connection,
+  run work: fn(Gate, Connection) -> Result(a, String),
 ) -> Result(a, String) {
   use child <- result.try(
     server_pools.config(gate_port)
-    |> reconnect_delays(
+    |> set_reconnect_delays(
       first_delay_milliseconds: 10,
       longest_delay_milliseconds: 50,
     )
-    |> supervised_listener(name:)
-    |> result.map_error(describe_error),
+    |> create_listener_child(name:)
+    |> result.map_error(format_error),
   )
   use started <- result.try(
     new(OneForOne)

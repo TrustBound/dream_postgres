@@ -5,8 +5,8 @@ import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{one, query}
 import dream_postgres/row.{single}
 import dream_postgres/transaction.{
-  RepeatableRead, commit, isolation, keep_both_errors, read_only, step,
-  transaction,
+  RepeatableRead, commit, create_rollback_failure, isolation, set_read_only,
+  step, transaction,
 }
 import gleam/function.{identity}
 
@@ -18,10 +18,10 @@ pub fn user_report(
   transaction(
     connection,
     database: identity,
-    rollback_also_failed: keep_both_errors,
+    rollback_also_failed: create_rollback_failure,
   )
   |> isolation(RepeatableRead)
-  |> read_only
+  |> set_read_only
   |> step(count_users)
   |> commit
 }

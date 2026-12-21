@@ -10,8 +10,8 @@ pub type FindUserRow {
 }
 
 pub fn find_user(
-  connection: Connection,
   id: Int,
+  connection: Connection,
 ) -> Result(FindUserRow, Error(PostgresError)) {
   "SELECT id, name, email FROM users WHERE id = $1"
   |> query

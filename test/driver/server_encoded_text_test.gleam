@@ -3,11 +3,14 @@
 //// such a session made into texts.
 
 import dream_postgres/internal/driver/message.{
-  ServerReport, report_with_string_texts,
+  ServerReport, get_report_with_string_texts,
 }
-import dream_postgres/internal/driver/replacement_text.{text_with_replacements}
+import dream_postgres/internal/driver/replacement_text.{
+  get_text_with_replacements,
+}
 import dream_postgres/internal/driver/session_text.{
-  client_encoding, read, read_report, server_encoded_text, span_sql, write,
+  get_client_encoding, get_span_sql, read, read_report, server_encoded_text,
+  write,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -20,7 +23,7 @@ pub fn tests() -> TestSuite {
     group("the session", [
       it("starts with the client_encoding SQL_ASCII", fn() {
         // Act
-        let encoding = client_encoding(server_encoded_text())
+        let encoding = get_client_encoding(server_encoded_text())
 
         // Assert
         encoding
@@ -60,7 +63,7 @@ pub fn tests() -> TestSuite {
       }),
       it("records SQL that is UTF-8 in a span", fn() {
         // Act
-        let recorded = span_sql(server_encoded_text(), <<"SELECT 1":utf8>>)
+        let recorded = get_span_sql(server_encoded_text(), <<"SELECT 1":utf8>>)
 
         // Assert
         recorded
@@ -70,7 +73,8 @@ pub fn tests() -> TestSuite {
       }),
       it("records no SQL that is not UTF-8 in a span", fn() {
         // Act
-        let recorded = span_sql(server_encoded_text(), <<"SELECT ":utf8, 0xC6>>)
+        let recorded =
+          get_span_sql(server_encoded_text(), <<"SELECT ":utf8, 0xC6>>)
 
         // Assert
         recorded
@@ -106,7 +110,8 @@ pub fn tests() -> TestSuite {
           )
 
         // Act
-        let texts = report_with_string_texts(report, text_with_replacements)
+        let texts =
+          get_report_with_string_texts(report, get_text_with_replacements)
 
         // Assert
         texts

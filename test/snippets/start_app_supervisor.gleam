@@ -1,6 +1,6 @@
 import dream_postgres/config.{type Config, record}
-import dream_postgres/error.{describe_error}
-import dream_postgres/pool.{type PoolName, supervised_pool}
+import dream_postgres/error.{format_error}
+import dream_postgres/pool.{type PoolName, create_pool_child}
 import dream_postgres/recorder.{type Recorder}
 import gleam/otp/actor.{type Started}
 import gleam/otp/static_supervisor.{type Supervisor, OneForOne, add, new, start}
@@ -18,8 +18,8 @@ pub fn start_app_supervisor(
   use pool_child <- try(
     app_config(config)
     |> record(test_recorder)
-    |> supervised_pool(name: pool_name)
-    |> map_error(describe_error),
+    |> create_pool_child(name: pool_name)
+    |> map_error(format_error),
   )
   new(OneForOne)
   |> add(pool_child)

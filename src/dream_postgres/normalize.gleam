@@ -128,7 +128,7 @@ pub fn generated_uuids(keep keep: List(String)) -> Interceptor {
   let map_key = reference.new()
   let kept = list.map(keep, lowercase)
   let change_uuid = uuid_change(map_key, kept, _)
-  let change_text = replace_uuid_texts(_, change_uuid)
+  let change_text = apply_uuid_replacements(_, change_uuid)
   changing_cells(change_text, fn(type_description, cell) {
     uuid_cell(type_description, cell, change_uuid, change_text)
   })
@@ -185,7 +185,7 @@ fn changing_cells(
       Request(
         ..request,
         sql: change_text(request.sql),
-        parameters: list.map(request.parameters, change_parameter(
+        parameters: list.map(request.parameters, apply_parameter_change(
           _,
           typed_change,
         )),
@@ -205,9 +205,12 @@ fn changed_kind(
         table:,
         columns:,
         rows: hidden_to_row_feed(
-          request.map_rows(row_feed_to_hidden(rows), fn(_row_number, values) {
-            list.map(values, definition.change_cell(_, change))
-          }),
+          request.get_map_rows(
+            row_feed_to_hidden(rows),
+            fn(_row_number, values) {
+              list.map(values, definition.apply_cell_change(_, change))
+            },
+          ),
         ),
       )
     Statement | Sql | CopyTo -> request.kind
@@ -225,9 +228,9 @@ fn changed_answer(
         types:,
         result: CommandResult(
           ..result,
-          rows: changed_rows(
+          rows: apply_row_changes(
             result.rows,
-            column_types(description, types),
+            get_column_types(description, types),
             change,
           ),
         ),
@@ -237,7 +240,7 @@ fn changed_answer(
         results: list.map(results, fn(sql_result: CommandResult) {
           CommandResult(
             ..sql_result,
-            rows: changed_rows(sql_result.rows, [], change),
+            rows: apply_row_changes(sql_result.rows, [], change),
           )
         }),
       )
@@ -247,18 +250,17 @@ fn changed_answer(
         description:,
         types:,
         rows: hidden_to_copy_rows(
-          request.change_recorded_rows(copy_rows_to_hidden(rows), changed_rows(
-            _,
-            column_types(description, types),
-            change,
-          )),
+          request.get_change_recorded_rows(
+            copy_rows_to_hidden(rows),
+            apply_row_changes(_, get_column_types(description, types), change),
+          ),
         ),
       )
   }
 }
 
 // The type of each column of the answer.
-fn column_types(
+fn get_column_types(
   description: StatementDescription(String),
   types: List(TypeDescription),
 ) -> List(Option(TypeDescription)) {
@@ -270,19 +272,19 @@ fn column_types(
   })
 }
 
-fn changed_rows(
+fn apply_row_changes(
   rows: List(List(Cell)),
   types: List(Option(TypeDescription)),
   change: fn(Option(TypeDescription), Cell) -> Cell,
 ) -> List(List(Cell)) {
   list.map(rows, fn(row) {
     index_map(row, fn(row_cell, position) {
-      change(type_at(types, position), row_cell)
+      change(get_type_at(types, position), row_cell)
     })
   })
 }
 
-fn type_at(
+fn get_type_at(
   types: List(Option(TypeDescription)),
   position: Int,
 ) -> Option(TypeDescription) {
@@ -301,13 +303,13 @@ fn uuid_cell(
   change_uuid: fn(String) -> UuidChange,
   change_text: fn(String) -> String,
 ) -> Cell {
-  case type_name(type_description), cell {
+  case get_type_name(type_description), cell {
     "uuid", Binary(<<_:bytes-size(16)>> as bytes) ->
-      Binary(changed_uuid_bytes(bytes, change_uuid(uuid_text_of(bytes))))
+      Binary(apply_uuid_byte_change(bytes, change_uuid(serialize_uuid(bytes))))
     "jsonb", Binary(<<1, json:bytes>>) ->
-      Binary(<<1, changed_text_bytes(json, change_text):bits>>)
+      Binary(<<1, apply_text_changes(json, change_text):bits>>)
     name, Binary(bytes) -> text_type_cell(name, bytes, change_text)
-    _, Text(bytes) -> Text(changed_text_bytes(bytes, change_text))
+    _, Text(bytes) -> Text(apply_text_changes(bytes, change_text))
     _, Null -> Null
   }
 }
@@ -318,19 +320,19 @@ fn text_type_cell(
   change_text: fn(String) -> String,
 ) -> Cell {
   case contains(text_types, name) {
-    True -> Binary(changed_text_bytes(bytes, change_text))
+    True -> Binary(apply_text_changes(bytes, change_text))
     False -> Binary(bytes)
   }
 }
 
-fn type_name(type_description: Option(TypeDescription)) -> String {
+fn get_type_name(type_description: Option(TypeDescription)) -> String {
   type_description
   |> option.map(fn(described) { described.name })
   |> unwrap("")
 }
 
 // Bytes that are not UTF-8 hold no text, so they do not change.
-fn changed_text_bytes(
+fn apply_text_changes(
   bytes: BitArray,
   change_text: fn(String) -> String,
 ) -> BitArray {
@@ -340,14 +342,14 @@ fn changed_text_bytes(
 }
 
 // The text with each UUID in the canonical text form replaced.
-fn replace_uuid_texts(
+fn apply_uuid_replacements(
   text: String,
   change_uuid: fn(String) -> UuidChange,
 ) -> String {
-  replace_uuid_texts_from(text, change_uuid, [])
+  apply_uuid_replacements_from(text, change_uuid, [])
 }
 
-fn replace_uuid_texts_from(
+fn apply_uuid_replacements_from(
   text: String,
   change_uuid: fn(String) -> UuidChange,
   done: List(String),
@@ -355,17 +357,17 @@ fn replace_uuid_texts_from(
   let candidate = slice(text, 0, 36)
   case dream_uuid.from_string(candidate), pop_grapheme(text) {
     Ok(_uuid), _ ->
-      replace_uuid_texts_from(drop_start(text, 36), change_uuid, [
-        changed_uuid_text(candidate, change_uuid(candidate)),
+      apply_uuid_replacements_from(drop_start(text, 36), change_uuid, [
+        apply_uuid_text_change(candidate, change_uuid(candidate)),
         ..done
       ])
     Error(_not_uuid), Ok(#(first, rest)) ->
-      replace_uuid_texts_from(rest, change_uuid, [first, ..done])
+      apply_uuid_replacements_from(rest, change_uuid, [first, ..done])
     Error(_not_uuid), Error(Nil) -> concat(reverse(done))
   }
 }
 
-fn changed_uuid_text(uuid_text: String, change: UuidChange) -> String {
+fn apply_uuid_text_change(uuid_text: String, change: UuidChange) -> String {
   case change {
     Kept -> uuid_text
     Placeholder(number:) ->
@@ -375,7 +377,7 @@ fn changed_uuid_text(uuid_text: String, change: UuidChange) -> String {
 
 // The 16 bytes of the placeholder are the bytes of its text: the digits
 // of the number are its last eight hex digits.
-fn changed_uuid_bytes(bytes: BitArray, change: UuidChange) -> BitArray {
+fn apply_uuid_byte_change(bytes: BitArray, change: UuidChange) -> BitArray {
   case change {
     Kept -> bytes
     Placeholder(number:) -> <<
@@ -384,16 +386,19 @@ fn changed_uuid_bytes(bytes: BitArray, change: UuidChange) -> BitArray {
       0x4eef:16,
       0x8ead:16,
       0xbeef:16,
-      decimal_digits(number, 8, <<>>):bits,
+      count_decimal_digits(number, 8, <<>>):bits,
     >>
   }
 }
 
 // The last `count` decimal digits of the number, 4 bits each.
-fn decimal_digits(number: Int, count: Int, done: BitArray) -> BitArray {
+fn count_decimal_digits(number: Int, count: Int, done: BitArray) -> BitArray {
   case count > 0 {
     True ->
-      decimal_digits(number / 10, count - 1, <<{ number % 10 }:4, done:bits>>)
+      count_decimal_digits(number / 10, count - 1, <<
+        { number % 10 }:4,
+        done:bits,
+      >>)
     False -> done
   }
 }
@@ -410,7 +415,7 @@ fn uuid_change(
     True -> Kept
     False -> {
       let #(number, uuid_map) =
-        placeholder_number(stored_map(map_key), canonical)
+        get_placeholder_number(stored_map(map_key), canonical)
       store_map(map_key, uuid_map)
       Placeholder(number:)
     }
@@ -423,8 +428,11 @@ fn stored_map(map_key: Reference) -> UuidMap {
 
 // The number of the placeholder of the UUID. A placeholder keeps its own
 // number, and the next new UUID gets a number after it.
-fn placeholder_number(uuid_map: UuidMap, canonical: String) -> #(Int, UuidMap) {
-  case get(uuid_map.numbers, canonical), own_number(canonical) {
+fn get_placeholder_number(
+  uuid_map: UuidMap,
+  canonical: String,
+) -> #(Int, UuidMap) {
+  case get(uuid_map.numbers, canonical), get_own_number(canonical) {
     Ok(number), _ -> #(number, uuid_map)
     Error(Nil), Ok(number) -> #(
       number,
@@ -444,7 +452,7 @@ fn placeholder_number(uuid_map: UuidMap, canonical: String) -> #(Int, UuidMap) {
 }
 
 // The number of a placeholder, or an error for any other UUID.
-fn own_number(canonical: String) -> Result(Int, Nil) {
+fn get_own_number(canonical: String) -> Result(Int, Nil) {
   case starts_with(canonical, placeholder_prefix) {
     True -> parse(drop_start(canonical, 28))
     False -> Error(Nil)
@@ -452,7 +460,7 @@ fn own_number(canonical: String) -> Result(Int, Nil) {
 }
 
 // The canonical text of the 16 bytes of a UUID.
-fn uuid_text_of(bytes: BitArray) -> String {
+fn serialize_uuid(bytes: BitArray) -> String {
   let hex = lowercase(base16_encode(bytes))
   slice(hex, 0, 8)
   <> "-"
@@ -478,7 +486,7 @@ fn timestamp_cell(
   cell: Cell,
   window: Int,
 ) -> Cell {
-  case type_name(type_description), cell {
+  case get_type_name(type_description), cell {
     "timestamp", Binary(<<microseconds:signed-size(64)>>)
     | "timestamptz", Binary(<<microseconds:signed-size(64)>>)
     -> near_now_cell(microseconds, window)
@@ -500,12 +508,12 @@ fn now_microseconds() -> Int {
 }
 
 /// The parameter with each cell changed.
-fn change_parameter(
+fn apply_parameter_change(
   parameter: Field,
   change: fn(TypeDescription, Cell) -> Cell,
 ) -> Field {
   parameter
   |> field_to_hidden
-  |> definition.change_cell(change)
+  |> definition.apply_cell_change(change)
   |> hidden_to_field
 }

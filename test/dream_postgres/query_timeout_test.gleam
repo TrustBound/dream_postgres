@@ -3,13 +3,15 @@
 //// refused before anything starts.
 
 import dream_postgres/codec.{int}
-import dream_postgres/config.{NoTimeout, TimeoutAfter, query_timeout}
+import dream_postgres/config.{NoTimeout, TimeoutAfter, set_query_timeout}
 import dream_postgres/error.{InvalidConfig, InvalidQueryTimeout, QueryTimeout}
 import dream_postgres/listener.{listen}
-import dream_postgres/pool.{create_pool_name, start_pool, supervised_pool}
+import dream_postgres/pool.{create_pool_child, create_pool_name, start_pool}
 import dream_postgres/query.{one, query, run_sql}
 import dream_postgres/row.{single}
-import dream_postgres/transaction.{commit, keep_both_errors, step, transaction}
+import dream_postgres/transaction.{
+  commit, create_rollback_failure, step, transaction,
+}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
@@ -38,7 +40,7 @@ fn on_a_server_tests() {
       // Act
       let actual_value =
         server_pools.config(first_driver_server.port)
-        |> query_timeout(TimeoutAfter(milliseconds: 200))
+        |> set_query_timeout(TimeoutAfter(milliseconds: 200))
         |> should
         |> run_on_started_pool(fn(connection) {
           query("SELECT 1 FROM pg_sleep(0.5)")
@@ -57,8 +59,8 @@ fn on_a_server_tests() {
       // Act
       let actual_value =
         server_pools.config(first_driver_server.port)
-        |> query_timeout(TimeoutAfter(milliseconds: 200))
-        |> query_timeout(NoTimeout)
+        |> set_query_timeout(TimeoutAfter(milliseconds: 200))
+        |> set_query_timeout(NoTimeout)
         |> should
         |> run_on_started_pool(fn(connection) {
           query("SELECT 1 FROM pg_sleep(0.5)")
@@ -75,7 +77,7 @@ fn on_a_server_tests() {
       // Act
       let actual_value =
         server_pools.config(first_driver_server.port)
-        |> query_timeout(NoTimeout)
+        |> set_query_timeout(NoTimeout)
         |> should
         |> run_on_started_pool(fn(connection) {
           run_sql("SELECT pg_sleep(0.5)", connection)
@@ -91,13 +93,13 @@ fn on_a_server_tests() {
       // Act
       let actual_value =
         server_pools.config(first_driver_server.port)
-        |> query_timeout(NoTimeout)
+        |> set_query_timeout(NoTimeout)
         |> should
         |> run_on_started_pool(fn(connection) {
           transaction(
             connection,
             database: identity,
-            rollback_also_failed: keep_both_errors,
+            rollback_also_failed: create_rollback_failure,
           )
           |> step(fn(transaction_connection) {
             query("SELECT 1 FROM pg_sleep(0.5)")
@@ -119,7 +121,7 @@ fn on_a_server_tests() {
       // Act
       let actual_value =
         server_pools.config(first_driver_server.port)
-        |> query_timeout(NoTimeout)
+        |> set_query_timeout(NoTimeout)
         |> should
         |> collect_with_listener_of(
           messages,
@@ -149,7 +151,7 @@ fn refused_timeout_tests() {
       // Act
       let actual_value =
         server_pools.config(first_driver_server.port)
-        |> query_timeout(TimeoutAfter(milliseconds: 0))
+        |> set_query_timeout(TimeoutAfter(milliseconds: 0))
         |> start_pool
 
       // Assert
@@ -165,7 +167,7 @@ fn refused_timeout_tests() {
       // Act
       let actual_value =
         server_pools.config(first_driver_server.port)
-        |> query_timeout(TimeoutAfter(milliseconds: -5))
+        |> set_query_timeout(TimeoutAfter(milliseconds: -5))
         |> start_pool
 
       // Assert
@@ -181,8 +183,8 @@ fn refused_timeout_tests() {
       // Act
       let actual_value =
         server_pools.config(first_driver_server.port)
-        |> query_timeout(TimeoutAfter(milliseconds: 0))
-        |> supervised_pool(name: create_pool_name("refused_query_timeout"))
+        |> set_query_timeout(TimeoutAfter(milliseconds: 0))
+        |> create_pool_child(name: create_pool_name("refused_query_timeout"))
 
       // Assert
       actual_value

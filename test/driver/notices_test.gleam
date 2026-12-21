@@ -7,7 +7,7 @@ import dream_postgres/internal/driver/connection.{stop}
 import dream_postgres/internal/driver/connection/copy_caller.{copy_to}
 import dream_postgres/internal/driver/connection/extended_query.{prepare, run}
 import dream_postgres/internal/driver/connection/simple_query.{
-  roll_back_transaction,
+  run_transaction_rollback,
 }
 import dream_postgres/internal/driver/connection/statement.{statement}
 import dream_postgres/internal/driver/deadline.{Within}
@@ -117,11 +117,11 @@ fn subscriber_tests() {
         ))
         use Nil <- try(
           expect_failure(run(
-            connection,
             statement(warns_then_fails_sql),
             [],
             [],
             Within(5000),
+            connection,
           )),
         )
         let notice = next_notice(notices)
@@ -146,11 +146,11 @@ fn subscriber_tests() {
           notices,
         ))
         use Nil <- try(run_control_simple_query(
-          connection,
           nonstandard_strings_sql,
+          connection,
         ))
         use _description <- try(
-          prepare(connection, statement(backslash_sql), Within(5000))
+          prepare(statement(backslash_sql), Within(5000), connection)
           |> map_error(inspect),
         )
         let notice = next_notice(notices)
@@ -175,16 +175,16 @@ fn subscriber_tests() {
           notices,
         ))
         use Nil <- try(run_control_simple_query(
-          connection,
           warning_function_sql,
+          connection,
         ))
         use _rows <- try(
           copy_to(
-            connection,
             statement("COPY (SELECT pg_temp.warn()) TO STDOUT"),
             Within(5000),
             [],
-            collect_row,
+            connection,
+            run: collect_row,
           )
           |> map_error(inspect),
         )
@@ -211,15 +211,15 @@ fn carry_over_tests() {
       let outcome = {
         use connection <- try(start_connection(first_driver_server.port))
         use Nil <- try(run_control_simple_query(
-          connection,
           nonstandard_strings_sql,
+          connection,
         ))
         use _description <- try(
-          prepare(connection, statement(backslash_sql), Within(5000))
+          prepare(statement(backslash_sql), Within(5000), connection)
           |> map_error(inspect),
         )
         let outcome =
-          run(connection, statement("SELECT 1"), [], [], Within(5000))
+          run(statement("SELECT 1"), [], [], Within(5000), connection)
           |> map_error(inspect)
         stop(connection)
         outcome
@@ -239,15 +239,15 @@ fn carry_over_tests() {
         use connection <- try(start_connection(first_driver_server.port))
         use Nil <- try(
           expect_failure(run(
-            connection,
             statement(warns_then_fails_sql),
             [],
             [],
             Within(5000),
+            connection,
           )),
         )
         let outcome =
-          run(connection, statement("SELECT 1"), [], [], Within(5000))
+          run(statement("SELECT 1"), [], [], Within(5000), connection)
           |> map_error(inspect)
         stop(connection)
         outcome
@@ -266,11 +266,11 @@ fn carry_over_tests() {
       let outcome = {
         use connection <- try(start_connection(first_driver_server.port))
         use _outcomes <- try(
-          roll_back_transaction(connection, Within(5000))
+          run_transaction_rollback(Within(5000), connection)
           |> map_error(inspect),
         )
         let outcome =
-          run(connection, statement("SELECT 1"), [], [], Within(5000))
+          run(statement("SELECT 1"), [], [], Within(5000), connection)
           |> map_error(inspect)
         stop(connection)
         outcome

@@ -2,7 +2,7 @@
 //// name, and stops the supervisor after it.
 
 import dream_postgres/config.{type Config}
-import dream_postgres/pool.{type PoolName, supervised_pool}
+import dream_postgres/pool.{type PoolName, create_pool_child}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
@@ -45,7 +45,7 @@ pub fn run_on_supervised_pool(
 
 fn start_supervisor(config: Config, name: PoolName) -> Result(Pid, String) {
   use child <- result.try(
-    supervised_pool(config, name:)
+    create_pool_child(config, name:)
     |> result.map_error(inspect),
   )
   new(OneForOne)

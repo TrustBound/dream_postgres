@@ -8,7 +8,7 @@ import dream_postgres/error.{type Reason}
 import dream_postgres/interceptor.{
   type Interceptor, type Outcome, type Request, type RowFeed, CopyFrom,
   CopyFromAnswer, CopyTo, CopyToAnswer, Request, Sql, SqlAnswer, Statement,
-  StatementAnswer, next_copy_row, refuse,
+  StatementAnswer, get_next_copy_row, refuse,
 }
 import gleam/erlang/process.{type Subject, send}
 import gleam/int.{to_string}
@@ -181,14 +181,14 @@ pub fn count_first_row_fields(
 }
 
 fn count_rows(rows: RowFeed, counted: Int) -> Int {
-  case next_copy_row(rows) {
+  case get_next_copy_row(rows) {
     Some(#(_fields, rest)) -> count_rows(rest, counted + 1)
     None -> counted
   }
 }
 
 fn first_row_size(rows: RowFeed) -> Int {
-  case next_copy_row(rows) {
+  case get_next_copy_row(rows) {
     Some(#(fields, _rest)) -> length(fields)
     None -> 0
   }

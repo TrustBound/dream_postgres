@@ -3,8 +3,8 @@
 //// no server, so playback cannot reach a database.
 
 import dream_postgres/codec
-import dream_postgres/config.{intercept, record, secret_column}
-import dream_postgres/copy.{copy_from, copy_to}
+import dream_postgres/config.{add_secret_column, intercept, record}
+import dream_postgres/copy.{run_copy_from, run_copy_to}
 import dream_postgres/error.{
   RecordingInUse, RecordingNotFound, RecordingNotRead, RecordingNotWritten,
   SecretColumnNotReplaced,
@@ -12,8 +12,8 @@ import dream_postgres/error.{
 import dream_postgres/interceptor.{SqlAnswer, command}
 import dream_postgres/normalize.{timestamps_near_now}
 import dream_postgres/pool.{
-  create_pool_name, named_connection, pool_name_to_hidden, start_pool, stop_pool,
-  supervised_pool, with_interceptor,
+  add_connection_interceptor, create_named_connection, create_pool_child,
+  create_pool_name, pool_name_to_hidden, start_pool, stop_pool,
 }
 import dream_postgres/posix.{Eacces, Eisdir, Enotdir}
 import dream_postgres/query.{affected, query}
@@ -722,9 +722,9 @@ pub fn tests() -> TestSuite {
           |> should
           |> play_back("all", fn(connection) {
             query("UPDATE nothing")
-            |> affected(with_interceptor(
+            |> affected(add_connection_interceptor(
               connection,
-              answer_with(command("UPDATE 7")),
+              using: answer_with(command("UPDATE 7")),
             ))
             |> map(to_string)
           })
@@ -764,10 +764,10 @@ pub fn tests() -> TestSuite {
           runs
           |> should
           |> play_back("all", fn(connection) {
-            copy_from(
-              with_interceptor(
+            run_copy_from(
+              add_connection_interceptor(
                 connection,
-                answer_with(Ok(SqlAnswer(results: []))),
+                using: answer_with(Ok(SqlAnswer(results: []))),
               ),
               into: table("users"),
               columns: ["id", "email"],
@@ -795,12 +795,12 @@ pub fn tests() -> TestSuite {
           runs
           |> should
           |> play_back("all", fn(connection) {
-            copy_to(
-              with_interceptor(
-                connection,
-                answer_with(Ok(SqlAnswer(results: []))),
-              ),
+            run_copy_to(
               query("SELECT 1"),
+              add_connection_interceptor(
+                connection,
+                using: answer_with(Ok(SqlAnswer(results: []))),
+              ),
               read: single(codec.int),
               from: [],
               with: prepend,
@@ -1081,7 +1081,7 @@ pub fn tests() -> TestSuite {
           |> should
           |> run_with_recorder(
             server_pools.config(server_port)
-              |> secret_column("token", codec.int, with: 1),
+              |> add_secret_column("token", codec.int, with: 1),
             read_token,
           )
 
@@ -1115,7 +1115,7 @@ pub fn tests() -> TestSuite {
           use pool_child <- try(
             server_pools.config(server_port)
             |> record(test_recorder)
-            |> supervised_pool(name: pool_name)
+            |> create_pool_child(name: pool_name)
             |> map_error(inspect),
           )
           new(OneForOne)
@@ -1129,7 +1129,7 @@ pub fn tests() -> TestSuite {
         |> should
         |> be_ok()
         |> run_and_stop_supervisor(fn() {
-          let _rows = select_series(named_connection(pool_name))
+          let _rows = select_series(create_named_connection(pool_name))
           read(path)
         })
         |> be_ok()
@@ -1151,7 +1151,7 @@ pub fn tests() -> TestSuite {
         |> should
         |> be_ok()
         |> run_and_stop_supervisor(fn() {
-          select_series(named_connection(pool_name))
+          select_series(create_named_connection(pool_name))
         })
         |> be_ok()
         |> be_equal("[1, 2, 3]")
@@ -1163,7 +1163,7 @@ pub fn tests() -> TestSuite {
       fn(runs: RecordedRuns) {
         // Arrange
         let pool_name = create_pool_name("restarted_pool")
-        let connection = named_connection(pool_name)
+        let connection = create_named_connection(pool_name)
 
         // Act
         let actual_value =

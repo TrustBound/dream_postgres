@@ -1,12 +1,12 @@
 import dream_errors.{type Error}
 import dream_postgres/codec.{int}
-import dream_postgres/copy.{copy_to}
+import dream_postgres/copy.{run_copy_to}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{one, query}
 import dream_postgres/row.{single}
 import dream_postgres/transaction.{
-  keep_both_errors, run_transaction, transaction,
+  create_rollback_failure, run_transaction, transaction,
 }
 import gleam/function.{identity}
 import gleam/list.{length, prepend}
@@ -20,7 +20,7 @@ pub fn count_invoices(
   transaction(
     connection,
     database: identity,
-    rollback_also_failed: keep_both_errors,
+    rollback_also_failed: create_rollback_failure,
   )
   |> run_transaction(count_invoices_in_transaction)
 }
@@ -29,9 +29,9 @@ fn count_invoices_in_transaction(
   connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   let totals =
-    copy_to(
-      connection,
+    run_copy_to(
       query("SELECT total FROM billing.invoices"),
+      connection,
       read: single(int),
       from: [],
       with: prepend,

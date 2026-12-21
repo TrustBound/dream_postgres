@@ -4,7 +4,8 @@
 import dream_postgres/codec.{int}
 import dream_postgres/error.{InvalidConfig, InvalidPort, PoolStopped}
 import dream_postgres/pool.{
-  create_pool_name, named_connection, pool_name_to_hidden, supervised_pool,
+  create_named_connection, create_pool_child, create_pool_name,
+  pool_name_to_hidden,
 }
 import dream_postgres/query.{all, query}
 import dream_postgres/row.{single}
@@ -30,7 +31,7 @@ pub fn tests() -> TestSuite {
         config(5441)
         |> should
         |> run_on_supervised_pool(name, fn(_supervisor) {
-          all(query("SELECT 1"), single(int), named_connection(name))
+          all(query("SELECT 1"), single(int), create_named_connection(name))
         })
 
       // Assert
@@ -53,7 +54,7 @@ pub fn tests() -> TestSuite {
           |> map(fn(_killed) { wait_for_restarts(supervisor) })
           |> replace_error(PoolStopped)
           |> try(fn(_restarted) {
-            all(query("SELECT 2"), single(int), named_connection(name))
+            all(query("SELECT 2"), single(int), create_named_connection(name))
             |> map_error(fn(_failure) { PoolStopped })
           })
         })
@@ -70,7 +71,7 @@ pub fn tests() -> TestSuite {
       // Act
       let actual_value =
         config(70_000)
-        |> supervised_pool(name: create_pool_name("supervised_bad_port"))
+        |> create_pool_child(name: create_pool_name("supervised_bad_port"))
 
       // Assert
       actual_value
@@ -87,7 +88,7 @@ pub fn tests() -> TestSuite {
         all(
           query("SELECT 1"),
           single(int),
-          named_connection(create_pool_name("no_pool_runs_here")),
+          create_named_connection(create_pool_name("no_pool_runs_here")),
         )
 
       // Assert

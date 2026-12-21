@@ -4,7 +4,7 @@
 
 import dream_errors.{type Error, Failed, get_cause}
 import dream_postgres/error.{
-  type PostgresError, describe_error, postgres_error_to_dream_error,
+  type PostgresError, format_error, postgres_error_to_dream_error,
 }
 import dream_postgres/pool.{type Connection}
 import dream_postgres/transaction.{run_transaction, transaction}
@@ -48,7 +48,7 @@ pub fn run_in_rolled_back_transaction(
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(pools) ->
       case chosen(pools) {
-        Ok(pool) -> roll_back(pool.connection, work)
+        Ok(pool) -> roll_back(pool.connection, run: work)
         Error(reason) -> not_run(reason)
       }
   }
@@ -56,7 +56,7 @@ pub fn run_in_rolled_back_transaction(
 
 fn roll_back(
   connection: Connection,
-  work: fn(Connection) -> a,
+  run work: fn(Connection) -> a,
 ) -> MatchResult(a) {
   let ended =
     transaction(
@@ -70,9 +70,9 @@ fn roll_back(
   case result.map_error(ended, get_cause) {
     Error(WorkDone(value:)) -> MatchOk(value)
     Error(DatabaseFailed(error: failure)) ->
-      not_run(describe_error(postgres_error_to_dream_error(failure)))
+      not_run(format_error(postgres_error_to_dream_error(failure)))
     Error(RollbackFailed(rollback_error:, ..)) ->
-      not_run(describe_error(postgres_error_to_dream_error(rollback_error)))
+      not_run(format_error(postgres_error_to_dream_error(rollback_error)))
     Ok(Nil) -> not_run("the transaction committed")
   }
 }

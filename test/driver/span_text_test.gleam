@@ -6,10 +6,12 @@
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/connection/copy_caller.{copy_from, copy_to}
 import dream_postgres/internal/driver/connection/extended_query.{
-  describe_current, prepare, run,
+  load_current_type, prepare, run,
 }
 import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
-import dream_postgres/internal/driver/connection/statement.{span_text, statement}
+import dream_postgres/internal/driver/connection/statement.{
+  set_span_text, statement,
+}
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/raw.{Text}
 import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
@@ -40,7 +42,7 @@ pub fn tests() -> TestSuite {
           let actual_value = {
             record_spans_here()
             use _outcome <- try(
-              run(connection, secret_select(), [], [], Within(5000))
+              run(secret_select(), [], [], Within(5000), connection)
               |> map_error(inspect),
             )
             next_span()
@@ -60,7 +62,7 @@ pub fn tests() -> TestSuite {
         fn(connection: Connection(String)) {
           // Act
           let actual_value =
-            run(connection, secret_select(), [], [], Within(5000))
+            run(secret_select(), [], [], Within(5000), connection)
 
           // Assert
           actual_value
@@ -79,7 +81,7 @@ pub fn tests() -> TestSuite {
           let actual_value = {
             record_spans_here()
             use _description <- try(
-              prepare(connection, secret_select(), Within(5000))
+              prepare(secret_select(), Within(5000), connection)
               |> map_error(inspect),
             )
             next_span()
@@ -101,7 +103,7 @@ pub fn tests() -> TestSuite {
           let actual_value = {
             record_spans_here()
             use _description <- try(
-              describe_current(connection, secret_select(), Within(5000))
+              load_current_type(secret_select(), Within(5000), connection)
               |> map_error(inspect),
             )
             next_span()
@@ -123,7 +125,7 @@ pub fn tests() -> TestSuite {
           let actual_value = {
             record_spans_here()
             use _outcomes <- try(
-              run_simple_query(connection, secret_select(), Within(5000))
+              run_simple_query(secret_select(), Within(5000), connection)
               |> map_error(inspect),
             )
             next_span()
@@ -146,12 +148,12 @@ pub fn tests() -> TestSuite {
             record_spans_here()
             use _rows <- try(
               copy_to(
-                connection,
                 statement("COPY (SELECT 'span-text-secret') TO STDOUT")
-                  |> span_text(text: "COPY (?) TO STDOUT"),
+                  |> set_span_text(text: "COPY (?) TO STDOUT"),
                 Within(5000),
                 [],
-                collect_row,
+                connection,
+                run: collect_row,
               )
               |> map_error(inspect),
             )
@@ -174,22 +176,22 @@ pub fn tests() -> TestSuite {
           let actual_value = {
             use _created <- try(
               run_simple_query(
-                connection,
                 statement(
                   "CREATE TEMP TABLE IF NOT EXISTS span_text_rows (n int, w text)",
                 ),
                 Within(5000),
+                connection,
               )
               |> map_error(inspect),
             )
             record_spans_here()
             use _count <- try(
               copy_from(
-                connection,
                 statement("COPY span_text_rows FROM STDIN")
-                  |> span_text(text: "COPY ? FROM STDIN"),
+                  |> set_span_text(text: "COPY ? FROM STDIN"),
                 Within(5000),
-                send_three_rows,
+                connection,
+                run: send_three_rows,
               )
               |> map_error(inspect),
             )
@@ -212,30 +214,32 @@ pub fn tests() -> TestSuite {
           let actual_value = {
             use _first <- try(
               run(
-                connection,
-                statement(cache_key_sql) |> span_text(text: "first span text"),
+                statement(cache_key_sql)
+                  |> set_span_text(text: "first span text"),
                 [],
                 [],
                 Within(5000),
+                connection,
               )
               |> map_error(inspect),
             )
             use _second <- try(
               run(
-                connection,
-                statement(cache_key_sql) |> span_text(text: "second span text"),
+                statement(cache_key_sql)
+                  |> set_span_text(text: "second span text"),
                 [],
                 [],
                 Within(5000),
+                connection,
               )
               |> map_error(inspect),
             )
             run(
-              connection,
               statement(count_cache_key_statements),
               [],
               [],
               Within(5000),
+              connection,
             )
             |> map_error(inspect)
           }
@@ -256,7 +260,7 @@ pub fn tests() -> TestSuite {
 
 /// A SELECT of a value that its span text does not hold.
 fn secret_select() {
-  statement("SELECT 'span-text-secret'") |> span_text(text: "SELECT ?")
+  statement("SELECT 'span-text-secret'") |> set_span_text(text: "SELECT ?")
 }
 
 /// The SQL of the two runs that differ only in their span texts.

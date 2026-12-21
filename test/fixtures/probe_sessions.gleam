@@ -8,7 +8,9 @@ import dream_postgres/codec.{type Codec, codec_to_hidden}
 import dream_postgres/internal/codec/codec_type.{accepts, encode}
 import dream_postgres/internal/codec/value_reading.{type DecodeIssue}
 import dream_postgres/internal/driver/connection
-import dream_postgres/internal/driver/connection/backoff.{Backoff, full_jitter}
+import dream_postgres/internal/driver/connection/backoff.{
+  Backoff, get_jitter_delay,
+}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/connection/extended_query.{prepare, run}
 import dream_postgres/internal/driver/connection/outcome.{type Outcome}
@@ -236,9 +238,9 @@ pub fn write_text(
 ) -> Result(Option(String), String) {
   use statement <- try(
     prepare(
-      session.connection,
       connection_statement.statement(sql),
       Within(deadline_milliseconds),
+      session.connection,
     )
     |> map_error(inspect),
   )
@@ -256,11 +258,11 @@ pub fn write_text(
   ))
   use outcome <- try(
     run(
-      session.connection,
       connection_statement.statement(sql),
       [parameter_cell],
       [TextFormat],
       Within(deadline_milliseconds),
+      session.connection,
     )
     |> map_error(inspect),
   )
@@ -318,7 +320,7 @@ fn start_session(server: Server) -> Result(ProbeSession, String) {
       login: login_config,
       setup_timeout_milliseconds: 5000,
       cancel_timeout_milliseconds: 2000,
-      reconnect: Backoff(10, 60_000, full_jitter),
+      reconnect: Backoff(10, 60_000, get_jitter_delay),
       events: None,
       notifications: None,
       notices: None,
@@ -341,19 +343,19 @@ fn prepare_session(
 ) -> Result(Dict(Int, TypeDescription), String) {
   use _ <- try(
     run_simple_query(
-      started,
       connection_statement.statement(session_setup),
       Within(deadline_milliseconds),
+      started,
     )
     |> map_error(inspect),
   )
   use outcome <- try(
     run(
-      started,
       connection_statement.statement(catalog_query),
       [],
       [],
       Within(deadline_milliseconds),
+      started,
     )
     |> map_error(inspect),
   )

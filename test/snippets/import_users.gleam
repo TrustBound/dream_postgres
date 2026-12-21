@@ -2,7 +2,7 @@ import dream_errors.{type Error}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/transaction.{
-  commit, keep_both_errors, run_transaction, step, transaction,
+  commit, create_rollback_failure, run_transaction, step, transaction,
 }
 import gleam/function.{identity}
 import gleam/list.{count, map}
@@ -14,38 +14,38 @@ import snippets/user_row.{type User}
 /// of users stored. A person whose email has a user already fails only
 /// its own savepoint, and the others are stored.
 pub fn import_users(
-  connection: Connection,
   people: List(#(String, String)),
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   transaction(
     connection,
     database: identity,
-    rollback_also_failed: keep_both_errors,
+    rollback_also_failed: create_rollback_failure,
   )
-  |> run_transaction(import_each(_, people))
+  |> run_transaction(import_each(people, _))
 }
 
 fn import_each(
-  transaction_connection: Connection,
   people: List(#(String, String)),
+  transaction_connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   people
-  |> map(import_one(transaction_connection, _))
+  |> map(import_one(_, transaction_connection))
   |> count(is_ok)
   |> Ok
 }
 
 /// A transaction on the connection of a transaction runs as a savepoint.
 fn import_one(
-  transaction_connection: Connection,
   person: #(String, String),
+  transaction_connection: Connection,
 ) -> Result(User, Error(PostgresError)) {
   let #(email, name) = person
   transaction(
     transaction_connection,
     database: identity,
-    rollback_also_failed: keep_both_errors,
+    rollback_also_failed: create_rollback_failure,
   )
-  |> step(create_user(_, email, name))
+  |> step(create_user(email, name, _))
   |> commit
 }

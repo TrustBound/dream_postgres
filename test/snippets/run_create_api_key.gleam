@@ -21,7 +21,7 @@ pub fn run_create_api_key(
     |> start_pool,
   )
   let created =
-    with_api_keys_table(connection, create_api_key(_, owner, "s3cret"))
+    with_api_keys_table(connection, run: create_api_key(owner, "s3cret", _))
   stop_pool(connection)
   created
 }

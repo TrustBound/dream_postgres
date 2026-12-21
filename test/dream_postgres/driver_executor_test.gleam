@@ -65,10 +65,10 @@ import dream_postgres/internal/driver/transport.{
 }
 import dream_postgres/internal/query/definition.{parameter, query}
 import dream_postgres/internal/query/query_end.{
-  EndsAt, NoEnd, monotonic_milliseconds, next_call_deadline,
+  EndsAt, NoEnd, get_next_call_deadline, monotonic_milliseconds,
 }
 import dream_postgres/internal/query/runner.{
-  DatabaseLayer, StatementChanged, affected, maybe_one, one,
+  DatabaseLayer, StatementChanged, affected, load_optional_row, one,
 }
 import dream_postgres/posix.{Ehostunreach}
 import dream_postgres/raw.{StatementDescription, Text}
@@ -190,7 +190,7 @@ pub fn tests() -> TestSuite {
             sessions
             |> should
             |> run_on_executor(fn(executor) {
-              maybe_one(
+              load_optional_row(
                 query("SELECT generate_series(1, $1)")
                   |> parameter(codec_to_hidden(int), 0),
                 row_to_hidden(single(int)),
@@ -211,7 +211,7 @@ pub fn tests() -> TestSuite {
             sessions
             |> should
             |> run_on_executor(fn(executor) {
-              maybe_one(
+              load_optional_row(
                 query("SELECT generate_series(1, $1)")
                   |> parameter(codec_to_hidden(int), 1),
                 row_to_hidden(single(int)),
@@ -233,7 +233,7 @@ pub fn tests() -> TestSuite {
             sessions
             |> should
             |> run_on_executor(fn(executor) {
-              maybe_one(
+              load_optional_row(
                 query("SELECT generate_series(1, $1)")
                   |> parameter(codec_to_hidden(int), 2),
                 row_to_hidden(single(int)),
@@ -657,7 +657,7 @@ pub fn mapping_tests() -> TestSuite {
         let ended = EndsAt(at_milliseconds: monotonic_milliseconds())
 
         // Act
-        let call_deadline = next_call_deadline(ended)
+        let call_deadline = get_next_call_deadline(ended)
 
         // Assert
         call_deadline
@@ -668,7 +668,7 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("each call of a query with no timeout has no deadline", fn() {
         // Act
-        let actual_value = next_call_deadline(NoEnd)
+        let actual_value = get_next_call_deadline(NoEnd)
 
         // Assert
         actual_value

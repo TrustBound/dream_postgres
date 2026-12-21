@@ -1,8 +1,8 @@
 //// A matcher that runs work on a pool of the chosen server after the pool
 //// stopped.
 
-import dream_postgres/config.{pool_size}
-import dream_postgres/error.{describe_error}
+import dream_postgres/config.{set_pool_size}
+import dream_postgres/error.{format_error}
 import dream_postgres/pool.{type Connection}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
@@ -43,9 +43,9 @@ fn run_on_new_pool(
   let started = {
     use pool <- result.try(chosen(pools))
     server_pools.config(pool.port)
-    |> pool_size(1)
+    |> set_pool_size(1)
     |> pool.start_pool
-    |> result.map_error(describe_error)
+    |> result.map_error(format_error)
   }
   case started {
     Ok(connection) -> {

@@ -1,7 +1,7 @@
 //// Extracts the client-final-message of a SCRAM exchange.
 
 import dream_postgres/internal/driver/scram.{
-  type ClientFinal, client_final_message,
+  type ClientFinal, format_client_final_message,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
@@ -21,6 +21,6 @@ pub fn extract_client_final_message(
 ) -> MatchResult(BitArray) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(final) -> MatchOk(client_final_message(final))
+    MatchOk(final) -> MatchOk(format_client_final_message(final))
   }
 }

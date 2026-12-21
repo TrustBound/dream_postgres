@@ -87,7 +87,7 @@ import dream_postgres/internal/driver/listener/process_message.{
   type ListenerConfig, type ListenerError, type ListenerMessage,
   type ListenerProcessMessage, type ReplyTo, type SessionMessage,
   type Subscription, ChannelTooLong, ListenerProcessDown, StopRequest,
-  SubscribeRequest, SubscriberHasNoProcess, UnsubscribeRequest, call_process,
+  SubscribeRequest, SubscriberHasNoProcess, UnsubscribeRequest, run_process_call,
   send_to_registry,
 }
 import dream_postgres/internal/driver/listener/registry.{
@@ -163,7 +163,7 @@ pub fn start(config: ListenerConfig) -> Result(Listener, StartError) {
   use started <- try(
     start_registry(config, Linked(opened)) |> map_error(ListenerNotStarted),
   )
-  wait_until_opened(started, opened)
+  run_until_open(started, opened)
 }
 
 /// The listener as a child of a gleam_otp supervisor: a supervisor of its
@@ -218,7 +218,7 @@ pub fn supervised(
 ///
 /// A handle of the listener. While no registry has the name, each call
 /// with it gives `ListenerProcessDown`, and `stop` gives `Nil`.
-pub fn from_name(name: Name(ListenerProcessMessage)) -> Listener {
+pub fn create_from_name(name: Name(ListenerProcessMessage)) -> Listener {
   Listener(subject: named_subject(name))
 }
 
@@ -243,7 +243,9 @@ pub fn from_name(name: Name(ListenerProcessMessage)) -> Listener {
 /// - `Ok(Monitor)`: a monitor of the registry that runs now, owned by the
 ///   caller. A registry that stops at once gives its `Down` at once.
 /// - `Error(ListenerProcessDown)`: no registry runs
-pub fn monitor_registry(listener: Listener) -> Result(Monitor, ListenerError) {
+pub fn start_registry_monitor(
+  listener: Listener,
+) -> Result(Monitor, ListenerError) {
   subject_owner(listener.subject)
   |> map(process.monitor)
   |> replace_error(ListenerProcessDown)
@@ -292,7 +294,7 @@ pub fn subscribe(
   channel: String,
   subscriber: Sink(ListenerMessage),
 ) -> Result(Subscription, ListenerError) {
-  use Nil <- try(check_channel(channel))
+  use Nil <- try(validate_channel(channel))
   use owner <- try(
     sink.owner(subscriber) |> replace_error(SubscriberHasNoProcess),
   )
@@ -326,7 +328,7 @@ pub fn unsubscribe(
 /// its own setup deadline. After a failed attempt it also waits for the
 /// end of the registry, which stops at once after its session, so no
 /// process stays.
-fn wait_until_opened(
+fn run_until_open(
   started: Started(Subject(ListenerProcessMessage)),
   opened: Subject(Result(Nil, ConnectError(String))),
 ) -> Result(Listener, StartError) {
@@ -334,7 +336,7 @@ fn wait_until_opened(
   let opening =
     new_selector()
     |> select_map(opened, Opened)
-    |> select_specific_monitor(monitor, listener_down)
+    |> select_specific_monitor(monitor, handle_listener_down)
   case selector_receive_forever(opening) {
     Opened(Ok(Nil)) -> {
       demonitor_process(monitor)
@@ -348,7 +350,7 @@ fn wait_until_opened(
   }
 }
 
-fn listener_down(down: Down) -> Opening {
+fn handle_listener_down(down: Down) -> Opening {
   ListenerDown(down.reason)
 }
 
@@ -378,7 +380,7 @@ fn started_listener(
   started: Started(Supervisor),
   name: Name(ListenerProcessMessage),
 ) -> Started(Listener) {
-  Started(pid: started.pid, data: from_name(name))
+  Started(pid: started.pid, data: create_from_name(name))
 }
 
 /// Finds the registry by its name once, so the session sends to its
@@ -393,7 +395,7 @@ fn start_named_session(
   |> try(start_session(config, _))
 }
 
-fn check_channel(channel: String) -> Result(Nil, ListenerError) {
+fn validate_channel(channel: String) -> Result(Nil, ListenerError) {
   case byte_size(<<channel:utf8>>) > longest_channel_bytes {
     True -> Error(ChannelTooLong(channel))
     False -> Ok(Nil)
@@ -407,10 +409,10 @@ fn call(
   make: fn(ReplyTo(reply)) -> ListenerProcessMessage,
 ) -> Result(reply, Nil) {
   use registry <- try(subject_owner(listener.subject))
-  call_process(registry, send_request(registry, make, _))
+  run_process_call(registry, run_process_request(registry, make, _))
 }
 
-fn send_request(
+fn run_process_request(
   registry: Pid,
   make: fn(ReplyTo(reply)) -> ListenerProcessMessage,
   reply_to: ReplyTo(reply),

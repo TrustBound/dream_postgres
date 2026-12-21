@@ -7,7 +7,7 @@ import dream_postgres/internal/driver/connection/event.{
 }
 import dream_postgres/internal/driver/connection/reconnection.{lose}
 import dream_postgres/internal/driver/connection/running_request.{
-  lose_on_error, read_messages,
+  handle_messages, handle_socket_error,
 }
 import dream_postgres/internal/driver/connection/state.{
   type State, Lost, Open, State,
@@ -20,48 +20,48 @@ import gleam/bool.{guard}
 import gleam/dynamic.{type Dynamic}
 import gleam/result.{map_error}
 
-pub fn socket_message_received(
+pub fn handle_socket_message(
   state: State(text),
   socket_message: Dynamic,
 ) -> State(text) {
   case state.link {
     Open(socket:, bytes:) ->
-      socket_event(
+      get_socket_event(
         state,
-        socket,
         bytes,
-        transport.socket_event(socket, socket_message),
+        transport.socket_event(socket_message, socket),
+        socket,
       )
     Lost(..) -> state
   }
 }
 
-pub fn receive_next(state: State(text)) -> State(text) {
+pub fn load_next_message(state: State(text)) -> State(text) {
   use <- guard(paused(state), state)
   case state.link {
     Open(socket:, ..) ->
-      transport.receive_next(socket)
+      transport.load_next_message(socket)
       |> map_error(SocketFailed)
-      |> lose_on_error(state, socket, _)
+      |> handle_socket_error(state, _, socket)
     Lost(..) -> state
   }
 }
 
-fn socket_event(
+fn get_socket_event(
   state: State(text),
-  socket: Connection,
   bytes: BitArray,
   event: SocketEvent,
+  socket: Connection,
 ) -> State(text) {
   case event {
     BytesReceived(more) ->
       State(..state, link: Open(socket, <<bytes:bits, more:bits>>))
-      |> read_messages
-      |> receive_next
+      |> handle_messages
+      |> load_next_message
     SocketEnded ->
-      lose(state, socket, ConnectionLost(SocketFailed(SocketClosed)))
+      lose(state, ConnectionLost(SocketFailed(SocketClosed)), socket)
     transport.SocketFailed(error) ->
-      lose(state, socket, ConnectionLost(SocketFailed(error)))
+      lose(state, ConnectionLost(SocketFailed(error)), socket)
     NotThisSocket -> state
   }
 }

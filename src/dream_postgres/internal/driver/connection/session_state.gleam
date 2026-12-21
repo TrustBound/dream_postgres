@@ -3,7 +3,7 @@
 import dream_postgres/internal/driver/connection/event.{
   ConnectionLost, SocketFailed,
 }
-import dream_postgres/internal/driver/connection/notices.{send_notice}
+import dream_postgres/internal/driver/connection/notices.{run_notice_delivery}
 import dream_postgres/internal/driver/connection/process_message.{type Message}
 import dream_postgres/internal/driver/connection/request_failure.{
   ConnectionEnded, RefusedWithFailure,
@@ -56,7 +56,7 @@ pub fn connected_state(
   state: State(text),
   session: Session(text),
 ) -> State(text) {
-  let state = fold(session.outcome.notices, state, send_notice)
+  let state = fold(session.outcome.notices, state, run_notice_delivery)
   State(
     ..state,
     link: Open(session.socket, session.bytes),

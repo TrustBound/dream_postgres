@@ -1,6 +1,6 @@
 //// Decodes each cut of a byte stream, and keeps the protocol errors.
 
-import dream_postgres/internal/driver/decode.{decode_backend}
+import dream_postgres/internal/driver/decode.{deserialize_backend}
 import dream_postgres/internal/driver/message.{
   type ProtocolError, Decoded, NeedMoreBytes,
 }
@@ -48,7 +48,7 @@ fn cut_error(
 }
 
 fn decode_error(bytes: BitArray) -> Result(ProtocolError, Nil) {
-  case decode_backend(bytes, utf8_text()) {
+  case deserialize_backend(bytes, utf8_text()) {
     Ok(Decoded(_message, rest)) -> decode_error(rest)
     Ok(NeedMoreBytes) -> Error(Nil)
     Error(error) -> Ok(error)

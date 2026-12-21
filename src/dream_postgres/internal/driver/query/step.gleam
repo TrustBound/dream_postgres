@@ -205,7 +205,9 @@ pub type CopyResult {
 ///
 /// - `Some(report)`: the ErrorResponse that ended the step
 /// - `None`: a refused COPY that ended without an error
-pub fn failure_report(failure: Failure(text)) -> Option(ServerReport(text)) {
+pub fn create_failure_report(
+  failure: Failure(text),
+) -> Option(ServerReport(text)) {
   case failure {
     ServerError(report:) -> Some(report)
     CopyNotSupported(error:) -> error

@@ -3,7 +3,7 @@
 //// of a subject while the listener runs, and stops it.
 
 import dream_errors.{type Error}
-import dream_postgres/error.{type PostgresError, describe_error}
+import dream_postgres/error.{type PostgresError, format_error}
 import dream_postgres/listener.{type Listener}
 import dream_postgres/pool.{type Connection}
 import dream_test/types.{
@@ -57,10 +57,10 @@ fn collect_on_chosen(
     use listener <- result.try(
       config(pool.port)
       |> listener.start_listener
-      |> result.map_error(describe_error),
+      |> result.map_error(format_error),
     )
     let worked =
-      work(listener, pool.connection) |> result.map_error(describe_error)
+      work(listener, pool.connection) |> result.map_error(format_error)
     let messages = collect(subject, milliseconds, [])
     listener.stop_listener(listener)
     result.replace(worked, messages)

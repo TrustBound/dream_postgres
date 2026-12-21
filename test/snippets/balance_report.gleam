@@ -5,8 +5,8 @@ import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{one, query}
 import dream_postgres/row.{single}
 import dream_postgres/transaction.{
-  RepeatableRead, commit, isolation, keep_both_errors, read_only, step,
-  step_with, transaction,
+  RepeatableRead, add_dependent_step, commit, create_rollback_failure, isolation,
+  set_read_only, step, transaction,
 }
 import gleam/function.{identity}
 import gleam/pair.{new}
@@ -21,18 +21,18 @@ pub fn balance_report(
   transaction(
     connection,
     database: identity,
-    rollback_also_failed: keep_both_errors,
+    rollback_also_failed: create_rollback_failure,
   )
   |> isolation(RepeatableRead)
-  |> read_only
+  |> set_read_only
   |> step(count_users)
-  |> step_with(add_total_balance)
+  |> add_dependent_step(add_total_balance)
   |> commit
 }
 
 fn add_total_balance(
-  connection: Connection,
   user_count: Int,
+  connection: Connection,
 ) -> Result(#(Int, Int), Error(PostgresError)) {
   "SELECT coalesce(sum(balance), 0)::bigint FROM accounts"
   |> query

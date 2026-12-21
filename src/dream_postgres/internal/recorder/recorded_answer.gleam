@@ -7,15 +7,15 @@ import dream_postgres/interceptor.{
   type Interceptor, type Outcome, type Request, CopyFrom, CopyTo, Request, Sql,
   Statement, hidden_to_row_feed, row_feed_to_hidden,
 }
-import dream_postgres/internal/copy/executor.{field_cell, write_row}
+import dream_postgres/internal/copy/executor.{field_cell, serialize_row_fields}
 import dream_postgres/internal/copy/request.{type RowFeed}
 import dream_postgres/internal/query/definition.{
-  type Value, write_values, written_as,
+  type Value, get_written_as, serialize_values,
 }
 import dream_postgres/internal/query/runner.{intercept}
 import dream_postgres/internal/recorder/recorder_state.{type State, State}
 import dream_postgres/internal/recorder/written_entry.{
-  feed_rows, recorded_outcome, recorded_sql,
+  get_recorded_sql, recorded_outcome, run_row_feed,
 }
 import dream_postgres/internal/secrets.{type Secrets}
 import dream_postgres/raw.{type TypeDescription}
@@ -34,7 +34,7 @@ import gleam/result.{map_error, replace, try, unwrap}
 // `outcome` at the end of the chain. Gives the request that reached the
 // end, or the copy when an interceptor answered by itself, and the
 // outcome that the interceptors made.
-pub fn intercepted_copy(
+pub fn get_intercepted_copy(
   interceptors: List(Interceptor),
   request: Request,
   outcome: Outcome,
@@ -57,7 +57,7 @@ pub fn take(
   request: Request,
   secrets: Secrets,
 ) -> #(Outcome, State) {
-  let sql = secrets.replace_text(secrets, request.sql)
+  let sql = secrets.apply_text_replacements(secrets, request.sql)
   case state.waiting {
     [] -> #(Error(RequestNotRecorded(sql:)), state)
     [entry, ..rest] ->
@@ -65,7 +65,7 @@ pub fn take(
         state,
         entry,
         rest,
-        answer_of_entry(state, entry, Request(..request, sql:)),
+        create_answer_of_entry(state, entry, Request(..request, sql:)),
       )
   }
 }
@@ -85,15 +85,15 @@ fn answered(
 // The saved outcome of the entry, or why the entry does not answer the
 // request: its key is another, or its values cannot be written with the
 // recorded types, as a live run could not write them.
-fn answer_of_entry(
+fn create_answer_of_entry(
   state: State,
   entry: RecordedEntry,
   request: Request,
 ) -> Result(Outcome, Reason) {
-  let recorded_sql = recorded_sql(entry.request)
+  let recorded_sql = get_recorded_sql(entry.request)
   let not_matched = RequestNotMatched(recorded_sql:, sql: request.sql)
   use written <- try(
-    written_like(request, entry.request)
+    apply_recorded_values(request, entry.request)
     |> map_error(fn(reason) {
       case request.sql == recorded_sql {
         True -> reason
@@ -103,7 +103,7 @@ fn answer_of_entry(
   )
   let outcome = recorded_outcome(entry.request)
   let #(final_request, _changed_outcome) =
-    intercepted_copy(state.interceptors, written, outcome)
+    get_intercepted_copy(state.interceptors, written, outcome)
   case state.key(final_request) == entry.key {
     True -> Ok(outcome)
     False -> Error(not_matched)
@@ -118,7 +118,7 @@ fn given(
   entry: RecordedEntry,
   rest: List(RecordedEntry),
 ) -> State {
-  case entry_failure(entry.request) {
+  case create_entry_failure(entry.request) {
     Ok(Nil) -> State(..state, waiting: rest, aborted_by: None)
     Error(failure) ->
       State(
@@ -129,7 +129,9 @@ fn given(
   }
 }
 
-fn entry_failure(request: RecordedRequest) -> Result(Nil, RecordedFailure) {
+fn create_entry_failure(
+  request: RecordedRequest,
+) -> Result(Nil, RecordedFailure) {
   case request {
     RecordedStatement(outcome:, ..) -> replace(outcome, Nil)
     RecordedSql(outcome:, ..) -> replace(outcome, Nil)
@@ -140,13 +142,13 @@ fn entry_failure(request: RecordedRequest) -> Result(Nil, RecordedFailure) {
 
 // The request with its values written with the recorded types, as the
 // live run wrote them.
-fn written_like(
+fn apply_recorded_values(
   request: Request,
   recorded: RecordedRequest,
 ) -> Result(Request, Reason) {
   case request.kind {
     CopyFrom(table:, columns:, rows:) ->
-      rows_written_like(row_feed_to_hidden(rows), columns, recorded)
+      apply_recorded_rows(row_feed_to_hidden(rows), columns, recorded)
       |> result.map(fn(rows) {
         Request(
           ..request,
@@ -156,13 +158,13 @@ fn written_like(
     Statement | Sql | CopyTo ->
       request.parameters
       |> list.map(field_to_hidden)
-      |> parameters_written_like(recorded)
+      |> apply_recorded_parameters(recorded)
       |> result.map(list.map(_, hidden_to_field))
       |> result.map(fn(parameters) { Request(..request, parameters:) })
   }
 }
 
-fn parameters_written_like(
+fn apply_recorded_parameters(
   values: List(Value),
   recorded: RecordedRequest,
 ) -> Result(List(Value), Reason) {
@@ -172,11 +174,11 @@ fn parameters_written_like(
       types:,
       ..,
     ) ->
-      write_values(values, parameter_types, lookup_of(types))
+      serialize_values(values, parameter_types, get_lookup_of(types))
       |> result.map(fn(written) {
         zip(values, parameter_types)
         |> map2(written.values, fn(pair, cell) {
-          written_as(pair.0, pair.1, cell)
+          get_written_as(pair.0, pair.1, cell)
         })
       })
     RecordedStatement(parameters: None, ..)
@@ -186,7 +188,7 @@ fn parameters_written_like(
   }
 }
 
-fn rows_written_like(
+fn apply_recorded_rows(
   rows: RowFeed,
   columns: List(String),
   recorded: RecordedRequest,
@@ -197,13 +199,18 @@ fn rows_written_like(
       types:,
       ..,
     ) ->
-      feed_rows(rows, [])
+      run_row_feed(rows, [])
       |> try_map(fn(values) {
-        write_row(values, column_types, lookup_of(types), columns)
+        serialize_row_fields(
+          values,
+          column_types,
+          get_lookup_of(types),
+          columns,
+        )
         |> result.map(fn(fields) {
           zip(values, column_types)
           |> map2(fields, fn(pair, field) {
-            written_as(pair.0, pair.1, field_cell(field))
+            get_written_as(pair.0, pair.1, field_cell(field))
           })
         })
       })
@@ -215,7 +222,7 @@ fn rows_written_like(
   }
 }
 
-fn lookup_of(
+fn get_lookup_of(
   types: List(TypeDescription),
 ) -> fn(Int) -> Result(TypeDescription, Nil) {
   let by_id =

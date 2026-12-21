@@ -42,7 +42,7 @@ pub type BackoffStep {
 /// ## Returns
 ///
 /// The wait in milliseconds.
-pub fn backoff_wait(
+pub fn create_backoff_wait(
   backoff: Backoff,
   attempt: Int,
   previous_wait_milliseconds: Int,
@@ -69,6 +69,6 @@ pub fn backoff_wait(
 /// ## Returns
 ///
 /// The wait in milliseconds.
-pub fn full_jitter(step: BackoffStep) -> Int {
+pub fn get_jitter_delay(step: BackoffStep) -> Int {
   random(step.capped_delay_milliseconds + 1)
 }

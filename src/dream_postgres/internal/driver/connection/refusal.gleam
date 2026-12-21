@@ -3,7 +3,9 @@
 import dream_postgres/internal/driver/connection/copy_exchange.{
   CopyFaultFailed, StartRefused,
 }
-import dream_postgres/internal/driver/connection/copy_process.{answer_session}
+import dream_postgres/internal/driver/connection/copy_process.{
+  get_answer_session,
+}
 import dream_postgres/internal/driver/connection/deadline_timer.{stop_timer}
 import dream_postgres/internal/driver/connection/outcome.{type Outcome}
 import dream_postgres/internal/driver/connection/process_message.{
@@ -35,14 +37,17 @@ import gleam/list.{try_map}
 import gleam/option.{None}
 import gleam/result.{map}
 
-pub fn refuse_ticket(ticket: Ticket(text), refusal: Refusal(text)) -> Nil {
+pub fn handle_ticket_refusal(
+  ticket: Ticket(text),
+  refusal: Refusal(text),
+) -> Nil {
   stop_timer(ticket.timer)
   refuse(ticket.request, refusal)
 }
 
 /// Fails the request that runs: the connection broke, or its deadline
 /// passed.
-pub fn refuse_running(
+pub fn handle_running_refusal(
   running: Running(text),
   failure: RequestFailure(text),
 ) -> Nil {
@@ -58,22 +63,22 @@ pub fn refuse_running(
     RunningFixedStatementSimpleQuery(reply: reply_to, ..) ->
       reply(reply_to, Error(FixedStatementFailed(failure)))
     RunningNamedPrepare(request:, ..) ->
-      refuse_statement(request, RefusedWithFailure(failure))
+      handle_statement_refusal(request, RefusedWithFailure(failure))
     RunningCachedRun(details:, ..) ->
       reply(details.reply, Error(RunFailed(failure)))
     RunningCopy(session:, ..) ->
-      answer_session(session, Error(CopyFaultFailed(failure)), None)
+      get_answer_session(session, Error(CopyFaultFailed(failure)), None)
   }
 }
 
-pub fn simple_query_unencodable(
+pub fn handle_query_encoding_error(
   reply_to: ReplyTo(Result(List(Outcome(text)), SimpleQueryError(text))),
   error: EncodeError,
 ) -> Nil {
   reply(reply_to, Error(SimpleQueryUnencodable(error)))
 }
 
-pub fn statement_unencodable(
+pub fn handle_statement_encoding_error(
   statement: StatementRequest(text),
   error: EncodeError,
 ) -> Nil {
@@ -84,7 +89,7 @@ pub fn statement_unencodable(
   }
 }
 
-pub fn encode_all(
+pub fn serialize_all(
   messages: List(FrontendMessage(text)),
   session_text: SessionText(text),
 ) -> Result(BitArray, EncodeError) {
@@ -102,46 +107,48 @@ pub fn statement_sql(statement: StatementRequest(text)) -> text {
 /// own error.
 fn refuse(request: Request(text), refusal: Refusal(text)) -> Nil {
   case request {
-    StatementRequest(statement) -> refuse_statement(statement, refusal)
+    StatementRequest(statement) -> handle_statement_refusal(statement, refusal)
     SettledStatusRequest(reply: reply_to) ->
-      reply(reply_to, Error(settle_refusal(refusal)))
+      reply(reply_to, Error(handle_refusal(refusal)))
     SimpleQueryRequest(reply: reply_to, ..) ->
-      reply(reply_to, Error(simple_query_refusal(refusal)))
+      reply(reply_to, Error(create_simple_query_refusal(refusal)))
     FixedStatementRunRequest(reply: reply_to, ..) ->
-      reply(reply_to, Error(fixed_statement_refusal(refusal)))
+      reply(reply_to, Error(create_fixed_statement_refusal(refusal)))
     FixedStatementSimpleQueryRequest(reply: reply_to, ..) ->
-      reply(reply_to, Error(fixed_statement_refusal(refusal)))
+      reply(reply_to, Error(create_fixed_statement_refusal(refusal)))
     CopyRequest(reply: reply_to, ..) ->
       reply(reply_to, Error(StartRefused(refusal)))
   }
 }
 
-fn refuse_statement(
+fn handle_statement_refusal(
   statement: StatementRequest(text),
   refusal: Refusal(text),
 ) -> Nil {
   case statement {
     PrepareStatement(reply: reply_to, ..) ->
-      reply(reply_to, Error(prepare_refusal(refusal)))
+      reply(reply_to, Error(create_prepare_refusal(refusal)))
     RunStatement(details) -> reply(details.reply, Error(run_refusal(refusal)))
   }
 }
 
-fn settle_refusal(refusal: Refusal(text)) -> SettleError(text) {
+fn handle_refusal(refusal: Refusal(text)) -> SettleError(text) {
   case refusal {
     RefusedWithFailure(failure) -> SettleFailed(failure)
     RefusedNotConnected(error) -> SettleNotConnected(error)
   }
 }
 
-fn simple_query_refusal(refusal: Refusal(text)) -> SimpleQueryError(text) {
+fn create_simple_query_refusal(
+  refusal: Refusal(text),
+) -> SimpleQueryError(text) {
   case refusal {
     RefusedWithFailure(failure) -> SimpleQueryRequestFailed(failure)
     RefusedNotConnected(error) -> SimpleQueryNotConnected(error)
   }
 }
 
-fn fixed_statement_refusal(
+fn create_fixed_statement_refusal(
   refusal: Refusal(text),
 ) -> FixedStatementError(text) {
   case refusal {
@@ -150,7 +157,7 @@ fn fixed_statement_refusal(
   }
 }
 
-fn prepare_refusal(refusal: Refusal(text)) -> PrepareError(text) {
+fn create_prepare_refusal(refusal: Refusal(text)) -> PrepareError(text) {
   case refusal {
     RefusedWithFailure(failure) -> PrepareFailed(failure)
     RefusedNotConnected(error) -> PrepareNotConnected(error)

@@ -3,18 +3,18 @@
 
 import dream_postgres/codec.{field, int, text}
 import dream_postgres/config.{intercept}
-import dream_postgres/copy.{copy_from}
+import dream_postgres/copy.{run_copy_from}
 import dream_postgres/error.{
   ColumnTypeMismatch, InterceptorFailed, ParameterTypeMismatch, UnknownType,
 }
 import dream_postgres/interceptor.{
   SqlAnswer, StatementAnswer, column, command, connection_lost, copy_to_rows,
-  refuse, rows, server_error, timeout,
+  create_server_error, refuse, rows, timeout,
 }
 import dream_postgres/internal/query/runner.{DatabaseLayer}
-import dream_postgres/pool.{with_interceptor}
+import dream_postgres/pool.{add_connection_interceptor}
 import dream_postgres/query.{
-  affected, all, named, one, query, run_sql, secret_parameter,
+  add_secret_parameter, affected, all, named, one, query, run_sql,
 }
 import dream_postgres/raw.{
   Base, Binary, CommandResult, StatementDescription, TypeDescription,
@@ -22,7 +22,9 @@ import dream_postgres/raw.{
 import dream_postgres/row.{row_to_hidden, single}
 import dream_postgres/sql_state.{DeadlockDetected}
 import dream_postgres/table.{table}
-import dream_postgres/transaction.{commit, keep_both_errors, step, transaction}
+import dream_postgres/transaction.{
+  commit, create_rollback_failure, step, transaction,
+}
 import dream_test/context.{setup}
 import dream_test/matchers.{
   be_equal, be_error, be_ok, contain_string, or_fail_with, should,
@@ -96,8 +98,11 @@ pub fn unit_tests() -> TestSuite {
     unit.it("an interceptor can read the rows of a copy_from twice", fn() {
       // Act
       let count =
-        copy_from(
-          with_interceptor(no_database.connection(), count_copy_rows_twice),
+        run_copy_from(
+          add_connection_interceptor(
+            no_database.connection(),
+            using: count_copy_rows_twice,
+          ),
           into: table("users"),
           columns: ["id", "email"],
           rows: users(),
@@ -114,8 +119,11 @@ pub fn unit_tests() -> TestSuite {
     unit.it("an interceptor reads each field of a copy_from row", fn() {
       // Act
       let count =
-        copy_from(
-          with_interceptor(no_database.connection(), count_first_row_fields),
+        run_copy_from(
+          add_connection_interceptor(
+            no_database.connection(),
+            using: count_first_row_fields,
+          ),
           into: table("users"),
           columns: ["id", "email"],
           rows: users(),
@@ -132,8 +140,11 @@ pub fn unit_tests() -> TestSuite {
     unit.it("an interceptor reads no row of an empty copy_from", fn() {
       // Act
       let count =
-        copy_from(
-          with_interceptor(no_database.connection(), count_first_row_fields),
+        run_copy_from(
+          add_connection_interceptor(
+            no_database.connection(),
+            using: count_first_row_fields,
+          ),
           into: table("users"),
           columns: ["id", "email"],
           rows: [],
@@ -207,10 +218,13 @@ pub fn unit_tests() -> TestSuite {
       // Act
       let actual_value =
         query("SELECT $1")
-        |> secret_parameter(text, "hunter2")
+        |> add_secret_parameter(text, "hunter2")
         |> one(
           single(text),
-          with_interceptor(no_database.connection(), refuse_with_request_text()),
+          add_connection_interceptor(
+            no_database.connection(),
+            using: refuse_with_request_text(),
+          ),
         )
 
       // Assert
@@ -225,10 +239,13 @@ pub fn unit_tests() -> TestSuite {
       // Act
       let actual_value =
         query("SELECT $1")
-        |> secret_parameter(text, "hunter2")
+        |> add_secret_parameter(text, "hunter2")
         |> one(
           single(text),
-          with_interceptor(no_database.connection(), refuse_with_request_text()),
+          add_connection_interceptor(
+            no_database.connection(),
+            using: refuse_with_request_text(),
+          ),
         )
 
       // Assert
@@ -352,8 +369,12 @@ pub fn tests() -> TestSuite {
                 |> one(
                   single(text),
                   connection
-                    |> with_interceptor(append_to_sql(" || 'a'"))
-                    |> with_interceptor(append_to_sql(" || 'b'")),
+                    |> add_connection_interceptor(using: append_to_sql(
+                      " || 'a'",
+                    ))
+                    |> add_connection_interceptor(using: append_to_sql(
+                      " || 'b'",
+                    )),
                 )
               })
 
@@ -373,9 +394,9 @@ pub fn tests() -> TestSuite {
               query("SELECT 1")
               |> one(
                 single(int),
-                with_interceptor(
+                add_connection_interceptor(
                   connection,
-                  replace_sql("SELECT 'one'::text AS word"),
+                  using: replace_sql("SELECT 'one'::text AS word"),
                 ),
               )
             })
@@ -421,7 +442,10 @@ pub fn tests() -> TestSuite {
             |> should
             |> run_on_pool(fn(connection) {
               query("SELECT generate_series(1, 2)")
-              |> affected(with_interceptor(connection, send_tags_to(seen)))
+              |> affected(add_connection_interceptor(
+                connection,
+                using: send_tags_to(seen),
+              ))
             })
 
           // Assert
@@ -441,7 +465,10 @@ pub fn tests() -> TestSuite {
             |> run_on_pool(fn(connection) {
               run_sql(
                 "SELECT 1; SELECT 2",
-                with_interceptor(connection, send_tags_to(seen)),
+                add_connection_interceptor(
+                  connection,
+                  using: send_tags_to(seen),
+                ),
               )
             })
 
@@ -461,9 +488,9 @@ pub fn tests() -> TestSuite {
               |> named("post.list")
               |> all(
                 reader(),
-                with_interceptor(
+                add_connection_interceptor(
                   connection,
-                  answer_with(
+                  using: answer_with(
                     rows([column("id", "int4"), column("title", "text")], [
                       [
                         field(int, 1),
@@ -492,12 +519,12 @@ pub fn tests() -> TestSuite {
             |> should
             |> run_on_pool(fn(connection) {
               insert(
-                with_interceptor(
-                  connection,
-                  answer_with(Error(refuse("read only"))),
-                ),
                 "no_such_table",
                 1,
+                add_connection_interceptor(
+                  connection,
+                  using: answer_with(Error(refuse("read only"))),
+                ),
               )
             })
 
@@ -517,7 +544,10 @@ pub fn tests() -> TestSuite {
             |> run_on_pool(fn(connection) {
               run_sql(
                 "SELECT 1",
-                with_interceptor(connection, answer_with(command("SELECT 1"))),
+                add_connection_interceptor(
+                  connection,
+                  using: answer_with(command("SELECT 1")),
+                ),
               )
             })
 
@@ -543,11 +573,11 @@ pub fn tests() -> TestSuite {
               |> named("post.create")
               |> one(
                 single(int),
-                with_interceptor(
+                add_connection_interceptor(
                   connection,
-                  fail_named(
+                  using: fail_named(
                     "post.create",
-                    server_error(DeadlockDetected, "deadlock detected"),
+                    create_server_error(DeadlockDetected, "deadlock detected"),
                   ),
                 ),
               )
@@ -567,17 +597,17 @@ pub fn tests() -> TestSuite {
             |> should
             |> run_with_table("intercepted_rows", fn(held) {
               transaction(
-                with_interceptor(
+                add_connection_interceptor(
                   held,
-                  fail_named(
+                  using: fail_named(
                     "post.create",
-                    server_error(DeadlockDetected, "deadlock detected"),
+                    create_server_error(DeadlockDetected, "deadlock detected"),
                   ),
                 ),
                 database: identity,
-                rollback_also_failed: keep_both_errors,
+                rollback_also_failed: create_rollback_failure,
               )
-              |> step(insert(_, "intercepted_rows", 1))
+              |> step(insert("intercepted_rows", 1, _))
               |> step(fn(transaction_connection) {
                 query("INSERT INTO intercepted_rows (id) VALUES (2)")
                 |> named("post.create")

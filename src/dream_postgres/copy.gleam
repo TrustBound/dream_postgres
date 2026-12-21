@@ -2,12 +2,12 @@
 //// one at a time.
 
 import dream_errors.{type Error}
-import dream_postgres/codec.{type Field, write_hidden_fields}
+import dream_postgres/codec.{type Field, serialize_hidden_fields}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/internal/copy/executor.{copy_from_sql}
 import dream_postgres/internal/error/failure.{failure}
 import dream_postgres/internal/pool/connection_state.{
-  chain_of, copy_from_end, copy_to_end, hold, secret_free_error,
+  copy_from_end, copy_to_end, get_chain_of, hold, secret_free_error,
 }
 import dream_postgres/internal/query/definition.{name, sql}
 import dream_postgres/pool.{type Connection, connection_to_hidden}
@@ -75,21 +75,21 @@ import gleam/result.{flatten, map_error}
 ///   )
 /// }
 /// ```
-pub fn copy_from(
+pub fn run_copy_from(
   connection: Connection,
   into table: Table,
   columns columns: List(String),
   rows rows: List(a),
   write write: fn(a) -> List(Field),
 ) -> Result(Int, Error(PostgresError)) {
-  hold(connection_to_hidden(connection), fn(held) {
+  hold(connection_to_hidden(connection), run: fn(held) {
     executor.copy_from(
-      chain_of(held),
+      get_chain_of(held),
       copy_from_end(held),
       table_to_hidden(table),
       columns,
       rows,
-      write_hidden_fields(_, write),
+      serialize_hidden_fields(_, write),
     )
   })
   |> flatten
@@ -98,7 +98,7 @@ pub fn copy_from(
     Some(copy_from_sql(table_to_hidden(table), columns)),
     _,
   ))
-  |> map_error(secret_free_error(connection_to_hidden(connection), _))
+  |> map_error(secret_free_error(_, connection_to_hidden(connection)))
 }
 
 /// Reads the rows of a query with one binary `COPY (...) TO STDOUT`, and
@@ -138,16 +138,16 @@ pub fn copy_from(
 ///   |> result.map(list.reverse)
 /// }
 /// ```
-pub fn copy_to(
-  connection: Connection,
+pub fn run_copy_to(
   query: Query,
+  connection: Connection,
   read reader: Row(a),
   from initial: accumulator,
   with fold: fn(accumulator, a) -> accumulator,
 ) -> Result(accumulator, Error(PostgresError)) {
-  hold(connection_to_hidden(connection), fn(held) {
+  hold(connection_to_hidden(connection), run: fn(held) {
     executor.copy_to(
-      chain_of(held),
+      get_chain_of(held),
       copy_to_end(held),
       query_to_hidden(query),
       row_to_hidden(reader),
@@ -161,5 +161,5 @@ pub fn copy_to(
     Some(sql(query_to_hidden(query))),
     _,
   ))
-  |> map_error(secret_free_error(connection_to_hidden(connection), _))
+  |> map_error(secret_free_error(_, connection_to_hidden(connection)))
 }

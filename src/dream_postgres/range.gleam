@@ -36,42 +36,42 @@ pub fn range_to_string(
   case range {
     EmptyRange -> "empty"
     Range(lower:, upper:) ->
-      lower_bound_text(lower, element_to_string)
+      format_lower_bound_text(lower, element_to_string)
       <> ","
-      <> upper_bound_text(upper, element_to_string)
+      <> format_upper_bound_text(upper, element_to_string)
   }
 }
 
-fn lower_bound_text(
+fn format_lower_bound_text(
   bound: Bound(a),
   element_to_string: fn(a) -> String,
 ) -> String {
   case bound {
     Unbounded -> "("
-    Inclusive(value) -> "[" <> bound_value_text(element_to_string(value))
-    Exclusive(value) -> "(" <> bound_value_text(element_to_string(value))
+    Inclusive(value) -> "[" <> format_bound_value_text(element_to_string(value))
+    Exclusive(value) -> "(" <> format_bound_value_text(element_to_string(value))
   }
 }
 
-fn upper_bound_text(
+fn format_upper_bound_text(
   bound: Bound(a),
   element_to_string: fn(a) -> String,
 ) -> String {
   case bound {
     Unbounded -> ")"
-    Inclusive(value) -> bound_value_text(element_to_string(value)) <> "]"
-    Exclusive(value) -> bound_value_text(element_to_string(value)) <> ")"
+    Inclusive(value) -> format_bound_value_text(element_to_string(value)) <> "]"
+    Exclusive(value) -> format_bound_value_text(element_to_string(value)) <> ")"
   }
 }
 
-fn bound_value_text(text: String) -> String {
-  case text == "" || any(to_utf_codepoints(text), needs_quotes) {
-    True -> "\"" <> doubled_quotes_and_backslashes(text) <> "\""
+fn format_bound_value_text(text: String) -> String {
+  case text == "" || any(to_utf_codepoints(text), has_special_characters) {
+    True -> "\"" <> serialize_quoted_text(text) <> "\""
     False -> text
   }
 }
 
-fn doubled_quotes_and_backslashes(text: String) -> String {
+fn serialize_quoted_text(text: String) -> String {
   text
   |> replace("\\", "\\\\")
   |> replace("\"", "\"\"")
@@ -79,7 +79,7 @@ fn doubled_quotes_and_backslashes(text: String) -> String {
 
 // The characters that make PostgreSQL quote a bound: the quote, the
 // backslash, the brackets, the comma and white space.
-fn needs_quotes(character: UtfCodepoint) -> Bool {
+fn has_special_characters(character: UtfCodepoint) -> Bool {
   contains(
     [34, 92, 40, 41, 91, 93, 44, 32, 9, 10, 11, 12, 13],
     utf_codepoint_to_int(character),

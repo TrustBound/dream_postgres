@@ -60,12 +60,12 @@ pub fn start(
   registry: Pid,
 ) -> Result(Started(Subject(SessionMessage)), StartError) {
   let timeout = config.connection.setup_timeout_milliseconds
-  new_with_initialiser(timeout, initialise_session(_, config, registry))
+  new_with_initialiser(timeout, init_session(_, config, registry))
   |> on_message(handle_session_message)
   |> actor.start
 }
 
-fn initialise_session(
+fn init_session(
   subject: Subject(SessionMessage),
   config: ListenerConfig,
   registry: Pid,
@@ -198,7 +198,7 @@ fn run(
   state: SessionState,
   sql: String,
 ) -> Result(Nil, SimpleQueryError(String)) {
-  run_listener_simple_query(state.connection, sql, state.deadline)
+  run_listener_simple_query(sql, state.deadline, state.connection)
   |> replace(Nil)
 }
 

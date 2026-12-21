@@ -73,7 +73,7 @@ pub const rollback = FixedStatement("ROLLBACK")
 /// ## Returns
 ///
 /// The bytes of one Query message.
-pub fn query_message(sql: FixedStatement) -> BitArray {
+pub fn format_query_message(sql: FixedStatement) -> BitArray {
   <<"Q", { byte_size(<<sql.text:utf8>>) + 5 }:32, sql.text:utf8, 0>>
 }
 
@@ -90,11 +90,11 @@ pub fn query_message(sql: FixedStatement) -> BitArray {
 /// ## Returns
 ///
 /// The bytes of the five messages.
-pub fn prepare_and_run_messages(
+pub fn get_prepare_and_run_messages(
   sql: FixedStatement,
   parameters: List(Int),
 ) -> BitArray {
-  let values = map(parameters, parameter_value)
+  let values = map(parameters, get_parameter_value)
   let values_size = values |> map(byte_size) |> sum
   <<
     "P",
@@ -125,7 +125,7 @@ pub fn prepare_and_run_messages(
 }
 
 /// The length and the decimal text of one parameter, as Bind sends it.
-fn parameter_value(parameter: Int) -> BitArray {
+fn get_parameter_value(parameter: Int) -> BitArray {
   let text = <<to_string(parameter):utf8>>
   <<byte_size(text):32, text:bits>>
 }

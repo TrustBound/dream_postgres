@@ -1,6 +1,6 @@
 import dream_postgres/config.{
-  type Config, cancel_timeout, connect_timeout, health_check_interval, host,
-  return_rollback_timeout, setup_timeout,
+  type Config, host, set_cancel_timeout, set_connect_timeout,
+  set_health_check_interval, set_return_rollback_timeout, set_setup_timeout,
 }
 
 /// A pool on a server in another region: more time to connect and to log
@@ -9,9 +9,9 @@ import dream_postgres/config.{
 pub fn distant_server(config: Config) -> Config {
   config
   |> host("db.eu-west.example.com")
-  |> connect_timeout(3000)
-  |> setup_timeout(15_000)
-  |> cancel_timeout(1000)
-  |> health_check_interval(60_000)
-  |> return_rollback_timeout(5000)
+  |> set_connect_timeout(3000)
+  |> set_setup_timeout(15_000)
+  |> set_cancel_timeout(1000)
+  |> set_health_check_interval(60_000)
+  |> set_return_rollback_timeout(5000)
 }

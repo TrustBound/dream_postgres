@@ -1,6 +1,6 @@
 import dream_postgres/interceptor.{
   type Outcome, type Request, type RowFeed, CopyFrom, CopyFromAnswer, CopyTo,
-  Sql, Statement, next_copy_row,
+  Sql, Statement, get_next_copy_row,
 }
 import gleam/option.{None, Some}
 
@@ -16,7 +16,7 @@ pub fn count_copied_rows(
 }
 
 fn count_rows(rows: RowFeed, counted: Int) -> Int {
-  case next_copy_row(rows) {
+  case get_next_copy_row(rows) {
     Some(#(_fields, rest)) -> count_rows(rest, counted + 1)
     None -> counted
   }

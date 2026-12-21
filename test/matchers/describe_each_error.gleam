@@ -1,7 +1,7 @@
 //// A matcher that gives the log text of each error of a list of errors.
 
 import dream_errors.{type Error}
-import dream_postgres/error.{type PostgresError, describe_error}
+import dream_postgres/error.{type PostgresError, format_error}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/list.{map}
 
@@ -25,6 +25,6 @@ pub fn describe_each_error(
 ) -> MatchResult(List(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(failures) -> MatchOk(map(failures, describe_error))
+    MatchOk(failures) -> MatchOk(map(failures, format_error))
   }
 }

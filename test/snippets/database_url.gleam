@@ -1,5 +1,5 @@
 import dream_errors.{type Error}
-import dream_postgres/config.{pool_size}
+import dream_postgres/config.{set_pool_size}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection, start_pool}
 import dream_postgres/url.{parse_database_url}
@@ -12,6 +12,6 @@ pub fn connect_with_url(
 ) -> Result(Connection, Error(PostgresError)) {
   use config <- try(parse_database_url(database_url))
   config
-  |> pool_size(4)
+  |> set_pool_size(4)
   |> start_pool
 }

@@ -1,7 +1,7 @@
 //// Gives the tls-server-end-point hash of a certificate.
 
 import dream_postgres/internal/driver/channel_binding.{
-  type CertificateError, server_end_point_hash,
+  type CertificateError, create_server_end_point_hash,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
@@ -22,6 +22,6 @@ pub fn extract_server_end_point_hash(
 ) -> MatchResult(Result(BitArray, CertificateError)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(certificate) -> MatchOk(server_end_point_hash(certificate))
+    MatchOk(certificate) -> MatchOk(create_server_end_point_hash(certificate))
   }
 }

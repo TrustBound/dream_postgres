@@ -30,17 +30,17 @@
 
 import dream_postgres/internal/codec/array
 import dream_postgres/internal/codec/codec_type.{
-  type Origin, type ReadIssue, NotSameType, OptionOrigin, accepts_function,
-  coerce, decode_function, encode_function, format, name, new, read,
-  text_reading, tid_codec, timestamp_codec, wrapped_reading,
+  type Origin, type ReadIssue, NotSameType, OptionOrigin, coerce, format,
+  get_decoder, get_encoder, get_type_validator, name, new, read, text_reading,
+  tid_codec, timestamp_codec, wrapped_reading,
 }
 import dream_postgres/internal/codec/hstore
 import dream_postgres/internal/codec/range as range_codecs
 import dream_postgres/internal/codec/value_reading.{
-  type DecodeIssue, Malformed, utf8_text,
+  type DecodeIssue, Malformed, parse_utf8_text,
 }
 import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
-import dream_postgres/internal/query/definition.{type Value, value_of}
+import dream_postgres/internal/query/definition.{type Value, get_value_of}
 import dream_postgres/range.{type Range}
 import dream_postgres/raw.{
   type Cell, type TypeDescription, Array, Base, Binary, Composite, Domain, Enum,
@@ -299,13 +299,13 @@ pub fn get_codec_placeholder(codec: Codec(a)) -> a {
 /// A codec that also takes NULL, as `None`.
 pub fn nullable(inner: Codec(a)) -> Codec(Option(a)) {
   let hidden_inner = inner.hidden
-  let inner_encode = encode_function(hidden_inner)
-  let inner_decode = decode_function(hidden_inner)
+  let inner_encode = get_encoder(hidden_inner)
+  let inner_decode = get_decoder(hidden_inner)
   new(
     name: "nullable " <> name(hidden_inner),
-    gleam_type: "Option(" <> codec_type.gleam_type(hidden_inner) <> ")",
+    gleam_type: "Option(" <> codec_type.get_gleam_type(hidden_inner) <> ")",
     format: format(hidden_inner),
-    accepts: accepts_function(hidden_inner),
+    accepts: get_type_validator(hidden_inner),
     encode: fn(value, description, lookup) {
       case value {
         Some(present) -> inner_encode(present, description, lookup)
@@ -321,7 +321,7 @@ pub fn nullable(inner: Codec(a)) -> Codec(Option(a)) {
     },
     placeholder: None,
     reading: wrapped_reading(hidden_inner, OptionOrigin, fn(content, origin) {
-      read_option(hidden_inner, content, origin)
+      parse_option(hidden_inner, content, origin)
     }),
   )
   |> Codec
@@ -380,20 +380,20 @@ pub fn enum(
     gleam_type: type_name,
     format: BinaryFormat,
     accepts: fn(description, _lookup) {
-      accepts_enum(description, type_name, labels)
+      is_enum_accepted(description, type_name, labels)
     },
     encode: fn(value, _description, _lookup) {
-      encode_enum_label(values, value, type_name)
+      serialize_enum_label(values, value, type_name)
     },
     decode: fn(value, _description, _lookup) {
-      use label <- try(utf8_text(value))
-      decode_enum_label(values, label)
+      use label <- try(parse_utf8_text(value))
+      deserialize_enum_label(values, label)
     },
     placeholder: first.0,
-    reading: text_reading(enum_label(values, _, type_name), parse_enum_label(
-      values,
-      _,
-    )),
+    reading: text_reading(
+      find_enum_label(values, _, type_name),
+      parse_enum_label(values, _),
+    ),
   )
   |> Codec
 }
@@ -451,11 +451,11 @@ pub fn custom(
       Ok(Text(from_string(to_text(value))))
     },
     decode: fn(value, _description, _lookup) {
-      use text <- try(utf8_text(value))
+      use text <- try(parse_utf8_text(value))
       from_text(text) |> map_error(Malformed)
     },
     placeholder:,
-    reading: text_reading(custom_text(to_text, _), from_text),
+    reading: text_reading(create_custom_text(to_text, _), from_text),
   )
   |> Codec
 }
@@ -511,14 +511,14 @@ pub fn hidden_to_field(hidden: Value) -> Field {
 /// the order of the type's fields. `row.composite` writes a value as its
 /// fields.
 pub fn field(codec: Codec(a), value: a) -> Field {
-  value_of(codec.hidden, value)
+  get_value_of(codec.hidden, value)
   |> Field
 }
 
 /// The fields of a value, as the hidden values that hidden code writes,
 /// for the modules of this package.
 @internal
-pub fn write_hidden_fields(
+pub fn serialize_hidden_fields(
   value: a,
   to_fields: fn(a) -> List(Field),
 ) -> List(Value) {
@@ -722,19 +722,19 @@ pub fn standard_codecs() -> List(CodecMapping) {
   ]
 }
 
-fn read_option(
+fn parse_option(
   inner: codec_type.Codec(a),
   content: Dynamic,
   origin: Origin,
 ) -> Result(Option(a), ReadIssue) {
   case origin {
     OptionOrigin(inner: inner_origin) ->
-      read_present(inner, coerce(content), inner_origin)
+      parse_present(inner, coerce(content), inner_origin)
     _ -> Error(NotSameType)
   }
 }
 
-fn read_present(
+fn parse_present(
   inner: codec_type.Codec(a),
   value: Option(Dynamic),
   origin: Origin,
@@ -745,7 +745,7 @@ fn read_present(
   }
 }
 
-fn accepts_enum(
+fn is_enum_accepted(
   description: TypeDescription,
   type_name: String,
   labels: List(String),
@@ -764,16 +764,16 @@ fn accepts_enum(
   }
 }
 
-fn encode_enum_label(
+fn serialize_enum_label(
   values: List(#(a, String)),
   value: a,
   type_name: String,
 ) -> Result(Cell, String) {
-  enum_label(values, value, type_name)
+  find_enum_label(values, value, type_name)
   |> result.map(fn(label) { Binary(from_string(label)) })
 }
 
-fn enum_label(
+fn find_enum_label(
   values: List(#(a, String)),
   value: a,
   type_name: String,
@@ -784,7 +784,7 @@ fn enum_label(
   }
 }
 
-fn decode_enum_label(
+fn deserialize_enum_label(
   values: List(#(a, String)),
   label: String,
 ) -> Result(a, DecodeIssue) {
@@ -801,7 +801,10 @@ fn parse_enum_label(
   }
 }
 
-fn custom_text(to_text: fn(a) -> String, value: a) -> Result(String, String) {
+fn create_custom_text(
+  to_text: fn(a) -> String,
+  value: a,
+) -> Result(String, String) {
   Ok(to_text(value))
 }
 
@@ -813,7 +816,7 @@ fn mapping(
 ) -> CodecMapping {
   CodecMapping(
     postgres_types:,
-    gleam_type: codec_type.gleam_type(codec.hidden),
+    gleam_type: codec_type.get_gleam_type(codec.hidden),
     code:,
     imports:,
   )

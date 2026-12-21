@@ -11,7 +11,7 @@ import dream_postgres/internal/driver/connection/request_failure.{
 }
 import dream_postgres/internal/driver/connection/settings.{ConnectionConfig}
 import dream_postgres/internal/driver/deadline.{
-  bounded_wait, from_now, has_passed, time_left,
+  create_deadline, get_bounded_wait, get_time_left, has_passed,
 }
 import dream_postgres/internal/driver/transport.{
   ConnectTimedOut, NoCertificateCheck, PostgresNegotiation, RequireTls,
@@ -61,7 +61,7 @@ fn deadline_tests() -> TestSuite {
   unit.describe("a deadline", [
     unit.it("has passed when it is now", fn() {
       // Act
-      let passed = has_passed(from_now(0))
+      let passed = has_passed(create_deadline(0))
 
       // Assert
       passed
@@ -71,7 +71,7 @@ fn deadline_tests() -> TestSuite {
     }),
     unit.it("has not passed when it is a minute away", fn() {
       // Act
-      let passed = has_passed(from_now(60_000))
+      let passed = has_passed(create_deadline(60_000))
 
       // Assert
       passed
@@ -81,7 +81,7 @@ fn deadline_tests() -> TestSuite {
     }),
     unit.it("leaves no time when it is in the past", fn() {
       // Act
-      let left = time_left(from_now(-5))
+      let left = get_time_left(create_deadline(-5))
 
       // Assert
       left
@@ -91,7 +91,7 @@ fn deadline_tests() -> TestSuite {
     }),
     unit.it("lets a step wait its own timeout when more time is left", fn() {
       // Act
-      let wait = bounded_wait(from_now(60_000), 100)
+      let wait = get_bounded_wait(create_deadline(60_000), 100)
 
       // Assert
       wait
@@ -101,7 +101,7 @@ fn deadline_tests() -> TestSuite {
     }),
     unit.it("cuts the wait of a step to the time that is left", fn() {
       // Act
-      let wait = bounded_wait(from_now(0), 100)
+      let wait = get_bounded_wait(create_deadline(0), 100)
 
       // Assert
       wait
@@ -311,7 +311,7 @@ fn transport_tests() -> TestSuite {
             tls:,
             connect_timeout_milliseconds: 60_000,
           )
-        Ok(transport.connect(transport_config, from_now(100)))
+        Ok(transport.connect(transport_config, create_deadline(100)))
       }
 
       // Assert

@@ -6,8 +6,8 @@
 
 import dream_postgres/internal/codec/codec_type.{type Codec, ReadByType, new}
 import dream_postgres/internal/codec/value_reading.{
-  type DecodeIssue, type TypeLookup, Malformed, binary_bytes, is_base,
-  utf8_bytes, wrong_size,
+  type DecodeIssue, type TypeLookup, Malformed, create_size_error, is_base,
+  serialize_binary_bytes, serialize_utf8_text,
 }
 import dream_postgres/internal/driver/message.{BinaryFormat}
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
@@ -23,19 +23,22 @@ pub fn hstore() -> Codec(Dict(String, Option(String))) {
     name: "hstore",
     gleam_type: "Dict(String, Option(String))",
     format: BinaryFormat,
-    accepts: accepts_hstore,
-    encode: encode_hstore,
-    decode: decode_hstore,
+    accepts: is_hstore_accepted,
+    encode: serialize_hstore,
+    decode: deserialize_hstore,
     placeholder: dict.new(),
     reading: ReadByType,
   )
 }
 
-fn accepts_hstore(description: TypeDescription, _lookup: TypeLookup) -> Bool {
+fn is_hstore_accepted(
+  description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Bool {
   is_base(description, ["hstore"])
 }
 
-fn encode_hstore(
+fn serialize_hstore(
   value: Dict(String, Option(String)),
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -65,19 +68,20 @@ fn encode_hstore(
   Ok(Binary(<<{ length(pairs) }:size(32), body:bits>>))
 }
 
-fn decode_hstore(
+fn deserialize_hstore(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Dict(String, Option(String)), DecodeIssue) {
-  use bytes <- try(binary_bytes(value))
+  use bytes <- try(serialize_binary_bytes(value))
   case bytes {
-    <<count:size(32), pairs:bits>> -> decode_pairs(pairs, count, dict.new())
-    _ -> Error(wrong_size(description, bytes))
+    <<count:size(32), pairs:bits>> ->
+      deserialize_pairs(pairs, count, dict.new())
+    _ -> Error(create_size_error(description, bytes))
   }
 }
 
-fn decode_pairs(
+fn deserialize_pairs(
   bytes: BitArray,
   remaining: Int,
   pairs: Dict(String, Option(String)),
@@ -93,8 +97,8 @@ fn decode_pairs(
         rest:bits,
       >>
     -> {
-      use key_text <- try(utf8_bytes(key))
-      decode_pairs(rest, remaining - 1, insert(pairs, key_text, None))
+      use key_text <- try(serialize_utf8_text(key))
+      deserialize_pairs(rest, remaining - 1, insert(pairs, key_text, None))
     }
     _,
       <<
@@ -105,9 +109,9 @@ fn decode_pairs(
         rest:bits,
       >>
     -> {
-      use key_text <- try(utf8_bytes(key))
-      use value_text <- try(utf8_bytes(text))
-      decode_pairs(
+      use key_text <- try(serialize_utf8_text(key))
+      use value_text <- try(serialize_utf8_text(text))
+      deserialize_pairs(
         rest,
         remaining - 1,
         insert(pairs, key_text, Some(value_text)),

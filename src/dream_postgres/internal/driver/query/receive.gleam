@@ -8,14 +8,15 @@ import dream_postgres/internal/driver/query/copy_answers.{
   copy_end_answer, copy_out_answer,
 }
 import dream_postgres/internal/driver/query/extended_answers.{
-  bind_answer, close_answer, columns_answer, execute_answer, parameter_answer,
-  parse_answer, statement_answer,
+  create_bind_answer, create_close_answer, create_columns_answer,
+  create_execute_answer, create_parameter_answer, create_statement_answer,
+  parse_answer,
 }
 import dream_postgres/internal/driver/query/machine.{
-  type Machine, type Transition, Ready, keep, server_error, unexpected,
+  type Machine, type Transition, Ready, create_server_error, keep, unexpected,
 }
 import dream_postgres/internal/driver/query/simple_query_answers.{
-  simple_query_row_answer,
+  create_simple_query_row_answer,
 }
 import dream_postgres/internal/driver/query/step.{
   type UnexpectedMessage, AwaitingBindComplete, AwaitingCloseComplete,
@@ -38,12 +39,12 @@ pub fn receive(
     NoticeResponse(report:) -> Ok(keep(machine, Notice(report:)))
     NotificationResponse(process_id:, channel:, payload:) ->
       Ok(keep(machine, Notification(process_id:, channel:, payload:)))
-    ErrorResponse(report:) -> server_error(machine, report)
-    _ -> receive_in_phase(machine, message)
+    ErrorResponse(report:) -> create_server_error(machine, report)
+    _ -> handle_phase_message(machine, message)
   }
 }
 
-fn ready_answer(
+fn create_ready_answer(
   machine: Machine(text),
   message: BackendMessage(text),
 ) -> Result(Transition(text), UnexpectedMessage(text)) {
@@ -53,23 +54,23 @@ fn ready_answer(
   }
 }
 
-fn receive_in_phase(
+fn handle_phase_message(
   machine: Machine(text),
   message: BackendMessage(text),
 ) -> Result(Transition(text), UnexpectedMessage(text)) {
   case machine.phase {
     AwaitingParseComplete -> parse_answer(machine, message)
-    AwaitingParameterDescription -> parameter_answer(machine, message)
+    AwaitingParameterDescription -> create_parameter_answer(machine, message)
     AwaitingStatementColumns | AwaitingPortalColumns ->
-      columns_answer(machine, message)
-    AwaitingBindComplete -> bind_answer(machine, message)
-    AwaitingCloseComplete -> close_answer(machine, message)
-    ReadingExecuteRows -> execute_answer(machine, message)
-    AwaitingStatementResult -> statement_answer(machine, message)
-    ReadingSimpleQueryRows -> simple_query_row_answer(machine, message)
+      create_columns_answer(machine, message)
+    AwaitingBindComplete -> create_bind_answer(machine, message)
+    AwaitingCloseComplete -> create_close_answer(machine, message)
+    ReadingExecuteRows -> create_execute_answer(machine, message)
+    AwaitingStatementResult -> create_statement_answer(machine, message)
+    ReadingSimpleQueryRows -> create_simple_query_row_answer(machine, message)
     ReadingCopyOut -> copy_out_answer(machine, message)
     AwaitingCopyComplete | CopyingIn -> copy_end_answer(machine, message)
     AwaitingReadyForQuery | AwaitingReadyForQueryAfterError ->
-      ready_answer(machine, message)
+      create_ready_answer(machine, message)
   }
 }

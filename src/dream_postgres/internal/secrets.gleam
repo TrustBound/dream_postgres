@@ -81,7 +81,7 @@ pub fn column(
 
 /// The text with each secret text replaced.
 @internal
-pub fn replace_text(declared: Secrets, sql: String) -> String {
+pub fn apply_text_replacements(declared: Secrets, sql: String) -> String {
   fold(declared.texts, sql, fn(replaced, secret_text) {
     replace(replaced, each: secret_text.secret, with: secret_text.replacement)
   })
@@ -90,7 +90,7 @@ pub fn replace_text(declared: Secrets, sql: String) -> String {
 /// The rows of an answer with the value of each secret column replaced.
 /// `types` holds the type of each column of the description.
 @internal
-pub fn replace_columns(
+pub fn apply_column_replacements(
   declared: Secrets,
   description: StatementDescription(String),
   types: List(TypeDescription),
@@ -106,7 +106,7 @@ pub fn replace_columns(
   use replacements <- result.map(
     description.columns
     |> index_map(fn(answer_column, position) {
-      column_replacements(declared, answer_column, position, lookup)
+      get_column_replacements(declared, answer_column, position, lookup)
     })
     |> all,
   )
@@ -120,7 +120,7 @@ pub fn replace_columns(
 
 // The replacement cell of each secret column that has the name of the
 // column of the answer at `position`.
-fn column_replacements(
+fn get_column_replacements(
   declared: Secrets,
   answer_column: ColumnDescription(String),
   position: Int,
@@ -134,12 +134,12 @@ fn column_replacements(
       column: secret_column.name,
       reason: "the answer has no type for the column",
     ))
-    |> try(replacement_cell(secret_column, _, lookup))
+    |> try(get_replacement_cell(secret_column, _, lookup))
     |> result.map(fn(cell) { #(position, cell) })
   })
 }
 
-fn replacement_cell(
+fn get_replacement_cell(
   secret_column: SecretColumn,
   type_description: TypeDescription,
   lookup: TypeLookup,

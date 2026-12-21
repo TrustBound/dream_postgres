@@ -3,11 +3,11 @@
 
 import gleam/int.{to_string}
 
-pub fn column_text(position: Int, name: String) -> String {
+pub fn format_column_text(position: Int, name: String) -> String {
   "column " <> to_string(position) <> " (" <> name <> ")"
 }
 
-pub fn timeout_message(stopped_on_server: Bool) -> String {
+pub fn format_timeout_message(stopped_on_server: Bool) -> String {
   case stopped_on_server {
     True -> "the query did not finish in time"
     False ->
@@ -15,7 +15,7 @@ pub fn timeout_message(stopped_on_server: Bool) -> String {
   }
 }
 
-pub fn statements_run_text(statements_run: Int) -> String {
+pub fn format_statements_run_text(statements_run: Int) -> String {
   case statements_run {
     0 -> ""
     _ ->
@@ -25,7 +25,7 @@ pub fn statements_run_text(statements_run: Int) -> String {
   }
 }
 
-pub fn statement_ran_text(statement_ran: Bool) -> String {
+pub fn format_statement_ran_text(statement_ran: Bool) -> String {
   case statement_ran {
     True ->
       "; the statement ran to its end, and outside a transaction it is committed"

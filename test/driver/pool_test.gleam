@@ -23,7 +23,7 @@ import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/message.{
   type TransactionStatus, Idle, InTransaction,
 }
-import dream_postgres/internal/driver/pool.{from_name, start, stop}
+import dream_postgres/internal/driver/pool.{create_from_name, start, stop}
 import dream_postgres/internal/driver/pool/holds as pool_holds
 import dream_postgres/internal/driver/pool/pool_event.{
   type PoolEvent, HoldRefused, HoldWaiting, MemberConnected, MemberDisconnected,
@@ -223,7 +223,7 @@ fn pool_tests() -> TestSuite {
 fn server_tests(server: Server) -> ContextNode(PoolSession) {
   group("PostgreSQL " <> to_string(server.version), [
     group("with three connections", [
-      before_each(start_test_pool(server, 3)),
+      before_each(start_test_pool(3, server)),
       it("starts the set number of connections", fn(session: PoolSession) {
         // Act
         let backends = while_holding(session.pool, 3, try_map(_, backend_pid))
@@ -254,7 +254,7 @@ fn server_tests(server: Server) -> ContextNode(PoolSession) {
       }),
     ]),
     group("with one connection", [
-      before_each(start_test_pool(server, 1)),
+      before_each(start_test_pool(1, server)),
       group("after a hold that leaves a transaction open", [
         before_each(leave_transaction_open),
         it(
@@ -340,8 +340,8 @@ fn server_tests(server: Server) -> ContextNode(PoolSession) {
                     <> ")",
                 ))
               use _waited <- try(wait_for_lock_waiter(
-                session.control,
                 session.lock_key,
+                session.control,
               ))
               kill(caller.pid)
               use Nil <- try(wait_for_pool_event(
@@ -373,9 +373,9 @@ fn server_tests(server: Server) -> ContextNode(PoolSession) {
             )
             pool_holds.hold(session.pool, 5000, catalog.describe(
               types,
-              _,
               23,
               Within(5000),
+              _,
             ))
             |> map_error(inspect)
           }
@@ -397,7 +397,7 @@ fn server_tests(server: Server) -> ContextNode(PoolSession) {
             pool_holds.catalog(session.pool) |> map_error(inspect),
           )
           stop(session.pool, 1000)
-          Ok(catalog.describe(types, session.control, 23, Within(5000)))
+          Ok(catalog.describe(types, 23, Within(5000), session.control))
         }
 
         // Assert
@@ -426,7 +426,7 @@ fn server_tests(server: Server) -> ContextNode(PoolSession) {
 
 fn status_tests() -> ContextNode(PoolSession) {
   group("status", [
-    before_each(start_test_pool(first_driver_server, 2)),
+    before_each(start_test_pool(2, first_driver_server)),
     it("gives the attachment of its settings", fn(session: PoolSession) {
       // Act
       let actual_value = pool_holds.attachment(session.pool)
@@ -465,7 +465,7 @@ fn status_tests() -> ContextNode(PoolSession) {
 
 fn checkout_tests() -> ContextNode(PoolSession) {
   group("checkouts", [
-    before_each(start_test_pool(first_driver_server, 1)),
+    before_each(start_test_pool(1, first_driver_server)),
     it(
       "gives HoldDeadlinePassed when no connection is free in time",
       fn(session: PoolSession) {
@@ -518,9 +518,9 @@ fn connect_error_tests() -> ContextNode(PoolSession) {
   group("connect errors", [
     group("with a wrong password", [
       before_each(start_test_pool_configured(
-        first_driver_server,
         user_pool_config(first_driver_server.port, "dream", "wrong"),
         1,
+        first_driver_server,
       )),
       it(
         "gives the connect error of a wrong password",
@@ -541,9 +541,9 @@ fn connect_error_tests() -> ContextNode(PoolSession) {
     ]),
     group("with a server that is down", [
       before_each(start_test_pool_configured(
-        first_driver_server,
         dream_pool_config(free_port()),
         2,
+        first_driver_server,
       )),
       it(
         "gives the connect error of a server that is down",
@@ -567,14 +567,14 @@ fn connect_error_tests() -> ContextNode(PoolSession) {
 
 fn replace_tests() -> ContextNode(PoolSession) {
   group("replacing connections", [
-    before_each(start_test_pool(first_driver_server, 1)),
+    before_each(start_test_pool(1, first_driver_server)),
     it(
       "never hands out a connection that the server ended",
       fn(session: PoolSession) {
         // Act
         let backends = {
           use first <- try(held_backend_pid(session.pool))
-          use _terminated <- try(terminate_backend(session.control, first))
+          use _terminated <- try(terminate_backend(first, session.control))
           use _lost <- try(wait_for_disconnect(session.events))
           use second <- try(held_backend_pid(session.pool))
           Ok(#(first, second))
@@ -669,16 +669,16 @@ fn health_check_tests() -> ContextNode(PoolSession) {
   group("health checks", [
     group("every 10 milliseconds", [
       before_each(start_test_pool_configured(
-        first_driver_server,
         dream_pool_config(first_driver_server.port)
           |> result.map(health_check_config(_, 10, 5000)),
         1,
+        first_driver_server,
       )),
       it("runs a health check on an idle connection", fn(session: PoolSession) {
         // Act
         let last_query = {
           use pid <- try(held_backend_pid(session.pool))
-          wait_for_last_query(session.control, pid, "SELECT 1")
+          wait_for_last_query(pid, "SELECT 1", session.control)
         }
 
         // Assert
@@ -691,10 +691,10 @@ fn health_check_tests() -> ContextNode(PoolSession) {
     ]),
     group("every 100 milliseconds", [
       before_each(start_test_pool_configured(
-        first_driver_server,
         dream_pool_config(first_driver_server.port)
           |> result.map(health_check_config(_, 100, 5000)),
         1,
+        first_driver_server,
       )),
       it(
         "skips the health check of a connection used in the interval",
@@ -706,17 +706,17 @@ fn health_check_tests() -> ContextNode(PoolSession) {
               backend_pid_and_time,
             ))
             use _checked <- try(wait_for_last_query(
-              session.control,
               pid,
               "SELECT 1",
+              session.control,
             ))
             query_text(
-              session.control,
               "SELECT (query_start - '"
                 <> used_at
                 <> "'::timestamptz >= interval '100 milliseconds')::text"
                 <> " FROM pg_stat_activity WHERE pid = "
                 <> pid,
+              session.control,
             )
           }
 
@@ -736,7 +736,7 @@ fn health_check_tests() -> ContextNode(PoolSession) {
 
 fn stop_tests() -> ContextNode(PoolSession) {
   group("stopping", [
-    before_each(start_test_pool(first_driver_server, 1)),
+    before_each(start_test_pool(1, first_driver_server)),
     group("while the control connection holds the lock", [
       before_each(hold_pool_lock),
       it("closes a running hold at the deadline", fn(session: PoolSession) {
@@ -748,8 +748,8 @@ fn stop_tests() -> ContextNode(PoolSession) {
               advisory_lock_sql(session.lock_key),
             ))
           use _waited <- try(wait_for_lock_waiter(
-            session.control,
             session.lock_key,
+            session.control,
           ))
           stop(session.pool, 20)
           let ended = caller_answer(running)
@@ -806,7 +806,7 @@ fn proxied_tests() -> TestSuite {
       before_each(
         start_test_proxied_pool_configured(
           first_driver_server,
-          health_check_config(_, 10, 50),
+          run: health_check_config(_, 10, 50),
         ),
       ),
       it(
@@ -835,7 +835,7 @@ fn proxied_tests() -> TestSuite {
     group("with a health check and a slow reconnect", [
       before_each(start_test_proxied_pool_configured(
         first_driver_server,
-        checked_and_slow_config,
+        run: checked_and_slow_config,
       )),
       it(
         "drops the events of a connection that it replaced",
@@ -973,7 +973,8 @@ fn start_tests() -> TestSuite {
         "gives PoolNotRunning for the attachment of a name that no pool has",
         fn(_inputs) {
           // Arrange
-          let handle: Pool(String) = from_name(new_name("pool_test_unused"))
+          let handle: Pool(String) =
+            create_from_name(new_name("pool_test_unused"))
 
           // Act
           let answer = pool_holds.attachment(handle)
@@ -988,7 +989,7 @@ fn start_tests() -> TestSuite {
       ),
       it("gives PoolStopped for a name that no pool has", fn(_inputs) {
         // Arrange
-        let handle = from_name(new_name("pool_test_unused"))
+        let handle = create_from_name(new_name("pool_test_unused"))
 
         // Act
         let answer = pool_holds.hold(handle, 5000, backend_pid)
@@ -1062,8 +1063,8 @@ fn two_pool_tests() -> TestSuite {
         // Act
         let actual_value =
           hold_connection(pools.first, query_text(
-            _,
             "SELECT current_user::text",
+            _,
           ))
 
         // Assert
@@ -1077,8 +1078,8 @@ fn two_pool_tests() -> TestSuite {
         // Act
         let actual_value =
           hold_connection(pools.second, query_text(
-            _,
             "SELECT current_user::text",
+            _,
           ))
 
         // Assert
@@ -1166,7 +1167,7 @@ fn named_tests() -> TestSuite {
 }
 
 fn start_restarted_pool() -> Result(RestartedPool, String) {
-  use named <- try(start_named_pool(first_driver_server, 1))
+  use named <- try(start_named_pool(1, first_driver_server))
   restart_named_pool(named)
   |> map_error(stop_named_pool_after_error(named, _))
 }
@@ -1237,9 +1238,9 @@ fn restarted_tests() -> TestSuite {
             )
             pool_holds.hold(restarted.named.handle, 5000, catalog.describe(
               types,
-              _,
               23,
               Within(5000),
+              _,
             ))
             |> map_error(inspect)
           }
@@ -1271,7 +1272,11 @@ fn lose_server(proxied: ProxiedPool) -> Result(LostServer, String) {
 fn lost_server_tests() -> TestSuite {
   describe(
     "a lost server",
-    proxied_pool_act_setup(first_driver_server, unchanged_config, lose_server),
+    proxied_pool_act_setup(
+      unchanged_config,
+      first_driver_server,
+      run: lose_server,
+    ),
     [
       it(
         "gives the last connect error when every connection is lost",
@@ -1327,9 +1332,9 @@ fn late_rollback_tests() -> TestSuite {
   describe(
     "a rollback past its deadline",
     proxied_pool_act_setup(
-      first_driver_server,
       rollback_deadline_config(_, 50),
-      hold_after_late_rollback,
+      first_driver_server,
+      run: hold_after_late_rollback,
     ),
     [
       it(
@@ -1372,7 +1377,7 @@ fn drain_running_hold(session: PoolSession) -> Result(Drain, String) {
       session.pool,
       advisory_lock_sql(session.lock_key),
     ))
-  use _waited <- try(wait_for_lock_waiter(session.control, session.lock_key))
+  use _waited <- try(wait_for_lock_waiter(session.lock_key, session.control))
   let stopper = start_caller(fn() { stop(session.pool, 5000) })
   use Nil <- try(wait_for_pool_event(session.pool_events, PoolStopping))
   let refused = pool_holds.hold(session.pool, 5000, backend_pid)
@@ -1382,52 +1387,56 @@ fn drain_running_hold(session: PoolSession) -> Result(Drain, String) {
 }
 
 fn drain_tests() -> TestSuite {
-  describe("a drain", pool_act_setup(first_driver_server, drain_running_hold), [
-    it(
-      "lets a running hold finish when it stops",
-      fn(shared: ActOutcome(PoolSession, Drain)) {
-        // Act
-        let actual_value = shared.outcome.finished
+  describe(
+    "a drain",
+    pool_act_setup(first_driver_server, run: drain_running_hold),
+    [
+      it(
+        "lets a running hold finish when it stops",
+        fn(shared: ActOutcome(PoolSession, Drain)) {
+          // Act
+          let actual_value = shared.outcome.finished
 
-        // Assert
-        actual_value
-        |> should
-        |> be_ok
-        |> be_ok
-        |> be_ok
-        |> have_length(1)
-        |> or_fail_with("Expected the hold to finish before the pool closed")
-      },
-    ),
-    it(
-      "refuses a checkout while it stops",
-      fn(shared: ActOutcome(PoolSession, Drain)) {
-        // Act
-        let actual_value = shared.outcome.refused
+          // Assert
+          actual_value
+          |> should
+          |> be_ok
+          |> be_ok
+          |> be_ok
+          |> have_length(1)
+          |> or_fail_with("Expected the hold to finish before the pool closed")
+        },
+      ),
+      it(
+        "refuses a checkout while it stops",
+        fn(shared: ActOutcome(PoolSession, Drain)) {
+          // Act
+          let actual_value = shared.outcome.refused
 
-        // Assert
-        actual_value
-        |> should
-        |> be_error
-        |> be_equal(PoolStopped)
-        |> or_fail_with("Expected PoolStopped for a checkout after the stop")
-      },
-    ),
-    it(
-      "closes after the running hold finished",
-      fn(shared: ActOutcome(PoolSession, Drain)) {
-        // Act
-        let actual_value = shared.outcome.stopped
+          // Assert
+          actual_value
+          |> should
+          |> be_error
+          |> be_equal(PoolStopped)
+          |> or_fail_with("Expected PoolStopped for a checkout after the stop")
+        },
+      ),
+      it(
+        "closes after the running hold finished",
+        fn(shared: ActOutcome(PoolSession, Drain)) {
+          // Act
+          let actual_value = shared.outcome.stopped
 
-        // Assert
-        actual_value
-        |> should
-        |> be_ok
-        |> be_equal(Nil)
-        |> or_fail_with("Expected the stop to end after the hold")
-      },
-    ),
-  ])
+          // Assert
+          actual_value
+          |> should
+          |> be_ok
+          |> be_equal(Nil)
+          |> or_fail_with("Expected the stop to end after the hold")
+        },
+      ),
+    ],
+  )
 }
 
 fn replace_lost_connection(
@@ -1459,9 +1468,9 @@ fn replacement_tests() -> TestSuite {
   describe(
     "a member that replaces its lost connection",
     proxied_pool_act_setup(
-      first_driver_server,
       slow_reconnect_config,
-      replace_lost_connection,
+      first_driver_server,
+      run: replace_lost_connection,
     ),
     [
       it(
@@ -1560,7 +1569,7 @@ fn walk_holds_and_stop(session: PoolSession) -> Result(HoldsAndStop, String) {
 fn hold_event_tests() -> TestSuite {
   describe(
     "the events of holds and a stop",
-    pool_act_setup(first_driver_server, walk_holds_and_stop),
+    pool_act_setup(first_driver_server, run: walk_holds_and_stop),
     [
       it(
         "tells each hold, wait, refusal, stop and return, in order",

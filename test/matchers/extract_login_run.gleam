@@ -2,7 +2,7 @@
 
 import dream_postgres/internal/driver/login.{
   type LoginError, type LoginMessage, type LoginOutcome, type LoginStartError,
-  type LoginState, type LoginStep, Continue, LoggedIn, encode_login_message,
+  type LoginState, type LoginStep, Continue, LoggedIn, serialize_login_message,
   step,
 }
 import dream_postgres/internal/driver/message.{type BackendMessage}
@@ -99,7 +99,7 @@ fn add_reply(
   reply: Option(LoginMessage(String)),
 ) -> List(BitArray) {
   case reply {
-    Some(message) -> [encode_login_message(message), ..replies]
+    Some(message) -> [serialize_login_message(message), ..replies]
     None -> replies
   }
 }

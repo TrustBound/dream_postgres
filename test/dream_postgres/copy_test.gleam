@@ -5,12 +5,14 @@
 //// table stays on the server.
 
 import dream_postgres/codec
-import dream_postgres/copy.{copy_from, copy_to}
+import dream_postgres/copy.{run_copy_from, run_copy_to}
 import dream_postgres/pool
 import dream_postgres/query.{parameter, query}
 import dream_postgres/row.{single}
-import dream_postgres/table.{table, table_in_schema}
-import dream_postgres/transaction.{commit, keep_both_errors, step, transaction}
+import dream_postgres/table.{create_table_in_schema, table}
+import dream_postgres/transaction.{
+  commit, create_rollback_failure, step, transaction,
+}
 import dream_test/context.{setup}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -53,16 +55,16 @@ pub fn tests() -> TestSuite {
               "copy_users",
               "(id int4, email text)",
               fn(held) {
-                use stored <- try(copy_from(
+                use stored <- try(run_copy_from(
                   held,
                   into: table("copy_users"),
                   columns: ["id", "email"],
                   rows: users(),
                   write: user_fields,
                 ))
-                copy_to(
-                  held,
+                run_copy_to(
                   query("SELECT id, email FROM copy_users ORDER BY id"),
+                  held,
                   read: user_row(),
                   from: [],
                   with: prepend,
@@ -86,7 +88,7 @@ pub fn tests() -> TestSuite {
               "copy_null_users",
               "(id int4, email text)",
               fn(held) {
-                use _stored <- try(copy_from(
+                use _stored <- try(run_copy_from(
                   held,
                   into: table("copy_null_users"),
                   columns: ["id", "email"],
@@ -112,8 +114,8 @@ pub fn tests() -> TestSuite {
               pools
               |> should
               |> run_on_pool(fn(pool) {
-                copy_from(
-                  pool.with_interceptor(pool, make_sql()),
+                run_copy_from(
+                  pool.add_connection_interceptor(pool, using: make_sql()),
                   into: table("copy_users"),
                   columns: ["id", "email"],
                   rows: users(),
@@ -136,7 +138,7 @@ pub fn tests() -> TestSuite {
           let actual_value =
             pools
             |> should
-            |> run_with_table("copy_no_rows", copy_from(
+            |> run_with_table("copy_no_rows", run_copy_from(
               _,
               into: table("copy_no_rows"),
               columns: ["id"],
@@ -156,7 +158,7 @@ pub fn tests() -> TestSuite {
           let actual_value =
             pools
             |> should
-            |> run_with_table("copy_many_rows", copy_from(
+            |> run_with_table("copy_many_rows", run_copy_from(
               _,
               into: table("copy_many_rows"),
               columns: ["id"],
@@ -180,18 +182,18 @@ pub fn tests() -> TestSuite {
               "\"Odd \"\"Table\"\".x\"",
               "(\"Mixed Case\" int4, \"we\"\"ird\" text)",
               fn(held) {
-                use stored <- try(copy_from(
+                use stored <- try(run_copy_from(
                   held,
                   into: table("Odd \"Table\".x"),
                   columns: ["Mixed Case", "we\"ird"],
                   rows: users(),
                   write: user_fields,
                 ))
-                copy_to(
-                  held,
+                run_copy_to(
                   query(
                     "SELECT \"Mixed Case\", \"we\"\"ird\" FROM \"Odd \"\"Table\"\".x\" ORDER BY 1",
                   ),
+                  held,
                   read: user_row(),
                   from: [],
                   with: prepend,
@@ -215,18 +217,18 @@ pub fn tests() -> TestSuite {
               "copy_schema_users",
               "(id int4, email text)",
               fn(held) {
-                use stored <- try(copy_from(
+                use stored <- try(run_copy_from(
                   held,
-                  into: table_in_schema("pg_temp", "copy_schema_users"),
+                  into: create_table_in_schema("pg_temp", "copy_schema_users"),
                   columns: ["id", "email"],
                   rows: users(),
                   write: user_fields,
                 ))
-                copy_to(
-                  held,
+                run_copy_to(
                   query(
                     "SELECT id, email FROM pg_temp.copy_schema_users ORDER BY 1",
                   ),
+                  held,
                   read: user_row(),
                   from: [],
                   with: prepend,
@@ -248,7 +250,7 @@ pub fn tests() -> TestSuite {
             let actual_value =
               pools
               |> should
-              |> run_with_table("copy_wrong_codec_rows", copy_from(
+              |> run_with_table("copy_wrong_codec_rows", run_copy_from(
                 _,
                 into: table("copy_wrong_codec_rows"),
                 columns: ["id"],
@@ -270,7 +272,7 @@ pub fn tests() -> TestSuite {
           let actual_value =
             pools
             |> should
-            |> run_with_table("copy_text_codec_rows", copy_from(
+            |> run_with_table("copy_text_codec_rows", run_copy_from(
               _,
               into: table("copy_text_codec_rows"),
               columns: ["id"],
@@ -293,7 +295,7 @@ pub fn tests() -> TestSuite {
             let actual_value =
               pools
               |> should
-              |> run_with_table("copy_later_failure_rows", copy_from(
+              |> run_with_table("copy_later_failure_rows", run_copy_from(
                 _,
                 into: table("copy_later_failure_rows"),
                 columns: ["id"],
@@ -320,7 +322,7 @@ pub fn tests() -> TestSuite {
             |> run_with_temporary_table(
               "copy_unique_users",
               "(id int4 PRIMARY KEY, email text)",
-              copy_from(
+              run_copy_from(
                 _,
                 into: table("copy_unique_users"),
                 columns: ["id", "email"],
@@ -341,7 +343,7 @@ pub fn tests() -> TestSuite {
           let actual_value =
             pools
             |> should
-            |> run_on_pool(copy_from(
+            |> run_on_pool(run_copy_from(
               _,
               into: table("copy_missing_table"),
               columns: ["id"],
@@ -367,9 +369,9 @@ pub fn tests() -> TestSuite {
                 transaction(
                   held,
                   database: identity,
-                  rollback_also_failed: keep_both_errors,
+                  rollback_also_failed: create_rollback_failure,
                 )
-                |> step(copy_from(
+                |> step(run_copy_from(
                   _,
                   into: table("copy_rolled_back_rows"),
                   columns: ["id"],
@@ -394,9 +396,9 @@ pub fn tests() -> TestSuite {
           let actual_value =
             pools
             |> should
-            |> run_on_pool(copy_to(
-              _,
+            |> run_on_pool(run_copy_to(
               query("SELECT g FROM generate_series(1, 20000) AS g"),
+              _,
               read: single(codec.int),
               from: 0,
               with: add,
@@ -413,11 +415,11 @@ pub fn tests() -> TestSuite {
           let actual_value =
             pools
             |> should
-            |> run_on_pool(copy_to(
-              _,
+            |> run_on_pool(run_copy_to(
               query(
                 "SELECT NULLIF(g, 3) AS id FROM generate_series(1, 5000) AS g",
               ),
+              _,
               read: single(codec.int),
               from: 0,
               with: add,
@@ -438,17 +440,17 @@ pub fn tests() -> TestSuite {
               pools
               |> should
               |> run_with_table("copy_after_stop_rows", fn(held) {
-                copy_to(
-                  held,
+                run_copy_to(
                   query(
                     "SELECT NULLIF(g, 3) AS id FROM generate_series(1, 5000) AS g",
                   ),
+                  held,
                   read: single(codec.int),
                   from: 0,
                   with: add,
                 )
                 |> try_recover(fn(_stopped) {
-                  insert(held, "copy_after_stop_rows", 1)
+                  insert("copy_after_stop_rows", 1, held)
                 })
               })
 
@@ -465,9 +467,9 @@ pub fn tests() -> TestSuite {
           let actual_value =
             pools
             |> should
-            |> run_on_pool(copy_to(
-              _,
+            |> run_on_pool(run_copy_to(
               query("SELECT 1 / (g - 3) AS id FROM generate_series(1, 5) AS g"),
+              _,
               read: single(codec.int),
               from: 0,
               with: add,
@@ -487,16 +489,16 @@ pub fn tests() -> TestSuite {
             |> should
             |> run_on_pool(fn(connection) {
               [
-                copy_to(
-                  connection,
+                run_copy_to(
                   query("SELECT $1::int4 AS id") |> parameter(codec.int, 1),
+                  connection,
                   read: single(codec.int),
                   from: 0,
                   with: add,
                 ),
-                copy_to(
-                  connection,
+                run_copy_to(
                   query("SELECT $1::int4 AS id"),
+                  connection,
                   read: single(codec.int),
                   from: 0,
                   with: add,
@@ -517,9 +519,9 @@ pub fn tests() -> TestSuite {
             let actual_value =
               pools
               |> should
-              |> run_on_pool(copy_to(
-                _,
+              |> run_on_pool(run_copy_to(
                 query("SELECT 1::int4 AS id"),
+                _,
                 read: custom_int4_row(),
                 from: 0,
                 with: add,

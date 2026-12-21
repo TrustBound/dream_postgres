@@ -1,6 +1,7 @@
 import dream_errors.{type Error}
 import dream_postgres/config.{
-  TlsOff, database, default_config, host, password, pool_size, port, tls, user,
+  TlsOff, database, default_config, host, password, port, set_pool_size, tls,
+  user,
 }
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection, start_pool}
@@ -14,7 +15,7 @@ pub fn connect(port_number: Int) -> Result(Connection, Error(PostgresError)) {
   |> database("dream_test")
   |> user("dream")
   |> password("dream")
-  |> pool_size(4)
+  |> set_pool_size(4)
   |> tls(TlsOff)
   |> start_pool
 }

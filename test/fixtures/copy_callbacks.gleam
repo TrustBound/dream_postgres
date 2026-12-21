@@ -6,7 +6,7 @@
 import dream_postgres/internal/driver/connection
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/connection/copy_caller.{
-  type CopySender, copy_from, copy_to, send_chunk,
+  type CopySender, copy_from, copy_to, run_chunk_write,
 }
 import dream_postgres/internal/driver/connection/event.{
   ConnectionLost, SocketFailed,
@@ -65,8 +65,8 @@ pub fn binary_copy() -> BitArray {
 pub fn send_three_rows(
   sender: CopySender(String),
 ) -> Result(Nil, ChunkError(String)) {
-  use Nil <- try(send_chunk(sender, <<"1\tone\n2\ttw":utf8>>))
-  send_chunk(sender, <<"o\n3\tthree\n":utf8>>)
+  use Nil <- try(run_chunk_write(sender, <<"1\tone\n2\ttw":utf8>>))
+  run_chunk_write(sender, <<"o\n3\tthree\n":utf8>>)
 }
 
 /// Sends nothing.
@@ -86,7 +86,7 @@ pub fn send_then_fail(sender: CopySender(String)) -> Result(Nil, String) {
 pub fn send_bad_row(
   sender: CopySender(String),
 ) -> Result(Nil, ChunkError(String)) {
-  send_chunk(sender, <<"x\tbad\n":utf8>>)
+  run_chunk_write(sender, <<"x\tbad\n":utf8>>)
 }
 
 /// Sends a row that is not valid, then valid rows until the server's
@@ -111,38 +111,38 @@ pub fn send_until_error(
 pub fn send_binary(
   sender: CopySender(String),
 ) -> Result(Nil, ChunkError(String)) {
-  send_chunk(sender, binary_copy())
+  run_chunk_write(sender, binary_copy())
 }
 
 /// Sends two csv rows.
 pub fn send_csv(sender: CopySender(String)) -> Result(Nil, ChunkError(String)) {
-  send_chunk(sender, <<"1,a\n2,\"b,c\"\n":utf8>>)
+  run_chunk_write(sender, <<"1,a\n2,\"b,c\"\n":utf8>>)
 }
 
 /// Sends a row, ends the backend `pid` from the control connection and
 /// waits until it is gone, then sends a second row.
 pub fn send_after_end(
   sender: CopySender(String),
-  control: Connection(String),
   pid: String,
+  control: Connection(String),
 ) -> Result(Nil, ChunkError(String)) {
-  use Nil <- try(send_chunk(sender, <<"1\tone\n":utf8>>))
+  use Nil <- try(run_chunk_write(sender, <<"1\tone\n":utf8>>))
   let sql = "SELECT pg_terminate_backend(" <> pid <> ", 5000)"
   use _terminated <- try(
-    run_simple_query(control, statement(sql), Within(5000))
+    run_simple_query(statement(sql), Within(5000), control)
     |> replace_error(no_answer()),
   )
-  send_chunk(sender, <<"2\ttwo\n":utf8>>)
+  run_chunk_write(sender, <<"2\ttwo\n":utf8>>)
 }
 
 /// Sends nothing until the backend `pid` is idle, then sends a row.
 pub fn send_after_idle(
   sender: CopySender(String),
-  control: Connection(String),
   pid: String,
+  control: Connection(String),
 ) -> Result(Nil, ChunkError(String)) {
-  use Nil <- try(watch_until_idle(control, pid) |> await_idle)
-  send_chunk(sender, <<"1\tone\n":utf8>>)
+  use Nil <- try(watch_until_idle(pid, control) |> await_idle)
+  run_chunk_write(sender, <<"1\tone\n":utf8>>)
 }
 
 /// Sends a row, has the proxy close the client's socket, then sends rows
@@ -151,7 +151,7 @@ pub fn send_across_close(
   sender: CopySender(String),
   proxy: Proxy,
 ) -> Result(Nil, ChunkError(String)) {
-  use Nil <- try(send_chunk(sender, <<"1\tone\n":utf8>>))
+  use Nil <- try(run_chunk_write(sender, <<"1\tone\n":utf8>>))
   close_client(proxy)
   send_until_error(sender, <<"2\ttwo\n":utf8>>)
 }
@@ -162,7 +162,7 @@ pub fn send_across_violation(
   sender: CopySender(String),
   proxy: Proxy,
 ) -> Result(Nil, ChunkError(String)) {
-  use Nil <- try(send_chunk(sender, <<"1\tone\n":utf8>>))
+  use Nil <- try(run_chunk_write(sender, <<"1\tone\n":utf8>>))
   inject(proxy, <<"2", 4:32>>)
   send_until_error(sender, <<"2\ttwo\n":utf8>>)
 }
@@ -174,7 +174,7 @@ pub fn send_twice_after_error(
   sender: CopySender(String),
 ) -> Result(Nil, #(ChunkError(String), Result(Nil, ChunkError(String)))) {
   use Nil <- try(
-    send_chunk(sender, <<"1\tone\n":utf8>>)
+    run_chunk_write(sender, <<"1\tone\n":utf8>>)
     |> map_error(with_no_next),
   )
   send_until_error(sender, <<"2\ttwo\n":utf8>>)
@@ -194,13 +194,13 @@ pub fn copy_inside(
   ),
 ) {
   let inner_simple_query =
-    run_simple_query(connection, statement("SELECT 1"), Within(50))
+    run_simple_query(statement("SELECT 1"), Within(50), connection)
   let inner_copy =
     copy_from(
-      connection,
       statement("COPY waiting FROM STDIN"),
       Within(50),
-      send_nothing,
+      connection,
+      run: send_nothing,
     )
   Error(#(inner_simple_query, inner_copy))
 }
@@ -219,11 +219,11 @@ pub fn suspend_and_send_nothing(
 /// answer of that send, and gives it.
 pub fn stop_then_send(
   sender: CopySender(String),
-  stopped: Connection(String),
   told: Subject(Result(Nil, ChunkError(String))),
+  stopped: Connection(String),
 ) -> Result(Nil, ChunkError(String)) {
   connection.stop(stopped)
-  let sent = send_chunk(sender, <<"1\tone\n":utf8>>)
+  let sent = run_chunk_write(sender, <<"1\tone\n":utf8>>)
   send(told, sent)
   sent
 }
@@ -251,11 +251,11 @@ pub fn send_after_go(
   sender: CopySender(String),
   started: Subject(Subject(Nil)),
 ) -> Result(Nil, ChunkError(String)) {
-  use Nil <- try(send_chunk(sender, <<"1\tone\n":utf8>>))
+  use Nil <- try(run_chunk_write(sender, <<"1\tone\n":utf8>>))
   let go = new_subject()
   send(started, go)
   use Nil <- try(receive(go, 5000) |> replace_error(no_answer()))
-  send_chunk(sender, <<"2\ttwo\n":utf8>>)
+  run_chunk_write(sender, <<"2\ttwo\n":utf8>>)
 }
 
 /// Where `send_after_go` waits for go, or an error when it does not come
@@ -329,11 +329,11 @@ pub fn suspend_at_first_row(
 pub fn read_until_idle(
   waited: Bool,
   _row: BitArray,
-  control: Connection(String),
   pid: String,
+  control: Connection(String),
 ) -> Result(Bool, ChunkError(String)) {
   use <- guard(waited, Ok(True))
-  watch_until_idle(control, pid) |> await_idle |> replace(True)
+  watch_until_idle(pid, control) |> await_idle |> replace(True)
 }
 
 /// Has the proxy close the client's socket at the first row.
@@ -392,43 +392,43 @@ pub fn caller_told(caller: CopyCaller(told)) -> Result(told, Nil) {
 /// A COPY FROM STDIN into `hung` that sends three rows, tells `sent`, and
 /// waits forever.
 pub fn hang_after_rows(
-  connection: Connection(String),
   started: Subject(String),
+  connection: Connection(String),
 ) -> Result(Int, CopyError(ChunkError(String), String)) {
   copy_from(
-    connection,
     statement("COPY hung FROM STDIN"),
     Within(5000),
-    send_and_hang(_, started),
+    connection,
+    run: send_and_hang(_, started),
   )
 }
 
 /// A COPY FROM STDIN into `hung` that sends rows until the server refuses
 /// one, tells the answer of that send, and waits forever.
 pub fn hang_after_refusal(
-  connection: Connection(String),
   started: Subject(Result(Nil, ChunkError(String))),
+  connection: Connection(String),
 ) -> Result(Int, CopyError(ChunkError(String), String)) {
   copy_from(
-    connection,
     statement("COPY hung FROM STDIN"),
     Within(5000),
-    refuse_and_hang(_, started),
+    connection,
+    run: refuse_and_hang(_, started),
   )
 }
 
 /// A COPY TO STDOUT of 1,000,000 rows whose fold tells `row` at the first
 /// row and waits forever.
 pub fn hang_at_first_row(
-  connection: Connection(String),
   started: Subject(String),
+  connection: Connection(String),
 ) -> Result(Nil, CopyError(Nil, String)) {
   copy_to(
-    connection,
     statement("COPY (SELECT n FROM generate_series(1, 1000000) n) TO STDOUT"),
     Within(5000),
     Nil,
-    fn(value, row) { hang_at_row(value, row, started) },
+    connection,
+    run: fn(_value, _row) { hang_at_row(started) },
   )
 }
 
@@ -437,11 +437,11 @@ pub fn hang_at_first_row(
 /// Runs the COPY FROM STDIN `sql` with `produce` and a deadline of 5
 /// seconds, which must work: for a step of a setup or of an act.
 pub fn copy_rows_in(
-  connection: Connection(String),
   sql: String,
-  produce: fn(CopySender(String)) -> Result(Nil, error),
+  connection: Connection(String),
+  run produce: fn(CopySender(String)) -> Result(Nil, error),
 ) -> Result(Int, String) {
-  copy_from(connection, statement(sql), Within(5000), produce)
+  copy_from(statement(sql), Within(5000), connection, run: produce)
   |> map_error(fn(error) { "could not run " <> sql <> ": " <> inspect(error) })
 }
 
@@ -451,7 +451,7 @@ pub fn copy_in_setup(
   sql: String,
   produce: fn(CopySender(String)) -> Result(Nil, error),
 ) -> fn(Connection(String)) -> Result(Connection(String), String) {
-  setup_step(copy_rows_in(_, sql, produce))
+  setup_step(copy_rows_in(sql, _, run: produce))
 }
 
 /// A hook that runs `sql` with `copy_from` and `produce`, which must fail:
@@ -461,7 +461,7 @@ pub fn failing_copy_in_setup(
   produce: fn(CopySender(String)) -> Result(Nil, error),
 ) -> fn(Connection(String)) -> Result(Connection(String), String) {
   fn(connection) {
-    copy_from(connection, statement(sql), Within(5000), produce)
+    copy_from(statement(sql), Within(5000), connection, run: produce)
     |> require_failure(connection, sql)
   }
 }
@@ -474,7 +474,7 @@ pub fn failing_copy_out_setup(
   fold: fn(value, BitArray) -> Result(value, error),
 ) -> fn(Connection(String)) -> Result(Connection(String), String) {
   fn(connection) {
-    copy_to(connection, statement(sql), Within(5000), initial, fold)
+    copy_to(statement(sql), Within(5000), initial, connection, run: fold)
     |> require_failure(connection, sql)
   }
 }
@@ -490,7 +490,7 @@ fn send_until_error_before(
   deadline: Int,
 ) -> Result(Nil, ChunkError(String)) {
   let expired = now_milliseconds() > deadline
-  case send_chunk(sender, chunk), expired {
+  case run_chunk_write(sender, chunk), expired {
     Ok(Nil), True -> Ok(Nil)
     Ok(Nil), False -> send_until_error_before(sender, chunk, deadline)
     Error(error), _ -> Error(error)
@@ -507,24 +507,24 @@ fn with_next_send(
   error: ChunkError(String),
   sender: CopySender(String),
 ) -> #(ChunkError(String), Result(Nil, ChunkError(String))) {
-  #(error, send_chunk(sender, <<"3\tthree\n":utf8>>))
+  #(error, run_chunk_write(sender, <<"3\tthree\n":utf8>>))
 }
 
 fn watch_until_idle(
-  control: Connection(String),
   pid: String,
+  control: Connection(String),
 ) -> Subject(Result(Nil, String)) {
   let idle = new_subject()
-  spawn(fn() { tell_when_idle(control, pid, idle) })
+  spawn(fn() { tell_when_idle(pid, idle, control) })
   idle
 }
 
 fn tell_when_idle(
-  control: Connection(String),
   pid: String,
   idle: Subject(Result(Nil, String)),
+  control: Connection(String),
 ) -> Nil {
-  send(idle, wait_for_idle_backend(control, pid))
+  send(idle, wait_for_idle_backend(pid, control))
 }
 
 fn await_idle(
@@ -544,7 +544,7 @@ fn load_chunks(
   peak: MemoryPeak,
 ) -> Result(MemoryPeak, String) {
   use <- guard(left == 0, Ok(peak))
-  use Nil <- try(send_chunk(sender, chunk) |> map_error(inspect))
+  use Nil <- try(run_chunk_write(sender, chunk) |> map_error(inspect))
   use sampled <- try(sample_every(peak, left, 10, connection_pid))
   load_chunks(sender, chunk, left - 1, connection_pid, sampled)
 }
@@ -591,11 +591,7 @@ fn refuse_and_hang(
   receive_forever(new_subject())
 }
 
-fn hang_at_row(
-  _value: Nil,
-  _row: BitArray,
-  started: Subject(String),
-) -> Result(Nil, Nil) {
+fn hang_at_row(started: Subject(String)) -> Result(Nil, Nil) {
   send(started, "row")
   receive_forever(new_subject())
 }

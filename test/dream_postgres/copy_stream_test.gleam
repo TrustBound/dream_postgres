@@ -6,10 +6,10 @@ import dream_postgres/error.{
   InvalidCopyFieldLength, InvalidCopySignature, UnsupportedCopyFlags,
 }
 import dream_postgres/internal/copy/binary_format.{
-  encode_tuple, quote_identifier, trailer,
+  serialize_identifier, serialize_tuple, trailer,
 }
 import dream_postgres/internal/copy/executor.{copy_from_sql, copy_to_sql}
-import dream_postgres/internal/copy/request.{table, table_in_schema}
+import dream_postgres/internal/copy/request.{create_table_in_schema, table}
 import dream_postgres/raw.{Binary}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -23,7 +23,7 @@ pub fn tests() -> TestSuite {
     group("identifiers and SQL", [
       it("an identifier is quoted with its double quotes doubled", fn() {
         // Act
-        let actual_value = quote_identifier("Odd \"Name\".x")
+        let actual_value = serialize_identifier("Odd \"Name\".x")
 
         // Assert
         actual_value
@@ -46,7 +46,7 @@ pub fn tests() -> TestSuite {
       it("copy_from_sql quotes the schema and the table on their own", fn() {
         // Act
         let actual_value =
-          copy_from_sql(table_in_schema("billing", "Invoices"), [
+          copy_from_sql(create_table_in_schema("billing", "Invoices"), [
             "id",
           ])
 
@@ -74,11 +74,11 @@ pub fn tests() -> TestSuite {
         // Act
         let actual_value = <<
           binary_format.header():bits,
-          encode_tuple([
+          serialize_tuple([
             Some(<<7:size(32)>>),
             Some(<<"Ada":utf8>>),
           ]):bits,
-          encode_tuple([Some(<<8:size(32)>>), None]):bits,
+          serialize_tuple([Some(<<8:size(32)>>), None]):bits,
           trailer():bits,
         >>
 
@@ -90,7 +90,7 @@ pub fn tests() -> TestSuite {
       }),
       it("a tuple of no fields is the field count 0", fn() {
         // Act
-        let actual_value = encode_tuple([])
+        let actual_value = serialize_tuple([])
 
         // Assert
         actual_value

@@ -5,25 +5,27 @@ import dream_postgres/internal/driver/connection/copy_exchange.{
   type CopySession, CopySession,
 }
 import dream_postgres/internal/driver/connection/copy_process.{
-  chunk_answer, refuse_chunk, running_copy,
+  create_chunk_answer, get_running_copy, handle_chunk_refusal,
 }
-import dream_postgres/internal/driver/connection/reconnection.{send_loss}
+import dream_postgres/internal/driver/connection/reconnection.{run_loss_delivery}
 import dream_postgres/internal/driver/connection/reply.{type ReplyTo, reply}
 import dream_postgres/internal/driver/connection/request_deadline.{
-  deadline_passed,
+  has_deadline_passed,
 }
 import dream_postgres/internal/driver/connection/request_failure.{
   type ChunkError,
 }
 import dream_postgres/internal/driver/connection/running_request.{
-  read_messages, write_failed,
+  handle_messages, handle_write_failure,
 }
-import dream_postgres/internal/driver/connection/socket_messages.{receive_next}
+import dream_postgres/internal/driver/connection/socket_messages.{
+  load_next_message,
+}
 import dream_postgres/internal/driver/connection/state.{
   type State, Open, RunningCopy,
 }
 import dream_postgres/internal/driver/query/copy_step.{
-  type CopyState, accepts_copy_data, copy_data,
+  type CopyState, copy_data, is_copy_data_allowed,
 }
 import dream_postgres/internal/driver/transport.{
   type Connection, type SendError, send,
@@ -34,27 +36,31 @@ import gleam/option.{Some}
 /// The caller took the row that the process pushed: the process reads on.
 /// A row taken after the process stopped the COPY, or after its end,
 /// changes nothing.
-pub fn take_row(state: State(text), id: Reference) -> State(text) {
+pub fn parse_row(state: State(text), id: Reference) -> State(text) {
   case state.running {
     Some(RunningCopy(state: copy_state, session:))
       if session.id == id && session.row_pushed
     ->
-      running_copy(state, copy_state, CopySession(..session, row_pushed: False))
-      |> read_on
+      get_running_copy(
+        state,
+        copy_state,
+        CopySession(..session, row_pushed: False),
+      )
+      |> parse_on
     _ -> state
   }
 }
 
 /// Reads the messages that came while the process waited for the caller
 /// to take a row, and asks the socket for more.
-pub fn read_on(state: State(text)) -> State(text) {
-  state |> read_messages |> receive_next
+pub fn parse_on(state: State(text)) -> State(text) {
+  state |> handle_messages |> load_next_message
 }
 
 /// A chunk of the caller of a COPY: of the COPY that runs, of the one
 /// whose caller did not finish its side yet, or of one that is over. Each
 /// chunk gets an answer.
-pub fn chunk_received(
+pub fn handle_chunk_received(
   state: State(text),
   id: Reference,
   chunk: BitArray,
@@ -63,13 +69,13 @@ pub fn chunk_received(
   case state.running, state.copy, state.link {
     Some(RunningCopy(state: copy_state, session:)), _, Open(socket:, ..)
       if session.id == id
-    -> send_copy_chunk(state, socket, copy_state, session, chunk, reply_to)
+    -> get_send_copy_chunk(state, copy_state, session, chunk, reply_to, socket)
     _, Some(ended), _ if ended.id == id -> {
-      reply(reply_to, chunk_answer(ended.result))
+      reply(reply_to, create_chunk_answer(ended.result))
       state
     }
     _, _, _ -> {
-      refuse_chunk(reply_to)
+      handle_chunk_refusal(reply_to)
       state
     }
   }
@@ -78,16 +84,16 @@ pub fn chunk_received(
 /// Sends a chunk while the server reads data and the deadline did not
 /// pass, and answers when it went to the socket. Else the chunk waits for
 /// the end of the COPY, which is its answer.
-fn send_copy_chunk(
+fn get_send_copy_chunk(
   state: State(text),
-  socket: Connection,
   copy_state: CopyState(text),
   session: CopySession(text),
   chunk: BitArray,
   reply_to: ReplyTo(Result(Nil, ChunkError(text))),
+  socket: Connection,
 ) -> State(text) {
   let waiting =
-    running_copy(
+    get_running_copy(
       state,
       copy_state,
       CopySession(..session, waiting_chunks: [
@@ -95,28 +101,29 @@ fn send_copy_chunk(
         ..session.waiting_chunks
       ]),
     )
-  case accepts_copy_data(copy_state) && !deadline_passed(state) {
+  case is_copy_data_allowed(copy_state) && !has_deadline_passed(state) {
     True ->
-      send(socket, copy_data(chunk))
-      |> chunk_sent(state, waiting, socket, reply_to, _)
+      send(copy_data(chunk), socket)
+      |> handle_chunk_sent(state, waiting, reply_to, _, socket)
     False -> waiting
   }
 }
 
 /// Answers a chunk that went to the socket. A send that failed loses the
 /// connection, and the waiting chunk gets the loss.
-fn chunk_sent(
+fn handle_chunk_sent(
   state: State(text),
   waiting: State(text),
-  socket: Connection,
   reply_to: ReplyTo(Result(Nil, ChunkError(text))),
   sent: Result(Nil, SendError),
+  socket: Connection,
 ) -> State(text) {
   case sent {
     Ok(Nil) -> {
       reply(reply_to, Ok(Nil))
       state
     }
-    Error(error) -> write_failed(waiting, socket, send_loss(error))
+    Error(error) ->
+      handle_write_failure(waiting, run_loss_delivery(error), socket)
   }
 }

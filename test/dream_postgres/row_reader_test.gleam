@@ -9,7 +9,7 @@ import dream_postgres/error.{
 }
 import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/raw.{Binary, Null}
-import dream_postgres/row.{column, column_at, column_named, row, single}
+import dream_postgres/row.{column, get_column_at, get_column_named, row, single}
 import dream_test/matchers.{
   be_equal, be_error, be_none, be_ok, or_fail_with, should,
 }
@@ -120,7 +120,7 @@ pub fn tests() -> TestSuite {
       }),
       it("refuses a position past the last column", fn() {
         // Arrange
-        let reader = column_at(4, int, row)
+        let reader = get_column_at(4, int, row)
 
         // Act
         let actual_value =
@@ -136,7 +136,7 @@ pub fn tests() -> TestSuite {
       }),
       it("refuses the position 0", fn() {
         // Arrange
-        let reader = column_at(0, int, row)
+        let reader = get_column_at(0, int, row)
 
         // Act
         let actual_value =
@@ -152,7 +152,7 @@ pub fn tests() -> TestSuite {
       }),
       it("refuses a name that no column has", fn() {
         // Arrange
-        let reader = column_named("email", codec.text, row)
+        let reader = get_column_named("email", codec.text, row)
 
         // Act
         let actual_value =
@@ -168,7 +168,7 @@ pub fn tests() -> TestSuite {
       }),
       it("refuses a name that two columns have", fn() {
         // Arrange
-        let reader = column_named("id", int, row)
+        let reader = get_column_named("id", int, row)
 
         // Act
         let actual_value =
@@ -188,8 +188,8 @@ pub fn tests() -> TestSuite {
       it("refuses a column read two times", fn() {
         // Arrange
         let reader = {
-          use first <- column_at(1, int)
-          use second <- column_named("id", int)
+          use first <- get_column_at(1, int)
+          use second <- get_column_named("id", int)
           row(#(first, second))
         }
 
@@ -209,7 +209,7 @@ pub fn tests() -> TestSuite {
         // Arrange
         let reader = {
           use id <- column(int)
-          use name <- column_at(2, codec.text)
+          use name <- get_column_at(2, codec.text)
           row(#(id, name))
         }
 

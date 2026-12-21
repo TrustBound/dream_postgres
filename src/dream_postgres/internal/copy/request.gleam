@@ -7,7 +7,7 @@
 //// An interceptor that must see each row adds a watcher.
 
 import dream_postgres/error.{type Reason}
-import dream_postgres/internal/copy/binary_format.{quote_identifier}
+import dream_postgres/internal/copy/binary_format.{serialize_identifier}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/query/definition.{type Value}
 import dream_postgres/internal/query/query_end.{type QueryEnd}
@@ -76,12 +76,12 @@ pub fn table(name: String) -> Table {
 }
 
 /// A table in the schema. Each part is quoted on its own.
-pub fn table_in_schema(schema: String, name: String) -> Table {
+pub fn create_table_in_schema(schema: String, name: String) -> Table {
   TableInSchema(schema:, name:)
 }
 
 /// The name of the table, without its schema.
-pub fn table_name(table: Table) -> String {
+pub fn get_name_from_table(table: Table) -> String {
   case table {
     Table(name:) -> name
     TableInSchema(name:, ..) -> name
@@ -90,7 +90,7 @@ pub fn table_name(table: Table) -> String {
 
 /// The schema of the table, or `None` for a table found through the
 /// search path.
-pub fn table_schema(table: Table) -> Option(String) {
+pub fn get_schema(table: Table) -> Option(String) {
   case table {
     Table(..) -> None
     TableInSchema(schema:, ..) -> Some(schema)
@@ -98,11 +98,11 @@ pub fn table_schema(table: Table) -> Option(String) {
 }
 
 /// The table as SQL, each part quoted as an identifier.
-pub fn table_sql(table: Table) -> String {
+pub fn get_table_sql(table: Table) -> String {
   case table {
-    Table(name:) -> quote_identifier(name)
+    Table(name:) -> serialize_identifier(name)
     TableInSchema(schema:, name:) ->
-      quote_identifier(schema) <> "." <> quote_identifier(name)
+      serialize_identifier(schema) <> "." <> serialize_identifier(name)
   }
 }
 
@@ -118,17 +118,17 @@ pub fn feed(rows: List(a), write: fn(a) -> List(Value)) -> RowFeed {
 
 /// The fields of the next row and the feed of the rows after it, or
 /// `None` after the last row.
-pub fn next_row(feed: RowFeed) -> Option(#(List(Value), RowFeed)) {
+pub fn get_next_row(feed: RowFeed) -> Option(#(List(Value), RowFeed)) {
   feed.next()
 }
 
 /// The feed with the fields of each row changed by `change`, which gets
 /// the number of the row, from 0, and its fields.
-pub fn map_rows(
+pub fn get_map_rows(
   feed: RowFeed,
   change: fn(Int, List(Value)) -> List(Value),
 ) -> RowFeed {
-  map_rows_from(feed, 0, change)
+  get_map_rows_from(feed, 0, change)
 }
 
 /// The rows that come from the source, with the watchers that see each
@@ -143,7 +143,7 @@ pub fn rows_source(rows: CopyRows) -> RowSource {
 }
 
 /// The watchers of the rows, in the order they see each row.
-pub fn rows_watchers(rows: CopyRows) -> List(RowWatcher) {
+pub fn get_rows_watchers(rows: CopyRows) -> List(RowWatcher) {
   rows.watchers
 }
 
@@ -168,18 +168,20 @@ pub fn watch(rows: CopyRows, watcher: RowWatcher) -> CopyRows {
 
 /// The rows with the rows of a recording changed. The rows of a database
 /// are read one at a time while they arrive, so they do not change.
-pub fn change_recorded_rows(
+pub fn get_change_recorded_rows(
   rows: CopyRows,
   change: fn(List(List(Cell))) -> List(List(Cell)),
 ) -> CopyRows {
   on_recorded(
     rows,
-    fn(recorded, ending) { changed_recording(rows, change, recorded, ending) },
+    fn(recorded, ending) {
+      get_changed_recording(rows, change, recorded, ending)
+    },
     rows,
   )
 }
 
-fn map_rows_from(
+fn get_map_rows_from(
   feed: RowFeed,
   row_number: Int,
   change: fn(Int, List(Value)) -> List(Value),
@@ -189,13 +191,13 @@ fn map_rows_from(
     |> map(fn(next) {
       #(
         change(row_number, next.0),
-        map_rows_from(next.1, row_number + 1, change),
+        get_map_rows_from(next.1, row_number + 1, change),
       )
     })
   })
 }
 
-fn changed_recording(
+fn get_changed_recording(
   rows: CopyRows,
   change: fn(List(List(Cell))) -> List(List(Cell)),
   recorded: List(List(Cell)),

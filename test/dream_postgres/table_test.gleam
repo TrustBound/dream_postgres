@@ -1,7 +1,7 @@
 //// A table gives back the name and the schema it was made with.
 
 import dream_postgres/table.{
-  get_table_name, get_table_schema, table, table_in_schema,
+  create_table_in_schema, get_table_name, get_table_schema, table,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -25,7 +25,7 @@ pub fn tests() -> TestSuite {
     it("a table in a schema gives back its name without the schema", fn() {
       // Act
       let actual_value =
-        table_in_schema("billing", "invoices")
+        create_table_in_schema("billing", "invoices")
         |> get_table_name
 
       // Assert
@@ -37,7 +37,7 @@ pub fn tests() -> TestSuite {
     it("a table in a schema gives back its schema", fn() {
       // Act
       let actual_value =
-        table_in_schema("billing", "invoices")
+        create_table_in_schema("billing", "invoices")
         |> get_table_schema
 
       // Assert

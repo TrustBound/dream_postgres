@@ -20,7 +20,8 @@
 //// RFC 5929 section 4.1 gives.
 
 import dream_postgres/internal/driver/channel_binding.{
-  InvalidCertificate, UnsupportedSignatureAlgorithm, server_end_point_hash,
+  InvalidCertificate, UnsupportedSignatureAlgorithm,
+  create_server_end_point_hash,
 }
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -54,7 +55,7 @@ pub fn tests() -> TestSuite {
       }),
       it("refuses bytes that are not a certificate", fn() {
         // Act
-        let hash = server_end_point_hash(<<1, 2, 3>>)
+        let hash = create_server_end_point_hash(<<1, 2, 3>>)
 
         // Assert
         hash

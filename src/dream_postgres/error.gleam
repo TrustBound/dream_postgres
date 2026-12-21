@@ -37,9 +37,10 @@ import dream_errors.{
 }
 import dream_postgres/internal/driver/message.{type ServerReport, ServerReport}
 import dream_postgres/internal/error/messages.{
-  column_text, statement_ran_text, statements_run_text, timeout_message,
+  format_column_text, format_statement_ran_text, format_statements_run_text,
+  format_timeout_message,
 }
-import dream_postgres/posix.{type Posix, posix_name}
+import dream_postgres/posix.{type Posix, get_name}
 import dream_postgres/raw.{type Cell}
 import dream_postgres/sql_state.{
   type SqlState, CardinalityViolationClass, CaseNotFoundClass,
@@ -774,7 +775,7 @@ pub fn report_to_server_error(report: ServerReport(String)) -> ServerError {
     other_fields:,
   ) = report
   ServerError(
-    severity: severity_from_string(severity),
+    severity: parse_severity(severity),
     sql_state: parse_sql_state(code),
     message:,
     detail:,
@@ -798,7 +799,7 @@ pub fn report_to_server_error(report: ServerReport(String)) -> ServerError {
 
 /// The severity of the `V` field of a report.
 @internal
-pub fn severity_from_string(name: String) -> Severity {
+pub fn parse_severity(name: String) -> Severity {
   case name {
     "ERROR" -> ErrorSeverity
     "FATAL" -> FatalSeverity
@@ -954,7 +955,7 @@ pub fn get_column_name(error: Error(PostgresError)) -> Option(String) {
 
 /// The text of a failure for a log line: the dream_errors kind, then the
 /// message. It never holds a parameter value.
-pub fn describe_error(error: Error(PostgresError)) -> String {
+pub fn format_error(error: Error(PostgresError)) -> String {
   get_kind_name(error) <> ": " <> trim(get_message(error))
 }
 
@@ -975,13 +976,13 @@ pub fn postgres_error_to_dream_error(
   case reason {
     Server(server_error) -> server_to_dream_error(prefix, server_error, error)
     ConnectFailed(failure) ->
-      Unavailable(prefix <> connect_failure_message(failure), error)
+      Unavailable(prefix <> format_connect_failure_message(failure), error)
     ConnectionLost(lost) ->
-      Unavailable(prefix <> lost_reason_message(lost), error)
+      Unavailable(prefix <> format_lost_reason_message(lost), error)
     NoConnection ->
       Unavailable(prefix <> "no database connection was free in time", error)
     QueryTimeout(stopped_on_server:) ->
-      Timeout(prefix <> timeout_message(stopped_on_server), error)
+      Timeout(prefix <> format_timeout_message(stopped_on_server), error)
     ProtocolViolation(detail:) ->
       Failed(prefix <> "the server broke the protocol: " <> detail, error)
     ParameterCountMismatch(expected:, got:) ->
@@ -1018,7 +1019,7 @@ pub fn postgres_error_to_dream_error(
     ColumnTypeMismatch(position:, name:, database_type:, codec:) ->
       Failed(
         prefix
-          <> column_text(position, name)
+          <> format_column_text(position, name)
           <> " is "
           <> database_type
           <> ", and the query reads it with the "
@@ -1051,7 +1052,7 @@ pub fn postgres_error_to_dream_error(
       Failed(
         prefix
           <> "the row reader reads "
-          <> column_text(position, name)
+          <> format_column_text(position, name)
           <> " more than one time",
         error,
       )
@@ -1087,14 +1088,14 @@ pub fn postgres_error_to_dream_error(
     UnexpectedNull(position:, name:) ->
       Failed(
         prefix
-          <> column_text(position, name)
+          <> format_column_text(position, name)
           <> " is NULL, and the query reads it as not NULL",
         error,
       )
     ValueOutOfRange(position:, name:, value:) ->
       Failed(
         prefix
-          <> column_text(position, name)
+          <> format_column_text(position, name)
           <> " holds "
           <> value
           <> ", which its codec cannot read",
@@ -1103,7 +1104,7 @@ pub fn postgres_error_to_dream_error(
     DecodeFailed(position:, name:, reason:) ->
       Failed(
         prefix
-          <> column_text(position, name)
+          <> format_column_text(position, name)
           <> " could not be read: "
           <> reason,
         error,
@@ -1136,7 +1137,7 @@ pub fn postgres_error_to_dream_error(
           <> "the recording "
           <> path
           <> " could not be written: "
-          <> posix_name(reason),
+          <> get_name(reason),
         error,
       )
     RequestNotMatched(recorded_sql:, sql:) ->
@@ -1156,7 +1157,7 @@ pub fn postgres_error_to_dream_error(
           <> "the recording "
           <> path
           <> " could not be read: "
-          <> posix_name(reason),
+          <> get_name(reason),
         error,
       )
     RecordingNotDecoded(path:, reason: _) ->
@@ -1190,14 +1191,14 @@ pub fn postgres_error_to_dream_error(
       Failed(
         prefix
           <> "a COPY statement cannot run as a query"
-          <> statements_run_text(statements_run),
+          <> format_statements_run_text(statements_run),
         error,
       )
     CopyNotStarted(statement_ran:) ->
       Failed(
         prefix
           <> "the SQL did not start a COPY of the direction asked for"
-          <> statement_ran_text(statement_ran),
+          <> format_statement_ran_text(statement_ran),
         error,
       )
     SqlStatementFailed(statements_run:, server_error:) ->
@@ -1214,7 +1215,7 @@ pub fn postgres_error_to_dream_error(
       Invalid(
         prefix
           <> "the request could not be written: "
-          <> request_fault_message(fault),
+          <> format_request_fault_message(fault),
         error,
       )
     ConnectionProcessDown ->
@@ -1228,7 +1229,7 @@ pub fn postgres_error_to_dream_error(
       Failed(
         prefix
           <> "the type catalog could not be read: "
-          <> catalog_fault_message(fault),
+          <> format_catalog_fault_message(fault),
         error,
       )
     CatalogProcessDown ->
@@ -1237,34 +1238,38 @@ pub fn postgres_error_to_dream_error(
       Failed(
         prefix
           <> "the server broke the protocol: "
-          <> message_fault_message(fault),
+          <> format_message_fault_message(fault),
         error,
       )
     UnexpectedServerMessage(message:, step:) ->
       Failed(
         prefix
           <> "the server broke the protocol: it sent "
-          <> server_message_name(message)
+          <> format_server_message_name(message)
           <> " while the client waited for "
-          <> protocol_step_text(step),
+          <> format_protocol_step_text(step),
         error,
       )
     UnexpectedIdleMessage(message:) ->
       Failed(
         prefix
           <> "the server broke the protocol: it sent "
-          <> server_message_name(message)
+          <> format_server_message_name(message)
           <> " between requests",
         error,
       )
     InvalidConfig(fault:) ->
       Invalid(
-        prefix <> "the config is not valid: " <> config_fault_message(fault),
+        prefix
+          <> "the config is not valid: "
+          <> format_config_fault_message(fault),
         error,
       )
     PoolStartFailed(failure:) ->
       Failed(
-        prefix <> "the pool did not start: " <> pool_start_message(failure),
+        prefix
+          <> "the pool did not start: "
+          <> format_pool_start_message(failure),
         error,
       )
     PoolStopped -> Unavailable(prefix <> "the pool is stopped", error)
@@ -1308,7 +1313,7 @@ pub fn postgres_error_to_dream_error(
     CopyNeedsBinaryCodec(position:, name:, codec:) ->
       Failed(
         prefix
-          <> column_text(position, name)
+          <> format_column_text(position, name)
           <> " has the "
           <> codec
           <> " codec in the text format, and a binary COPY needs a codec in the binary format",
@@ -1347,13 +1352,13 @@ pub fn postgres_error_to_dream_error(
       Failed(
         prefix
           <> "the listener did not start: "
-          <> listener_start_message(failure),
+          <> format_listener_start_message(failure),
         error,
       )
   }
 }
 
-fn listener_start_message(failure: ListenerStartFailure) -> String {
+fn format_listener_start_message(failure: ListenerStartFailure) -> String {
   case failure {
     ListenerStartTimedOut -> "the listener process did not start in time"
     ListenerInitFailed(message:) ->
@@ -1380,7 +1385,7 @@ fn copy_stream_fault_message(fault: CopyStreamFault) -> String {
   }
 }
 
-fn config_fault_message(fault: ConfigFault) -> String {
+fn format_config_fault_message(fault: ConfigFault) -> String {
   case fault {
     InvalidHost(host:) -> "the host \"" <> host <> "\" is not a valid host"
     InvalidPort(port:) ->
@@ -1439,11 +1444,11 @@ fn config_fault_message(fault: ConfigFault) -> String {
       <> to_string(length)
       <> " bytes, which is too long for its length field"
     InvalidDatabaseUrl(fault:) ->
-      "the database URL is not valid: " <> url_fault_message(fault)
+      "the database URL is not valid: " <> format_url_fault_message(fault)
   }
 }
 
-fn url_fault_message(fault: UrlFault) -> String {
+fn format_url_fault_message(fault: UrlFault) -> String {
   case fault {
     MissingScheme -> "it does not start with postgres:// or postgresql://"
     UnsupportedScheme(scheme:) ->
@@ -1462,7 +1467,7 @@ fn url_fault_message(fault: UrlFault) -> String {
       "the port \"" <> port <> "\" is not a number in 1 to 65535"
     InvalidPercentEncoding(part:) ->
       "the "
-      <> url_part_name(part)
+      <> format_url_part_name(part)
       <> " has a % that is not followed by two hex digits, or is not UTF-8"
     ParameterWithoutValue(name:) ->
       "the parameter \"" <> name <> "\" has no value"
@@ -1489,7 +1494,7 @@ fn url_fault_message(fault: UrlFault) -> String {
   }
 }
 
-fn url_part_name(part: UrlPart) -> String {
+fn format_url_part_name(part: UrlPart) -> String {
   case part {
     UrlUser -> "user"
     UrlPassword -> "password"
@@ -1499,7 +1504,7 @@ fn url_part_name(part: UrlPart) -> String {
   }
 }
 
-fn pool_start_message(failure: PoolStartFailure) -> String {
+fn format_pool_start_message(failure: PoolStartFailure) -> String {
   case failure {
     PoolStartTimedOut -> "the pool process did not start in time"
     PoolInitFailed(message:) -> "the pool process refused to start: " <> message
@@ -1508,7 +1513,7 @@ fn pool_start_message(failure: PoolStartFailure) -> String {
   }
 }
 
-fn certificate_fault_message(fault: CertificateFault) -> String {
+fn format_certificate_fault_message(fault: CertificateFault) -> String {
   case fault {
     InvalidCertificate -> "the certificate is not a DER X.509 certificate"
     UnsupportedSignatureAlgorithm(object_identifier:) ->
@@ -1518,7 +1523,7 @@ fn certificate_fault_message(fault: CertificateFault) -> String {
   }
 }
 
-fn scram_fault_message(fault: ScramFault) -> String {
+fn format_scram_fault_message(fault: ScramFault) -> String {
   case fault {
     InvalidServerFirstMessage(message: _) ->
       "the server-first-message does not have the form of RFC 5802"
@@ -1542,7 +1547,7 @@ fn scram_fault_message(fault: ScramFault) -> String {
   }
 }
 
-fn request_fault_message(fault: RequestFault) -> String {
+fn format_request_fault_message(fault: RequestFault) -> String {
   case fault {
     ZeroByteInString(field:) -> "the " <> field <> " holds a zero byte"
     TooManyItems(field:, count:) ->
@@ -1568,7 +1573,7 @@ fn request_fault_message(fault: RequestFault) -> String {
   }
 }
 
-fn catalog_fault_message(fault: CatalogFault) -> String {
+fn format_catalog_fault_message(fault: CatalogFault) -> String {
   case fault {
     UnreadableRow(row:) ->
       "a row of "
@@ -1591,7 +1596,7 @@ fn catalog_fault_message(fault: CatalogFault) -> String {
   }
 }
 
-fn message_fault_message(fault: MessageFault) -> String {
+fn format_message_fault_message(fault: MessageFault) -> String {
   case fault {
     UnknownMessageType(type_byte:) ->
       "unknown message type " <> to_string(type_byte)
@@ -1639,7 +1644,7 @@ fn message_fault_message(fault: MessageFault) -> String {
   }
 }
 
-fn server_message_name(message: ServerMessageKind) -> String {
+fn format_server_message_name(message: ServerMessageKind) -> String {
   case message {
     AuthenticationOk -> "AuthenticationOk"
     AuthenticationKerberosV5 -> "AuthenticationKerberosV5"
@@ -1677,7 +1682,7 @@ fn server_message_name(message: ServerMessageKind) -> String {
   }
 }
 
-fn protocol_step_text(step: ProtocolStep) -> String {
+fn format_protocol_step_text(step: ProtocolStep) -> String {
   case step {
     AwaitingParseComplete -> "ParseComplete"
     AwaitingParameterDescription -> "ParameterDescription"
@@ -1699,7 +1704,7 @@ fn protocol_step_text(step: ProtocolStep) -> String {
 /// The message of a reason, with no query name: for a codec that reads or
 /// writes the parts of a value with the row readers.
 @internal
-pub fn reason_message(reason: Reason) -> String {
+pub fn format_reason_message(reason: Reason) -> String {
   PostgresError(query_name: None, sql: None, reason:)
   |> postgres_error_to_dream_error
   |> get_message
@@ -1710,7 +1715,7 @@ fn server_to_dream_error(
   server_error: ServerError,
   error: PostgresError,
 ) -> Error(PostgresError) {
-  let message = prefix <> server_message(server_error)
+  let message = prefix <> format_server_message(server_error)
   case get_sql_state_class(server_error.sql_state) {
     IntegrityConstraintViolationClass ->
       integrity_error(message, server_error.sql_state, error)
@@ -1816,7 +1821,7 @@ fn prerequisite_error(
   }
 }
 
-fn server_message(server_error: ServerError) -> String {
+fn format_server_message(server_error: ServerError) -> String {
   let code = sql_state_to_string(server_error.sql_state)
   case server_error.constraint {
     Some(constraint) ->
@@ -1830,26 +1835,28 @@ fn server_message(server_error: ServerError) -> String {
   }
 }
 
-fn connect_failure_message(failure: ConnectFailure) -> String {
+fn format_connect_failure_message(failure: ConnectFailure) -> String {
   case failure {
     HostNotFound(host:) -> "the host " <> host <> " was not found"
     ConnectionRefused(host:, port:) ->
       host <> ":" <> to_string(port) <> " refused the connection"
     ConnectTimedOut(host:, port:) ->
       host <> ":" <> to_string(port) <> " did not answer in time"
-    TlsFailed(reason:) -> "the TLS handshake failed: " <> tls_text(reason)
+    TlsFailed(reason:) ->
+      "the TLS handshake failed: " <> format_tls_text(reason)
     LoginRefused(server_error) ->
-      "the database refused the login: " <> server_message(server_error)
+      "the database refused the login: " <> format_server_message(server_error)
     UnsupportedLoginMethod(name:) ->
       "the server asks for the login method "
       <> name
       <> ", which is not supported"
     OsRefused(error: posix_error) ->
       "the operating system refused the connection ("
-      <> posix_name(posix_error)
+      <> get_name(posix_error)
       <> ")"
     ConnectionBroke(reason:) ->
-      "the connection broke during the login: " <> lost_reason_message(reason)
+      "the connection broke during the login: "
+      <> format_lost_reason_message(reason)
     ConnectClosed(host:, port:) ->
       host
       <> ":"
@@ -1862,18 +1869,19 @@ fn connect_failure_message(failure: ConnectFailure) -> String {
       <> to_string(port)
       <> " was reset during the connect"
     LoginSendFailed(reason:) ->
-      "a login message could not be sent: " <> lost_reason_message(reason)
+      "a login message could not be sent: "
+      <> format_lost_reason_message(reason)
     PasswordRequired(method:) ->
       "the server asks for a password with the login method "
       <> method
       <> ", and the config has none"
     UnexpectedLoginMessage(message:) ->
       "the server sent "
-      <> server_message_name(message)
+      <> format_server_message_name(message)
       <> " at a step of the login that does not allow it"
     UndecodableLoginMessage(fault:) ->
       "the server broke the protocol during the login: "
-      <> message_fault_message(fault)
+      <> format_message_fault_message(fault)
     PasswordTooLong(length:) ->
       "the password has "
       <> to_string(length)
@@ -1890,9 +1898,9 @@ fn connect_failure_message(failure: ConnectFailure) -> String {
       "the server offers channel binding on a connection with no TLS"
     CertificateHashFailed(fault:) ->
       "the certificate of the server gives no channel binding data: "
-      <> certificate_fault_message(fault)
+      <> format_certificate_fault_message(fault)
     ScramFailed(fault:) ->
-      "the SCRAM login failed: " <> scram_fault_message(fault)
+      "the SCRAM login failed: " <> format_scram_fault_message(fault)
     UnsupportedProtocolVersion(major_version:, minor_version:) ->
       "the server answers with the protocol version "
       <> to_string(major_version)
@@ -1902,7 +1910,7 @@ fn connect_failure_message(failure: ConnectFailure) -> String {
   }
 }
 
-fn tls_text(failure: TlsFailure) -> String {
+fn format_tls_text(failure: TlsFailure) -> String {
   case failure {
     ServerHasNoTls -> "the server does not offer TLS"
     UnknownAuthority -> "no trusted authority signed the certificate"
@@ -1922,7 +1930,7 @@ fn tls_text(failure: TlsFailure) -> String {
   }
 }
 
-fn lost_reason_message(lost: LostReason) -> String {
+fn format_lost_reason_message(lost: LostReason) -> String {
   case lost {
     ClosedByServer -> "the database closed the connection"
     ClosedAfterDeadline ->
@@ -1930,7 +1938,7 @@ fn lost_reason_message(lost: LostReason) -> String {
     Reset -> "the connection was reset"
     TlsAlertRaised(alert:) -> "the TLS layer raised the alert " <> alert
     OsError(error: posix_error) ->
-      "the connection failed (" <> posix_name(posix_error) <> ")"
+      "the connection failed (" <> get_name(posix_error) <> ")"
     SendTimedOut ->
       "the database read nothing within the send timeout, so the connection was closed"
   }

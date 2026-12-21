@@ -5,7 +5,7 @@ import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{one, parameter, query}
 import dream_postgres/row.{single}
 import dream_postgres/transaction.{
-  keep_both_errors, run_transaction, transaction,
+  create_rollback_failure, run_transaction, transaction,
 }
 import gleam/function.{identity}
 import gleam/result.{try}
@@ -20,29 +20,29 @@ pub fn move_balance(
   transaction(
     connection,
     database: identity,
-    rollback_also_failed: keep_both_errors,
+    rollback_also_failed: create_rollback_failure,
   )
-  |> run_transaction(move_balance_in(_, from_account, to_account))
+  |> run_transaction(move_balance_in(from_account, to_account, _))
 }
 
 fn move_balance_in(
-  transaction_connection: Connection,
   from_account: Int,
   to_account: Int,
+  transaction_connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
-  use amount <- try(empty_account(transaction_connection, from_account))
+  use amount <- try(empty_account(from_account, transaction_connection))
   use _new_balance <- try(add_to_account(
-    transaction_connection,
     to_account,
     amount,
+    transaction_connection,
   ))
   Ok(amount)
 }
 
 /// Sets the balance of the account to 0, and gives the balance before.
 fn empty_account(
-  connection: Connection,
   account_id: Int,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   "WITH before AS (SELECT balance FROM accounts WHERE id = $1 FOR UPDATE)
   UPDATE accounts SET balance = 0 FROM before WHERE accounts.id = $1
@@ -55,9 +55,9 @@ fn empty_account(
 /// Adds the amount to the balance of the account. An account that does
 /// not exist is `NotFound`, which rolls the transaction back.
 fn add_to_account(
-  connection: Connection,
   account_id: Int,
   amount: Int,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   "UPDATE accounts SET balance = balance + $1 WHERE id = $2 RETURNING balance"
   |> query

@@ -1,7 +1,7 @@
 //// Extracts the server certificate of a transport connection.
 
 import dream_postgres/internal/driver/transport.{
-  type Connection, close, server_certificate,
+  type Connection, close, get_server_certificate,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/option.{type Option}
@@ -27,7 +27,7 @@ pub fn extract_server_certificate(
 }
 
 fn certificate_and_close(connection: Connection) -> Option(BitArray) {
-  let certificate = server_certificate(connection)
+  let certificate = get_server_certificate(connection)
   close(connection)
   certificate
 }

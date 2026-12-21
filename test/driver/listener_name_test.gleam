@@ -5,7 +5,7 @@
 //// monitor of it.
 
 import dream_postgres/internal/driver/listener.{
-  from_name, monitor_registry, subscribe,
+  create_from_name, start_registry_monitor, subscribe,
 }
 import dream_postgres/internal/driver/listener/process_message.{
   ListenerProcessDown, Listening, NotListening,
@@ -42,7 +42,7 @@ pub fn tests() -> TestSuite {
     unit.describe("with no listener under the name", [
       unit.it("gives ListenerProcessDown for a subscribe", fn() {
         // Arrange
-        let handle = from_name(new_name("listener_test_unused"))
+        let handle = create_from_name(new_name("listener_test_unused"))
 
         // Act
         let answer =
@@ -58,10 +58,10 @@ pub fn tests() -> TestSuite {
       }),
       unit.it("gives ListenerProcessDown for a monitor of the registry", fn() {
         // Arrange
-        let handle = from_name(new_name("listener_test_unmonitored"))
+        let handle = create_from_name(new_name("listener_test_unmonitored"))
 
         // Act
-        let answer = monitor_registry(handle) |> replace(Nil)
+        let answer = start_registry_monitor(handle) |> replace(Nil)
 
         // Assert
         answer

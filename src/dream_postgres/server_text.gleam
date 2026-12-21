@@ -50,25 +50,27 @@
 
 import dream_errors.{type Error}
 import dream_postgres/config.{
-  type Config, type ServerNotice, get_connection_settings, request_deadline,
-  server_text_connection_config,
+  type Config, type ServerNotice, create_request_deadline,
+  create_server_text_connection_config, get_connection_settings,
 }
 import dream_postgres/error.{type PostgresError, ConnectFailed}
 import dream_postgres/internal/driver/connection
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/connection/event.{type ConnectError}
 import dream_postgres/internal/driver/connection/extended_query.{
-  describe_current,
+  load_current_type,
 }
 import dream_postgres/internal/driver/connection/request_failure.{
   type PrepareError,
 }
 import dream_postgres/internal/driver/connection/statement.{statement}
 import dream_postgres/internal/driver/deadline.{type RequestDeadline}
-import dream_postgres/internal/driver/replacement_text.{text_with_replacements}
-import dream_postgres/internal/error/failure.{failure, failure_with_no_query}
+import dream_postgres/internal/driver/replacement_text.{
+  get_text_with_replacements,
+}
+import dream_postgres/internal/error/failure.{create_queryless_failure, failure}
 import dream_postgres/internal/query/driver_executor.{
-  type Endpoint, Endpoint, connect_failure_of, prepare_error_reason,
+  type Endpoint, Endpoint, create_prepare_error_reason, get_connect_failure_of,
 }
 import dream_postgres/raw.{type StatementDescription}
 import gleam/erlang/process.{type Subject, new_subject, receive}
@@ -115,7 +117,7 @@ pub fn start_connection(
   let notices = new_subject()
   let settings = get_connection_settings(config)
   let endpoint = Endpoint(host: settings.host, port: settings.port)
-  use connection_config <- try(server_text_connection_config(
+  use connection_config <- try(create_server_text_connection_config(
     config,
     options,
     notices,
@@ -128,7 +130,7 @@ pub fn start_connection(
     connection: started,
     notices:,
     endpoint:,
-    deadline: request_deadline(settings.query_timeout),
+    deadline: create_request_deadline(settings.query_timeout),
   ))
 }
 
@@ -145,12 +147,19 @@ pub fn describe(
   connection: ServerTextConnection,
   sql: BitArray,
 ) -> Result(Described, Error(PostgresError)) {
-  let _earlier_notices = received_notices(connection.notices, [])
+  let _earlier_notices = get_received_notices(connection.notices, [])
   use description <- try(
-    describe_current(connection.connection, statement(sql), connection.deadline)
+    load_current_type(
+      statement(sql),
+      connection.deadline,
+      connection.connection,
+    )
     |> map_error(describe_failure(_, connection.endpoint, sql)),
   )
-  Ok(Described(description:, notices: received_notices(connection.notices, [])))
+  Ok(Described(
+    description:,
+    notices: get_received_notices(connection.notices, []),
+  ))
 }
 
 /// Stops the connection.
@@ -161,12 +170,12 @@ pub fn stop_connection(connection: ServerTextConnection) -> Nil {
 // The notices in the mailbox, in the order they came. The connection
 // process sends each notice of a request before it answers the request,
 // so after the answer the mailbox holds them all.
-fn received_notices(
+fn get_received_notices(
   notices: Subject(ServerNotice(BitArray)),
   received: List(ServerNotice(BitArray)),
 ) -> List(ServerNotice(BitArray)) {
   case receive(notices, 0) {
-    Ok(notice) -> received_notices(notices, [notice, ..received])
+    Ok(notice) -> get_received_notices(notices, [notice, ..received])
     Error(Nil) -> reverse(received)
   }
 }
@@ -175,14 +184,14 @@ fn start_failure(
   connect_error: ConnectError(BitArray),
   endpoint: Endpoint,
 ) -> Error(PostgresError) {
-  connect_failure_of(
+  get_connect_failure_of(
     connect_error,
     endpoint.host,
     endpoint.port,
-    text_with_replacements,
+    get_text_with_replacements,
   )
   |> ConnectFailed
-  |> failure_with_no_query
+  |> create_queryless_failure
 }
 
 fn describe_failure(
@@ -192,7 +201,11 @@ fn describe_failure(
 ) -> Error(PostgresError) {
   failure(
     None,
-    Some(text_with_replacements(sql)),
-    prepare_error_reason(prepare_error, endpoint, text_with_replacements),
+    Some(get_text_with_replacements(sql)),
+    create_prepare_error_reason(
+      prepare_error,
+      endpoint,
+      get_text_with_replacements,
+    ),
   )
 }

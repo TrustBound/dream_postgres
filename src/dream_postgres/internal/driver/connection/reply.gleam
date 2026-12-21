@@ -15,7 +15,7 @@ pub type CallFailure {
 /// Sends a request and waits for the answer of the process, for its end,
 /// or for the time of `wait`. An `Unbounded` wait has no time.
 @external(erlang, "dream_postgres_connection_ffi", "call")
-pub fn call_process(
+pub fn run_process_call(
   pid: Pid,
   send_request: fn(ReplyTo(reply)) -> Nil,
   wait: RequestDeadline,
@@ -24,7 +24,7 @@ pub fn call_process(
 /// Waits for the answer of the process, or for its end, with no timer.
 /// Only for a request that the process answers by a deadline of its own.
 @external(erlang, "dream_postgres_connection_ffi", "call_until_answer")
-pub fn call_process_until_answer(
+pub fn run_process_call_until_answer(
   pid: Pid,
   send_request: fn(ReplyTo(reply)) -> Nil,
 ) -> Result(reply, CallFailure)

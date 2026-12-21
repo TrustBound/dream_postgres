@@ -49,11 +49,11 @@ fn run_on_chosen(
   case chosen(sessions) {
     Ok(session) ->
       executor(
-        session.connection,
         session.catalog,
         example_endpoint(),
         secrets(),
         deadline,
+        session.connection,
       )
       |> work
       |> MatchOk

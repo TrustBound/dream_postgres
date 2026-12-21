@@ -6,7 +6,7 @@
 import dream_errors.{Failed, Invalid, NotFound, Retry, Timeout, Unavailable}
 import dream_postgres/codec.{bool, jsonb}
 import dream_postgres/config.{
-  TimeoutAfter, default_config, pool_size, query_timeout,
+  TimeoutAfter, default_config, set_pool_size, set_query_timeout,
 }
 import dream_postgres/error.{
   type PostgresError, NoConnection, NoRows, PostgresError,
@@ -248,7 +248,7 @@ fn connecting_tests() {
       // Act
       let actual_value =
         server_pools.config(first_driver_server.port)
-        |> query_timeout(TimeoutAfter(milliseconds: 200))
+        |> set_query_timeout(TimeoutAfter(milliseconds: 200))
         |> migration_config
         |> should
         |> run_on_started_pool(fn(connection) {
@@ -301,7 +301,7 @@ fn connecting_tests() {
       // Act
       let actual_value =
         server_pools.config(first_driver_server.port)
-        |> pool_size(1)
+        |> set_pool_size(1)
         |> start_with_pool_events
 
       // Assert
@@ -343,7 +343,7 @@ fn query_tests() {
       let actual_value =
         pools
         |> should
-        |> run_with_example_tables(create_user(_, "ann@example.com", "Ann"))
+        |> run_with_example_tables(create_user("ann@example.com", "Ann", _))
 
       // Assert
       actual_value
@@ -357,9 +357,9 @@ fn query_tests() {
         pools
         |> should
         |> run_on_pool(password_matches(
-          _,
           "correct horse",
           "4104d36f8da2c254349f85836793ebe029e0c957063a34c91c2e9203187b5631",
+          _,
         ))
 
       // Assert
@@ -374,9 +374,9 @@ fn query_tests() {
         pools
         |> should
         |> run_on_pool(password_matches(
-          _,
           "battery staple",
           "4104d36f8da2c254349f85836793ebe029e0c957063a34c91c2e9203187b5631",
+          _,
         ))
 
       // Assert
@@ -391,8 +391,8 @@ fn query_tests() {
         pools
         |> should
         |> run_with_example_tables(fn(connection) {
-          use _ann <- try(create_user(connection, "ann@example.com", "Ann"))
-          find_user(connection, "ann@example.com")
+          use _ann <- try(create_user("ann@example.com", "Ann", connection))
+          find_user("ann@example.com", connection)
         })
 
       // Assert
@@ -406,7 +406,7 @@ fn query_tests() {
       let actual_value =
         pools
         |> should
-        |> run_with_example_tables(find_user(_, "nobody@example.com"))
+        |> run_with_example_tables(find_user("nobody@example.com", _))
 
       // Assert
       actual_value
@@ -420,8 +420,8 @@ fn query_tests() {
         pools
         |> should
         |> run_with_example_tables(fn(connection) {
-          use _ann <- try(create_user(connection, "ann@example.com", "Ann"))
-          use _bob <- try(create_user(connection, "bob@example.com", "Bob"))
+          use _ann <- try(create_user("ann@example.com", "Ann", connection))
+          use _bob <- try(create_user("bob@example.com", "Bob", connection))
           list_users(connection)
         })
 
@@ -440,8 +440,8 @@ fn query_tests() {
         pools
         |> should
         |> run_with_example_tables(fn(connection) {
-          use ann <- try(create_user(connection, "ann@example.com", "Ann"))
-          rename_user(connection, ann.id, "Anne")
+          use ann <- try(create_user("ann@example.com", "Ann", connection))
+          rename_user(ann.id, "Anne", connection)
         })
 
       // Assert
@@ -455,7 +455,7 @@ fn query_tests() {
       let actual_value =
         pools
         |> should
-        |> run_with_example_tables(rename_user(_, 99, "Anne"))
+        |> run_with_example_tables(rename_user(99, "Anne", _))
 
       // Assert
       actual_value
@@ -469,7 +469,7 @@ fn query_tests() {
         pools
         |> should
         |> run_with_example_tables(fn(connection) {
-          use _ann <- try(create_user(connection, "ann@example.com", "Ann"))
+          use _ann <- try(create_user("ann@example.com", "Ann", connection))
           count_users(connection)
         })
 
@@ -485,7 +485,7 @@ fn query_tests() {
         pools
         |> should
         |> run_with_example_tables(fn(connection) {
-          use _ann <- try(create_user(connection, "ann@example.com", "Ann"))
+          use _ann <- try(create_user("ann@example.com", "Ann", connection))
           user_names(connection)
         })
 
@@ -501,9 +501,9 @@ fn query_tests() {
         pools
         |> should
         |> run_with_example_tables(fn(connection) {
-          use _ann <- try(create_user(connection, "ann@example.com", "Ann"))
-          use _bob <- try(create_user(connection, "bob@example.com", "Bob"))
-          find_users(connection, [2, 3])
+          use _ann <- try(create_user("ann@example.com", "Ann", connection))
+          use _bob <- try(create_user("bob@example.com", "Bob", connection))
+          find_users([2, 3], connection)
         })
 
       // Assert
@@ -518,8 +518,8 @@ fn query_tests() {
         pools
         |> should
         |> run_with_example_tables(fn(connection) {
-          use _account <- try(sign_up(connection, "ann@example.com", "Ann"))
-          use _bob <- try(create_user(connection, "bob@example.com", "Bob"))
+          use _account <- try(sign_up("ann@example.com", "Ann", connection))
+          use _bob <- try(create_user("bob@example.com", "Bob", connection))
           balances(connection)
         })
 
@@ -540,8 +540,8 @@ fn error_tests() {
         pools
         |> should
         |> run_with_example_tables(fn(connection) {
-          use _ann <- try(create_user(connection, "ann@example.com", "Ann"))
-          create_user(connection, "ann@example.com", "Ann")
+          use _ann <- try(create_user("ann@example.com", "Ann", connection))
+          create_user("ann@example.com", "Ann", connection)
         })
 
       // Assert
@@ -557,8 +557,8 @@ fn error_tests() {
         pools
         |> should
         |> run_with_example_tables(fn(connection) {
-          let _ann = create_user(connection, "ann@example.com", "Ann")
-          create_user(connection, "ann@example.com", "Ann")
+          let _ann = create_user("ann@example.com", "Ann", connection)
+          create_user("ann@example.com", "Ann", connection)
           |> map_error(is_email_taken)
         })
 
@@ -574,7 +574,7 @@ fn error_tests() {
         pools
         |> should
         |> run_with_example_tables(fn(connection) {
-          create_user(connection, "ann@example.com", "Ann") |> signup_answer
+          create_user("ann@example.com", "Ann", connection) |> signup_answer
         })
 
       // Assert
@@ -588,8 +588,8 @@ fn error_tests() {
         pools
         |> should
         |> run_with_example_tables(fn(connection) {
-          let _ann = create_user(connection, "ann@example.com", "Ann")
-          create_user(connection, "ann@example.com", "Ann") |> signup_answer
+          let _ann = create_user("ann@example.com", "Ann", connection)
+          create_user("ann@example.com", "Ann", connection) |> signup_answer
         })
 
       // Assert
@@ -681,14 +681,14 @@ fn transaction_tests() {
         pools
         |> should
         |> run_with_example_tables(fn(connection) {
-          let _ann = sign_up(connection, "ann@example.com", "Ann")
-          let _bob = sign_up(connection, "bob@example.com", "Bob")
+          let _ann = sign_up("ann@example.com", "Ann", connection)
+          let _bob = sign_up("bob@example.com", "Bob", connection)
           let _filled =
             run_sql(
               "UPDATE accounts SET balance = 100 WHERE id = 1",
               connection,
             )
-          let moved = move_money(connection, 1, 2, 40)
+          let moved = move_money(1, 2, 40, connection)
           #(moved, balances(connection))
         })
 
@@ -706,11 +706,11 @@ fn transaction_tests() {
         pools
         |> should
         |> run_with_example_tables(fn(connection) {
-          let _ann = sign_up(connection, "ann@example.com", "Ann")
-          let _bob = sign_up(connection, "bob@example.com", "Bob")
+          let _ann = sign_up("ann@example.com", "Ann", connection)
+          let _bob = sign_up("bob@example.com", "Bob", connection)
           let _filled =
             run_sql("UPDATE accounts SET balance = 40 WHERE id = 1", connection)
-          let refused = move_money(connection, 1, 2, 1000)
+          let refused = move_money(1, 2, 1000, connection)
           #(refused, balances(connection))
         })
 
@@ -730,7 +730,7 @@ fn transaction_tests() {
       let actual_value =
         pools
         |> should
-        |> run_with_example_tables(sign_up(_, "ann@example.com", "Ann"))
+        |> run_with_example_tables(sign_up("ann@example.com", "Ann", _))
 
       // Assert
       actual_value
@@ -744,7 +744,7 @@ fn transaction_tests() {
         pools
         |> should
         |> run_with_example_tables(fn(connection) {
-          let _ann = sign_up(connection, "ann@example.com", "Ann")
+          let _ann = sign_up("ann@example.com", "Ann", connection)
           let _filled = run_sql("UPDATE accounts SET balance = 70", connection)
           balance_report(connection)
         })
@@ -761,8 +761,8 @@ fn transaction_tests() {
         pools
         |> should
         |> run_with_example_tables(fn(connection) {
-          let _ann = sign_up(connection, "ann@example.com", "Ann")
-          let _bob = sign_up(connection, "bob@example.com", "Bob")
+          let _ann = sign_up("ann@example.com", "Ann", connection)
+          let _bob = sign_up("bob@example.com", "Bob", connection)
           let _filled =
             run_sql("UPDATE accounts SET balance = 25 WHERE id = 1", connection)
           let moved = move_balance(connection, from: 1, to: 2)
@@ -783,7 +783,7 @@ fn transaction_tests() {
         pools
         |> should
         |> run_with_example_tables(fn(connection) {
-          let _ann = sign_up(connection, "ann@example.com", "Ann")
+          let _ann = sign_up("ann@example.com", "Ann", connection)
           let _filled = run_sql("UPDATE accounts SET balance = 25", connection)
           let _missing = move_balance(connection, from: 1, to: 9)
           balances(connection)
@@ -802,11 +802,14 @@ fn transaction_tests() {
         |> should
         |> run_with_example_tables(fn(connection) {
           let imported =
-            import_users(connection, [
-              #("ann@example.com", "Ann"),
-              #("ann@example.com", "Ann again"),
-              #("bob@example.com", "Bob"),
-            ])
+            import_users(
+              [
+                #("ann@example.com", "Ann"),
+                #("ann@example.com", "Ann again"),
+                #("bob@example.com", "Bob"),
+              ],
+              connection,
+            )
           #(imported, count_users(connection))
         })
 
@@ -823,8 +826,8 @@ fn transaction_tests() {
           pools
           |> should
           |> run_with_example_tables(fn(connection) {
-            let _ann = create_user(connection, "ann@example.com", "Ann")
-            create_user_and_drop_error(connection, "ann@example.com", "Ann")
+            let _ann = create_user("ann@example.com", "Ann", connection)
+            create_user_and_drop_error("ann@example.com", "Ann", connection)
           })
 
         // Assert

@@ -1,8 +1,10 @@
 import dream_errors.{type Error}
 import dream_postgres/codec.{text}
 import dream_postgres/config.{type Config}
-import dream_postgres/error.{type PostgresError, describe_error}
-import dream_postgres/pool.{type PoolName, named_connection, supervised_pool}
+import dream_postgres/error.{type PostgresError, format_error}
+import dream_postgres/pool.{
+  type PoolName, create_named_connection, create_pool_child,
+}
 import dream_postgres/query.{one, query}
 import dream_postgres/row.{single}
 import gleam/otp/actor.{type Started}
@@ -16,8 +18,8 @@ pub fn start_supervisor(
   pool_name: PoolName,
 ) -> Result(Started(Supervisor), String) {
   use pool_child <- try(
-    supervised_pool(config, name: pool_name)
-    |> map_error(describe_error),
+    create_pool_child(config, name: pool_name)
+    |> map_error(format_error),
   )
   new(OneForOne)
   |> add(pool_child)
@@ -31,5 +33,5 @@ pub fn current_database(
 ) -> Result(String, Error(PostgresError)) {
   "SELECT current_database()"
   |> query
-  |> one(single(text), named_connection(pool_name))
+  |> one(single(text), create_named_connection(pool_name))
 }

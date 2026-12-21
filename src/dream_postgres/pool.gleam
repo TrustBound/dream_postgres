@@ -4,20 +4,20 @@
 
 import dream_errors.{type Error}
 import dream_postgres/config.{
-  type Config, check_times, connection_count, pool_config, pool_settings,
-  recorder_attachment,
+  type Config, create_pool_config, get_connection_count, pool_settings,
+  recorder_attachment, validate_times,
 }
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/interceptor.{type Interceptor}
 import dream_postgres/internal/driver/pool.{
-  from_name, start, supervised, supervised_without_database,
+  create_from_name, start, supervised, supervised_without_database,
 }
 import dream_postgres/internal/driver/pool/pool_message.{
   type Pool, type PoolMessage,
 }
-import dream_postgres/internal/error/failure.{failure_with_no_query}
+import dream_postgres/internal/error/failure.{create_queryless_failure}
 import dream_postgres/internal/pool/connection_state.{
-  type Settings, add_interceptor, hold_for_callback, pooled, replayed, stop,
+  type Settings, add_interceptor, pooled, replayed, run_with_hold, stop,
 }
 import dream_postgres/internal/query/driver_executor.{start_error_reason}
 import dream_postgres/recorder.{NoPool, PlainPool, RecordingPool}
@@ -59,7 +59,7 @@ pub fn hidden_to_connection(hidden: connection_state.Connection) -> Connection {
 /// answer shows as an error of the first query. For a pool under a
 /// supervisor, use `supervised_pool`.
 pub fn start_pool(config: Config) -> Result(Connection, Error(PostgresError)) {
-  use _checked <- try(check_times(config))
+  use _checked <- try(validate_times(config))
   let settings = pool_settings(config, [], None)
   case recorder_attachment(config) {
     RecordingPool(interceptor:) -> start_driver_pool(config, [interceptor])
@@ -127,32 +127,32 @@ pub fn pool_name_to_hidden(name: PoolName) -> Name(PoolMessage(Settings)) {
 ///   |> one(single(text), named_connection(pool_name))
 /// }
 /// ```
-pub fn supervised_pool(
+pub fn create_pool_child(
   config: Config,
   name name: PoolName,
 ) -> Result(ChildSpecification(Connection), Error(PostgresError)) {
-  use _checked <- try(check_times(config))
+  use _checked <- try(validate_times(config))
   case recorder_attachment(config) {
     RecordingPool(interceptor:) ->
-      pool_config(config, [interceptor], None)
-      |> map(supervised(_, connection_count(config), name.hidden))
+      create_pool_config(config, [interceptor], None)
+      |> map(supervised(_, get_connection_count(config), name.hidden))
     PlainPool ->
-      pool_config(config, [], None)
-      |> map(supervised(_, connection_count(config), name.hidden))
+      create_pool_config(config, [], None)
+      |> map(supervised(_, get_connection_count(config), name.hidden))
     NoPool(replay:, ..) ->
-      pool_config(config, [], Some(replay))
+      create_pool_config(config, [], Some(replay))
       |> map(supervised_without_database(_, name.hidden))
   }
-  |> map(map_data(_, pooled_connection))
+  |> map(map_data(_, create_pooled_connection))
 }
 
 /// The connection of the pool that runs under the name. It holds only the
 /// name, so it stays valid when the supervisor restarts the pool. While
 /// no pool runs under the name, each call fails with `PoolStopped`.
-pub fn named_connection(name: PoolName) -> Connection {
+pub fn create_named_connection(name: PoolName) -> Connection {
   name.hidden
-  |> from_name
-  |> pooled_connection
+  |> create_from_name
+  |> create_pooled_connection
 }
 
 /// Stops the pool and closes its connections, then stops the recorder of
@@ -188,11 +188,11 @@ pub fn stop_pool(connection: Connection) -> Nil {
 ///   |> one(single(text), with_interceptor(connection, tag_with_app_name))
 /// }
 /// ```
-pub fn with_interceptor(
+pub fn add_connection_interceptor(
   connection: Connection,
-  added_interceptor: Interceptor,
+  using added_interceptor: Interceptor,
 ) -> Connection {
-  add_interceptor(connection.hidden, added_interceptor)
+  add_interceptor(added_interceptor, connection.hidden)
   |> Connection
 }
 
@@ -201,28 +201,28 @@ pub fn with_interceptor(
 /// the queries on it. On a connection that is held already, the callback
 /// gets that connection. A transaction that the callback leaves open is
 /// rolled back when the hold ends.
-pub fn with_connection(
+pub fn run_with_connection(
   connection: Connection,
-  callback: fn(Connection) -> a,
+  run callback: fn(Connection) -> a,
 ) -> Result(a, Error(PostgresError)) {
-  hold_for_callback(connection.hidden, call_with_connection(_, callback))
+  run_with_hold(connection.hidden, run: call_with_connection(_, run: callback))
 }
 
 fn start_driver_pool(
   config: Config,
   lowest_interceptors: List(Interceptor),
 ) -> Result(Connection, Error(PostgresError)) {
-  use checked <- try(pool_config(config, lowest_interceptors, None))
-  start(checked, connection_count(config))
+  use checked <- try(create_pool_config(config, lowest_interceptors, None))
+  start(checked, get_connection_count(config))
   |> map(pooled)
   |> map(Connection)
   |> map_error(fn(start_error) {
-    failure_with_no_query(start_error_reason(start_error))
+    create_queryless_failure(start_error_reason(start_error))
   })
 }
 
 /// The connection of a pool that the driver started.
-fn pooled_connection(pool: Pool(Settings)) -> Connection {
+fn create_pooled_connection(pool: Pool(Settings)) -> Connection {
   pool
   |> pooled
   |> Connection
@@ -231,7 +231,7 @@ fn pooled_connection(pool: Pool(Settings)) -> Connection {
 /// Calls the callback with the public connection of a hidden one.
 fn call_with_connection(
   hidden: connection_state.Connection,
-  callback: fn(Connection) -> a,
+  run callback: fn(Connection) -> a,
 ) -> a {
   callback(Connection(hidden))
 }

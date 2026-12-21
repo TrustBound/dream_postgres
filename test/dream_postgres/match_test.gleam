@@ -1,7 +1,7 @@
 //// The keys of a recorder, on requests with cells that are written
 //// already, with no database.
 
-import dream_postgres/recorder.{sql_and_parameters, sql_only}
+import dream_postgres/recorder.{create_sql_and_parameters_key, create_sql_key}
 
 import dream_postgres/interceptor.{CopyTo, Request, Sql}
 import dream_postgres/raw.{Binary, Null, Text}
@@ -20,7 +20,7 @@ pub fn tests() -> TestSuite {
         statement("SELECT $1", [
           written("int4", Binary(<<1:32>>)),
         ])
-        |> sql_and_parameters
+        |> create_sql_and_parameters_key
 
       // Assert
       actual_value
@@ -34,7 +34,7 @@ pub fn tests() -> TestSuite {
         statement("SELECT $1", [
           written("text", Text(<<"ab":utf8>>)),
         ])
-        |> sql_and_parameters
+        |> create_sql_and_parameters_key
 
       // Assert
       actual_value
@@ -48,7 +48,7 @@ pub fn tests() -> TestSuite {
         statement("SELECT $1", [
           written("int4", Null),
         ])
-        |> sql_and_parameters
+        |> create_sql_and_parameters_key
 
       // Assert
       actual_value
@@ -60,7 +60,7 @@ pub fn tests() -> TestSuite {
       // Act
       let actual_value =
         statement("SELECT $1", written_secret())
-        |> sql_and_parameters
+        |> create_sql_and_parameters_key
 
       // Assert
       actual_value
@@ -75,7 +75,7 @@ pub fn tests() -> TestSuite {
           [written("int4", Binary(<<1:32>>))],
           [written("int4", Null)],
         ])
-        |> sql_and_parameters
+        |> create_sql_and_parameters_key
 
       // Assert
       actual_value
@@ -91,7 +91,7 @@ pub fn tests() -> TestSuite {
         statement("SELECT $1", [
           written("int4", Binary(<<1:32>>)),
         ])
-        |> sql_only
+        |> create_sql_key
 
       // Assert
       actual_value
@@ -103,7 +103,7 @@ pub fn tests() -> TestSuite {
       // Act
       let actual_value =
         Request(sql: "SELECT 1", name: None, parameters: [], kind: Sql)
-        |> sql_only
+        |> create_sql_key
 
       // Assert
       actual_value
@@ -115,7 +115,7 @@ pub fn tests() -> TestSuite {
       // Act
       let actual_value =
         Request(sql: "SELECT 1", name: None, parameters: [], kind: CopyTo)
-        |> sql_only
+        |> create_sql_key
 
       // Assert
       actual_value

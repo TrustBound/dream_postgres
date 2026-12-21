@@ -60,15 +60,15 @@ pub type Settings(attachment) {
   )
 }
 
-pub fn check_settings(
+pub fn validate_settings(
   config: PoolConfig(attachment),
   size: Int,
 ) -> Result(Nil, StartError) {
   use <- guard(size < 1, Error(InvalidSize(size)))
-  check_health_check_interval(config)
+  validate_health_check_interval(config)
 }
 
-pub fn check_health_check_interval(
+pub fn validate_health_check_interval(
   config: PoolConfig(attachment),
 ) -> Result(Nil, StartError) {
   let interval = config.health_check_interval_milliseconds

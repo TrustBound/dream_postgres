@@ -1,7 +1,9 @@
 //// Reads a parameter with a codec, as an interceptor does.
 
 import dream_postgres/codec.{type Codec, type Field}
-import dream_postgres/interceptor.{type ParameterReadError, read_parameter}
+import dream_postgres/interceptor.{
+  type ParameterReadError, deserialize_parameter,
+}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Gives the result of `read_parameter` with the codec.
@@ -23,6 +25,6 @@ pub fn read_parameter_as(
 ) -> MatchResult(Result(a, ParameterReadError)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(parameter) -> MatchOk(read_parameter(parameter, codec))
+    MatchOk(parameter) -> MatchOk(deserialize_parameter(parameter, codec))
   }
 }

@@ -2,7 +2,7 @@
 
 import dream_postgres/error.{type CopyStreamFault}
 import dream_postgres/internal/copy/binary_format.{
-  type StreamReader, finish, new_reader, read_chunk,
+  type StreamReader, finish, new_reader, parse_chunk,
 }
 import dream_postgres/raw.{type Cell}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
@@ -47,6 +47,6 @@ fn read_one(
   chunk: BitArray,
 ) -> Result(#(StreamReader, List(List(Cell))), CopyStreamFault) {
   let #(reader, tuples) = read_so_far
-  read_chunk(reader, chunk)
+  parse_chunk(reader, chunk)
   |> result.map(fn(read) { #(read.0, append(tuples, read.1)) })
 }

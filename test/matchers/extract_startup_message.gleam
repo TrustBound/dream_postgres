@@ -1,7 +1,7 @@
 //// Extracts the bytes of the StartupMessage of a started login.
 
 import dream_postgres/internal/driver/login.{
-  type LoginMessage, type LoginState, encode_login_message,
+  type LoginMessage, type LoginState, serialize_login_message,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
@@ -21,6 +21,6 @@ pub fn extract_startup_message(
 ) -> MatchResult(BitArray) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(#(_state, startup)) -> MatchOk(encode_login_message(startup))
+    MatchOk(#(_state, startup)) -> MatchOk(serialize_login_message(startup))
   }
 }

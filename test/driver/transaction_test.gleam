@@ -10,8 +10,8 @@ import dream_postgres/internal/driver/query/step.{
   ServerError, SimpleQueryFailure,
 }
 import dream_postgres/internal/driver/transaction.{
-  aborting_error, new_tracker, track, track_simple_query, track_step,
-  transaction_status,
+  apply_simple_query, apply_step, create_aborting_error, get_transaction_status,
+  new_tracker, track,
 }
 import dream_test/matchers.{be_equal, be_none, be_some, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -24,7 +24,7 @@ pub fn tests() -> TestSuite {
   describe("dream_postgres/internal/driver/transaction", [
     it("starts with the status Idle", fn() {
       // Act
-      let status = transaction_status(new_tracker())
+      let status = get_transaction_status(new_tracker())
 
       // Assert
       status
@@ -34,7 +34,7 @@ pub fn tests() -> TestSuite {
     }),
     it("starts with no error", fn() {
       // Act
-      let error = aborting_error(new_tracker())
+      let error = create_aborting_error(new_tracker())
 
       // Assert
       error
@@ -47,10 +47,10 @@ pub fn tests() -> TestSuite {
       let outcome = step_outcome(Ok(Nil), InTransaction)
 
       // Act
-      let tracker = track_step(new_tracker(), outcome)
+      let tracker = apply_step(new_tracker(), outcome)
 
       // Assert
-      transaction_status(tracker)
+      get_transaction_status(tracker)
       |> should
       |> be_equal(InTransaction)
       |> or_fail_with("Expected InTransaction")
@@ -61,10 +61,10 @@ pub fn tests() -> TestSuite {
         step_outcome(Error(ServerError(division())), InFailedTransaction)
 
       // Act
-      let tracker = track_step(new_tracker(), outcome)
+      let tracker = apply_step(new_tracker(), outcome)
 
       // Assert
-      aborting_error(tracker)
+      create_aborting_error(tracker)
       |> should
       |> be_some
       |> be_equal(division())
@@ -89,11 +89,11 @@ pub fn tests() -> TestSuite {
       // Act
       let tracker =
         new_tracker()
-        |> track_step(first)
-        |> track_step(second)
+        |> apply_step(first)
+        |> apply_step(second)
 
       // Assert
-      aborting_error(tracker)
+      create_aborting_error(tracker)
       |> should
       |> be_some
       |> be_equal(division())
@@ -108,11 +108,11 @@ pub fn tests() -> TestSuite {
       // Act
       let tracker =
         new_tracker()
-        |> track_step(failed)
-        |> track_step(rolled_back)
+        |> apply_step(failed)
+        |> apply_step(rolled_back)
 
       // Assert
-      aborting_error(tracker)
+      create_aborting_error(tracker)
       |> should
       |> be_none
       |> or_fail_with("Expected no error after the rollback")
@@ -126,11 +126,11 @@ pub fn tests() -> TestSuite {
       // Act
       let tracker =
         new_tracker()
-        |> track_step(failed)
-        |> track_step(restored)
+        |> apply_step(failed)
+        |> apply_step(restored)
 
       // Assert
-      aborting_error(tracker)
+      create_aborting_error(tracker)
       |> should
       |> be_none
       |> or_fail_with("Expected no error in the restored transaction")
@@ -144,10 +144,10 @@ pub fn tests() -> TestSuite {
         )
 
       // Act
-      let tracker = track_step(new_tracker(), outcome)
+      let tracker = apply_step(new_tracker(), outcome)
 
       // Assert
-      aborting_error(tracker)
+      create_aborting_error(tracker)
       |> should
       |> be_some
       |> be_equal(division())
@@ -165,10 +165,10 @@ pub fn tests() -> TestSuite {
         )
 
       // Act
-      let tracker = track_simple_query(new_tracker(), outcome)
+      let tracker = apply_simple_query(new_tracker(), outcome)
 
       // Assert
-      aborting_error(tracker)
+      create_aborting_error(tracker)
       |> should
       |> be_some
       |> be_equal(division())
@@ -179,10 +179,10 @@ pub fn tests() -> TestSuite {
       let outcome = simple_query_outcome(Ok(Nil), InTransaction)
 
       // Act
-      let tracker = track_simple_query(new_tracker(), outcome)
+      let tracker = apply_simple_query(new_tracker(), outcome)
 
       // Assert
-      transaction_status(tracker)
+      get_transaction_status(tracker)
       |> should
       |> be_equal(InTransaction)
       |> or_fail_with("Expected InTransaction")
@@ -192,7 +192,7 @@ pub fn tests() -> TestSuite {
       let tracker = track(new_tracker(), InFailedTransaction, None)
 
       // Assert
-      aborting_error(tracker)
+      create_aborting_error(tracker)
       |> should
       |> be_none
       |> or_fail_with("Expected no error")

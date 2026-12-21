@@ -4,7 +4,7 @@
 import dream_postgres/error.{type Reason}
 import dream_postgres/internal/driver/message.{type Format}
 import dream_postgres/internal/row/reader.{
-  type DescribedColumn, check, result_formats,
+  type DescribedColumn, check, get_result_formats,
 }
 import dream_postgres/row.{type Row, row_to_hidden}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
@@ -34,7 +34,7 @@ pub fn check_row(
     MatchOk(row_reader) ->
       MatchOk(
         check(row_to_hidden(row_reader), columns, lookup)
-        |> result.map(result_formats),
+        |> result.map(get_result_formats),
       )
   }
 }

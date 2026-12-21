@@ -3,7 +3,7 @@
 //// strategy, full jitter.
 
 import dream_postgres/internal/driver/connection/backoff.{
-  Backoff, BackoffStep, backoff_wait, full_jitter,
+  Backoff, BackoffStep, create_backoff_wait, get_jitter_delay,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -27,7 +27,7 @@ fn step_tests() {
   group("gives the strategy", [
     it("the first delay as the capped delay of the first wait", fn() {
       // Act
-      let wait = backoff_wait(Backoff(100, 10_000, capped_delay), 0, 0)
+      let wait = create_backoff_wait(Backoff(100, 10_000, capped_delay), 0, 0)
 
       // Assert
       wait
@@ -37,7 +37,7 @@ fn step_tests() {
     }),
     it("the first delay doubled for each failed attempt", fn() {
       // Act
-      let wait = backoff_wait(Backoff(100, 10_000, capped_delay), 3, 0)
+      let wait = create_backoff_wait(Backoff(100, 10_000, capped_delay), 3, 0)
 
       // Assert
       wait
@@ -47,7 +47,7 @@ fn step_tests() {
     }),
     it("a capped delay no longer than the longest delay", fn() {
       // Act
-      let wait = backoff_wait(Backoff(100, 10_000, capped_delay), 10, 0)
+      let wait = create_backoff_wait(Backoff(100, 10_000, capped_delay), 10, 0)
 
       // Assert
       wait
@@ -58,7 +58,7 @@ fn step_tests() {
     it("a capped delay that doubles at most 30 times", fn() {
       // Act
       let wait =
-        backoff_wait(Backoff(1, 1_000_000_000_000, capped_delay), 100, 0)
+        create_backoff_wait(Backoff(1, 1_000_000_000_000, capped_delay), 100, 0)
 
       // Assert
       wait
@@ -68,7 +68,7 @@ fn step_tests() {
     }),
     it("the number of failed attempts", fn() {
       // Act
-      let wait = backoff_wait(Backoff(100, 10_000, attempt_count), 7, 0)
+      let wait = create_backoff_wait(Backoff(100, 10_000, attempt_count), 7, 0)
 
       // Assert
       wait
@@ -79,7 +79,7 @@ fn step_tests() {
     it("the previous wait", fn() {
       // Act
       let wait =
-        backoff_wait(Backoff(100, 10_000, previous_wait_and_one), 2, 250)
+        create_backoff_wait(Backoff(100, 10_000, previous_wait_and_one), 2, 250)
 
       // Assert
       wait
@@ -94,7 +94,7 @@ fn clamp_tests() {
   group("keeps the strategy's wait", [
     it("at most the longest delay", fn() {
       // Act
-      let wait = backoff_wait(Backoff(100, 10_000, far_too_long), 0, 0)
+      let wait = create_backoff_wait(Backoff(100, 10_000, far_too_long), 0, 0)
 
       // Assert
       wait
@@ -104,7 +104,7 @@ fn clamp_tests() {
     }),
     it("at least 0", fn() {
       // Act
-      let wait = backoff_wait(Backoff(100, 10_000, below_zero), 0, 0)
+      let wait = create_backoff_wait(Backoff(100, 10_000, below_zero), 0, 0)
 
       // Assert
       wait
@@ -127,7 +127,7 @@ fn full_jitter_tests() {
         )
 
       // Act
-      let draws = repeat(step, 10_000) |> map(full_jitter)
+      let draws = repeat(step, 10_000) |> map(get_jitter_delay)
 
       // Assert
       draws

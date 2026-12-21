@@ -7,7 +7,7 @@ import dream_postgres/internal/driver/message.{
 }
 import dream_postgres/internal/driver/query/machine.{
   type CellFormats, type Machine, type Transition, BoundFormats, ColumnFormats,
-  Machine, command_result, unexpected, wait_with,
+  Machine, command_result, get_wait_with, unexpected,
 }
 import dream_postgres/internal/driver/query/step.{
   type UnexpectedMessage, AwaitingStatementResult, StatementResult,
@@ -25,7 +25,7 @@ const counted_commands = [
   "INSERT", "UPDATE", "DELETE", "MERGE", "SELECT", "MOVE", "FETCH", "COPY",
 ]
 
-pub fn with_columns(
+pub fn get_with_columns(
   machine: Machine(text),
   columns: List(ResultColumn(text)),
 ) -> Machine(text) {
@@ -40,19 +40,20 @@ pub fn add_row(
   machine: Machine(text),
   values: List(Option(BitArray)),
 ) -> Result(Transition(text), UnexpectedMessage(text)) {
-  case row_cells(values, machine.cell_formats) {
-    Ok(row) -> Ok(wait_with(Machine(..machine, rows: [row, ..machine.rows])))
+  case get_row_cells(values, machine.cell_formats) {
+    Ok(row) ->
+      Ok(get_wait_with(Machine(..machine, rows: [row, ..machine.rows])))
     Error(Nil) -> unexpected(machine, DataRow(values:))
   }
 }
 
 /// Keeps the tag and its row count. A tag whose count is not a number is
 /// an error.
-pub fn complete_command(
+pub fn handle_command_completion(
   machine: Machine(text),
   tag: String,
 ) -> Result(Machine(text), UnexpectedMessage(text)) {
-  case row_count(tag) {
+  case get_row_count(tag) {
     Ok(count) -> Ok(Machine(..machine, tag:, count:))
     Error(Nil) -> unexpected(machine, CommandComplete(tag:))
   }
@@ -60,11 +61,11 @@ pub fn complete_command(
 
 /// Ends one statement of a simple query: its result joins the others, and the
 /// next statement starts with no columns and no rows.
-pub fn finish_statement(
+pub fn handle_statement_completion(
   machine: Machine(text),
   tag: String,
 ) -> Result(Transition(text), UnexpectedMessage(text)) {
-  use completed <- result.map(complete_command(machine, tag))
+  use completed <- result.map(handle_command_completion(machine, tag))
   let statement =
     StatementResult(
       columns: completed.columns,
@@ -78,7 +79,7 @@ pub fn finish_statement(
     cell_formats: ColumnFormats([]),
     rows: [],
   )
-  |> wait_with
+  |> get_wait_with
 }
 
 fn column_description(column: ResultColumn(text)) -> ColumnDescription(text) {
@@ -91,7 +92,7 @@ fn column_format(column: ResultColumn(text)) -> Format {
 
 /// Tags each value of a row with the format of its column. A row with
 /// another number of values than the formats give is an error.
-fn row_cells(
+fn get_row_cells(
   values: List(Option(BitArray)),
   cell_formats: CellFormats,
 ) -> Result(List(Cell), Nil) {
@@ -118,14 +119,14 @@ fn to_cell(value: Option(BitArray), format: Format) -> Cell {
 
 /// The row count of a command tag: its last number for the commands that
 /// the docs list under "CommandComplete", else 0.
-fn row_count(tag: String) -> Result(Int, Nil) {
+fn get_row_count(tag: String) -> Result(Int, Nil) {
   case split_once(tag, " ") {
-    Ok(#(command, numbers)) -> counted_rows(command, numbers)
-    Error(Nil) -> counted_rows(tag, "")
+    Ok(#(command, numbers)) -> get_counted_rows(command, numbers)
+    Error(Nil) -> get_counted_rows(tag, "")
   }
 }
 
-fn counted_rows(command: String, numbers: String) -> Result(Int, Nil) {
+fn get_counted_rows(command: String, numbers: String) -> Result(Int, Nil) {
   use <- guard(!contains(counted_commands, command), Ok(0))
   numbers
   |> split(" ")

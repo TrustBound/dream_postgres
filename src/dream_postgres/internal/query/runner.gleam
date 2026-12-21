@@ -19,7 +19,7 @@ import dream_postgres/interceptor.{
 import dream_postgres/internal/codec/value_reading.{type TypeLookup}
 import dream_postgres/internal/driver/message.{type Format, TextFormat}
 import dream_postgres/internal/query/definition.{
-  type Query, check_values, name, sql, write_values,
+  type Query, name, serialize_values, sql, validate_values,
 }
 import dream_postgres/internal/row/reader.{
   type CheckedRow, type Row, DescribedColumn,
@@ -110,7 +110,7 @@ pub fn all(
   {
     use ran <- result.try(
       run_command(query, lowest, interceptors, fn(columns, cache, lookup) {
-        check_reader(reader, columns, cache, lookup)
+        validate_reader(reader, columns, cache, lookup)
       }),
     )
     try_map(ran.result.rows, fn(cells) {
@@ -128,7 +128,7 @@ pub fn one(
   lowest: LowestLayer,
   interceptors: List(Interceptor),
 ) -> Result(a, Error(PostgresError)) {
-  use found <- result.try(maybe_one(query, reader, lowest, interceptors))
+  use found <- result.try(load_optional_row(query, reader, lowest, interceptors))
   case found {
     Some(value) -> Ok(value)
     None -> Error(failure(query, NoRows))
@@ -137,7 +137,7 @@ pub fn one(
 
 /// Runs a query through the interceptors that gives at most one row, and
 /// reads it. More than one row is `TooManyRows`.
-pub fn maybe_one(
+pub fn load_optional_row(
   query: Query,
   reader: Row(a),
   lowest: LowestLayer,
@@ -159,7 +159,7 @@ pub fn affected(
   lowest: LowestLayer,
   interceptors: List(Interceptor),
 ) -> Result(Int, Error(PostgresError)) {
-  run_command(query, lowest, interceptors, no_reader)
+  run_command(query, lowest, interceptors, validate_no_reader)
   |> result.map(fn(ran) { ran.result.count })
   |> result.map_error(failure(query, _))
 }
@@ -167,24 +167,24 @@ pub fn affected(
 /// Prepares a query and checks it as a run of `all` checks it: its
 /// parameters' codecs against the parameter types, and the reader against
 /// the columns. The query does not run, and goes through no interceptor.
-pub fn check_rows(
+pub fn validate_rows(
   query: Query,
   reader: Row(a),
   executor: Executor,
 ) -> Result(Nil, Error(PostgresError)) {
-  check_statement(query, executor, fn(columns, cache, lookup) {
-    check_reader(reader, columns, cache, lookup)
+  validate_statement(query, executor, fn(columns, cache, lookup) {
+    validate_reader(reader, columns, cache, lookup)
   })
 }
 
 /// Prepares a command and checks its parameters' codecs against the
 /// parameter types, as a run of `affected` checks them. The command does
 /// not run, and goes through no interceptor.
-pub fn check_command(
+pub fn validate_command(
   query: Query,
   executor: Executor,
 ) -> Result(Nil, Error(PostgresError)) {
-  check_statement(query, executor, no_reader)
+  validate_statement(query, executor, validate_no_reader)
 }
 
 /// Sends the request through the interceptors, in the order they were
@@ -205,11 +205,11 @@ pub fn intercept(
 /// Describes each type, with the types of its parts, for a statement that
 /// is not a query run, such as a COPY. Gives the descriptions in order,
 /// and a lookup of every type that was described.
-pub fn describe_types(
+pub fn get_describe_types(
   executor: Executor,
   type_ids: List(Int),
 ) -> Result(#(List(TypeDescription), TypeLookup), Reason) {
-  use #(descriptions, cache) <- result.try(describe_all(
+  use #(descriptions, cache) <- result.try(get_describe_all(
     type_ids,
     TypeCache(describe_type: executor.describe_type, types: new()),
   ))
@@ -218,11 +218,11 @@ pub fn describe_types(
 
 /// Describes each type, with the types of its parts, and gives every type
 /// that was described: the types that an answer of the statement needs.
-pub fn describe_every_type(
+pub fn get_describe_every_type(
   executor: Executor,
   type_ids: List(Int),
 ) -> Result(List(TypeDescription), Reason) {
-  use #(_descriptions, cache) <- result.try(describe_all(
+  use #(_descriptions, cache) <- result.try(get_describe_all(
     type_ids,
     TypeCache(describe_type: executor.describe_type, types: new()),
   ))
@@ -232,18 +232,18 @@ pub fn describe_every_type(
 /// The types of the type IDs from the types of an answer, in order, and a
 /// lookup of every type of the answer. A type that the answer does not
 /// hold is `UnknownType`.
-pub fn answer_types(
+pub fn get_answer_types(
   types: List(TypeDescription),
   type_ids: List(Int),
 ) -> Result(#(List(TypeDescription), TypeLookup), Reason) {
   let cache =
     TypeCache(
-      describe_type: unknown_type,
+      describe_type: get_unknown_type,
       types: types
         |> map(fn(description) { #(description.id, description) })
         |> from_list,
     )
-  use #(descriptions, cache) <- result.try(describe_all(type_ids, cache))
+  use #(descriptions, cache) <- result.try(get_describe_all(type_ids, cache))
   Ok(#(descriptions, lookup_of(cache)))
 }
 
@@ -270,12 +270,12 @@ fn run_command(
       check_columns,
     )),
   )
-  use #(description, types, command_result) <- result.try(statement_answer(
-    answer,
-  ))
+  use #(description, types, command_result) <- result.try(
+    create_statement_answer(answer),
+  )
   let cache =
     TypeCache(
-      describe_type: unknown_type,
+      describe_type: get_unknown_type,
       types: types
         |> map(fn(description) { #(description.id, description) })
         |> from_list,
@@ -289,7 +289,7 @@ fn run_command(
   Ok(Ran(result: command_result, checked:, lookup:))
 }
 
-fn statement_answer(
+fn create_statement_answer(
   answer: Answer,
 ) -> Result(
   #(StatementDescription(String), List(TypeDescription), CommandResult),
@@ -306,7 +306,7 @@ fn statement_answer(
 }
 
 // The types of an answer are all the types its check needs.
-fn unknown_type(type_id: Int) -> Result(TypeDescription, Reason) {
+fn get_unknown_type(type_id: Int) -> Result(TypeDescription, Reason) {
   Error(UnknownType(type_id:))
 }
 
@@ -317,7 +317,7 @@ fn lookup_of(cache: TypeCache) -> TypeLookup {
 // Asks the server to describe the SQL of the query now, and checks its
 // parameters and its columns with the types of the description. Nothing
 // runs.
-fn check_statement(
+fn validate_statement(
   query: Query,
   executor: Executor,
   check_columns: ColumnCheck(checked),
@@ -327,19 +327,19 @@ fn check_statement(
       sql(query),
       name(query),
     ))
-    use #(parameter_types, cache) <- result.try(describe_all(
+    use #(parameter_types, cache) <- result.try(get_describe_all(
       map(description.parameters, fn(parameter) { parameter.type_id }),
       TypeCache(describe_type: executor.describe_type, types: new()),
     ))
     // The lookup must hold the types of the columns too, as in a run: the
     // check of an array, a range or a composite type reads the types of its
     // parts from it.
-    use #(_column_types, cache) <- result.try(describe_all(
+    use #(_column_types, cache) <- result.try(get_describe_all(
       map(description.columns, fn(column) { column.type_id }),
       cache,
     ))
     let lookup = lookup_of(cache)
-    use Nil <- result.try(check_values(
+    use Nil <- result.try(validate_values(
       definition.values(query),
       parameter_types,
       lookup,
@@ -384,16 +384,16 @@ fn answer_described(
   description: StatementDescription(String),
   is_second_run: Bool,
 ) -> Outcome {
-  use #(parameter_types, cache) <- result.try(describe_all(
+  use #(parameter_types, cache) <- result.try(get_describe_all(
     map(description.parameters, fn(parameter) { parameter.type_id }),
     TypeCache(describe_type: executor.describe_type, types: new()),
   ))
-  use #(_column_types, cache) <- result.try(describe_all(
+  use #(_column_types, cache) <- result.try(get_describe_all(
     map(description.columns, fn(column) { column.type_id }),
     cache,
   ))
   let lookup = lookup_of(cache)
-  use written <- result.try(write_values(
+  use written <- result.try(serialize_values(
     request.parameters |> map(field_to_hidden),
     parameter_types,
     lookup,
@@ -416,13 +416,13 @@ fn answer_described(
   }
 }
 
-fn check_reader(
+fn validate_reader(
   reader: Row(a),
   columns: List(ColumnDescription(String)),
   cache: TypeCache,
   lookup: TypeLookup,
 ) -> Result(#(CheckedRow(a), List(Format)), Reason) {
-  use #(column_types, _cache) <- result.try(describe_all(
+  use #(column_types, _cache) <- result.try(get_describe_all(
     map(columns, fn(column) { column.type_id }),
     cache,
   ))
@@ -432,10 +432,10 @@ fn check_reader(
       DescribedColumn(column: pair.0, type_description: pair.1)
     })
   use checked <- result.try(reader.check(reader, described, lookup))
-  Ok(#(checked, reader.result_formats(checked)))
+  Ok(#(checked, reader.get_result_formats(checked)))
 }
 
-fn no_reader(
+fn validate_no_reader(
   columns: List(ColumnDescription(String)),
   _cache: TypeCache,
   _lookup: TypeLookup,
@@ -443,7 +443,7 @@ fn no_reader(
   Ok(#(Nil, map(columns, fn(_column) { TextFormat })))
 }
 
-fn describe_all(
+fn get_describe_all(
   type_ids: List(Int),
   cache: TypeCache,
 ) -> Result(#(List(TypeDescription), TypeCache), Reason) {
@@ -465,8 +465,8 @@ fn describe(
       use description <- result.try(cache.describe_type(type_id))
       let cache =
         TypeCache(..cache, types: insert(cache.types, type_id, description))
-      use #(_parts, cache) <- result.try(describe_all(
-        part_type_ids(description),
+      use #(_parts, cache) <- result.try(get_describe_all(
+        get_part_type_ids(description),
         cache,
       ))
       Ok(#(description, cache))
@@ -474,7 +474,7 @@ fn describe(
   }
 }
 
-fn part_type_ids(type_description: TypeDescription) -> List(Int) {
+fn get_part_type_ids(type_description: TypeDescription) -> List(Int) {
   case type_description.kind {
     Array(element_type_id:) -> [element_type_id]
     Domain(base_type_id:) -> [base_type_id]

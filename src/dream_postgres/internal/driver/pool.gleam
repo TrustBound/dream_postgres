@@ -53,11 +53,11 @@ import dream_postgres/internal/driver/pool/pool_failure.{
 }
 import dream_postgres/internal/driver/pool/pool_message.{
   type Pool, type PoolMessage, ExitReceived, HealthCheckDue, MemberReported,
-  MonitorFired, Pool, StopRequest, request_of,
+  MonitorFired, Pool, StopRequest, get_request_of,
 }
 import dream_postgres/internal/driver/pool/pool_settings.{
-  type PoolConfig, type Settings, Settings, check_health_check_interval,
-  check_settings, setting_refused,
+  type PoolConfig, type Settings, Settings, setting_refused,
+  validate_health_check_interval, validate_settings,
 }
 import dream_postgres/internal/driver/pool/pool_state.{
   type State, Serving, State,
@@ -107,7 +107,7 @@ pub fn start(
   config: PoolConfig(attachment),
   size: Int,
 ) -> Result(Pool(attachment), StartError) {
-  use Nil <- try(check_settings(config, size))
+  use Nil <- try(validate_settings(config, size))
   start_manager(config, size, None)
   |> map_error(PoolProcessStartFailed)
   |> map(started_pool)
@@ -185,7 +185,9 @@ pub fn supervised_without_database(
 ///
 /// A handle of the pool. While no pool has the name, each call with it
 /// gives `PoolStopped`.
-pub fn from_name(name: Name(PoolMessage(attachment))) -> Pool(attachment) {
+pub fn create_from_name(
+  name: Name(PoolMessage(attachment)),
+) -> Pool(attachment) {
   Pool(subject: named_subject(name))
 }
 
@@ -212,7 +214,7 @@ fn start_child(
   size: Int,
   name: Name(PoolMessage(attachment)),
 ) -> Result(Started(Pool(attachment)), actor.StartError) {
-  use Nil <- try(check_settings(config, size) |> map_error(setting_refused))
+  use Nil <- try(validate_settings(config, size) |> map_error(setting_refused))
   start_manager(config, size, Some(name)) |> map(started_child)
 }
 
@@ -221,7 +223,7 @@ fn start_child_without_database(
   name: Name(PoolMessage(attachment)),
 ) -> Result(Started(Pool(attachment)), actor.StartError) {
   use Nil <- try(
-    check_health_check_interval(config) |> map_error(setting_refused),
+    validate_health_check_interval(config) |> map_error(setting_refused),
   )
   start_manager_with(config, 0, Some(name), False)
   |> map(started_child)
@@ -349,9 +351,9 @@ fn initialised(
   let selector =
     new_selector()
     |> select(subject)
-    |> select_record(create("dream_postgres_pool_request"), 1, request_of)
+    |> select_record(create("dream_postgres_pool_request"), 1, get_request_of)
     |> select_map(reports, MemberReported)
-    |> select_monitors(monitor_fired)
+    |> select_monitors(handle_monitor)
     |> select_trapped_exits(ExitReceived)
   send_after(
     subject,
@@ -386,6 +388,6 @@ fn new_state(
   )
 }
 
-fn monitor_fired(down: Down) -> PoolMessage(attachment) {
+fn handle_monitor(down: Down) -> PoolMessage(attachment) {
   MonitorFired(down.monitor)
 }

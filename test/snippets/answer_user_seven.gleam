@@ -1,6 +1,6 @@
 import dream_postgres/codec.{type Field, field, int, text}
 import dream_postgres/interceptor.{
-  type Outcome, type Request, column, read_parameter, rows,
+  type Outcome, type Request, column, deserialize_parameter, rows,
 }
 import gleam/option.{Some}
 
@@ -21,7 +21,7 @@ fn answer_user(
   request: Request,
   next: fn(Request) -> Outcome,
 ) -> Outcome {
-  case read_parameter(id, int) {
+  case deserialize_parameter(id, int) {
     Ok(7) -> rows([column("email", "text")], [[field(text, "ada@example.com")]])
     _ -> next(request)
   }

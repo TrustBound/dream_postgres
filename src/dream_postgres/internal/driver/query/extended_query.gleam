@@ -2,7 +2,7 @@
 //// and Execute to run it, and both in one round trip.
 
 import dream_postgres/internal/driver/fixed_statement.{
-  type FixedStatement, prepare_and_run_messages,
+  type FixedStatement, get_prepare_and_run_messages,
 }
 import dream_postgres/internal/driver/message.{
   type BackendMessage, type Format, type FrontendMessage, type ServerReport,
@@ -11,7 +11,7 @@ import dream_postgres/internal/driver/message.{
 }
 import dream_postgres/internal/driver/query/machine.{
   type Machine, type Transition, BoundFormats, Continue, Ended, ExtendedProtocol,
-  Ready, command_result, new_machine, outcome, step_result,
+  Ready, command_result, handle_result, new_machine, outcome,
 }
 import dream_postgres/internal/driver/query/receive.{receive}
 import dream_postgres/internal/driver/query/step.{
@@ -128,7 +128,7 @@ pub fn start_prepare_closing(
 ///   the statement
 /// - `Error(UnexpectedMessage)`: the protocol does not allow the message
 ///   here
-pub fn step_prepare(
+pub fn handle_prepare_step(
   state: PrepareState(text),
   message: BackendMessage(text),
 ) -> Result(
@@ -193,7 +193,7 @@ pub fn start_run(
 /// - `Ok(step)`: what to do next, or the outcome with the command result
 /// - `Error(UnexpectedMessage)`: the protocol does not allow the message
 ///   here
-pub fn step_run(
+pub fn handle_run(
   state: RunState(text),
   message: BackendMessage(text),
 ) -> Result(
@@ -254,7 +254,7 @@ pub fn start_fixed_statement_run(
   parameters: List(Int),
 ) -> FixedStatementStart(PrepareAndRunState(text)) {
   FixedStatementStart(
-    bytes: prepare_and_run_messages(sql, parameters),
+    bytes: get_prepare_and_run_messages(sql, parameters),
     state: prepare_and_run_state([]),
   )
 }
@@ -274,7 +274,7 @@ pub fn start_fixed_statement_run(
 ///   portal and the command result
 /// - `Error(UnexpectedMessage)`: the protocol does not allow the message
 ///   here
-pub fn step_prepare_and_run(
+pub fn handle_prepare_and_run(
   state: PrepareAndRunState(text),
   message: BackendMessage(text),
 ) -> Result(
@@ -351,7 +351,7 @@ fn run_outcome(
   status: TransactionStatus,
 ) -> Outcome(CommandResult, Failure(text), text) {
   command_result(machine)
-  |> step_result(machine, _)
+  |> handle_result(machine, _)
   |> outcome(machine, status, _)
 }
 
@@ -360,6 +360,6 @@ fn prepare_and_run_outcome(
   status: TransactionStatus,
 ) -> Outcome(StatementResult(text), Failure(text), text) {
   StatementResult(columns: machine.columns, result: command_result(machine))
-  |> step_result(machine, _)
+  |> handle_result(machine, _)
   |> outcome(machine, status, _)
 }

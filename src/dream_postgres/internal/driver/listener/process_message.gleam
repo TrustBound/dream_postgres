@@ -149,7 +149,7 @@ pub type Listened {
 }
 
 @external(erlang, "dream_postgres_listener_ffi", "call")
-pub fn call_process(
+pub fn run_process_call(
   pid: Pid,
   send_request: fn(ReplyTo(reply)) -> Nil,
 ) -> Result(reply, Nil)
@@ -164,4 +164,4 @@ pub fn send_to_registry(registry: Pid, message: ListenerProcessMessage) -> Nil
 
 /// The message inside a message of `send_to_registry`.
 @external(erlang, "dream_postgres_listener_ffi", "request_of")
-pub fn request_of(message: Dynamic) -> ListenerProcessMessage
+pub fn get_request_of(message: Dynamic) -> ListenerProcessMessage

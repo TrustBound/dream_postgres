@@ -5,41 +5,41 @@
 //// This module is internal to Dream Postgres.
 
 import dream_postgres/internal/codec/value_reading.{
-  type DecodeIssue, type TypeLookup, Malformed, binary_bytes, is_base,
-  utf8_bytes,
+  type DecodeIssue, type TypeLookup, Malformed, is_base, serialize_binary_bytes,
+  serialize_utf8_text,
 }
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
 import gleam/result.{try}
 
-pub fn accepts_json_path(
+pub fn is_json_path_accepted(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Bool {
   is_base(description, ["jsonpath"])
 }
 
-pub fn accepts_label_path(
+pub fn is_label_path_accepted(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Bool {
   is_base(description, ["ltree"])
 }
 
-pub fn accepts_label_path_query(
+pub fn is_label_path_query_accepted(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Bool {
   is_base(description, ["lquery"])
 }
 
-pub fn accepts_label_path_text_query(
+pub fn is_label_path_text_query_accepted(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Bool {
   is_base(description, ["ltxtquery"])
 }
 
-pub fn encode_versioned_text(
+pub fn serialize_versioned_text(
   value: String,
   _description: TypeDescription,
   _lookup: TypeLookup,
@@ -47,14 +47,14 @@ pub fn encode_versioned_text(
   Ok(Binary(<<1, value:utf8>>))
 }
 
-pub fn decode_versioned_text(
+pub fn deserialize_versioned_text(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(String, DecodeIssue) {
-  use bytes <- try(binary_bytes(value))
+  use bytes <- try(serialize_binary_bytes(value))
   case bytes {
-    <<1, text:bytes>> -> utf8_bytes(text)
+    <<1, text:bytes>> -> serialize_utf8_text(text)
     _ ->
       Error(Malformed(
         "the " <> description.name <> " value does not start with version 1",

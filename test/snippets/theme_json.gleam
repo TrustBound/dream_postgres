@@ -1,4 +1,4 @@
-import dream_postgres/json.{type Json, decode_json, gleam_json_to_json}
+import dream_postgres/json.{type Json, deserialize_json, gleam_json_to_json}
 import gleam/dynamic/decode.{type Decoder, field, success}
 import gleam/json.{type DecodeError, object} as gleam_json
 
@@ -17,7 +17,7 @@ pub fn theme_document(theme: Theme) -> Json {
 
 /// The theme of a JSON document that a `json` or a `jsonb` column gave.
 pub fn theme_from_document(document: Json) -> Result(Theme, DecodeError) {
-  decode_json(document, theme_decoder())
+  deserialize_json(document, theme_decoder())
 }
 
 fn theme_decoder() -> Decoder(Theme) {

@@ -21,11 +21,11 @@ import dream_postgres/internal/driver/connection/request_failure.{
 }
 import dream_postgres/internal/driver/connection/settings.{ConnectionConfig}
 import dream_postgres/internal/driver/connection/simple_query.{
-  roll_back_transaction, run_simple_query,
+  run_simple_query, run_transaction_rollback,
 }
 import dream_postgres/internal/driver/connection/statement.{statement}
 import dream_postgres/internal/driver/connection/status.{
-  settled_transaction_status,
+  get_settled_transaction_status,
 }
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/message.{type TransactionStatus}
@@ -225,7 +225,7 @@ fn start_before_server() -> Result(LateServer, String) {
       events: Some(identity_sink(events)),
     )
   use started <- try(supervised(config).start() |> map_error(inspect))
-  watch_late_server(started.data, port, events)
+  watch_late_server(port, events, started.data)
   |> map_error(fn(error) {
     connection.stop(started.data)
     error
@@ -233,30 +233,30 @@ fn start_before_server() -> Result(LateServer, String) {
 }
 
 fn watch_late_server(
-  connection: Connection(String),
   port: Int,
   events: Subject(ConnectionEvent(String)),
+  connection: Connection(String),
 ) -> Result(LateServer, String) {
   let first_event = next_event(events)
   let early_simple_query =
-    run_simple_query(connection, statement("SELECT 1"), Within(5000))
-  let early_prepare = prepare(connection, statement("SELECT 1"), Within(5000))
-  let early_run = run(connection, statement("SELECT 1"), [], [], Within(5000))
-  let early_settle = settled_transaction_status(connection, Within(5000))
+    run_simple_query(statement("SELECT 1"), Within(5000), connection)
+  let early_prepare = prepare(statement("SELECT 1"), Within(5000), connection)
+  let early_run = run(statement("SELECT 1"), [], [], Within(5000), connection)
+  let early_settle = get_settled_transaction_status(Within(5000), connection)
   let early_copy =
     copy_from(
-      connection,
       statement("COPY items FROM STDIN"),
       Within(5000),
-      send_nothing,
+      connection,
+      run: send_nothing,
     )
-  let early_fixed_statement_run = load_built_in_types(connection, Within(5000))
+  let early_fixed_statement_run = load_built_in_types(Within(5000), connection)
   let early_fixed_statement_simple_query =
-    roll_back_transaction(connection, Within(5000))
+    run_transaction_rollback(Within(5000), connection)
   use Nil <- try(start_forwarder(port, first_driver_server.port))
   let connected_event = next_event_after_failed_connects(events)
   let late_request =
-    run_simple_query(connection, statement("SELECT 1"), Within(5000))
+    run_simple_query(statement("SELECT 1"), Within(5000), connection)
   Ok(LateServer(
     connection:,
     first_event:,

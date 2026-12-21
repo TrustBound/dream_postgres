@@ -71,11 +71,11 @@ fn read_value(
   let sql = "SELECT " <> expression
   use outcome <- result.try(
     run(
-      session.connection,
       statement(sql),
       [],
       [format(codec_to_hidden(codec))],
       Within(deadline_milliseconds),
+      session.connection,
     )
     |> result.map_error(fn(error) { ReadRefused(inspect(error)) }),
   )

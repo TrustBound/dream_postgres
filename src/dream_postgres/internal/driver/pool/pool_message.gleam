@@ -51,4 +51,4 @@ pub fn deliver(manager: Pid, message: PoolMessage(attachment)) -> Nil
 
 /// The request inside a message of `deliver`.
 @external(erlang, "dream_postgres_pool_ffi", "request_of")
-pub fn request_of(message: Dynamic) -> PoolMessage(attachment)
+pub fn get_request_of(message: Dynamic) -> PoolMessage(attachment)

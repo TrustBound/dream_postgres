@@ -1,7 +1,7 @@
 //// A matcher that starts a listener on the server of the chosen version,
 //// runs work with it and the pool of that server, and stops it.
 
-import dream_postgres/error.{describe_error}
+import dream_postgres/error.{format_error}
 import dream_postgres/listener.{type Listener}
 import dream_postgres/pool.{type Connection}
 import dream_test/types.{
@@ -49,7 +49,7 @@ fn run_on_chosen(
     config(pool.port)
     |> listener.start_listener
     |> result.map(fn(listener) { #(listener, pool.connection) })
-    |> result.map_error(describe_error)
+    |> result.map_error(format_error)
   }
   case started {
     Ok(#(listener, connection)) -> {

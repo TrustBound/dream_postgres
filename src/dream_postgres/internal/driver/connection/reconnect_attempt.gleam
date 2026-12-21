@@ -5,11 +5,13 @@ import dream_postgres/internal/driver/connection/event.{
   ReconnectFailed, Reconnected,
 }
 import dream_postgres/internal/driver/connection/reconnection.{
-  schedule_reconnect, tell,
+  start_reconnect_timer, tell,
 }
-import dream_postgres/internal/driver/connection/running_request.{read_messages}
+import dream_postgres/internal/driver/connection/running_request.{
+  handle_messages,
+}
 import dream_postgres/internal/driver/connection/session_state.{connected_state}
-import dream_postgres/internal/driver/connection/startup.{open_session}
+import dream_postgres/internal/driver/connection/startup.{start_session}
 import dream_postgres/internal/driver/connection/state.{type State}
 
 /// Each `ReconnectNow` comes from one loss or one failed attempt, while
@@ -19,12 +21,12 @@ pub fn reconnect(
   attempt: Int,
   previous_wait_milliseconds: Int,
 ) -> State(text) {
-  case open_session(state.config) {
+  case start_session(state.config) {
     Ok(session) ->
-      tell(state, Reconnected) |> connected_state(session) |> read_messages
+      tell(state, Reconnected) |> connected_state(session) |> handle_messages
     Error(connect_error) -> {
       let state = tell(state, ReconnectFailed(connect_error))
-      schedule_reconnect(state, attempt + 1, previous_wait_milliseconds)
+      start_reconnect_timer(state, attempt + 1, previous_wait_milliseconds)
       state
     }
   }

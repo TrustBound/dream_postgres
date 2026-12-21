@@ -5,7 +5,7 @@ import dream_postgres/internal/driver/connection/request_failure.{
   type ConnectionStateError,
 }
 import dream_postgres/internal/query/driver_executor.{
-  connection_state_error_reason,
+  create_connection_state_error_reason,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
@@ -25,6 +25,7 @@ pub fn map_connection_state_error(
 ) -> MatchResult(Reason) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(state_error) -> MatchOk(connection_state_error_reason(state_error))
+    MatchOk(state_error) ->
+      MatchOk(create_connection_state_error_reason(state_error))
   }
 }

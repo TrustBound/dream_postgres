@@ -8,7 +8,8 @@ import dream_postgres/internal/driver/message.{
   CopyInResponse, CopyOutResponse, ParseComplete, ServerReport, TextFormat,
 }
 import dream_postgres/internal/driver/query/copy_step.{
-  type CopyState, type CopyStep, CopyStarted, CopyWait, start_copy, step_copy,
+  type CopyState, type CopyStep, CopyStarted, CopyWait, handle_copy_step,
+  start_copy,
 }
 import dream_postgres/internal/driver/query/step.{
   type CopyResult, type Failure, type Outcome, type Phase,
@@ -150,7 +151,8 @@ pub fn started_copy_in() -> CopyState(String) {
 
 fn take_message(state: CopyState(String), input: Input) -> CopyState(String) {
   case input {
-    FromServer(message) -> stepped_state(step_copy(state, message), state)
+    FromServer(message) ->
+      stepped_state(handle_copy_step(state, message), state)
     _app_call -> state
   }
 }

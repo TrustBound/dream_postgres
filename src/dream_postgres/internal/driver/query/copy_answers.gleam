@@ -11,9 +11,11 @@ import dream_postgres/internal/driver/message.{
 import dream_postgres/internal/driver/query/machine.{
   type Machine, type Transition, Continue, CopyBeganSignal, CopyRowSignal,
   ExpectCopy, ExtendedProtocol, Machine, NoCopySignal, SimpleProtocol,
-  unexpected, wait_with, with_phase,
+  get_wait_with, get_with_phase, unexpected,
 }
-import dream_postgres/internal/driver/query/result_rows.{complete_command}
+import dream_postgres/internal/driver/query/result_rows.{
+  handle_command_completion,
+}
 import dream_postgres/internal/driver/query/step.{
   type Phase, type UnexpectedMessage, AwaitingCopyComplete,
   AwaitingReadyForQuery, AwaitingStatementResult, CopyFrom, CopyTo, CopyingIn,
@@ -33,7 +35,7 @@ pub fn copy_answer(
     CopyInResponse(..) -> Ok(copy_in_started(machine))
     CopyOutResponse(..) -> Ok(copy_out_started(machine))
     CopyBothResponse(..) ->
-      Ok(refuse_copy(machine, copy_done(), ReadingCopyOut))
+      Ok(handle_copy_refusal(machine, copy_done(), ReadingCopyOut))
     _ -> unexpected(machine, message)
   }
 }
@@ -43,9 +45,10 @@ pub fn copy_out_answer(
   message: BackendMessage(text),
 ) -> Result(Transition(text), UnexpectedMessage(text)) {
   case message {
-    CopyDataFromServer(data:) -> Ok(wait_with(copied_row(machine, data)))
+    CopyDataFromServer(data:) ->
+      Ok(get_wait_with(get_copied_row(machine, data)))
     CopyDoneFromServer ->
-      Ok(wait_with(Machine(..machine, phase: AwaitingCopyComplete)))
+      Ok(get_wait_with(Machine(..machine, phase: AwaitingCopyComplete)))
     _ -> unexpected(machine, message)
   }
 }
@@ -61,9 +64,9 @@ pub fn copy_end_answer(
   }
   case message {
     CommandComplete(tag:) ->
-      complete_command(machine, tag)
-      |> map(with_phase(_, phase))
-      |> map(wait_with)
+      handle_command_completion(machine, tag)
+      |> map(get_with_phase(_, phase))
+      |> map(get_wait_with)
     _ -> unexpected(machine, message)
   }
 }
@@ -74,13 +77,13 @@ fn copy_in_started(machine: Machine(text)) -> Transition(text) {
   let began = Machine(..machine, phase: CopyingIn, copy_began: True)
   case machine.copy_mode, machine.copy_abandoned {
     ExpectCopy(CopyFrom), False ->
-      wait_with(Machine(..began, copy_signal: CopyBeganSignal))
+      get_wait_with(Machine(..began, copy_signal: CopyBeganSignal))
     ExpectCopy(CopyFrom), True ->
       Continue(
         send: <<copy_abandonment():bits, sync():bits>>,
         machine: Machine(..began, copy_in_ended: True),
       )
-    _, _ -> refuse_copy(machine, copy_refusal(), AwaitingCopyComplete)
+    _, _ -> handle_copy_refusal(machine, copy_refusal(), AwaitingCopyComplete)
   }
 }
 
@@ -99,12 +102,12 @@ fn copy_out_started(machine: Machine(text)) -> Transition(text) {
         copy_began: True,
         copy_signal: signal,
       )
-      |> wait_with
-    _ -> refuse_copy_out(machine)
+      |> get_wait_with
+    _ -> handle_copy_out_refusal(machine)
   }
 }
 
-fn refuse_copy(
+fn handle_copy_refusal(
   machine: Machine(text),
   answer: BitArray,
   phase: Phase,
@@ -118,14 +121,14 @@ fn refuse_copy(
 
 /// The server sends a `COPY ... TO STDOUT` to its end without an answer,
 /// so the step only reads it.
-fn refuse_copy_out(machine: Machine(text)) -> Transition(text) {
-  wait_with(Machine(..machine, phase: ReadingCopyOut, copy_refused: True))
+fn handle_copy_out_refusal(machine: Machine(text)) -> Transition(text) {
+  get_wait_with(Machine(..machine, phase: ReadingCopyOut, copy_refused: True))
 }
 
 /// A row of the copy step's own `COPY ... TO STDOUT` goes to the app,
 /// unless the app abandoned the COPY. The rows of a refused COPY are
 /// dropped.
-fn copied_row(machine: Machine(text), row: BitArray) -> Machine(text) {
+fn get_copied_row(machine: Machine(text), row: BitArray) -> Machine(text) {
   case machine.copy_began && !machine.copy_abandoned {
     True -> Machine(..machine, copy_signal: CopyRowSignal(row))
     False -> machine

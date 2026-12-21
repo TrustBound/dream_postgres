@@ -4,7 +4,9 @@ import dream_postgres/error.{type Reason}
 import dream_postgres/internal/driver/connection/request_failure.{
   type SimpleQueryError,
 }
-import dream_postgres/internal/query/driver_executor.{simple_query_error_reason}
+import dream_postgres/internal/query/driver_executor.{
+  create_simple_query_error_reason,
+}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import fixtures/endpoints.{example_endpoint}
 
@@ -25,6 +27,9 @@ pub fn map_simple_query_error(
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(simple_query_error) ->
-      MatchOk(simple_query_error_reason(simple_query_error, example_endpoint()))
+      MatchOk(create_simple_query_error_reason(
+        simple_query_error,
+        example_endpoint(),
+      ))
   }
 }

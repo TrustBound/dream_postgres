@@ -9,12 +9,12 @@ import dream_postgres/interceptor.{
   hidden_to_copy_rows, hidden_to_row_feed, row_feed_to_hidden,
 }
 import dream_postgres/internal/copy/request.{
-  type CopyRows, type RowFeed, RecordedRows, copy_rows, on_recorded,
-  rows_watchers,
+  type CopyRows, type RowFeed, RecordedRows, copy_rows, get_rows_watchers,
+  on_recorded,
 }
 import dream_postgres/internal/query/definition.{
   type Value, type WriteEvent, SecretWritten, TypeChecked, TypeLookedUp, Written,
-  WrittenSecret, codec_name, watch, written_as, written_secret,
+  WrittenSecret, format_codec_name, get_written_as, get_written_secret, watch,
 }
 import dream_postgres/internal/recorder/recorder_state.{
   type WriteSeen, WriteSeen,
@@ -28,7 +28,7 @@ import dream_postgres/recording.{
   type RecordedFailure, type RecordedRequest, type WrittenParameter,
   type WrittenParameters, type WrittenRows, RecordedCopyFrom, RecordedCopyTo,
   RecordedSql, RecordedStatement, RecordedStream, SecretCell, StatementReply,
-  WrittenParameters, WrittenRows, get_failure_reason, recorded_failure,
+  WrittenParameters, WrittenRows, get_failure_reason, get_recorded_failure,
 }
 import gleam/dict.{from_list}
 import gleam/erlang/process.{type Subject, receive, send}
@@ -48,9 +48,12 @@ pub fn watched_request(request: Request, seen: Subject(WriteSeen)) -> Request {
           table:,
           columns:,
           rows: hidden_to_row_feed(
-            request.map_rows(row_feed_to_hidden(rows), fn(row_number, values) {
-              watched_values(values, row_number, seen)
-            }),
+            request.get_map_rows(
+              row_feed_to_hidden(rows),
+              fn(row_number, values) {
+                get_watched_values(values, row_number, seen)
+              },
+            ),
           ),
         ),
       )
@@ -59,18 +62,18 @@ pub fn watched_request(request: Request, seen: Subject(WriteSeen)) -> Request {
         ..request,
         parameters: request.parameters
           |> list.map(field_to_hidden)
-          |> watched_values(0, seen)
+          |> get_watched_values(0, seen)
           |> list.map(hidden_to_field),
       )
   }
 }
 
-pub fn receive_all(
+pub fn load_all(
   seen: Subject(WriteSeen),
   received: List(WriteSeen),
 ) -> List(WriteSeen) {
   case receive(seen, 0) {
-    Ok(write_seen) -> receive_all(seen, [write_seen, ..received])
+    Ok(write_seen) -> load_all(seen, [write_seen, ..received])
     Error(Nil) -> reverse(received)
   }
 }
@@ -86,9 +89,9 @@ pub fn written_request(request: Request, events: List(WriteSeen)) -> Request {
           table:,
           columns:,
           rows: hidden_to_row_feed(
-            feed_rows(row_feed_to_hidden(rows), [])
+            run_row_feed(row_feed_to_hidden(rows), [])
             |> index_map(fn(values, row_number) {
-              written_values(values, events, row_number)
+              get_written_values(values, events, row_number)
             })
             |> request.feed(fn(values) { values }),
           ),
@@ -99,7 +102,7 @@ pub fn written_request(request: Request, events: List(WriteSeen)) -> Request {
         ..request,
         parameters: request.parameters
           |> list.map(field_to_hidden)
-          |> written_values(events, 0)
+          |> get_written_values(events, 0)
           |> list.map(hidden_to_field),
       )
   }
@@ -107,12 +110,12 @@ pub fn written_request(request: Request, events: List(WriteSeen)) -> Request {
 
 // Every type that the writes and the answer needed, each one time, in the
 // order of their IDs.
-pub fn every_type(
+pub fn get_every_type(
   events: List(WriteSeen),
   answer_types: List(TypeDescription),
 ) -> List(TypeDescription) {
   events
-  |> filter_map(fn(seen) { event_type(seen.event) })
+  |> filter_map(fn(seen) { get_event_type(seen.event) })
   |> append(answer_types)
   |> list.map(fn(type_description) { #(type_description.id, type_description) })
   |> from_list
@@ -120,20 +123,28 @@ pub fn every_type(
   |> sort(fn(left, right) { compare(left.id, right.id) })
 }
 
-pub fn feed_rows(rows: RowFeed, read: List(List(Value))) -> List(List(Value)) {
-  case request.next_row(rows) {
-    Some(#(values, rest)) -> feed_rows(rest, [values, ..read])
+pub fn run_row_feed(
+  rows: RowFeed,
+  read: List(List(Value)),
+) -> List(List(Value)) {
+  case request.get_next_row(rows) {
+    Some(#(values, rest)) -> run_row_feed(rest, [values, ..read])
     None -> reverse(read)
   }
 }
 
-pub fn secret_free_outcome(
+pub fn create_secret_free_outcome(
   secrets: Secrets,
   outcome: Outcome,
 ) -> Result(Outcome, Reason) {
   case outcome {
     Ok(StatementAnswer(description:, types:, result:)) ->
-      secrets.replace_columns(secrets, description, types, result.rows)
+      secrets.apply_column_replacements(
+        secrets,
+        description,
+        types,
+        result.rows,
+      )
       |> result.map(fn(rows) {
         Ok(StatementAnswer(
           description:,
@@ -142,7 +153,7 @@ pub fn secret_free_outcome(
         ))
       })
     Ok(CopyToAnswer(description:, types:, rows:)) ->
-      secret_free_copy_to(
+      get_secret_free_copy_to(
         secrets,
         outcome,
         description,
@@ -153,20 +164,20 @@ pub fn secret_free_outcome(
   }
 }
 
-pub fn recorded_request(
+pub fn get_recorded_request(
   request: Request,
   outcome: Outcome,
   types: List(TypeDescription),
 ) -> Option(RecordedRequest) {
   case request.kind, outcome {
     Statement, Ok(StatementAnswer(description:, result:, ..)) ->
-      Some(recorded_statement(request, types, description, result))
+      Some(get_recorded_statement(request, types, description, result))
     Sql, Ok(SqlAnswer(results:)) ->
       Some(RecordedSql(sql: request.sql, outcome: Ok(results)))
     CopyFrom(rows:, ..), Ok(CopyFromAnswer(count:)) ->
       Some(RecordedCopyFrom(
         sql: request.sql,
-        rows: written_rows(row_feed_to_hidden(rows)),
+        rows: get_written_rows(row_feed_to_hidden(rows)),
         types:,
         outcome: Ok(count),
       ))
@@ -185,12 +196,12 @@ pub fn recorded_request(
     | CopyFrom(..), Error(reason)
     | CopyTo, Error(reason)
     ->
-      recorded_failure(reason)
-      |> option.map(failed_request(request, _, types))
+      get_recorded_failure(reason)
+      |> option.map(create_failed_request(request, _, types))
   }
 }
 
-pub fn recorded_sql(request: RecordedRequest) -> String {
+pub fn get_recorded_sql(request: RecordedRequest) -> String {
   case request {
     RecordedStatement(sql:, ..)
     | RecordedSql(sql:, ..)
@@ -240,7 +251,7 @@ pub fn recorded_outcome(recorded: RecordedRequest) -> Outcome {
   }
 }
 
-fn watched_values(
+fn get_watched_values(
   values: List(Value),
   row_number: Int,
   seen: Subject(WriteSeen),
@@ -252,7 +263,7 @@ fn watched_values(
   })
 }
 
-fn written_values(
+fn get_written_values(
   values: List(Value),
   events: List(WriteSeen),
   row_number: Int,
@@ -264,24 +275,24 @@ fn written_values(
         seen.row_number == row_number && seen.position == position
       })
       |> list.map(fn(seen) { seen.event })
-    written_value(
+    get_written_value(
       value,
-      filter_map(seen_here, checked_type) |> first,
-      filter_map(seen_here, write_of) |> first,
+      filter_map(seen_here, get_checked_type) |> first,
+      filter_map(seen_here, serialize_of) |> first,
     )
   })
 }
 
-fn written_value(
+fn get_written_value(
   value: Value,
   checked: Result(TypeDescription, Nil),
   write: Result(WriteEvent, Nil),
 ) -> Value {
   case checked, write {
     Ok(type_description), Ok(Written(cell:)) ->
-      written_as(value, type_description, cell)
+      get_written_as(value, type_description, cell)
     Ok(type_description), Ok(SecretWritten(..)) ->
-      written_secret(value, type_description)
+      get_written_secret(value, type_description)
     Ok(_), Ok(TypeChecked(..))
     | Ok(_), Ok(TypeLookedUp(..))
     | Ok(_), Error(Nil)
@@ -290,21 +301,21 @@ fn written_value(
   }
 }
 
-fn checked_type(event: WriteEvent) -> Result(TypeDescription, Nil) {
+fn get_checked_type(event: WriteEvent) -> Result(TypeDescription, Nil) {
   case event {
     TypeChecked(type_description:) -> Ok(type_description)
     TypeLookedUp(..) | Written(..) | SecretWritten(..) -> Error(Nil)
   }
 }
 
-fn write_of(event: WriteEvent) -> Result(WriteEvent, Nil) {
+fn serialize_of(event: WriteEvent) -> Result(WriteEvent, Nil) {
   case event {
     Written(..) | SecretWritten(..) -> Ok(event)
     TypeChecked(..) | TypeLookedUp(..) -> Error(Nil)
   }
 }
 
-fn event_type(event: WriteEvent) -> Result(TypeDescription, Nil) {
+fn get_event_type(event: WriteEvent) -> Result(TypeDescription, Nil) {
   case event {
     TypeChecked(type_description:) | TypeLookedUp(type_description:) ->
       Ok(type_description)
@@ -312,7 +323,7 @@ fn event_type(event: WriteEvent) -> Result(TypeDescription, Nil) {
   }
 }
 
-fn secret_free_copy_to(
+fn get_secret_free_copy_to(
   secrets: Secrets,
   outcome: Outcome,
   description: StatementDescription(String),
@@ -322,13 +333,20 @@ fn secret_free_copy_to(
   on_recorded(
     rows,
     fn(recorded, ending) {
-      secret_free_recording(secrets, description, types, rows, recorded, ending)
+      get_secret_free_recording(
+        secrets,
+        description,
+        types,
+        rows,
+        recorded,
+        ending,
+      )
     },
     Ok(outcome),
   )
 }
 
-fn secret_free_recording(
+fn get_secret_free_recording(
   secrets: Secrets,
   description: StatementDescription(String),
   types: List(TypeDescription),
@@ -336,22 +354,22 @@ fn secret_free_recording(
   recorded: List(List(Cell)),
   ending: Result(Nil, Reason),
 ) -> Result(Outcome, Reason) {
-  secrets.replace_columns(secrets, description, types, recorded)
+  secrets.apply_column_replacements(secrets, description, types, recorded)
   |> result.map(fn(replaced) {
     Ok(CopyToAnswer(
       description:,
       types:,
-      rows: hidden_to_copy_rows(recorded_copy_rows(replaced, ending, rows)),
+      rows: hidden_to_copy_rows(get_recorded_copy_rows(replaced, ending, rows)),
     ))
   })
 }
 
-fn recorded_copy_rows(
+fn get_recorded_copy_rows(
   recorded: List(List(Cell)),
   ending: Result(Nil, Reason),
   rows: CopyRows,
 ) -> CopyRows {
-  copy_rows(RecordedRows(rows: recorded, ending:), rows_watchers(rows))
+  copy_rows(RecordedRows(rows: recorded, ending:), get_rows_watchers(rows))
 }
 
 fn recorded_copy_to_request(
@@ -363,13 +381,13 @@ fn recorded_copy_to_request(
   on_recorded(
     rows,
     fn(recorded, ending) {
-      recorded_copy_to(request, types, description, recorded, ending)
+      get_recorded_copy_to(request, types, description, recorded, ending)
     },
     None,
   )
 }
 
-fn recorded_statement(
+fn get_recorded_statement(
   request: Request,
   types: List(TypeDescription),
   description: StatementDescription(String),
@@ -379,20 +397,20 @@ fn recorded_statement(
     sql: request.sql,
     parameters: request.parameters
       |> list.map(field_to_hidden)
-      |> written_parameters,
+      |> get_written_parameters,
     types:,
     outcome: Ok(StatementReply(description:, result:)),
   )
 }
 
-fn recorded_copy_to(
+fn get_recorded_copy_to(
   request: Request,
   types: List(TypeDescription),
   description: StatementDescription(String),
   rows: List(List(Cell)),
   ending: Result(Nil, Reason),
 ) -> Option(RecordedRequest) {
-  recorded_ending(ending)
+  create_recorded_ending(ending)
   |> option.map(fn(recorded_end) {
     RecordedCopyTo(
       sql: request.sql,
@@ -402,7 +420,7 @@ fn recorded_copy_to(
   })
 }
 
-fn failed_request(
+fn create_failed_request(
   request: Request,
   failure: RecordedFailure,
   types: List(TypeDescription),
@@ -413,7 +431,7 @@ fn failed_request(
         sql: request.sql,
         parameters: request.parameters
           |> list.map(field_to_hidden)
-          |> written_parameters,
+          |> get_written_parameters,
         types:,
         outcome: Error(failure),
       )
@@ -421,7 +439,7 @@ fn failed_request(
     CopyFrom(rows:, ..) ->
       RecordedCopyFrom(
         sql: request.sql,
-        rows: written_rows(row_feed_to_hidden(rows)),
+        rows: get_written_rows(row_feed_to_hidden(rows)),
         types:,
         outcome: Error(failure),
       )
@@ -429,25 +447,25 @@ fn failed_request(
   }
 }
 
-fn recorded_ending(
+fn create_recorded_ending(
   ending: Result(Nil, Reason),
 ) -> Option(Result(Nil, RecordedFailure)) {
   case ending {
     Ok(Nil) -> Some(Ok(Nil))
-    Error(reason) -> recorded_failure(reason) |> option.map(Error)
+    Error(reason) -> get_recorded_failure(reason) |> option.map(Error)
   }
 }
 
 // The parameters as written, when each one was written. A secret
 // parameter is kept as its codec, with no cell.
-fn written_parameters(values: List(Value)) -> Option(WrittenParameters) {
+fn get_written_parameters(values: List(Value)) -> Option(WrittenParameters) {
   values
   |> try_map(fn(value) {
     case definition.written(value) {
       Some(definition.WrittenCell(type_description:, cell:)) ->
         Ok(#(type_description, recording.WrittenCell(cell:)))
       Some(WrittenSecret(type_description:)) ->
-        Ok(#(type_description, SecretCell(codec: codec_name(value))))
+        Ok(#(type_description, SecretCell(codec: format_codec_name(value))))
       None -> Error(Nil)
     }
   })
@@ -460,8 +478,8 @@ fn written_parameters(values: List(Value)) -> Option(WrittenParameters) {
 
 // The rows as written, when each field of each row was written. A field
 // of a `copy_from` row is never secret: `codec.field` makes it.
-fn written_rows(rows: RowFeed) -> Option(WrittenRows) {
-  feed_rows(rows, [])
+fn get_written_rows(rows: RowFeed) -> Option(WrittenRows) {
+  run_row_feed(rows, [])
   |> try_map(fn(values) {
     try_map(values, fn(value) {
       case definition.written(value) {

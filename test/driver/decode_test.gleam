@@ -4,7 +4,7 @@
 //// way that bytes can fail to be a message.
 
 import dream_postgres/internal/driver/decode.{
-  decode_backend, decode_gss_encryption_answer, decode_ssl_answer,
+  deserialize_backend, deserialize_gss_encryption_answer, deserialize_ssl_answer,
 }
 import dream_postgres/internal/driver/message.{
   type BackendMessage, type ProtocolError, type ServerReport,
@@ -66,7 +66,7 @@ pub fn tests() -> TestSuite {
         >>
 
         // Act
-        let step = decode_backend(bytes, utf8_text())
+        let step = deserialize_backend(bytes, utf8_text())
 
         // Assert
         step
@@ -85,7 +85,7 @@ pub fn tests() -> TestSuite {
         let bytes = <<"S", 27:32, "client_encoding":utf8, 0, "LATIN1":utf8, 0>>
 
         // Act
-        let step = decode_backend(bytes, utf8_text())
+        let step = deserialize_backend(bytes, utf8_text())
 
         // Assert
         step
@@ -101,7 +101,7 @@ pub fn tests() -> TestSuite {
 fn message_test(test_case: MessageCase) {
   it(test_case.name, fn() {
     // Act
-    let step = decode_backend(test_case.bytes, utf8_text())
+    let step = deserialize_backend(test_case.bytes, utf8_text())
 
     // Assert
     step
@@ -135,7 +135,7 @@ fn rest_test() {
     let bytes = <<"1", 4:32, "2", 4:32, "Z">>
 
     // Act
-    let step = decode_backend(bytes, utf8_text())
+    let step = deserialize_backend(bytes, utf8_text())
 
     // Assert
     step
@@ -149,7 +149,7 @@ fn rest_test() {
 fn error_test(test_case: ErrorCase) {
   it(test_case.name, fn() {
     // Act
-    let step = decode_backend(test_case.bytes, utf8_text())
+    let step = deserialize_backend(test_case.bytes, utf8_text())
 
     // Assert
     step
@@ -707,7 +707,7 @@ fn answer_tests() {
   [
     it("reads S to an SSLRequest as accepted", fn() {
       // Act
-      let step = decode_ssl_answer(<<"S">>)
+      let step = deserialize_ssl_answer(<<"S">>)
 
       // Assert
       step
@@ -717,7 +717,7 @@ fn answer_tests() {
     }),
     it("keeps the bytes after an S, which a client must refuse", fn() {
       // Act
-      let step = decode_ssl_answer(<<"S", 1, 2>>)
+      let step = deserialize_ssl_answer(<<"S", 1, 2>>)
 
       // Assert
       step
@@ -727,7 +727,7 @@ fn answer_tests() {
     }),
     it("reads N as refused", fn() {
       // Act
-      let step = decode_ssl_answer(<<"N">>)
+      let step = deserialize_ssl_answer(<<"N">>)
 
       // Assert
       step
@@ -737,7 +737,7 @@ fn answer_tests() {
     }),
     it("reads E as an ErrorResponse and keeps no text", fn() {
       // Act
-      let step = decode_ssl_answer(<<"E", 0, 0, 0, 9>>)
+      let step = deserialize_ssl_answer(<<"E", 0, 0, 0, 9>>)
 
       // Assert
       step
@@ -747,7 +747,7 @@ fn answer_tests() {
     }),
     it("needs more bytes when no byte came yet", fn() {
       // Act
-      let step = decode_ssl_answer(<<>>)
+      let step = deserialize_ssl_answer(<<>>)
 
       // Assert
       step
@@ -757,7 +757,7 @@ fn answer_tests() {
     }),
     it("reads G to an SSLRequest as an unknown answer", fn() {
       // Act
-      let step = decode_ssl_answer(<<"G">>)
+      let step = deserialize_ssl_answer(<<"G">>)
 
       // Assert
       step
@@ -767,7 +767,7 @@ fn answer_tests() {
     }),
     it("reads G to a GSSENCRequest as accepted", fn() {
       // Act
-      let step = decode_gss_encryption_answer(<<"G">>)
+      let step = deserialize_gss_encryption_answer(<<"G">>)
 
       // Assert
       step
@@ -777,7 +777,7 @@ fn answer_tests() {
     }),
     it("reads S to a GSSENCRequest as an unknown answer", fn() {
       // Act
-      let step = decode_gss_encryption_answer(<<"S">>)
+      let step = deserialize_gss_encryption_answer(<<"S">>)
 
       // Assert
       step

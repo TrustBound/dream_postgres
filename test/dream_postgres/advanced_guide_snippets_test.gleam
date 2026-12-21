@@ -8,14 +8,14 @@
 
 import dream_postgres/codec.{int}
 import dream_postgres/config.{
-  type PoolEvent, type ServerNotice, Connected, pool_size,
+  type PoolEvent, type ServerNotice, Connected, set_pool_size,
 }
-import dream_postgres/copy.{copy_from}
-import dream_postgres/error.{Server, describe_error}
+import dream_postgres/copy.{run_copy_from}
+import dream_postgres/error.{Server, format_error}
 import dream_postgres/listener.{
   type ListenMessage, create_listener_name, named_listener, stop_listener,
 }
-import dream_postgres/pool.{create_pool_name, with_connection}
+import dream_postgres/pool.{create_pool_name, run_with_connection}
 import dream_postgres/query.{affected, named, one, parameter, query, run_sql}
 import dream_postgres/range.{Exclusive, Inclusive, Range}
 import dream_postgres/recorder.{Passthrough, Playback, start_recorder}
@@ -141,7 +141,7 @@ pub fn tests() -> TestSuite {
             |> run_with_temporary_table(
               "posts",
               "(id serial, user_id int4, title text)",
-              create(_, 7, "Hello"),
+              create(7, "Hello", _),
             )
 
           // Assert
@@ -161,9 +161,9 @@ pub fn tests() -> TestSuite {
                 "posts",
                 "(id serial, user_id int4, title text)",
                 fn(held) {
-                  use _first <- try(create(held, 7, "First"))
-                  use _second <- try(create(held, 7, "Second"))
-                  existing_post_ids(held, [1, 2, 5])
+                  use _first <- try(create(7, "First", held))
+                  use _second <- try(create(7, "Second", held))
+                  existing_post_ids([1, 2, 5], held)
                 },
               )
 
@@ -282,7 +282,7 @@ pub fn tests() -> TestSuite {
           // Act
           let actual_value =
             start_pool_with_events(
-              server_pools.config(port_16) |> pool_size(1),
+              server_pools.config(port_16) |> set_pool_size(1),
               events,
             )
 
@@ -326,7 +326,7 @@ pub fn tests() -> TestSuite {
                 "users",
                 "(id int4, email text)",
                 fn(held) {
-                  use stored <- try(load_users(held, users))
+                  use stored <- try(load_users(users, held))
                   use exported <- try(export_users(held))
                   Ok(#(stored, exported))
                 },
@@ -351,7 +351,7 @@ pub fn tests() -> TestSuite {
                   "CREATE SCHEMA billing; CREATE TABLE billing.invoices (total int4)",
                   held,
                 ))
-                use stored <- try(load_invoice_totals(held, [10, 20, 30]))
+                use stored <- try(load_invoice_totals([10, 20, 30], held))
                 use sum <- try(sum_of_totals(held))
                 use Nil <- try(run_sql(
                   "INSERT INTO billing.invoices VALUES (NULL)",
@@ -418,7 +418,7 @@ pub fn tests() -> TestSuite {
             pools
             |> should
             |> run_on_pool(
-              with_connection(_, fn(held) {
+              run_with_connection(_, run: fn(held) {
                 use Nil <- try(run_sql(
                   "CREATE TYPE pg_temp.mood AS ENUM ('happy', 'sad');
 CREATE TYPE pg_temp.address AS (street text, city text)",
@@ -500,7 +500,7 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
               fn(held) {
                 install_test_tracer()
                 record_spans_here()
-                let _found = find_user_id(held, "ada@example.com")
+                let _found = find_user_id("ada@example.com", held)
                 spans_now()
               },
             )
@@ -522,7 +522,7 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
               fn(held) {
                 install_test_tracer()
                 record_spans_here()
-                let _found = find_user_id(held, "ada@example.com")
+                let _found = find_user_id("ada@example.com", held)
                 spans_now()
               },
             )
@@ -607,7 +607,7 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
                 recorder.recorder(file: path)
                 |> normalized
                 |> start_recorder
-                |> map_error(describe_error)
+                |> map_error(format_error)
               })
               |> try(start_app_supervisor(server_pools.config(1), _, pool_name))
 
@@ -617,8 +617,8 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
             |> be_ok()
             |> run_and_stop_supervisor(fn() {
               with_api_keys_table(
-                pool.named_connection(pool_name),
-                create_api_key(_, 7, "s3cret"),
+                pool.create_named_connection(pool_name),
+                run: create_api_key(7, "s3cret", _),
               )
               |> result.map(fn(api_key) { to_string(api_key.id) })
             })
@@ -672,10 +672,10 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
               "users",
               "(id serial, name text, email text UNIQUE)",
               fn(held) {
-                let created = create_user(held, "Ada", "ada@example.com")
-                let duplicate = create_user(held, "Ann", "ada@example.com")
-                let found = find_user(held, 1)
-                let missing = find_user(held, 9)
+                let created = create_user("Ada", "ada@example.com", held)
+                let duplicate = create_user("Ann", "ada@example.com", held)
+                let found = find_user(1, held)
+                let missing = find_user(9, held)
                 #(
                   created_response(created),
                   created_response(duplicate),
@@ -771,17 +771,17 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
             |> run_with_supervised_listener(notifications, fn(gate, connection) {
               use _subscription <- try(
                 listen_by_name(notifications, jobs)
-                |> map_error(describe_error),
+                |> map_error(format_error),
               )
               use events <- try(
                 job_events(notifications, jobs)
-                |> map_error(describe_error),
+                |> map_error(format_error),
               )
               open_gate(gate)
               use _states <- try(receive_messages(jobs, count: 2, within: 5000))
               use Nil <- try(
                 run_sql("NOTIFY jobs, 'build-43'", connection)
-                |> map_error(describe_error),
+                |> map_error(format_error),
               )
               let job = next_job(jobs)
               stop_listener(named_listener(notifications))
@@ -810,9 +810,9 @@ pub fn unit_tests() -> TestSuite {
       fn() {
         // Act
         let titles =
-          list_titles(pool.with_interceptor(
+          list_titles(pool.add_connection_interceptor(
             no_database.connection(),
-            answer_with_two_posts,
+            using: answer_with_two_posts,
           ))
 
         // Assert
@@ -828,9 +828,9 @@ pub fn unit_tests() -> TestSuite {
       let count =
         query("UPDATE users SET active = false")
         |> named("user.deactivate_all")
-        |> affected(pool.with_interceptor(
+        |> affected(pool.add_connection_interceptor(
           no_database.connection(),
-          answer_three_updates,
+          using: answer_three_updates,
         ))
 
       // Assert
@@ -845,9 +845,9 @@ pub fn unit_tests() -> TestSuite {
       let outcome =
         query("SELECT 1")
         |> named("account.transfer")
-        |> affected(pool.with_interceptor(
+        |> affected(pool.add_connection_interceptor(
           no_database.connection(),
-          simulate_deadlock,
+          using: simulate_deadlock,
         ))
 
       // Assert
@@ -865,9 +865,9 @@ pub fn unit_tests() -> TestSuite {
         let outcome =
           query("SELECT 1")
           |> named("report.build")
-          |> affected(pool.with_interceptor(
+          |> affected(pool.add_connection_interceptor(
             no_database.connection(),
-            simulate_lost_connection,
+            using: simulate_lost_connection,
           ))
 
         // Assert
@@ -884,9 +884,9 @@ pub fn unit_tests() -> TestSuite {
       let outcome =
         query("SELECT 1")
         |> named("report.build")
-        |> affected(pool.with_interceptor(
+        |> affected(pool.add_connection_interceptor(
           no_database.connection(),
-          simulate_timeout,
+          using: simulate_timeout,
         ))
 
       // Assert
@@ -902,9 +902,9 @@ pub fn unit_tests() -> TestSuite {
       let outcome =
         query("SELECT 1")
         |> named("user.delete")
-        |> affected(pool.with_interceptor(
+        |> affected(pool.add_connection_interceptor(
           no_database.connection(),
-          refuse_deletes,
+          using: refuse_deletes,
         ))
 
       // Assert
@@ -923,7 +923,10 @@ pub fn unit_tests() -> TestSuite {
         |> parameter(int, 7)
         |> one(
           single(codec.text),
-          pool.with_interceptor(no_database.connection(), answer_user_seven),
+          pool.add_connection_interceptor(
+            no_database.connection(),
+            using: answer_user_seven,
+          ),
         )
 
       // Assert
@@ -941,7 +944,10 @@ pub fn unit_tests() -> TestSuite {
         |> parameter(int, 8)
         |> one(
           single(codec.text),
-          pool.with_interceptor(no_database.connection(), answer_user_seven),
+          pool.add_connection_interceptor(
+            no_database.connection(),
+            using: answer_user_seven,
+          ),
         )
 
       // Assert
@@ -955,8 +961,11 @@ pub fn unit_tests() -> TestSuite {
     unit.it("refuse_audit_copies.gleam refuses a COPY into audit_log", fn() {
       // Act
       let outcome =
-        copy_from(
-          pool.with_interceptor(no_database.connection(), refuse_audit_copies),
+        run_copy_from(
+          pool.add_connection_interceptor(
+            no_database.connection(),
+            using: refuse_audit_copies,
+          ),
           into: table("audit_log"),
           columns: ["id", "email"],
           rows: [User(id: 1, email: None)],
@@ -975,11 +984,14 @@ pub fn unit_tests() -> TestSuite {
       // Act
       let count =
         load_users(
-          pool.with_interceptor(
-            pool.with_interceptor(no_database.connection(), count_copied_rows),
-            refuse_audit_copies,
-          ),
           [User(id: 1, email: None)],
+          pool.add_connection_interceptor(
+            pool.add_connection_interceptor(
+              no_database.connection(),
+              using: count_copied_rows,
+            ),
+            using: refuse_audit_copies,
+          ),
         )
 
       // Assert
@@ -995,8 +1007,11 @@ pub fn unit_tests() -> TestSuite {
       // Act
       let count =
         load_users(
-          pool.with_interceptor(no_database.connection(), count_copied_rows),
           [User(id: 1, email: None), User(id: 2, email: None)],
+          pool.add_connection_interceptor(
+            no_database.connection(),
+            using: count_copied_rows,
+          ),
         )
 
       // Assert
@@ -1009,9 +1024,9 @@ pub fn unit_tests() -> TestSuite {
     unit.it("answer_user_export.gleam answers a COPY TO with two users", fn() {
       // Act
       let users =
-        export_users(pool.with_interceptor(
+        export_users(pool.add_connection_interceptor(
           no_database.connection(),
-          answer_user_export,
+          using: answer_user_export,
         ))
 
       // Assert

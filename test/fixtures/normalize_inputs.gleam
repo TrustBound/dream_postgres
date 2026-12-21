@@ -1,7 +1,7 @@
 //// Requests and answers for the tests of the normalizers, the keys and
 //// the secrets, with cells written already as a recorder sees them.
 
-import dream_postgres/recorder.{sql_and_parameters}
+import dream_postgres/recorder.{create_sql_and_parameters_key}
 
 import dream_postgres/codec.{
   type Field, bytea, codec_to_hidden, field, field_to_hidden, hidden_to_field,
@@ -14,7 +14,7 @@ import dream_postgres/interceptor.{
 }
 import dream_postgres/internal/copy/request.{RecordedRows, copy_rows}
 import dream_postgres/internal/query/definition.{
-  query, secret_parameter, values, written_as,
+  add_secret_parameter, get_written_as, query, values,
 }
 import dream_postgres/raw.{
   type Cell, type TypeDescription, Base, Binary, CommandResult,
@@ -136,7 +136,7 @@ pub fn copied_rows_of(type_name: String, rows: List(List(Cell))) -> Outcome {
 pub fn written(type_name: String, cell: Cell) -> Field {
   field(bytea, <<>>)
   |> field_to_hidden
-  |> written_as(type_named(type_name), cell)
+  |> get_written_as(type_named(type_name), cell)
   |> hidden_to_field
 }
 
@@ -150,9 +150,9 @@ pub fn written(type_name: String, cell: Cell) -> Field {
 /// ```
 pub fn written_secret() -> List(Field) {
   query("SELECT $1")
-  |> secret_parameter(codec_to_hidden(text), "hunter2")
+  |> add_secret_parameter(codec_to_hidden(text), "hunter2")
   |> values
-  |> map(written_as(_, type_named("text"), Binary(<<"hunter2":utf8>>)))
+  |> map(get_written_as(_, type_named("text"), Binary(<<"hunter2":utf8>>)))
   |> map(hidden_to_field)
 }
 
@@ -218,7 +218,7 @@ pub fn answering(outcome: Outcome) -> fn(Request) -> Outcome {
 /// interceptor(request, normalize_inputs.refusing_with_key)
 /// ```
 pub fn refusing_with_key(request: Request) -> Outcome {
-  Error(InterceptorFailed(reason: sql_and_parameters(request)))
+  Error(InterceptorFailed(reason: create_sql_and_parameters_key(request)))
 }
 
 /// A binary `timestamptz` cell of now.

@@ -184,7 +184,7 @@ pub type RecordedFailure {
 ///   |> option.map(get_failure_reason)
 /// }
 /// ```
-pub fn recorded_failure(reason: Reason) -> Option(RecordedFailure) {
+pub fn get_recorded_failure(reason: Reason) -> Option(RecordedFailure) {
   case reason {
     Server(server_error) -> Some(RecordedServerError(server_error:))
     SqlStatementFailed(statements_run:, server_error:) ->
@@ -341,11 +341,11 @@ fn sorted_object(entries: List(#(String, Json))) -> Json {
 fn entry_json(entry: RecordedEntry) -> Json {
   sorted_object([
     #("key", json.string(entry.key)),
-    request_member(entry.request),
+    get_request_member(entry.request),
   ])
 }
 
-fn request_member(request: RecordedRequest) -> #(String, Json) {
+fn get_request_member(request: RecordedRequest) -> #(String, Json) {
   case request {
     RecordedStatement(sql:, parameters:, types:, outcome:) -> #(
       "statement",
@@ -466,7 +466,7 @@ fn server_error_json(server_error: ServerError) -> Json {
   let text = fn(value) { nullable(value, json.string) }
   let number = fn(value) { nullable(value, json.int) }
   sorted_object([
-    #("severity", json.string(severity_name(server_error.severity))),
+    #("severity", json.string(format_severity_name(server_error.severity))),
     #("code", json.string(sql_state_to_string(server_error.sql_state))),
     #("message", json.string(server_error.message)),
     #("detail", text(server_error.detail)),
@@ -497,7 +497,7 @@ fn server_error_json(server_error: ServerError) -> Json {
 }
 
 // The severity as PostgreSQL sends it, which `error` reads back.
-fn severity_name(severity: Severity) -> String {
+fn format_severity_name(severity: Severity) -> String {
   case severity {
     ErrorSeverity -> "ERROR"
     FatalSeverity -> "FATAL"

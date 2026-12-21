@@ -4,8 +4,8 @@
 
 import dream_postgres/internal/driver/query/copy_step.{
   type CopyState, type CopyStep, CopyConnectionEnded, CopyFinished, CopyRow,
-  CopySend, CopyStarted, CopyWait, abandon_copy, finish_copy, start_copy,
-  step_copy, stop_at_deadline,
+  CopySend, CopyStarted, CopyWait, handle_copy_completion, handle_copy_step,
+  start_copy, stop_at_deadline, stop_copy_exchange,
 }
 import dream_postgres/internal/driver/query/step.{
   type CopyDirection, type UnexpectedMessage, UnexpectedMessage,
@@ -53,9 +53,10 @@ fn feed(inputs: List(Input), direction: CopyDirection) -> List(Seen) {
 fn feed_one(fed: Fed, input: Input) -> Fed {
   case fed.open, input {
     False, _ -> fed
-    True, FromServer(message) -> seen_step(fed, step_copy(fed.state, message))
-    True, AppFinishes -> app_step(fed, finish_copy(fed.state))
-    True, AppAbandons -> app_step(fed, abandon_copy(fed.state))
+    True, FromServer(message) ->
+      seen_step(fed, handle_copy_step(fed.state, message))
+    True, AppFinishes -> app_step(fed, handle_copy_completion(fed.state))
+    True, AppAbandons -> app_step(fed, stop_copy_exchange(fed.state))
     True, DeadlinePasses -> app_step(fed, stop_at_deadline(fed.state))
   }
 }

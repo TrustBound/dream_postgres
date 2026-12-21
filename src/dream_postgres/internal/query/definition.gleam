@@ -90,15 +90,15 @@ pub fn query(sql: String) -> Query {
 
 /// Adds the next parameter: the first call gives `$1`, the next `$2`.
 pub fn parameter(query: Query, codec: Codec(a), value: a) -> Query {
-  Query(..query, parameters: [value_of(codec, value), ..query.parameters])
+  Query(..query, parameters: [get_value_of(codec, value), ..query.parameters])
 }
 
 /// Adds the next parameter as `parameter` does, and marks it secret: a
 /// live run sends it as any other parameter, and a recorder never saves
 /// its value.
-pub fn secret_parameter(query: Query, codec: Codec(a), value: a) -> Query {
+pub fn add_secret_parameter(query: Query, codec: Codec(a), value: a) -> Query {
   Query(..query, parameters: [
-    Value(..value_of(codec, value), sensitivity: Secret),
+    Value(..get_value_of(codec, value), sensitivity: Secret),
     ..query.parameters
   ])
 }
@@ -124,12 +124,12 @@ pub fn values(query: Query) -> List(Value) {
 }
 
 /// The number of parameters of the query.
-pub fn parameter_count(query: Query) -> Int {
+pub fn get_parameter_count(query: Query) -> Int {
   length(query.parameters)
 }
 
 /// A value with its codec.
-pub fn value_of(codec: Codec(a), value: a) -> Value {
+pub fn get_value_of(codec: Codec(a), value: a) -> Value {
   Value(
     codec_name: codec_type.name(codec),
     content: fn() { coerce(value) },
@@ -148,7 +148,7 @@ pub fn value_of(codec: Codec(a), value: a) -> Value {
 
 /// The value with the cell it was written as, for the copy of a request
 /// that a recorder keeps. A secret value keeps only the type.
-pub fn written_as(
+pub fn get_written_as(
   value: Value,
   type_description: TypeDescription,
   cell: Cell,
@@ -156,13 +156,13 @@ pub fn written_as(
   case value.sensitivity {
     NotSecret ->
       Value(..value, written: Some(WrittenCell(type_description:, cell:)))
-    Secret -> written_secret(value, type_description)
+    Secret -> get_written_secret(value, type_description)
   }
 }
 
 /// The secret value with the type it was written as. The copy keeps no
 /// cell of it.
-pub fn written_secret(
+pub fn get_written_secret(
   value: Value,
   type_description: TypeDescription,
 ) -> Value {
@@ -176,13 +176,13 @@ pub fn written(value: Value) -> Option(Written) {
 
 /// The value with its written cell changed. A secret value, and a value
 /// that is not written yet, do not change.
-pub fn change_cell(
+pub fn apply_cell_change(
   value: Value,
   change: fn(TypeDescription, Cell) -> Cell,
 ) -> Value {
   case value.written {
     Some(WrittenCell(type_description:, cell:)) ->
-      written_as(value, type_description, change(type_description, cell))
+      get_written_as(value, type_description, change(type_description, cell))
     Some(WrittenSecret(..)) | None -> value
   }
 }
@@ -217,7 +217,7 @@ pub fn watch(value: Value, watcher: fn(WriteEvent) -> Nil) -> Value {
 }
 
 /// The name of the codec of a value.
-pub fn codec_name(value: Value) -> String {
+pub fn format_codec_name(value: Value) -> String {
   value.codec_name
 }
 
@@ -238,18 +238,18 @@ pub fn read(value: Value, codec: Codec(a)) -> Result(a, ReadIssue) {
 
 /// Checks each parameter's codec against the type the server gave it, in
 /// order, then writes each value.
-pub fn write_parameters(
+pub fn serialize_parameters(
   query: Query,
   types: List(TypeDescription),
   lookup: TypeLookup,
 ) -> Result(WrittenParameters, Reason) {
-  write_values(values(query), types, lookup)
+  serialize_values(values(query), types, lookup)
 }
 
 /// Checks values against their types, in order: the count, and that each
 /// codec takes the type of its parameter. Nothing is written, so the
 /// values themselves do not matter, only their codecs.
-pub fn check_values(
+pub fn validate_values(
   values: List(Value),
   types: List(TypeDescription),
   lookup: TypeLookup,
@@ -260,19 +260,19 @@ pub fn check_values(
     True -> Ok(Nil)
     False -> Error(ParameterCountMismatch(expected:, got:))
   })
-  try_each(numbered_values(values, types), check_type(_, lookup))
+  try_each(get_numbered_values(values, types), validate_type(_, lookup))
 }
 
 /// Checks and writes values against their types, in order. A composite
 /// codec writes its fields with it too.
-pub fn write_values(
+pub fn serialize_values(
   values: List(Value),
   types: List(TypeDescription),
   lookup: TypeLookup,
 ) -> Result(WrittenParameters, Reason) {
-  use Nil <- try(check_values(values, types, lookup))
+  use Nil <- try(validate_values(values, types, lookup))
   use cells <- try(
-    try_map(numbered_values(values, types), write_value(_, lookup)),
+    try_map(get_numbered_values(values, types), serialize_value(_, lookup)),
   )
   let formats =
     zip(values, cells)
@@ -288,7 +288,7 @@ fn write_event(value: Value, cell: Cell) -> WriteEvent {
 }
 
 // Each value with its type and its position, which counts from 1 like `$1`.
-fn numbered_values(
+fn get_numbered_values(
   values: List(Value),
   types: List(TypeDescription),
 ) -> List(#(Int, Value, TypeDescription)) {
@@ -306,7 +306,7 @@ fn cell_format(value: Cell, codec_format: Format) -> Format {
   }
 }
 
-fn check_type(
+fn validate_type(
   numbered: #(Int, Value, TypeDescription),
   lookup: TypeLookup,
 ) -> Result(Nil, Reason) {
@@ -322,7 +322,7 @@ fn check_type(
   }
 }
 
-fn write_value(
+fn serialize_value(
   numbered: #(Int, Value, TypeDescription),
   lookup: TypeLookup,
 ) -> Result(Cell, Reason) {

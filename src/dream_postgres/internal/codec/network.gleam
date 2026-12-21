@@ -5,7 +5,8 @@
 //// - `macaddr`, `macaddr8`: the 6 or 8 bytes.
 
 import dream_postgres/internal/codec/value_reading.{
-  type DecodeIssue, type TypeLookup, binary_bytes, is_base, wrong_size,
+  type DecodeIssue, type TypeLookup, create_size_error, is_base,
+  serialize_binary_bytes,
 }
 import dream_postgres/network.{
   type IpAddress, type IpNetwork, type MacAddress, IpNetwork, Ipv4, Ipv6,
@@ -20,14 +21,14 @@ import gleam/result.{replace_error, try}
 
 // --- inet and cidr ------------------------------------------------------------
 
-pub fn accepts_ip_network(
+pub fn is_ip_network_accepted(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Bool {
   is_base(description, ["inet", "cidr"])
 }
 
-pub fn encode_ip_network(
+pub fn serialize_ip_network(
   value: IpNetwork,
   description: TypeDescription,
   _lookup: TypeLookup,
@@ -49,7 +50,7 @@ pub fn encode_ip_network(
     True -> 1
     False -> 0
   }
-  let #(family, address) = address_bytes(value.address)
+  let #(family, address) = serialize_address_bytes(value.address)
   Ok(
     Binary(<<
       family,
@@ -61,12 +62,12 @@ pub fn encode_ip_network(
   )
 }
 
-pub fn decode_ip_network(
+pub fn deserialize_ip_network(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(IpNetwork, DecodeIssue) {
-  use bytes <- try(binary_bytes(value))
+  use bytes <- try(serialize_binary_bytes(value))
   case bytes {
     <<2, prefix_length, _cidr, 4, a, b, c, d>> ->
       Ok(IpNetwork(Ipv4(a, b, c, d), prefix_length))
@@ -84,13 +85,13 @@ pub fn decode_ip_network(
       g:size(16),
       h:size(16),
     >> -> Ok(IpNetwork(Ipv6(a, b, c, d, e, f, g, h), prefix_length))
-    _ -> Error(wrong_size(description, bytes))
+    _ -> Error(create_size_error(description, bytes))
   }
 }
 
 // --- macaddr and macaddr8 -----------------------------------------------------
 
-pub fn accepts_mac_address(
+pub fn is_mac_address_accepted(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Bool {
@@ -99,7 +100,7 @@ pub fn accepts_mac_address(
 
 // A 6-byte address fits both types: PostgreSQL makes a macaddr8 of it. An
 // 8-byte address does not fit macaddr.
-pub fn encode_mac_address(
+pub fn serialize_mac_address(
   value: MacAddress,
   description: TypeDescription,
   _lookup: TypeLookup,
@@ -112,17 +113,17 @@ pub fn encode_mac_address(
   }
 }
 
-pub fn decode_mac_address(
+pub fn deserialize_mac_address(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(MacAddress, DecodeIssue) {
-  use bytes <- try(binary_bytes(value))
+  use bytes <- try(serialize_binary_bytes(value))
   bit_array_to_mac_address(bytes)
-  |> replace_error(wrong_size(description, bytes))
+  |> replace_error(create_size_error(description, bytes))
 }
 
-fn address_bytes(address: IpAddress) -> #(Int, BitArray) {
+fn serialize_address_bytes(address: IpAddress) -> #(Int, BitArray) {
   case address {
     Ipv4(a, b, c, d) -> #(2, <<a, b, c, d>>)
     Ipv6(a, b, c, d, e, f, g, h) -> #(3, <<
@@ -140,16 +141,16 @@ fn address_bytes(address: IpAddress) -> #(Int, BitArray) {
 
 fn has_host_bits(value: IpNetwork) -> Bool {
   let #(total_bits, number) = case value.address {
-    Ipv4(a, b, c, d) -> #(32, fold([a, b, c, d], 0, shift_in(8)))
+    Ipv4(a, b, c, d) -> #(32, fold([a, b, c, d], 0, apply_byte_shift(8)))
     Ipv6(a, b, c, d, e, f, g, h) -> #(
       128,
-      fold([a, b, c, d, e, f, g, h], 0, shift_in(16)),
+      fold([a, b, c, d, e, f, g, h], 0, apply_byte_shift(16)),
     )
   }
   let host_bits = total_bits - value.prefix_length
   bitwise_and(number, bitwise_shift_left(1, host_bits) - 1) != 0
 }
 
-fn shift_in(width: Int) -> fn(Int, Int) -> Int {
+fn apply_byte_shift(width: Int) -> fn(Int, Int) -> Int {
   fn(number, part) { bitwise_shift_left(number, width) + part }
 }

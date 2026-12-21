@@ -5,7 +5,7 @@
 
 import dream_postgres/codec.{int, text}
 import dream_postgres/interceptor.{StatementAnswer}
-import dream_postgres/pool.{with_connection, with_interceptor}
+import dream_postgres/pool.{add_connection_interceptor, run_with_connection}
 import dream_postgres/query.{
   affected, all, named, one, parameter, query, run_sql,
 }
@@ -14,7 +14,9 @@ import dream_postgres/raw.{
   Multirange, Null, Pseudo, Range, StatementDescription, Text, TypeDescription,
 }
 import dream_postgres/row.{single}
-import dream_postgres/transaction.{commit, keep_both_errors, step, transaction}
+import dream_postgres/transaction.{
+  commit, create_rollback_failure, step, transaction,
+}
 import dream_test/context.{setup}
 import dream_test/matchers.{
   be_equal, be_error, be_ok, contain, or_fail_with, should,
@@ -61,15 +63,15 @@ pub fn unit_tests() -> TestSuite {
         // Arrange
         let connection =
           no_database.connection()
-          |> with_interceptor(answer_three_updates)
-          |> with_interceptor(answer_transaction_commands)
+          |> add_connection_interceptor(using: answer_three_updates)
+          |> add_connection_interceptor(using: answer_transaction_commands)
 
         // Act
         let committed =
           transaction(
             connection,
             database: identity,
-            rollback_also_failed: keep_both_errors,
+            rollback_also_failed: create_rollback_failure,
           )
           |> step(run)
           |> commit
@@ -90,7 +92,10 @@ pub fn unit_tests() -> TestSuite {
         |> named("user.mood")
         |> one(
           single(mood_codec()),
-          with_interceptor(no_database.connection(), answer_with_a_mood),
+          add_connection_interceptor(
+            no_database.connection(),
+            using: answer_with_a_mood,
+          ),
         )
 
       // Assert
@@ -135,7 +140,10 @@ pub fn unit_tests() -> TestSuite {
           query("SELECT name FROM users")
           |> one(
             single(text),
-            with_interceptor(no_database.connection(), answer_with(answer)),
+            add_connection_interceptor(
+              no_database.connection(),
+              using: answer_with(answer),
+            ),
           )
 
         // Assert
@@ -161,7 +169,10 @@ pub fn tests() -> TestSuite {
           |> should
           |> run_on_pool(fn(connection) {
             query("SELECT 'secret', 'kept'")
-            |> all(reader(), with_interceptor(connection, hide_first_column))
+            |> all(
+              reader(),
+              add_connection_interceptor(connection, using: hide_first_column),
+            )
           })
 
         // Assert
@@ -179,7 +190,10 @@ pub fn tests() -> TestSuite {
             query("SELECT 'hash' AS password")
             |> one(
               single(text),
-              with_interceptor(connection, refuse_password_columns),
+              add_connection_interceptor(
+                connection,
+                using: refuse_password_columns,
+              ),
             )
           })
 
@@ -201,7 +215,10 @@ pub fn tests() -> TestSuite {
               query("SELECT 'Ana' AS name")
               |> one(
                 single(text),
-                with_interceptor(connection, refuse_password_columns),
+                add_connection_interceptor(
+                  connection,
+                  using: refuse_password_columns,
+                ),
               )
             })
 
@@ -435,7 +452,7 @@ pub fn tests() -> TestSuite {
           pools
           |> should
           |> run_on_pool(
-            with_connection(_, fn(held) {
+            run_with_connection(_, run: fn(held) {
               use Nil <- try(run_sql(
                 "CREATE TYPE pg_temp.weather AS ENUM ('sunny', 'rainy')",
                 held,

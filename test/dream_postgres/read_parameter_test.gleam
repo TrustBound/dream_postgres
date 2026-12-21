@@ -7,9 +7,11 @@ import dream_postgres/codec.{
 }
 import dream_postgres/interceptor.{
   DifferentType, NamedPartNotReadable, SecretParameter, UnreadableText,
-  read_parameter,
+  deserialize_parameter,
 }
-import dream_postgres/query.{get_statement_parameters, query, secret_parameter}
+import dream_postgres/query.{
+  add_secret_parameter, get_statement_parameters, query,
+}
 import dream_postgres/range.{EmptyRange, Exclusive, Inclusive, Range, Unbounded}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -32,7 +34,7 @@ pub fn tests() -> TestSuite {
   describe("read_parameter", [
     it("an int parameter reads back as its number", fn() {
       // Act
-      let actual_value = read_parameter(field(int, 7), int)
+      let actual_value = deserialize_parameter(field(int, 7), int)
 
       // Assert
       actual_value
@@ -43,7 +45,7 @@ pub fn tests() -> TestSuite {
     }),
     it("an int parameter read as text is a different type", fn() {
       // Act
-      let actual_value = read_parameter(field(int, 7), text)
+      let actual_value = deserialize_parameter(field(int, 7), text)
 
       // Assert
       actual_value
@@ -58,7 +60,10 @@ pub fn tests() -> TestSuite {
 
       // Act
       let actual_value =
-        read_parameter(field(timestamp_with_time_zone, moment), timestamp)
+        deserialize_parameter(
+          field(timestamp_with_time_zone, moment),
+          timestamp,
+        )
 
       // Assert
       actual_value
@@ -70,7 +75,7 @@ pub fn tests() -> TestSuite {
     it("a nullable int parameter reads back as its number", fn() {
       // Act
       let actual_value =
-        read_parameter(field(nullable(int), Some(7)), nullable(int))
+        deserialize_parameter(field(nullable(int), Some(7)), nullable(int))
 
       // Assert
       actual_value
@@ -84,7 +89,7 @@ pub fn tests() -> TestSuite {
       let pin = field(map_pin_codec(), Point(x: -122.68, y: 45.52))
 
       // Act
-      let actual_value = read_parameter(pin, point)
+      let actual_value = deserialize_parameter(pin, point)
 
       // Assert
       actual_value
@@ -98,7 +103,7 @@ pub fn tests() -> TestSuite {
       let pin = field(map_pin_codec(), Point(x: -122.5, y: 45.5))
 
       // Act
-      let actual_value = read_parameter(pin, map_pin_codec())
+      let actual_value = deserialize_parameter(pin, map_pin_codec())
 
       // Assert
       actual_value
@@ -109,7 +114,8 @@ pub fn tests() -> TestSuite {
     }),
     it("a mood parameter reads back as its enum value", fn() {
       // Act
-      let actual_value = read_parameter(field(mood_codec(), Sad), mood_codec())
+      let actual_value =
+        deserialize_parameter(field(mood_codec(), Sad), mood_codec())
 
       // Assert
       actual_value
@@ -120,7 +126,7 @@ pub fn tests() -> TestSuite {
     }),
     it("an int parameter read as a mood is a different type", fn() {
       // Act
-      let actual_value = read_parameter(field(int, 7), mood_codec())
+      let actual_value = deserialize_parameter(field(int, 7), mood_codec())
 
       // Assert
       actual_value
@@ -132,7 +138,7 @@ pub fn tests() -> TestSuite {
     it("a parameter whose text does not parse cannot be read", fn() {
       // Act
       let actual_value =
-        read_parameter(field(ltree_codec(), "bad"), ltree_codec())
+        deserialize_parameter(field(ltree_codec(), "bad"), ltree_codec())
 
       // Assert
       actual_value
@@ -144,7 +150,7 @@ pub fn tests() -> TestSuite {
     it("a mood with no label in its codec cannot be read", fn() {
       // Act
       let actual_value =
-        read_parameter(field(mood_codec(), Angry), mood_codec())
+        deserialize_parameter(field(mood_codec(), Angry), mood_codec())
 
       // Assert
       actual_value
@@ -160,7 +166,7 @@ pub fn tests() -> TestSuite {
       // Act
       let actual_value =
         query("SELECT $1")
-        |> secret_parameter(int, 7)
+        |> add_secret_parameter(int, 7)
         |> get_statement_parameters
         |> should
         |> extract_first
@@ -175,7 +181,7 @@ pub fn tests() -> TestSuite {
     it("a missing nullable mood reads back as None", fn() {
       // Act
       let actual_value =
-        read_parameter(
+        deserialize_parameter(
           field(nullable(mood_codec()), None),
           nullable(mood_codec()),
         )
@@ -190,7 +196,7 @@ pub fn tests() -> TestSuite {
     it("a present nullable mood reads back as its value", fn() {
       // Act
       let actual_value =
-        read_parameter(
+        deserialize_parameter(
           field(nullable(mood_codec()), Some(Happy)),
           nullable(mood_codec()),
         )
@@ -205,7 +211,7 @@ pub fn tests() -> TestSuite {
     it("an array of moods reads back as its values", fn() {
       // Act
       let actual_value =
-        read_parameter(
+        deserialize_parameter(
           field(array(mood_codec()), [Happy, Sad]),
           array(mood_codec()),
         )
@@ -223,7 +229,10 @@ pub fn tests() -> TestSuite {
 
       // Act
       let actual_value =
-        read_parameter(field(range(ltree_codec()), paths), range(ltree_codec()))
+        deserialize_parameter(
+          field(range(ltree_codec()), paths),
+          range(ltree_codec()),
+        )
 
       // Assert
       actual_value
@@ -235,7 +244,7 @@ pub fn tests() -> TestSuite {
     it("an empty range of ltree paths reads back as empty", fn() {
       // Act
       let actual_value =
-        read_parameter(
+        deserialize_parameter(
           field(range(ltree_codec()), EmptyRange),
           range(ltree_codec()),
         )
@@ -253,7 +262,7 @@ pub fn tests() -> TestSuite {
 
       // Act
       let actual_value =
-        read_parameter(
+        deserialize_parameter(
           field(multirange(ltree_codec()), ranges),
           multirange(ltree_codec()),
         )
@@ -268,7 +277,10 @@ pub fn tests() -> TestSuite {
     it("a nullable mood read as a mood is a different type", fn() {
       // Act
       let actual_value =
-        read_parameter(field(nullable(mood_codec()), Some(Sad)), mood_codec())
+        deserialize_parameter(
+          field(nullable(mood_codec()), Some(Sad)),
+          mood_codec(),
+        )
 
       // Assert
       actual_value
@@ -283,7 +295,7 @@ pub fn tests() -> TestSuite {
     it("an array of moods read as a nullable mood is a different type", fn() {
       // Act
       let actual_value =
-        read_parameter(
+        deserialize_parameter(
           field(array(mood_codec()), [Sad]),
           nullable(mood_codec()),
         )
@@ -301,7 +313,10 @@ pub fn tests() -> TestSuite {
     it("a nullable mood read as an array of moods is a different type", fn() {
       // Act
       let actual_value =
-        read_parameter(field(nullable(mood_codec()), None), array(mood_codec()))
+        deserialize_parameter(
+          field(nullable(mood_codec()), None),
+          array(mood_codec()),
+        )
 
       // Assert
       actual_value
@@ -316,7 +331,10 @@ pub fn tests() -> TestSuite {
     it("an array of ltree paths read as a range is a different type", fn() {
       // Act
       let actual_value =
-        read_parameter(field(array(ltree_codec()), ["a"]), range(ltree_codec()))
+        deserialize_parameter(
+          field(array(ltree_codec()), ["a"]),
+          range(ltree_codec()),
+        )
 
       // Assert
       actual_value
@@ -331,7 +349,7 @@ pub fn tests() -> TestSuite {
     it("a range of ltree paths read as a multirange is a different type", fn() {
       // Act
       let actual_value =
-        read_parameter(
+        deserialize_parameter(
           field(range(ltree_codec()), EmptyRange),
           multirange(ltree_codec()),
         )
@@ -349,7 +367,10 @@ pub fn tests() -> TestSuite {
     it("an address parameter reads back through its fields", fn() {
       // Act
       let actual_value =
-        read_parameter(field(address_codec(), main_street()), address_codec())
+        deserialize_parameter(
+          field(address_codec(), main_street()),
+          address_codec(),
+        )
 
       // Assert
       actual_value
@@ -361,7 +382,7 @@ pub fn tests() -> TestSuite {
     it("an address parameter reads back by field position", fn() {
       // Act
       let actual_value =
-        read_parameter(
+        deserialize_parameter(
           field(address_codec(), main_street()),
           address_by_position_codec(),
         )
@@ -378,7 +399,10 @@ pub fn tests() -> TestSuite {
       fn() {
         // Act
         let actual_value =
-          read_parameter(field(address_codec(), main_street()), place_codec())
+          deserialize_parameter(
+            field(address_codec(), main_street()),
+            place_codec(),
+          )
 
         // Assert
         actual_value
@@ -391,7 +415,7 @@ pub fn tests() -> TestSuite {
     it("an address read with a field of another type is a different type", fn() {
       // Act
       let actual_value =
-        read_parameter(
+        deserialize_parameter(
           field(address_codec(), main_street()),
           numbered_street_codec(),
         )
@@ -406,7 +430,7 @@ pub fn tests() -> TestSuite {
     it("an address read with fewer fields is a different type", fn() {
       // Act
       let actual_value =
-        read_parameter(
+        deserialize_parameter(
           field(address_codec(), main_street()),
           street_only_codec(),
         )
@@ -421,7 +445,7 @@ pub fn tests() -> TestSuite {
     it("an address read with more fields is a different type", fn() {
       // Act
       let actual_value =
-        read_parameter(
+        deserialize_parameter(
           field(address_codec(), main_street()),
           address_with_zip_codec(),
         )
@@ -436,7 +460,7 @@ pub fn tests() -> TestSuite {
     it("an address read from position 0 is a different type", fn() {
       // Act
       let actual_value =
-        read_parameter(
+        deserialize_parameter(
           field(address_codec(), main_street()),
           address_from_position_zero_codec(),
         )
@@ -451,7 +475,7 @@ pub fn tests() -> TestSuite {
     it("an address read by field name cannot be read", fn() {
       // Act
       let actual_value =
-        read_parameter(
+        deserialize_parameter(
           field(address_codec(), main_street()),
           address_by_name_codec(),
         )
@@ -466,7 +490,7 @@ pub fn tests() -> TestSuite {
     it("an address parameter read as text is a different type", fn() {
       // Act
       let actual_value =
-        read_parameter(field(address_codec(), main_street()), text)
+        deserialize_parameter(field(address_codec(), main_street()), text)
 
       // Assert
       actual_value

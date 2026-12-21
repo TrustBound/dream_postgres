@@ -173,7 +173,7 @@ fn session_tests() -> TestSuite {
 fn server_tests(server: Server) {
   let exact_channel = "Svc827 \"Quoted\" " <> to_string(server.version)
   group("PostgreSQL " <> to_string(server.version), [
-    before_each(start_test_listener(server, 10)),
+    before_each(start_test_listener(10, server)),
     group("with one subscriber", [
       before_each(subscribe_first),
       it(
@@ -182,9 +182,9 @@ fn server_tests(server: Server) {
           // Act
           let message = {
             use _sent <- try(send_notification(
-              session.control,
               session.channel,
               "hello",
+              session.control,
             ))
             receive_message(session.first)
           }
@@ -212,9 +212,9 @@ fn server_tests(server: Server) {
           // Act
           let message = {
             use _sent <- try(send_notification(
-              session.control,
               exact_channel,
               "it's exact",
+              session.control,
             ))
             receive_message(session.first)
           }
@@ -237,7 +237,7 @@ fn server_tests(server: Server) {
         fn(session: ListenerSession) {
           // Act
           let statement =
-            listener_statement(session.control, session.application_name)
+            listener_statement(session.application_name, session.control)
 
           // Assert
           statement
@@ -263,9 +263,9 @@ fn server_tests(server: Server) {
             })
           use _subscription <- try(caller_answer(caller) |> flatten)
           wait_for_statement(
-            session.control,
             session.application_name,
             unlisten,
+            session.control,
           )
         }
 
@@ -290,9 +290,9 @@ fn remaining_subscriber_tests() {
         // Act
         let message = {
           use _sent <- try(send_notification(
-            session.control,
             session.channel,
             "still here",
+            session.control,
           ))
           receive_message(session.second)
         }
@@ -313,9 +313,9 @@ fn remaining_subscriber_tests() {
         // Act
         let first_message = {
           use _sent <- try(send_notification(
-            session.control,
             session.channel,
             "still here",
+            session.control,
           ))
           use _second_message <- try(receive_message(session.second))
           Ok(receive(session.first, 0))
@@ -337,7 +337,7 @@ fn remaining_subscriber_tests() {
 fn subscribe_tests() {
   let longest_channel = "svc827_" <> repeat("b", 56)
   [
-    before_each(start_test_listener(first_driver_server, 10)),
+    before_each(start_test_listener(10, first_driver_server)),
     group("on two channels", two_channel_tests()),
     group("on a channel of 63 bytes", [
       before_each(subscribe_first_to(longest_channel)),
@@ -345,9 +345,9 @@ fn subscribe_tests() {
         // Act
         let message = {
           use _sent <- try(send_notification(
-            session.control,
             longest_channel,
             "fits",
+            session.control,
           ))
           receive_message(session.first)
         }
@@ -434,9 +434,9 @@ fn two_channel_tests() {
         // Act
         let message = {
           use _sent <- try(send_notification(
-            session.control,
             session.channel,
             "one",
+            session.control,
           ))
           receive_message(session.first)
         }
@@ -457,9 +457,9 @@ fn two_channel_tests() {
         // Act
         let second_message = {
           use _sent <- try(send_notification(
-            session.control,
             session.channel,
             "one",
+            session.control,
           ))
           use _first_message <- try(receive_message(session.first))
           Ok(receive(session.second, 0))
@@ -482,7 +482,7 @@ fn two_channel_tests() {
 /// stays lost while the test subscribes.
 fn lost_tests() {
   [
-    before_each(start_test_listener(first_driver_server, 60_000)),
+    before_each(start_test_listener(60_000, first_driver_server)),
     group("with no subscriber before the loss", [
       before_each(end_session_backend),
       it(
@@ -547,7 +547,7 @@ fn lose_and_listen_again(
   use _ended <- try(end_session_backend(session))
   let lost = receive_message(session.first)
   let again = receive_message(session.first)
-  use _sent <- try(send_notification(session.control, session.channel, "back"))
+  use _sent <- try(send_notification(session.channel, "back", session.control))
   let back = receive_message(session.first)
   Ok(ListeningAgainOutcome(lost:, again:, back:))
 }
@@ -555,7 +555,7 @@ fn lose_and_listen_again(
 fn reconnect_tests(server: Server) -> TestSuite {
   describe(
     "PostgreSQL " <> to_string(server.version),
-    listener_act_setup(server, 10, lose_and_listen_again),
+    listener_act_setup(10, server, run: lose_and_listen_again),
     [
       it(
         "says NotListening when the backend ends",
@@ -625,7 +625,7 @@ fn lose_behind_gate(gated: GatedListener) -> Result(GateOutcome, String) {
 fn gate_tests() -> TestSuite {
   describe(
     "a subscription while the connection is lost",
-    gated_act_setup(first_driver_server, lose_behind_gate),
+    gated_act_setup(first_driver_server, run: lose_behind_gate),
     [
       it(
         "listens at the reconnect for a subscription made while lost",
@@ -910,7 +910,7 @@ fn lose_listen_after_reconnect(
 fn cut_query_tests() -> TestSuite {
   describe(
     "a LISTEN that meets a loss after a reconnect",
-    gated_act_setup(first_driver_server, lose_listen_after_reconnect),
+    gated_act_setup(first_driver_server, run: lose_listen_after_reconnect),
     [
       not_listening_at_loss_test(),
       it(
@@ -994,7 +994,7 @@ fn reconnect_listen_failure_tests() -> TestSuite {
   suite.group("a LISTEN that fails after a reconnect", [
     describe(
       "a refused LISTEN after a reconnect",
-      gated_act_setup(first_driver_server, refuse_listen_after_reconnect),
+      gated_act_setup(first_driver_server, run: refuse_listen_after_reconnect),
       [
         not_listening_at_loss_test(),
         it(
@@ -1020,7 +1020,10 @@ fn reconnect_listen_failure_tests() -> TestSuite {
     ),
     describe(
       "a LISTEN with no answer after a reconnect",
-      short_gated_act_setup(first_driver_server, hold_listen_after_reconnect),
+      short_gated_act_setup(
+        first_driver_server,
+        run: hold_listen_after_reconnect,
+      ),
       [
         not_listening_at_loss_test(),
         it(
@@ -1045,7 +1048,7 @@ fn reconnect_listen_failure_tests() -> TestSuite {
       "a LISTEN after a reconnect whose connection process stops",
       gated_act_setup(
         first_driver_server,
-        stop_connection_in_listen_after_reconnect,
+        run: stop_connection_in_listen_after_reconnect,
       ),
       [
         not_listening_at_loss_test(),

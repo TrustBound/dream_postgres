@@ -1,7 +1,9 @@
 //// A matcher that reads the bytes of the chain as UTF-8 text, with
 //// U+FFFD in place of each part that is not UTF-8.
 
-import dream_postgres/internal/driver/replacement_text.{text_with_replacements}
+import dream_postgres/internal/driver/replacement_text.{
+  get_text_with_replacements,
+}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Give the text of the bytes, as the driver reads the text of an error or
@@ -21,6 +23,6 @@ pub fn read_with_replacements(
 ) -> MatchResult(String) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(bytes) -> MatchOk(text_with_replacements(bytes))
+    MatchOk(bytes) -> MatchOk(get_text_with_replacements(bytes))
   }
 }

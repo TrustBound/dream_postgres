@@ -11,7 +11,7 @@
 
 import dream_postgres/internal/driver/catalog.{
   type CatalogError, type CatalogEvent, CatalogProcessDown, LoadStarted,
-  UnknownType, describe_underlying, supervised,
+  UnknownType, load_underlying_type, supervised,
 }
 import dream_postgres/internal/driver/connection.{stop}
 import dream_postgres/internal/driver/connection/extended_query.{run}
@@ -210,9 +210,9 @@ fn built_in_type_test(test_case: BuiltInTypeCase) {
     let description =
       catalog.describe(
         session.catalog,
-        session.connection,
         test_case.type_id,
         Within(5000),
+        session.connection,
       )
 
     // Assert
@@ -243,9 +243,9 @@ fn extension_type_test(test_case: ExtensionTypeCase) {
       let description =
         catalog.describe(
           session.catalog,
-          session.connection,
           session.type_id,
           Within(5000),
+          session.connection,
         )
 
       // Assert
@@ -280,9 +280,9 @@ fn new_type_tests() {
           let description =
             catalog.describe(
               session.catalog,
-              session.connection,
               session.type_id,
               Within(5000),
+              session.connection,
             )
 
           // Assert
@@ -314,9 +314,9 @@ fn new_type_tests() {
           let description =
             catalog.describe(
               session.catalog,
-              session.connection,
               session.type_id,
               Within(5000),
+              session.connection,
             )
 
           // Assert
@@ -349,9 +349,9 @@ fn domain_tests() {
           let description =
             catalog.describe(
               session.catalog,
-              session.connection,
               session.type_id,
               Within(5000),
+              session.connection,
             )
 
           // Assert
@@ -372,11 +372,11 @@ fn domain_tests() {
         fn(session: CatalogSession) {
           // Act
           let description =
-            describe_underlying(
+            load_underlying_type(
               session.catalog,
-              session.connection,
               session.type_id,
               Within(5000),
+              session.connection,
             )
 
           // Assert
@@ -400,11 +400,11 @@ fn domain_tests() {
         fn(session: CatalogSession) {
           // Act
           let description =
-            describe_underlying(
+            load_underlying_type(
               session.catalog,
-              session.connection,
               session.type_id,
               Within(5000),
+              session.connection,
             )
 
           // Assert
@@ -438,9 +438,9 @@ fn load_tests() {
           let unknown =
             catalog.describe(
               session.catalog,
-              session.connection,
               unknown_type_id,
               Within(5000),
+              session.connection,
             )
 
           // Assert
@@ -463,9 +463,9 @@ fn load_tests() {
             let description =
               catalog.describe(
                 session.catalog,
-                session.connection,
                 session.type_id,
                 Within(5000),
+                session.connection,
               )
 
             // Assert
@@ -492,9 +492,9 @@ fn load_tests() {
           let description =
             catalog.describe(
               session.catalog,
-              session.connection,
               session.type_id,
               Within(5000),
+              session.connection,
             )
 
           // Assert
@@ -514,9 +514,9 @@ fn load_tests() {
         let known =
           catalog.describe(
             session.catalog,
-            session.connection,
             23,
             Within(5000),
+            session.connection,
           )
 
         // Assert
@@ -538,7 +538,7 @@ fn load_tests() {
         fn(session: CatalogSession) {
           // Act
           let answer =
-            describe_in_new_catalog(first_driver_server, session.type_id)
+            describe_in_new_catalog(session.type_id, first_driver_server)
 
           // Assert
           answer
@@ -587,9 +587,9 @@ fn failed_load_tests() {
           let described =
             catalog.describe(
               session.catalog,
-              session.connection,
               23,
               Within(5000),
+              session.connection,
             )
 
           // Assert
@@ -608,7 +608,7 @@ fn failed_load_tests() {
       fn(session: CatalogSession) {
         // Act
         let division =
-          run(session.connection, statement("SELECT 1/0"), [], [], Within(5000))
+          run(statement("SELECT 1/0"), [], [], Within(5000), session.connection)
 
         // Assert
         division
@@ -634,9 +634,9 @@ fn process_tests() {
         let answer =
           catalog.describe(
             session.catalog,
-            session.connection,
             23,
             Within(5000),
+            session.connection,
           )
 
         // Assert
@@ -660,15 +660,15 @@ fn end_connection_after_lookup(
   race: LoadRace,
 ) -> Result(Result(TypeDescription, CatalogError), String) {
   let _unknown =
-    catalog.describe(race.catalog, race.blocked, unknown_type_id, Within(5000))
+    catalog.describe(race.catalog, unknown_type_id, Within(5000), race.blocked)
   stop(race.blocked)
-  Ok(catalog.describe(race.catalog, race.other, 23, Within(5000)))
+  Ok(catalog.describe(race.catalog, 23, Within(5000), race.other))
 }
 
 fn ended_connection_tests() -> TestSuite {
   describe(
     "a connection that ends after a lookup of a user type",
-    race_act_setup(first_driver_server, end_connection_after_lookup),
+    race_act_setup(first_driver_server, run: end_connection_after_lookup),
     [
       it(
         "keeps answering the other connections",
@@ -698,10 +698,10 @@ fn end_older_built_in_load_last(
   ))
   let waiting =
     start_caller(fn() {
-      catalog.describe(race.catalog, race.blocked, 23, Within(10_000))
+      catalog.describe(race.catalog, 23, Within(10_000), race.blocked)
     })
   let _first_started = next_catalog_event(race.events)
-  let during = catalog.describe(race.catalog, race.other, 25, Within(5000))
+  let during = catalog.describe(race.catalog, 25, Within(5000), race.other)
   use _unblocked <- try(unblock_connection(blocking))
   use waited <- try(caller_answer(waiting))
   Ok(OlderBuiltInLoad(during:, waited:))
@@ -710,7 +710,7 @@ fn end_older_built_in_load_last(
 fn older_built_in_load_tests() -> TestSuite {
   describe(
     "an older load of the built-in types that ends last",
-    race_act_setup(first_driver_server, end_older_built_in_load_last),
+    race_act_setup(first_driver_server, run: end_older_built_in_load_last),
     [
       it(
         "answers the built-in type of the newer load",
@@ -748,11 +748,11 @@ fn look_up_own_type_during_other_load(
   race: LoadRace,
 ) -> Result(OwnTypeDuringOtherLoad, String) {
   use _began <- try(begin_in_schema(
-    race.blocked,
     race.schema,
     "CREATE TYPE {schema}.weather AS ENUM ('sunny', 'rainy')",
+    race.blocked,
   ))
-  use weather_id <- try(type_oid(race.blocked, race.schema <> ".weather"))
+  use weather_id <- try(type_oid(race.schema <> ".weather", race.blocked))
   use blocking <- try(block_connection(
     race.control,
     race.blocked,
@@ -760,17 +760,17 @@ fn look_up_own_type_during_other_load(
   ))
   let own =
     start_caller(fn() {
-      catalog.describe(race.catalog, race.blocked, weather_id, Within(10_000))
+      catalog.describe(race.catalog, weather_id, Within(10_000), race.blocked)
     })
   let _own_started = next_catalog_event(race.events)
   use _other_began <- try(begin_in_schema(
-    race.other,
     race.schema <> "_other",
     "CREATE TYPE {schema}.place AS (street text, number int4)",
+    race.other,
   ))
-  use place_id <- try(type_oid(race.other, race.schema <> "_other.place"))
+  use place_id <- try(type_oid(race.schema <> "_other.place", race.other))
   let other_answer =
-    catalog.describe(race.catalog, race.other, place_id, Within(5000))
+    catalog.describe(race.catalog, place_id, Within(5000), race.other)
   use _unblocked <- try(unblock_connection(blocking))
   use own_answer <- try(caller_answer(own))
   Ok(OwnTypeDuringOtherLoad(other_answer:, own_answer:))
@@ -779,7 +779,7 @@ fn look_up_own_type_during_other_load(
 fn own_type_during_other_load_tests() -> TestSuite {
   describe(
     "a type of the caller's own transaction, while another connection loads",
-    race_act_setup(first_driver_server, look_up_own_type_during_other_load),
+    race_act_setup(first_driver_server, run: look_up_own_type_during_other_load),
     [
       it(
         "finds the enum that the caller's open transaction made",
@@ -827,16 +827,16 @@ fn look_up_during_load(race: LoadRace) -> Result(DuringLoad, String) {
   ))
   let first =
     start_caller(fn() {
-      catalog.describe(race.catalog, race.blocked, 23, Within(10_000))
+      catalog.describe(race.catalog, 23, Within(10_000), race.blocked)
     })
   let first_event = next_catalog_event(race.events)
   use _began <- try(begin_in_schema(
-    race.other,
     race.schema,
     "CREATE TYPE {schema}.during AS ENUM ('one')",
+    race.other,
   ))
-  use type_id <- try(type_oid(race.other, race.schema <> ".during"))
-  let during = catalog.describe(race.catalog, race.other, type_id, Within(5000))
+  use type_id <- try(type_oid(race.schema <> ".during", race.other))
+  let during = catalog.describe(race.catalog, type_id, Within(5000), race.other)
   use _unblocked <- try(unblock_connection(blocking))
   use first_answer <- try(caller_answer(first))
   let later_events = received_catalog_events(race.events)
@@ -846,7 +846,7 @@ fn look_up_during_load(race: LoadRace) -> Result(DuringLoad, String) {
 fn lookup_during_load_tests() -> TestSuite {
   describe(
     "a lookup during a load",
-    race_act_setup(first_driver_server, look_up_during_load),
+    race_act_setup(first_driver_server, run: look_up_during_load),
     [
       it(
         "loads again for a lookup during a load, without waiting for it",
@@ -914,7 +914,7 @@ fn look_up_known_during_load(
   race: LoadRace,
 ) -> Result(KnownDuringLoad, String) {
   use _loaded <- try(
-    catalog.describe(race.catalog, race.other, 23, Within(5000))
+    catalog.describe(race.catalog, 23, Within(5000), race.other)
     |> map_error(inspect),
   )
   let first_events = received_catalog_events(race.events)
@@ -927,13 +927,13 @@ fn look_up_known_during_load(
     start_caller(fn() {
       catalog.describe(
         race.catalog,
-        race.blocked,
         unknown_type_id,
         Within(10_000),
+        race.blocked,
       )
     })
   let second_event = next_catalog_event(race.events)
-  let text = catalog.describe(race.catalog, race.other, 25, Within(5000))
+  let text = catalog.describe(race.catalog, 25, Within(5000), race.other)
   let events_during = received_catalog_events(race.events)
   use _unblocked <- try(unblock_connection(blocking))
   use waiting_answer <- try(caller_answer(waiting))
@@ -949,7 +949,7 @@ fn look_up_known_during_load(
 fn known_type_during_load_tests() -> TestSuite {
   describe(
     "a known type during a load",
-    race_act_setup(first_driver_server, look_up_known_during_load),
+    race_act_setup(first_driver_server, run: look_up_known_during_load),
     [
       it(
         "answers a known type during a load with the table it has",

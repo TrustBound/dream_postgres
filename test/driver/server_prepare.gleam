@@ -4,7 +4,7 @@
 import dream_postgres/internal/driver/connection.{stop}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/connection/extended_query.{
-  describe_current, prepare, run,
+  load_current_type, prepare, run,
 }
 import dream_postgres/internal/driver/connection/outcome.{type Outcome}
 import dream_postgres/internal/driver/connection/request_failure.{
@@ -47,9 +47,9 @@ pub fn prepare_around_change(
 ) {
   use connection <- try(start_connection(port))
   let descriptions = {
-    use Nil <- try(run_control_simple_query(connection, create_table_sql))
+    use Nil <- try(run_control_simple_query(create_table_sql, connection))
     use first <- try(prepare_select_all(connection))
-    use Nil <- try(run_control_simple_query(connection, change_sql))
+    use Nil <- try(run_control_simple_query(change_sql, connection))
     use second <- try(describe_select_all(connection))
     Ok(#(first, second))
   }
@@ -66,11 +66,11 @@ pub fn run_after_changed_prepare(
 ) -> Result(Nil, String) {
   use connection <- try(start_connection(port))
   let ran = {
-    use Nil <- try(run_control_simple_query(connection, create_table_sql))
+    use Nil <- try(run_control_simple_query(create_table_sql, connection))
     use _first <- try(prepare_select_all(connection))
-    use Nil <- try(run_control_simple_query(connection, change_sql))
+    use Nil <- try(run_control_simple_query(change_sql, connection))
     use _second <- try(describe_select_all(connection))
-    run(connection, statement(select_all_sql), [], [], Within(5000))
+    run(statement(select_all_sql), [], [], Within(5000), connection)
     |> replace(Nil)
     |> map_error(inspect)
   }
@@ -87,11 +87,11 @@ pub fn prepare_and_run_after_change(
 ) -> Result(StaleOutcome, String) {
   use connection <- try(start_connection(port))
   let outcome = {
-    use Nil <- try(run_control_simple_query(connection, create_table_sql))
+    use Nil <- try(run_control_simple_query(create_table_sql, connection))
     use _first <- try(prepare_select_all(connection))
-    use Nil <- try(run_control_simple_query(connection, change_sql))
+    use Nil <- try(run_control_simple_query(change_sql, connection))
     use prepared <- try(prepare_select_all(connection))
-    let ran = run(connection, statement(select_all_sql), [], [], Within(5000))
+    let ran = run(statement(select_all_sql), [], [], Within(5000), connection)
     Ok(StaleOutcome(prepared:, ran:))
   }
   stop(connection)
@@ -105,19 +105,19 @@ pub fn describe_on_stopped_connection(
 ) -> Result(Result(StatementDescription(String), PrepareError(String)), String) {
   use connection <- try(start_connection(port))
   stop(connection)
-  Ok(describe_current(connection, statement(select_all_sql), Within(5000)))
+  Ok(load_current_type(statement(select_all_sql), Within(5000), connection))
 }
 
 fn prepare_select_all(
   connection: Connection(String),
 ) -> Result(StatementDescription(String), String) {
-  prepare(connection, statement(select_all_sql), Within(5000))
+  prepare(statement(select_all_sql), Within(5000), connection)
   |> map_error(inspect)
 }
 
 fn describe_select_all(
   connection: Connection(String),
 ) -> Result(StatementDescription(String), String) {
-  describe_current(connection, statement(select_all_sql), Within(5000))
+  load_current_type(statement(select_all_sql), Within(5000), connection)
   |> map_error(inspect)
 }

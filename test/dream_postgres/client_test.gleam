@@ -12,16 +12,16 @@ import dream_postgres/error.{
   InterceptorFailed, NoRows, PostgresError, report_to_server_error,
 }
 import dream_postgres/pool.{
-  start_pool, stop_pool, with_connection, with_interceptor,
+  add_connection_interceptor, run_with_connection, start_pool, stop_pool,
 }
 import dream_postgres/query.{
-  affected, all, maybe_one, named, one, parameter, query, run_sql,
+  affected, all, load_optional_row, named, one, parameter, query, run_sql,
 }
-import dream_postgres/row.{column, column_at, column_named, row, single}
+import dream_postgres/row.{column, get_column_at, get_column_named, row, single}
 import dream_postgres/transaction.{
-  ReadCommitted, RepeatableRead, Serializable, check, commit, commit_answer,
-  isolation, keep_both_errors, read_only, run_transaction, step, step_with,
-  transaction,
+  ReadCommitted, RepeatableRead, Serializable, add_dependent_step, check, commit,
+  create_rollback_failure, handle_commit_answer, isolation, run_transaction,
+  set_read_only, step, transaction,
 }
 import dream_test/context.{setup}
 import dream_test/matchers.{
@@ -111,8 +111,8 @@ pub fn tests() -> TestSuite {
               query("SELECT 1 AS first, 'two'::text AS second, 3 AS third")
               |> one(
                 {
-                  use third <- column_at(3, int)
-                  use second <- column_named("second", text)
+                  use third <- get_column_at(3, int)
+                  use second <- get_column_named("second", text)
                   row(#(third, second))
                 },
                 connection,
@@ -132,7 +132,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> run_on_pool(fn(connection) {
               query("SELECT 1 WHERE false")
-              |> maybe_one(single(int), connection)
+              |> load_optional_row(single(int), connection)
             })
 
           // Assert
@@ -205,10 +205,12 @@ pub fn tests() -> TestSuite {
             pools
             |> should
             |> run_with_table("held_rows", fn(held) {
-              use _inserted <- try(insert(held, "held_rows", 1))
+              use _inserted <- try(insert("held_rows", 1, held))
               // A nested with_connection gets the same connection.
               use inner <- try(
-                with_connection(held, fn(inner) { ids(inner, "held_rows") })
+                run_with_connection(held, run: fn(inner) {
+                  ids("held_rows", inner)
+                })
                 |> flatten,
               )
               stop_pool(held)
@@ -263,7 +265,7 @@ pub fn tests() -> TestSuite {
             pools
             |> should
             |> run_on_pool(fn(connection) {
-              with_connection(connection, fn(held) {
+              run_with_connection(connection, run: fn(held) {
                 #(
                   run_sql(
                     "CREATE TEMPORARY TABLE run_sql_rolled_back (id int4); SELECT 1 / 0",
@@ -295,11 +297,11 @@ pub fn tests() -> TestSuite {
                   |> all(single(int), connection)
                   |> replace(Nil),
                 run_sql("SELECT 1", connection),
-                with_connection(connection, fn(_held) { Nil }),
+                run_with_connection(connection, run: fn(_held) { Nil }),
                 transaction(
                   connection,
                   database: identity,
-                  rollback_also_failed: keep_both_errors,
+                  rollback_also_failed: create_rollback_failure,
                 )
                   |> step(divide_by_zero)
                   |> commit
@@ -308,14 +310,14 @@ pub fn tests() -> TestSuite {
                   use _transaction_connection <- run_transaction(transaction(
                     connection,
                     database: identity,
-                    rollback_also_failed: keep_both_errors,
+                    rollback_also_failed: create_rollback_failure,
                   ))
                   Ok(Nil)
                 },
                 transaction(
                   connection,
                   database: identity,
-                  rollback_also_failed: keep_both_errors,
+                  rollback_also_failed: create_rollback_failure,
                 )
                   |> step(divide_by_zero)
                   |> commit
@@ -338,10 +340,10 @@ pub fn tests() -> TestSuite {
               transaction(
                 held,
                 database: identity,
-                rollback_also_failed: keep_both_errors,
+                rollback_also_failed: create_rollback_failure,
               )
-              |> step(insert(_, "committed_rows", 1))
-              |> step(insert(_, "committed_rows", 2))
+              |> step(insert("committed_rows", 1, _))
+              |> step(insert("committed_rows", 2, _))
               |> commit
             })
 
@@ -361,7 +363,7 @@ pub fn tests() -> TestSuite {
               transaction(
                 connection,
                 database: identity,
-                rollback_also_failed: keep_both_errors,
+                rollback_also_failed: create_rollback_failure,
               )
               |> step(fn(transaction_connection) {
                 run_sql(
@@ -369,8 +371,8 @@ pub fn tests() -> TestSuite {
                   transaction_connection,
                 )
               })
-              |> step(insert(_, "pooled_rows", 5))
-              |> step(ids(_, "pooled_rows"))
+              |> step(insert("pooled_rows", 5, _))
+              |> step(ids("pooled_rows", _))
               |> commit
             })
 
@@ -391,9 +393,9 @@ pub fn tests() -> TestSuite {
                 database: DatabaseFailed,
                 rollback_also_failed: RollbackFailed,
               )
-              |> step(insert(_, "step_error_rows", 1))
+              |> step(insert("step_error_rows", 1, _))
               |> step(divide_by_zero)
-              |> step(insert(_, "step_error_rows", 2))
+              |> step(insert("step_error_rows", 2, _))
               |> commit
             })
 
@@ -417,9 +419,9 @@ pub fn tests() -> TestSuite {
                 database: DatabaseFailed,
                 rollback_also_failed: RollbackFailed,
               )
-              |> step(insert(_, "check_error_rows", 1))
+              |> step(insert("check_error_rows", 1, _))
               |> check(require_more_than(_, 1))
-              |> step(insert(_, "check_error_rows", 2))
+              |> step(insert("check_error_rows", 2, _))
               |> commit
             })
 
@@ -446,7 +448,7 @@ pub fn tests() -> TestSuite {
                 |> one(single(int), transaction_connection)
               })
               |> check(require_more_than(_, 1))
-              |> step_with(fn(transaction_connection, found) {
+              |> add_dependent_step(fn(found, transaction_connection) {
                 query("SELECT $1 * 10")
                 |> parameter(int, found)
                 |> one(single(int), transaction_connection)
@@ -469,14 +471,14 @@ pub fn tests() -> TestSuite {
               transaction(
                 held,
                 database: identity,
-                rollback_also_failed: keep_both_errors,
+                rollback_also_failed: create_rollback_failure,
               )
               |> step(fn(transaction_connection) {
                 query("SELECT 4")
                 |> one(single(int), transaction_connection)
               })
-              |> step_with(fn(transaction_connection, id) {
-                insert(transaction_connection, "step_with_rows", id * 2)
+              |> add_dependent_step(fn(id, transaction_connection) {
+                insert("step_with_rows", id * 2, transaction_connection)
               })
               |> commit
             })
@@ -498,10 +500,10 @@ pub fn tests() -> TestSuite {
                 transaction(
                   connection,
                   database: identity,
-                  rollback_also_failed: keep_both_errors,
+                  rollback_also_failed: create_rollback_failure,
                 )
                 |> isolation(level)
-                |> step(setting(_, "transaction_isolation"))
+                |> step(setting("transaction_isolation", _))
                 |> commit
               })
             })
@@ -524,13 +526,13 @@ pub fn tests() -> TestSuite {
               transaction(
                 connection,
                 database: identity,
-                rollback_also_failed: keep_both_errors,
+                rollback_also_failed: create_rollback_failure,
               )
               |> isolation(RepeatableRead)
-              |> read_only
-              |> step(setting(_, "transaction_isolation"))
-              |> step_with(fn(transaction_connection, level) {
-                setting(transaction_connection, "transaction_read_only")
+              |> set_read_only
+              |> step(setting("transaction_isolation", _))
+              |> add_dependent_step(fn(level, transaction_connection) {
+                setting("transaction_read_only", transaction_connection)
                 |> result.map(fn(read_only_setting) {
                   #(level, read_only_setting)
                 })
@@ -553,9 +555,9 @@ pub fn tests() -> TestSuite {
               transaction(
                 connection,
                 database: identity,
-                rollback_also_failed: keep_both_errors,
+                rollback_also_failed: create_rollback_failure,
               )
-              |> read_only
+              |> set_read_only
               |> step(run_sql(
                 "CREATE TEMPORARY TABLE read_only_rows (id int4)",
                 _,
@@ -581,9 +583,9 @@ pub fn tests() -> TestSuite {
                 transaction(
                   held,
                   database: identity,
-                  rollback_also_failed: keep_both_errors,
+                  rollback_also_failed: create_rollback_failure,
                 )
-                |> step(insert(_, "swallowed_rows", 1))
+                |> step(insert("swallowed_rows", 1, _))
                 |> step(fn(transaction_connection) {
                   divide_by_zero(transaction_connection)
                   |> lazy_or(fn() { Ok(0) })
@@ -636,16 +638,16 @@ pub fn tests() -> TestSuite {
               use transaction_connection <- run_transaction(transaction(
                 held,
                 database: identity,
-                rollback_also_failed: keep_both_errors,
+                rollback_also_failed: create_rollback_failure,
               ))
               use found <- try(
                 query("SELECT 2")
                 |> one(single(int), transaction_connection),
               )
               use <- lazy_guard(when: found <= 1, return: fn() {
-                insert(transaction_connection, "branch_rows", 0)
+                insert("branch_rows", 0, transaction_connection)
               })
-              insert(transaction_connection, "branch_rows", found)
+              insert("branch_rows", found, transaction_connection)
             })
 
           // Assert
@@ -667,7 +669,7 @@ pub fn tests() -> TestSuite {
                 rollback_also_failed: RollbackFailed,
               ))
               use _inserted <- try(
-                insert(transaction_connection, "run_error_rows", 1)
+                insert("run_error_rows", 1, transaction_connection)
                 |> map_error(map_cause(_, DatabaseFailed)),
               )
               Error(Invalid("too few rows", NotEnough(found: 1)))
@@ -689,22 +691,22 @@ pub fn tests() -> TestSuite {
               transaction(
                 held,
                 database: identity,
-                rollback_also_failed: keep_both_errors,
+                rollback_also_failed: create_rollback_failure,
               )
-              |> step(insert(_, "nested_failed_rows", 1))
+              |> step(insert("nested_failed_rows", 1, _))
               |> step(fn(transaction_connection) {
                 transaction(
                   transaction_connection,
                   database: identity,
-                  rollback_also_failed: keep_both_errors,
+                  rollback_also_failed: create_rollback_failure,
                 )
-                |> step(insert(_, "nested_failed_rows", 2))
+                |> step(insert("nested_failed_rows", 2, _))
                 |> step(divide_by_zero)
                 |> commit
                 |> Ok
               })
-              |> step_with(fn(transaction_connection, inner) {
-                insert(transaction_connection, "nested_failed_rows", 3)
+              |> add_dependent_step(fn(inner, transaction_connection) {
+                insert("nested_failed_rows", 3, transaction_connection)
                 |> replace(inner)
               })
               |> commit
@@ -730,23 +732,23 @@ pub fn tests() -> TestSuite {
                 transaction(
                   held,
                   database: identity,
-                  rollback_also_failed: keep_both_errors,
+                  rollback_also_failed: create_rollback_failure,
                 )
-                |> step(insert(_, "nested_kept_rows", 1))
+                |> step(insert("nested_kept_rows", 1, _))
                 |> step(fn(transaction_connection) {
                   transaction(
                     transaction_connection,
                     database: identity,
-                    rollback_also_failed: keep_both_errors,
+                    rollback_also_failed: create_rollback_failure,
                   )
-                  |> step(insert(_, "nested_kept_rows", 2))
+                  |> step(insert("nested_kept_rows", 2, _))
                   |> step(fn(inner_connection) {
                     transaction(
                       inner_connection,
                       database: identity,
-                      rollback_also_failed: keep_both_errors,
+                      rollback_also_failed: create_rollback_failure,
                     )
-                    |> step(insert(_, "nested_kept_rows", 3))
+                    |> step(insert("nested_kept_rows", 3, _))
                     |> commit
                   })
                   |> commit
@@ -773,16 +775,16 @@ pub fn tests() -> TestSuite {
                 transaction(
                   held,
                   database: identity,
-                  rollback_also_failed: keep_both_errors,
+                  rollback_also_failed: create_rollback_failure,
                 )
-                |> step(insert(_, "nested_swallowed_rows", 1))
+                |> step(insert("nested_swallowed_rows", 1, _))
                 |> step(fn(transaction_connection) {
                   transaction(
                     transaction_connection,
                     database: identity,
-                    rollback_also_failed: keep_both_errors,
+                    rollback_also_failed: create_rollback_failure,
                   )
-                  |> step(insert(_, "nested_swallowed_rows", 2))
+                  |> step(insert("nested_swallowed_rows", 2, _))
                   |> step(fn(inner_connection) {
                     divide_by_zero(inner_connection)
                     |> lazy_or(fn() { Ok(0) })
@@ -810,7 +812,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> run_on_pool(fn(connection) {
               transaction(
-                with_interceptor(connection, refuse_rollback()),
+                add_connection_interceptor(connection, using: refuse_rollback()),
                 database: DatabaseFailed,
                 rollback_also_failed: RollbackFailed,
               )
@@ -847,7 +849,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> run_on_pool(fn(connection) {
               use _transaction_connection <- run_transaction(transaction(
-                with_interceptor(connection, refuse_rollback()),
+                add_connection_interceptor(connection, using: refuse_rollback()),
                 database: DatabaseFailed,
                 rollback_also_failed: RollbackFailed,
               ))
@@ -879,9 +881,9 @@ pub fn tests() -> TestSuite {
             |> should
             |> run_on_pool(fn(connection) {
               transaction(
-                with_interceptor(connection, refuse_rollback()),
+                add_connection_interceptor(connection, using: refuse_rollback()),
                 database: identity,
-                rollback_also_failed: keep_both_errors,
+                rollback_also_failed: create_rollback_failure,
               )
               |> step(divide_by_zero)
               |> commit
@@ -909,12 +911,15 @@ pub fn tests() -> TestSuite {
                 use transaction_connection <- run_transaction(transaction(
                   connection,
                   database: identity,
-                  rollback_also_failed: keep_both_errors,
+                  rollback_also_failed: create_rollback_failure,
                 ))
                 transaction(
-                  with_interceptor(transaction_connection, refuse_rollback()),
+                  add_connection_interceptor(
+                    transaction_connection,
+                    using: refuse_rollback(),
+                  ),
                   database: identity,
-                  rollback_also_failed: keep_both_errors,
+                  rollback_also_failed: create_rollback_failure,
                 )
                 |> step(divide_by_zero)
                 |> commit
@@ -943,25 +948,25 @@ pub fn tests() -> TestSuite {
                 transaction(
                   connection,
                   database: identity,
-                  rollback_also_failed: keep_both_errors,
+                  rollback_also_failed: create_rollback_failure,
                 )
                 |> step(fn(transaction_connection) {
                   Ok([
                     transaction(
                       transaction_connection,
                       database: identity,
-                      rollback_also_failed: keep_both_errors,
+                      rollback_also_failed: create_rollback_failure,
                     )
                       |> isolation(Serializable)
-                      |> step(setting(_, "transaction_isolation"))
+                      |> step(setting("transaction_isolation", _))
                       |> commit,
                     transaction(
                       transaction_connection,
                       database: identity,
-                      rollback_also_failed: keep_both_errors,
+                      rollback_also_failed: create_rollback_failure,
                     )
-                      |> read_only
-                      |> step(setting(_, "transaction_read_only"))
+                      |> set_read_only
+                      |> step(setting("transaction_read_only", _))
                       |> commit,
                   ])
                 })
@@ -987,7 +992,7 @@ pub fn tests() -> TestSuite {
                 transaction(
                   connection,
                   database: identity,
-                  rollback_also_failed: keep_both_errors,
+                  rollback_also_failed: create_rollback_failure,
                 )
                 |> step(fn(transaction_connection) {
                   divide_by_zero(transaction_connection)
@@ -997,9 +1002,9 @@ pub fn tests() -> TestSuite {
                   transaction(
                     transaction_connection,
                     database: identity,
-                    rollback_also_failed: keep_both_errors,
+                    rollback_also_failed: create_rollback_failure,
                   )
-                  |> step(setting(_, "transaction_isolation"))
+                  |> step(setting("transaction_isolation", _))
                   |> commit
                   |> Ok
                 })
@@ -1087,7 +1092,7 @@ pub fn unit_tests() -> TestSuite {
         // Act
         let actual_value =
           config.default_config()
-          |> config.pool_size(0)
+          |> config.set_pool_size(0)
           |> start_pool
 
         // Assert
@@ -1102,7 +1107,7 @@ pub fn unit_tests() -> TestSuite {
     unit.group("the answer to COMMIT", [
       unit.it("COMMIT is a commit", fn() {
         // Act
-        let actual_value = commit_answer(["COMMIT"], None)
+        let actual_value = handle_commit_answer(["COMMIT"], None)
 
         // Assert
         actual_value
@@ -1116,7 +1121,7 @@ pub fn unit_tests() -> TestSuite {
         fn() {
           // Act
           let actual_value =
-            commit_answer(
+            handle_commit_answer(
               ["ROLLBACK"],
               Some(report_to_server_error(division_by_zero())),
             )
@@ -1132,7 +1137,7 @@ pub fn unit_tests() -> TestSuite {
       ),
       unit.it("ROLLBACK with no report is CommitRolledBack with no cause", fn() {
         // Act
-        let actual_value = commit_answer(["ROLLBACK"], None)
+        let actual_value = handle_commit_answer(["ROLLBACK"], None)
 
         // Assert
         actual_value
@@ -1144,7 +1149,7 @@ pub fn unit_tests() -> TestSuite {
       }),
       unit.it("other tags are UnexpectedCommitAnswer", fn() {
         // Act
-        let actual_value = commit_answer(["COMMIT", "COMMIT"], None)
+        let actual_value = handle_commit_answer(["COMMIT", "COMMIT"], None)
 
         // Assert
         actual_value
@@ -1163,9 +1168,9 @@ pub fn unit_tests() -> TestSuite {
           config.default_config()
           |> config.host("localhost")
           |> config.port(5449)
-          |> config.pool_size(1)
-          |> config.checkout_timeout(300)
-          |> config.query_timeout(config.TimeoutAfter(milliseconds: 1000))
+          |> config.set_pool_size(1)
+          |> config.set_checkout_timeout(300)
+          |> config.set_query_timeout(config.TimeoutAfter(milliseconds: 1000))
 
         // Act
         let actual_value =

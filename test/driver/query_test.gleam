@@ -15,11 +15,11 @@ import dream_postgres/internal/driver/message.{
   RowDescription, Statement, Sync, TextFormat,
 }
 import dream_postgres/internal/driver/query/extended_query.{
-  start_prepare, start_prepare_and_run, start_prepare_closing, start_run,
-  step_prepare, step_prepare_and_run, step_run,
+  handle_prepare_and_run, handle_prepare_step, handle_run, start_prepare,
+  start_prepare_and_run, start_prepare_closing, start_run,
 }
 import dream_postgres/internal/driver/query/simple_query.{
-  start_simple_query, step_simple_query,
+  handle_simple_query, start_simple_query,
 }
 import dream_postgres/internal/driver/query/step.{
   type UnexpectedMessage, AwaitingBindComplete, AwaitingCloseComplete,
@@ -28,7 +28,7 @@ import dream_postgres/internal/driver/query/step.{
   AwaitingStatementColumns, AwaitingStatementResult, ConnectionEnded,
   CopyNotSupported, Finished, Notice, Notification, Outcome, ParameterChanged,
   ReadingCopyOut, ReadingExecuteRows, ReadingSimpleQueryRows, ServerError,
-  SimpleQueryFailure, StatementResult, UnexpectedMessage, failure_report,
+  SimpleQueryFailure, StatementResult, UnexpectedMessage, create_failure_report,
 }
 import dream_postgres/raw.{
   type ColumnDescription, Binary, ColumnDescription, CommandResult, Null,
@@ -151,7 +151,7 @@ fn prepare_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_prepare)
+        |> extract_query_feed(start.state, handle_prepare_step)
 
       // Assert
       actual_value
@@ -173,7 +173,7 @@ fn prepare_tests() {
       let start = start_prepare_closing(["s1"], "s2", "SELECT 1", [])
 
       // Act
-      let step = step_prepare(start.state, ParseComplete)
+      let step = handle_prepare_step(start.state, ParseComplete)
 
       // Assert
       step
@@ -203,7 +203,7 @@ fn prepare_tests() {
       let start = start_prepare("s1", "SELECT 1", [])
 
       // Act
-      let step = step_prepare(start.state, ParseComplete)
+      let step = handle_prepare_step(start.state, ParseComplete)
 
       // Assert
       step
@@ -232,7 +232,7 @@ fn prepare_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_prepare)
+        |> extract_query_feed(start.state, handle_prepare_step)
 
       // Assert
       actual_value
@@ -271,7 +271,7 @@ fn prepare_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_prepare)
+        |> extract_query_feed(start.state, handle_prepare_step)
 
       // Assert
       actual_value
@@ -307,7 +307,7 @@ fn prepare_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_prepare)
+        |> extract_query_feed(start.state, handle_prepare_step)
 
       // Assert
       actual_value
@@ -359,7 +359,7 @@ fn run_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_run)
+        |> extract_query_feed(start.state, handle_run)
 
       // Assert
       actual_value
@@ -397,7 +397,7 @@ fn run_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_run)
+        |> extract_query_feed(start.state, handle_run)
 
       // Assert
       actual_value
@@ -432,7 +432,7 @@ fn run_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_run)
+        |> extract_query_feed(start.state, handle_run)
 
       // Assert
       actual_value
@@ -462,7 +462,7 @@ fn run_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_run)
+        |> extract_query_feed(start.state, handle_run)
 
       // Assert
       actual_value
@@ -530,7 +530,7 @@ fn prepare_and_run_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_prepare_and_run)
+        |> extract_query_feed(start.state, handle_prepare_and_run)
 
       // Assert
       actual_value
@@ -569,7 +569,7 @@ fn prepare_and_run_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_prepare_and_run)
+        |> extract_query_feed(start.state, handle_prepare_and_run)
 
       // Assert
       actual_value
@@ -626,7 +626,7 @@ fn simple_query_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_simple_query)
+        |> extract_query_feed(start.state, handle_simple_query)
 
       // Assert
       actual_value
@@ -669,7 +669,7 @@ fn simple_query_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_simple_query)
+        |> extract_query_feed(start.state, handle_simple_query)
 
       // Assert
       actual_value
@@ -696,7 +696,7 @@ fn simple_query_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_simple_query)
+        |> extract_query_feed(start.state, handle_simple_query)
 
       // Assert
       actual_value
@@ -747,7 +747,7 @@ fn simple_query_tests() {
 
       // Assert
       actual_value
-      |> extract_query_feed(start.state, step_simple_query)
+      |> extract_query_feed(start.state, handle_simple_query)
       |> extract_last_step
       |> be_ok
       |> be_equal(
@@ -800,7 +800,7 @@ fn server_error_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_prepare)
+        |> extract_query_feed(start.state, handle_prepare_step)
 
       // Assert
       actual_value
@@ -832,7 +832,7 @@ fn server_error_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_prepare)
+        |> extract_query_feed(start.state, handle_prepare_step)
 
       // Assert
       actual_value
@@ -862,7 +862,7 @@ fn server_error_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_run)
+        |> extract_query_feed(start.state, handle_run)
 
       // Assert
       actual_value
@@ -896,7 +896,7 @@ fn server_error_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_simple_query)
+        |> extract_query_feed(start.state, handle_simple_query)
 
       // Assert
       actual_value
@@ -944,7 +944,7 @@ fn server_error_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_run)
+        |> extract_query_feed(start.state, handle_run)
 
       // Assert
       actual_value
@@ -966,7 +966,7 @@ fn server_error_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_simple_query)
+        |> extract_query_feed(start.state, handle_simple_query)
 
       // Assert
       actual_value
@@ -977,7 +977,7 @@ fn server_error_tests() {
     }),
     it("gives the report of a server error", fn() {
       // Act
-      let found = failure_report(ServerError(unique_violation()))
+      let found = create_failure_report(ServerError(unique_violation()))
 
       // Assert
       found
@@ -988,7 +988,7 @@ fn server_error_tests() {
     }),
     it("gives no report for a COPY that ended without an error", fn() {
       // Act
-      let found = failure_report(CopyNotSupported(None))
+      let found = create_failure_report(CopyNotSupported(None))
 
       // Assert
       found
@@ -1017,7 +1017,7 @@ fn copy_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_run)
+        |> extract_query_feed(start.state, handle_run)
 
       // Assert
       actual_value
@@ -1041,7 +1041,7 @@ fn copy_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_run)
+        |> extract_query_feed(start.state, handle_run)
 
       // Assert
       actual_value
@@ -1078,7 +1078,7 @@ fn copy_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_prepare_and_run)
+        |> extract_query_feed(start.state, handle_prepare_and_run)
 
       // Assert
       actual_value
@@ -1109,7 +1109,7 @@ fn copy_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_run)
+        |> extract_query_feed(start.state, handle_run)
 
       // Assert
       actual_value
@@ -1135,7 +1135,7 @@ fn copy_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_run)
+        |> extract_query_feed(start.state, handle_run)
 
       // Assert
       actual_value
@@ -1156,7 +1156,7 @@ fn copy_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_simple_query)
+        |> extract_query_feed(start.state, handle_simple_query)
 
       // Assert
       actual_value
@@ -1173,7 +1173,7 @@ fn copy_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_simple_query)
+        |> extract_query_feed(start.state, handle_simple_query)
 
       // Assert
       actual_value
@@ -1199,7 +1199,7 @@ fn copy_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_simple_query)
+        |> extract_query_feed(start.state, handle_simple_query)
 
       // Assert
       actual_value
@@ -1253,7 +1253,7 @@ fn asynchronous_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_prepare)
+        |> extract_query_feed(start.state, handle_prepare_step)
 
       // Assert
       actual_value
@@ -1288,7 +1288,7 @@ fn asynchronous_tests() {
       let actual_value =
         messages
         |> should
-        |> extract_query_feed(start.state, step_run)
+        |> extract_query_feed(start.state, handle_run)
 
       // Assert
       actual_value
@@ -1338,7 +1338,7 @@ fn count_test(test_case: CountCase) {
     let actual_value =
       messages
       |> should
-      |> extract_query_feed(start.state, step_run)
+      |> extract_query_feed(start.state, handle_run)
 
     // Assert
     actual_value
@@ -1376,7 +1376,7 @@ fn prepare_unexpected_test(
     let actual_value =
       messages
       |> should
-      |> extract_query_feed(start.state, step_prepare)
+      |> extract_query_feed(start.state, handle_prepare_step)
 
     // Assert
     actual_value
@@ -1401,7 +1401,7 @@ fn run_unexpected_test(
     let actual_value =
       messages
       |> should
-      |> extract_query_feed(start.state, step_run)
+      |> extract_query_feed(start.state, handle_run)
 
     // Assert
     actual_value
@@ -1425,7 +1425,7 @@ fn prepare_and_run_unexpected_test(
     let actual_value =
       messages
       |> should
-      |> extract_query_feed(start.state, step_prepare_and_run)
+      |> extract_query_feed(start.state, handle_prepare_and_run)
 
     // Assert
     actual_value
@@ -1449,7 +1449,7 @@ fn simple_query_unexpected_test(
     let actual_value =
       messages
       |> should
-      |> extract_query_feed(start.state, step_simple_query)
+      |> extract_query_feed(start.state, handle_simple_query)
 
     // Assert
     actual_value

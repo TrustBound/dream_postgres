@@ -3,7 +3,7 @@
 //// documentation ("Message Formats"), and each value that a layout cannot
 //// hold.
 
-import dream_postgres/internal/driver/encode.{encode, length_field}
+import dream_postgres/internal/driver/encode.{encode, serialize_length_field}
 import dream_postgres/internal/driver/message.{
   type EncodeError, type FrontendMessage, BinaryFormat, Bind, CancelRequest,
   Close, CopyData, CopyDone, CopyFail, Describe, Execute, Flush, FunctionCall,
@@ -265,7 +265,7 @@ fn length_field_tests() {
   [
     it("writes the largest length, 2147483647", fn() {
       // Act
-      let bytes = length_field(2_147_483_647)
+      let bytes = serialize_length_field(2_147_483_647)
 
       // Assert
       bytes
@@ -276,7 +276,7 @@ fn length_field_tests() {
     }),
     it("refuses one more than the largest length", fn() {
       // Act
-      let bytes = length_field(2_147_483_648)
+      let bytes = serialize_length_field(2_147_483_648)
 
       // Assert
       bytes

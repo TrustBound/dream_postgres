@@ -1,6 +1,6 @@
 //// Decodes each cut of one backend message, and keeps the wrong answers.
 
-import dream_postgres/internal/driver/decode.{decode_backend}
+import dream_postgres/internal/driver/decode.{deserialize_backend}
 import dream_postgres/internal/driver/message.{
   type BackendMessage, type DecodeStep, type ProtocolError, NeedMoreBytes,
 }
@@ -47,7 +47,7 @@ fn cut_answer(
   length: Int,
 ) -> #(Int, Result(DecodeStep(BackendMessage(String)), ProtocolError)) {
   let cut = slice(bytes, 0, length) |> unwrap(<<>>)
-  #(length, decode_backend(cut, utf8_text()))
+  #(length, deserialize_backend(cut, utf8_text()))
 }
 
 fn is_not_need_more_bytes(

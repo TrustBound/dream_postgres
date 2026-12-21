@@ -7,9 +7,10 @@ import dream_postgres/config.{
   CheckAuthorityAndHost, ConnectFailed, Connected, Disconnected, Free, Held,
   NoCertificateCheck, NoStatementCache, Reconnected, Refused, Replacing,
   Returned, Stopping, SystemAuthorities, TlsOff, TlsPreferred, TlsRequired,
-  Waiting, cancel_timeout, checkout_timeout, connect_timeout, default_config,
-  health_check_interval, pool_events, pool_size, port, reconnect_delays,
-  return_rollback_timeout, setup_timeout, statement_cache, tls,
+  Waiting, default_config, port, set_cancel_timeout, set_checkout_timeout,
+  set_connect_timeout, set_health_check_interval, set_pool_events, set_pool_size,
+  set_reconnect_delays, set_return_rollback_timeout, set_setup_timeout,
+  set_statement_cache, tls,
 }
 import dream_postgres/error.{
   ClientEncodingChanged, InvalidCancelTimeout, InvalidCheckoutTimeout,
@@ -30,8 +31,8 @@ import dream_postgres/internal/driver/transport.{
   DirectNegotiation, NoTls, PostgresNegotiation, PreferTls, RequireTls,
 }
 import dream_postgres/pool.{
-  create_pool_name, named_connection, start_pool, stop_pool, supervised_pool,
-  with_connection,
+  create_named_connection, create_pool_child, create_pool_name,
+  run_with_connection, start_pool, stop_pool,
 }
 import dream_postgres/query.{all, one, query, run_sql}
 import dream_postgres/row.{single}
@@ -115,7 +116,7 @@ fn time_setting_tests() {
       // Act
       let actual_value =
         default_config()
-        |> connect_timeout(3000)
+        |> set_connect_timeout(3000)
         |> should
         |> extract_driver_times()
 
@@ -128,7 +129,7 @@ fn time_setting_tests() {
       // Act
       let actual_value =
         default_config()
-        |> setup_timeout(15_000)
+        |> set_setup_timeout(15_000)
         |> should
         |> extract_driver_times()
 
@@ -141,7 +142,7 @@ fn time_setting_tests() {
       // Act
       let actual_value =
         default_config()
-        |> cancel_timeout(1000)
+        |> set_cancel_timeout(1000)
         |> should
         |> extract_driver_times()
 
@@ -154,7 +155,7 @@ fn time_setting_tests() {
       // Act
       let actual_value =
         default_config()
-        |> health_check_interval(60_000)
+        |> set_health_check_interval(60_000)
         |> should
         |> extract_driver_times()
 
@@ -167,7 +168,7 @@ fn time_setting_tests() {
       // Act
       let actual_value =
         default_config()
-        |> return_rollback_timeout(7000)
+        |> set_return_rollback_timeout(7000)
         |> should
         |> extract_driver_times()
 
@@ -179,7 +180,7 @@ fn time_setting_tests() {
     it("a checkout timeout below 1 stops the pool from starting", fn() {
       // Act
       let actual_value =
-        checkout_timeout(default_config(), 0)
+        set_checkout_timeout(default_config(), 0)
         |> start_pool
 
       // Assert
@@ -196,8 +197,8 @@ fn time_setting_tests() {
       fn() {
         // Act
         let actual_value =
-          checkout_timeout(default_config(), -5)
-          |> supervised_pool(name: create_pool_name("refused_time_setting"))
+          set_checkout_timeout(default_config(), -5)
+          |> create_pool_child(name: create_pool_name("refused_time_setting"))
 
         // Assert
         actual_value
@@ -212,7 +213,7 @@ fn time_setting_tests() {
     it("a first reconnect delay of 0 stops the pool from starting", fn() {
       // Act
       let actual_value =
-        reconnect_delays(
+        set_reconnect_delays(
           default_config(),
           first_delay_milliseconds: 0,
           longest_delay_milliseconds: 10_000,
@@ -233,12 +234,12 @@ fn time_setting_tests() {
       fn() {
         // Act
         let actual_value =
-          reconnect_delays(
+          set_reconnect_delays(
             default_config(),
             first_delay_milliseconds: -5,
             longest_delay_milliseconds: 10_000,
           )
-          |> supervised_pool(name: create_pool_name("refused_time_setting"))
+          |> create_pool_child(name: create_pool_name("refused_time_setting"))
 
         // Assert
         actual_value
@@ -255,7 +256,7 @@ fn time_setting_tests() {
       fn() {
         // Act
         let actual_value =
-          reconnect_delays(
+          set_reconnect_delays(
             default_config(),
             first_delay_milliseconds: 500,
             longest_delay_milliseconds: 100,
@@ -275,7 +276,7 @@ fn time_setting_tests() {
     it("a statement cache limit of 0 stops the pool from starting", fn() {
       // Act
       let actual_value =
-        statement_cache(default_config(), CacheStatements(0))
+        set_statement_cache(default_config(), CacheStatements(0))
         |> start_pool
 
       // Assert
@@ -292,8 +293,8 @@ fn time_setting_tests() {
       fn() {
         // Act
         let actual_value =
-          statement_cache(default_config(), CacheStatements(-3))
-          |> supervised_pool(name: create_pool_name("refused_time_setting"))
+          set_statement_cache(default_config(), CacheStatements(-3))
+          |> create_pool_child(name: create_pool_name("refused_time_setting"))
 
         // Assert
         actual_value
@@ -308,7 +309,7 @@ fn time_setting_tests() {
     it("a connect timeout below 1 stops the pool from starting", fn() {
       // Act
       let actual_value =
-        connect_timeout(default_config(), 0)
+        set_connect_timeout(default_config(), 0)
         |> start_pool
 
       // Assert
@@ -325,8 +326,8 @@ fn time_setting_tests() {
       fn() {
         // Act
         let actual_value =
-          connect_timeout(default_config(), 0)
-          |> supervised_pool(name: create_pool_name("refused_time_setting"))
+          set_connect_timeout(default_config(), 0)
+          |> create_pool_child(name: create_pool_name("refused_time_setting"))
 
         // Assert
         actual_value
@@ -341,7 +342,7 @@ fn time_setting_tests() {
     it("a setup timeout below 1 stops the pool from starting", fn() {
       // Act
       let actual_value =
-        setup_timeout(default_config(), 0)
+        set_setup_timeout(default_config(), 0)
         |> start_pool
 
       // Assert
@@ -356,8 +357,8 @@ fn time_setting_tests() {
     it("a setup timeout below 1 stops the supervised pool from starting", fn() {
       // Act
       let actual_value =
-        setup_timeout(default_config(), 0)
-        |> supervised_pool(name: create_pool_name("refused_time_setting"))
+        set_setup_timeout(default_config(), 0)
+        |> create_pool_child(name: create_pool_name("refused_time_setting"))
 
       // Assert
       actual_value
@@ -371,7 +372,7 @@ fn time_setting_tests() {
     it("a cancel timeout below 1 stops the pool from starting", fn() {
       // Act
       let actual_value =
-        cancel_timeout(default_config(), -5)
+        set_cancel_timeout(default_config(), -5)
         |> start_pool
 
       // Assert
@@ -386,8 +387,8 @@ fn time_setting_tests() {
     it("a cancel timeout below 1 stops the supervised pool from starting", fn() {
       // Act
       let actual_value =
-        cancel_timeout(default_config(), -5)
-        |> supervised_pool(name: create_pool_name("refused_time_setting"))
+        set_cancel_timeout(default_config(), -5)
+        |> create_pool_child(name: create_pool_name("refused_time_setting"))
 
       // Assert
       actual_value
@@ -401,7 +402,7 @@ fn time_setting_tests() {
     it("a health check interval below 1 stops the pool from starting", fn() {
       // Act
       let actual_value =
-        health_check_interval(default_config(), 0)
+        set_health_check_interval(default_config(), 0)
         |> start_pool
 
       // Assert
@@ -418,8 +419,8 @@ fn time_setting_tests() {
       fn() {
         // Act
         let actual_value =
-          health_check_interval(default_config(), 0)
-          |> supervised_pool(name: create_pool_name("refused_time_setting"))
+          set_health_check_interval(default_config(), 0)
+          |> create_pool_child(name: create_pool_name("refused_time_setting"))
 
         // Assert
         actual_value
@@ -434,7 +435,7 @@ fn time_setting_tests() {
     it("a return rollback timeout below 1 stops the pool from starting", fn() {
       // Act
       let actual_value =
-        return_rollback_timeout(default_config(), 0)
+        set_return_rollback_timeout(default_config(), 0)
         |> start_pool
 
       // Assert
@@ -451,8 +452,8 @@ fn time_setting_tests() {
       fn() {
         // Act
         let actual_value =
-          return_rollback_timeout(default_config(), 0)
-          |> supervised_pool(name: create_pool_name("refused_time_setting"))
+          set_return_rollback_timeout(default_config(), 0)
+          |> create_pool_child(name: create_pool_name("refused_time_setting"))
 
         // Assert
         actual_value
@@ -784,7 +785,7 @@ fn tls_tests() {
       let actual_value =
         config.default_config()
         |> port(server_without_tls)
-        |> pool_size(1)
+        |> set_pool_size(1)
         |> should
         |> run_on_started_pool(fn(connection) {
           query("SELECT 1") |> all(single(int), connection)
@@ -807,10 +808,10 @@ fn statement_cache_tests() {
       // Act
       let actual_value =
         server_pools.config(first_driver_server.port)
-        |> config.statement_cache(NoStatementCache)
+        |> config.set_statement_cache(NoStatementCache)
         |> should
         |> run_on_started_pool(fn(connection) {
-          with_connection(connection, fn(held) {
+          run_with_connection(connection, run: fn(held) {
             use _rows <- try(query("SELECT 1") |> all(single(int), held))
             query("SELECT count(*)::int FROM pg_prepared_statements")
             |> one(single(int), held)
@@ -858,11 +859,11 @@ fn notice_tests() {
         // Act
         let actual_value =
           server_pools.config(first_driver_server.port)
-          |> pool_size(1)
+          |> set_pool_size(1)
           |> config.notices(notices)
           |> should
           |> run_on_started_pool(fn(connection) {
-            with_connection(connection, fn(held) {
+            run_with_connection(connection, run: fn(held) {
               use _ <- try(run_sql(print_query_trees, held))
               run_sql(query_with_a_cut_tree, held)
             })
@@ -885,7 +886,7 @@ fn client_encoding_tests() {
       // Act
       let actual_value =
         server_pools.config(first_driver_server.port)
-        |> pool_size(1)
+        |> set_pool_size(1)
         |> should
         |> run_on_started_pool(fn(connection) {
           run_sql("SET client_encoding = 'LATIN1'", connection)
@@ -921,8 +922,8 @@ fn pool_event_tests() {
       // Act
       let actual_value =
         server_pools.config(first_driver_server.port)
-        |> pool_size(1)
-        |> pool_events(events)
+        |> set_pool_size(1)
+        |> set_pool_events(events)
         |> should
         |> run_on_started_pool(fn(connection) {
           query("SELECT 1") |> all(single(int), connection)
@@ -941,8 +942,8 @@ fn pool_event_tests() {
       // Act
       let actual_value =
         server_pools.config(first_driver_server.port)
-        |> pool_size(1)
-        |> pool_events(events)
+        |> set_pool_size(1)
+        |> set_pool_events(events)
         |> should
         |> run_on_started_pool(fn(connection) {
           query("SELECT 1") |> all(single(int), connection)
@@ -961,8 +962,8 @@ fn pool_event_tests() {
       // Act
       let actual_value =
         server_pools.config(first_driver_server.port)
-        |> pool_size(1)
-        |> pool_events(events)
+        |> set_pool_size(1)
+        |> set_pool_events(events)
         |> should
         |> run_on_started_pool(fn(connection) {
           query("SELECT 1") |> all(single(int), connection)
@@ -981,8 +982,8 @@ fn pool_event_tests() {
       // Act
       let actual_value =
         server_pools.config(first_driver_server.port)
-        |> pool_size(1)
-        |> pool_events(events)
+        |> set_pool_size(1)
+        |> set_pool_events(events)
         |> should
         |> run_on_started_pool(fn(connection) {
           query("SELECT 1") |> all(single(int), connection)
@@ -998,7 +999,7 @@ fn pool_event_tests() {
       // Act
       let actual_value =
         server_pools.config(first_driver_server.port)
-        |> pool_size(1)
+        |> set_pool_size(1)
         |> should
         |> run_on_started_pool(stop_pool)
 
@@ -1015,11 +1016,11 @@ fn pool_event_tests() {
       // Act
       let actual_value =
         server_pools.config(first_driver_server.port)
-        |> pool_size(1)
-        |> pool_events(events)
+        |> set_pool_size(1)
+        |> set_pool_events(events)
         |> should
         |> run_on_supervised_pool(name, fn(_supervisor) {
-          all(query("SELECT 1"), single(int), named_connection(name))
+          all(query("SELECT 1"), single(int), create_named_connection(name))
         })
 
       // Assert

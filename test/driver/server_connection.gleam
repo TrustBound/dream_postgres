@@ -32,7 +32,7 @@ import dream_postgres/internal/driver/connection/settings.{
 import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
 import dream_postgres/internal/driver/connection/statement.{statement}
 import dream_postgres/internal/driver/connection/status.{
-  server_parameter, transaction_status,
+  get_server_parameter, get_transaction_status,
 }
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/login.{ServerRejectedLogin}
@@ -195,7 +195,7 @@ pub fn password_function_config(
   login_settings_config(
     port,
     servers.database,
-    login_config.password_function(fn() { servers.password }),
+    login_config.get_password_function(fn() { servers.password }),
     [],
   )
 }
@@ -350,10 +350,10 @@ pub fn stop_connection(connection: Connection(String)) -> Result(Nil, String) {
 /// Runs `sql` on the connection, for a step that prepares the state of a
 /// test.
 pub fn run_control_simple_query(
-  connection: Connection(String),
   sql: String,
+  connection: Connection(String),
 ) -> Result(Nil, String) {
-  run_simple_query(connection, statement(sql), Within(5000))
+  run_simple_query(statement(sql), Within(5000), connection)
   |> replace(Nil)
   |> map_error(fn(error) { "could not run " <> sql <> ": " <> inspect(error) })
 }
@@ -402,8 +402,8 @@ pub fn start_test_configured(
 /// A `before_each` hook that starts a connection to `server` with the
 /// statement caching `caching` for the test.
 pub fn start_test_caching(
-  server: Server,
   caching: StatementCaching,
+  server: Server,
 ) -> fn(Connection(String)) -> Result(Connection(String), String) {
   start_test_configured(
     connection_config(server.port) |> map(caching_config(_, caching)),
@@ -422,7 +422,7 @@ pub fn setup_step(
 pub fn run_setup_simple_query(
   sql: String,
 ) -> fn(Connection(String)) -> Result(Connection(String), String) {
-  setup_step(run_control_simple_query(_, sql))
+  setup_step(run_control_simple_query(sql, _))
 }
 
 /// A hook that runs the statement `sql` with no parameters, which must
@@ -431,7 +431,7 @@ pub fn run_setup_statement(
   sql: String,
 ) -> fn(Connection(String)) -> Result(Connection(String), String) {
   setup_step(fn(connection) {
-    run(connection, statement(sql), [], [], Within(5000))
+    run(statement(sql), [], [], Within(5000), connection)
     |> map_error(fn(error) { "could not run " <> sql <> ": " <> inspect(error) })
   })
 }
@@ -442,7 +442,7 @@ pub fn run_failing_simple_query(
   sql: String,
 ) -> fn(Connection(String)) -> Result(Connection(String), String) {
   fn(connection) {
-    run_simple_query(connection, statement(sql), Within(5000))
+    run_simple_query(statement(sql), Within(5000), connection)
     |> require_failure(connection, sql)
   }
 }
@@ -463,7 +463,7 @@ pub fn run_failing_statement_within(
   deadline: Int,
 ) -> fn(Connection(String)) -> Result(Connection(String), String) {
   fn(connection) {
-    run(connection, statement(sql), [], [], Within(deadline))
+    run(statement(sql), [], [], Within(deadline), connection)
     |> require_failure(connection, sql)
   }
 }
@@ -475,7 +475,7 @@ pub fn run_failing_statement_with_parameters(
   parameters: List(Cell),
 ) -> fn(Connection(String)) -> Result(Connection(String), String) {
   fn(connection) {
-    run(connection, statement(sql), parameters, [], Within(5000))
+    run(statement(sql), parameters, [], Within(5000), connection)
     |> require_failure(connection, sql)
   }
 }
@@ -497,41 +497,41 @@ pub fn require_failure(
 /// Starts a connection to `server` through a new proxy, with a first
 /// reconnect delay of `first_delay` milliseconds, and a control connection.
 pub fn start_proxied(
-  server: Server,
   first_delay: Int,
+  server: Server,
 ) -> Result(ProxiedConnection, String) {
   start_proxied_with_caching(
-    server,
     first_delay,
     CacheStatements(default_limit),
+    server,
   )
 }
 
 /// Starts a connection to `server` through a new proxy, as `start_proxied`
 /// does, with the statement caching `caching`.
 pub fn start_proxied_with_caching(
-  server: Server,
   first_delay: Int,
   caching: StatementCaching,
+  server: Server,
 ) -> Result(ProxiedConnection, String) {
-  start_proxied_configured(server, first_delay, caching_config(_, caching))
+  start_proxied_configured(first_delay, server, run: caching_config(_, caching))
 }
 
 /// Starts a connection to `server` through a new proxy, as `start_proxied`
 /// does, with the TLS setting `tls` between the connection and the proxy.
 pub fn start_proxied_with_tls(
-  server: Server,
   first_delay: Int,
   tls: Tls,
+  server: Server,
 ) -> Result(ProxiedConnection, String) {
-  start_proxied_configured(server, first_delay, tls_config(_, tls))
+  start_proxied_configured(first_delay, server, run: tls_config(_, tls))
 }
 
 /// Stops the connection and gives `error`: for a setup that fails after it
 /// started the connection.
 pub fn stop_after_error(
-  connection: Connection(String),
   error: String,
+  connection: Connection(String),
 ) -> String {
   stop(connection)
   error
@@ -547,41 +547,41 @@ pub fn stop_proxied(proxied: ProxiedConnection) -> Result(Nil, String) {
 /// one for the tree, which gives the context its first value.
 /// `start_test_proxied` gives each test its own.
 pub fn proxied_setup(
-  server: Server,
   first_delay: Int,
+  server: Server,
 ) -> Context(ProxiedConnection) {
   context.setup(
-    setup: fn() { start_proxied(server, first_delay) },
+    setup: fn() { start_proxied(first_delay, server) },
     teardown: stop_proxied,
   )
 }
 
 /// A `before_each` hook that starts a proxied connection for the test.
 pub fn start_test_proxied(
-  server: Server,
   first_delay: Int,
+  server: Server,
 ) -> fn(ProxiedConnection) -> Result(ProxiedConnection, String) {
-  fn(_tree_proxied) { start_proxied(server, first_delay) }
+  fn(_tree_proxied) { start_proxied(first_delay, server) }
 }
 
 /// A `before_each` hook that starts a proxied connection with the statement
 /// caching `caching` for the test.
 pub fn start_test_proxied_with_caching(
-  server: Server,
   first_delay: Int,
   caching: StatementCaching,
+  server: Server,
 ) -> fn(ProxiedConnection) -> Result(ProxiedConnection, String) {
-  fn(_tree_proxied) { start_proxied_with_caching(server, first_delay, caching) }
+  fn(_tree_proxied) { start_proxied_with_caching(first_delay, caching, server) }
 }
 
 /// A `before_each` hook that starts a proxied connection with the TLS
 /// setting `tls` for the test.
 pub fn start_test_proxied_with_tls(
-  server: Server,
   first_delay: Int,
   tls: Tls,
+  server: Server,
 ) -> fn(ProxiedConnection) -> Result(ProxiedConnection, String) {
-  fn(_tree_proxied) { start_proxied_with_tls(server, first_delay, tls) }
+  fn(_tree_proxied) { start_proxied_with_tls(first_delay, tls, server) }
 }
 
 /// A hook that runs the simple query `sql` on the proxied connection, which must
@@ -590,7 +590,7 @@ pub fn run_proxied_setup_simple_query(
   sql: String,
 ) -> fn(ProxiedConnection) -> Result(ProxiedConnection, String) {
   setup_step(fn(proxied: ProxiedConnection) {
-    run_control_simple_query(proxied.connection, sql)
+    run_control_simple_query(sql, proxied.connection)
   })
 }
 
@@ -626,12 +626,12 @@ pub fn wait_for_proxied_reconnect(
 /// ])
 /// ```
 pub fn proxied_act_setup(
-  server: Server,
   first_delay: Int,
-  act: fn(ProxiedConnection) -> Result(outcome, String),
+  server: Server,
+  run act: fn(ProxiedConnection) -> Result(outcome, String),
 ) -> Context(ProxiedOutcome(outcome)) {
   context.setup(
-    setup: fn() { start_proxied(server, first_delay) |> try(run_act(_, act)) },
+    setup: fn() { start_proxied(first_delay, server) |> try(run_act(_, act)) },
     teardown: stop_proxied_outcome,
   )
 }
@@ -641,7 +641,7 @@ pub fn proxied_act_setup(
 pub fn hold_advisory_lock(
   proxied: ProxiedConnection,
 ) -> Result(ProxiedConnection, String) {
-  run_control_simple_query(proxied.control, advisory_lock_sql(proxied.lock_key))
+  run_control_simple_query(advisory_lock_sql(proxied.lock_key), proxied.control)
   |> replace(proxied)
 }
 
@@ -651,8 +651,8 @@ pub fn release_advisory_lock(
   proxied: ProxiedConnection,
 ) -> Result(Nil, String) {
   run_control_simple_query(
-    proxied.control,
     "SELECT pg_advisory_unlock(" <> to_string(proxied.lock_key) <> ")",
+    proxied.control,
   )
 }
 
@@ -663,9 +663,9 @@ pub fn lock_request(
 ) -> fn() -> Result(List(Outcome(String)), SimpleQueryError(String)) {
   fn() {
     run_simple_query(
-      proxied.connection,
       statement(advisory_lock_sql(proxied.lock_key)),
       Within(5000),
+      proxied.connection,
     )
   }
 }
@@ -676,7 +676,7 @@ pub fn run_control_setup_simple_query(
   sql: String,
 ) -> fn(ProxiedConnection) -> Result(ProxiedConnection, String) {
   setup_step(fn(proxied: ProxiedConnection) {
-    run_control_simple_query(proxied.control, sql)
+    run_control_simple_query(sql, proxied.control)
   })
 }
 
@@ -691,7 +691,7 @@ pub fn terminate_session(
   proxied: ProxiedConnection,
 ) -> Result(ProxiedConnection, String) {
   use pid <- try(backend_pid(proxied.connection))
-  use _terminated <- try(terminate_backend(proxied.control, pid))
+  use _terminated <- try(terminate_backend(pid, proxied.control))
   wait_for_event(proxied)
 }
 
@@ -715,7 +715,7 @@ pub fn inject_and_wait_for_parameter(
 ) -> fn(ProxiedConnection) -> Result(ProxiedConnection, String) {
   fn(proxied: ProxiedConnection) {
     inject(proxied.proxy, bytes)
-    wait_for_parameter(proxied.connection, name, value) |> replace(proxied)
+    wait_for_parameter(name, value, proxied.connection) |> replace(proxied)
   }
 }
 
@@ -749,7 +749,7 @@ pub fn act_setup(
 /// ```
 pub fn connection_act_setup(
   server: Server,
-  act: fn(Connection(String)) -> Result(outcome, String),
+  run act: fn(Connection(String)) -> Result(outcome, String),
 ) -> Context(ActOutcome(Connection(String), outcome)) {
   act_setup(
     start: fn() { start_connection(server.port) },
@@ -763,7 +763,7 @@ pub fn connection_act_setup(
 /// of it waits 200 milliseconds past the deadline of its request.
 pub fn short_wait_act_setup(
   server: Server,
-  act: fn(Connection(String)) -> Result(outcome, String),
+  run act: fn(Connection(String)) -> Result(outcome, String),
 ) -> Context(ActOutcome(Connection(String), outcome)) {
   act_setup(
     start: fn() { start_short_wait(server) },
@@ -785,7 +785,7 @@ pub fn start_short_wait(server: Server) -> Result(Connection(String), String) {
 /// `BEGIN`, so the act runs inside a transaction.
 pub fn transaction_act_setup(
   server: Server,
-  act: fn(Connection(String)) -> Result(outcome, String),
+  run act: fn(Connection(String)) -> Result(outcome, String),
 ) -> Context(ActOutcome(Connection(String), outcome)) {
   act_setup(
     start: fn() { start_in_transaction(server) },
@@ -799,9 +799,9 @@ pub fn start_in_transaction(
   server: Server,
 ) -> Result(Connection(String), String) {
   use connection <- try(start_connection(server.port))
-  run_control_simple_query(connection, "BEGIN")
+  run_control_simple_query("BEGIN", connection)
   |> replace(connection)
-  |> map_error(stop_after_error(connection, _))
+  |> map_error(stop_after_error(_, connection))
 }
 
 /// Starts a connection to `server`, asks for its backend process ID, and
@@ -815,7 +815,7 @@ pub fn start_controlled(
     use control <- try(start_connection(server.port))
     Ok(ControlledConnection(connection:, backend_pid:, control:))
   }
-  |> map_error(stop_after_error(connection, _))
+  |> map_error(stop_after_error(_, connection))
 }
 
 /// Stops the connection and the control connection. A teardown for
@@ -850,7 +850,7 @@ pub fn run_controlled_setup_simple_query(
   sql: String,
 ) -> fn(ControlledConnection) -> Result(ControlledConnection, String) {
   setup_step(fn(controlled: ControlledConnection) {
-    run_control_simple_query(controlled.connection, sql)
+    run_control_simple_query(sql, controlled.connection)
   })
 }
 
@@ -858,7 +858,7 @@ pub fn run_controlled_setup_simple_query(
 /// `server`.
 pub fn controlled_act_setup(
   server: Server,
-  act: fn(ControlledConnection) -> Result(outcome, String),
+  run act: fn(ControlledConnection) -> Result(outcome, String),
 ) -> Context(ActOutcome(ControlledConnection, outcome)) {
   act_setup(
     start: fn() { start_controlled(server) },
@@ -903,36 +903,36 @@ pub fn next_event_after_refused_reconnects(
 
 /// The backend process ID of the connection, as text.
 pub fn backend_pid(connection: Connection(String)) -> Result(String, String) {
-  query_text(connection, "SELECT pg_backend_pid()::text")
+  query_text("SELECT pg_backend_pid()::text", connection)
 }
 
 /// The one text cell that `sql` gives on the connection.
 pub fn query_text(
-  connection: Connection(String),
   sql: String,
+  connection: Connection(String),
 ) -> Result(String, String) {
-  run_simple_query(connection, statement(sql), Within(5000))
+  run_simple_query(statement(sql), Within(5000), connection)
   |> single_text
 }
 
 /// The backend process ID of the session that waits for the advisory lock
 /// `key`, as text.
 pub fn lock_waiter_pid(
-  control: Connection(String),
   key: Int,
+  control: Connection(String),
 ) -> Result(String, String) {
-  query_text(control, lock_waiters(key, "pid::text"))
+  query_text(lock_waiters(key, "pid::text"), control)
 }
 
 /// Ends the backend of `pid` from the control connection. The server sends
 /// it the FATAL error 57P01, then closes its socket.
 pub fn terminate_backend(
-  control: Connection(String),
   pid: String,
+  control: Connection(String),
 ) -> Result(Nil, String) {
   run_control_simple_query(
-    control,
     "SELECT pg_terminate_backend(" <> pid <> ")",
+    control,
   )
 }
 
@@ -1001,60 +1001,60 @@ pub fn wait_for_reset(pid: Pid, attempts: Int) -> Result(Nil, String)
 /// Waits until the backend `pid` is idle. It asks the control connection
 /// again each time: no sleep.
 pub fn wait_for_idle_backend(
-  control: Connection(String),
   pid: String,
+  control: Connection(String),
 ) -> Result(Nil, String) {
   let sql = "SELECT state FROM pg_stat_activity WHERE pid = " <> pid
-  wait_for_text(control, sql, "idle", now_milliseconds() + 30_000)
+  wait_for_text(sql, "idle", now_milliseconds() + 30_000, control)
 }
 
 /// Waits until one session of the server waits for the advisory lock
 /// `key`. It asks the control connection again each time: no sleep.
 pub fn wait_for_lock_waiter(
-  control: Connection(String),
   key: Int,
+  control: Connection(String),
 ) -> Result(Nil, String) {
   wait_for_one(
-    control,
     lock_waiters(key, "count(*)::text"),
     now_milliseconds() + 5000,
+    control,
   )
 }
 
 /// Waits until one session of the server waits for a lock on `table`.
 pub fn wait_for_table_waiter(
-  control: Connection(String),
   table: String,
+  control: Connection(String),
 ) -> Result(Nil, String) {
   let sql =
     "SELECT count(*)::text FROM pg_locks WHERE locktype = 'relation' AND NOT granted AND relation = '"
     <> table
     <> "'::regclass"
-  wait_for_one(control, sql, now_milliseconds() + 5000)
+  wait_for_one(sql, now_milliseconds() + 5000, control)
 }
 
 /// Asks for the server parameter `name` until it is `value`. A snapshot
 /// request comes after the bytes that came before it, so once the value is
 /// there, the process handled all of them. No sleep.
 pub fn wait_for_parameter(
-  connection: Connection(String),
   name: String,
   value: String,
+  connection: Connection(String),
 ) -> Result(Nil, String) {
-  wait_for_value(connection, name, value, now_milliseconds() + 5000)
+  wait_for_value(name, value, now_milliseconds() + 5000, connection)
 }
 
 /// Asks for the transaction status `count` times more, so a request that
 /// a caller sent before has reached the connection process. No sleep.
 pub fn ask_transaction_status(
-  connection: Connection(String),
   count: Int,
+  connection: Connection(String),
 ) -> Result(Nil, String) {
-  case transaction_status(connection), count {
+  case get_transaction_status(connection), count {
     Error(error), _ ->
       Error("could not ask for the transaction status: " <> inspect(error))
     Ok(_status), 0 -> Ok(Nil)
-    Ok(_status), _ -> ask_transaction_status(connection, count - 1)
+    Ok(_status), _ -> ask_transaction_status(count - 1, connection)
   }
 }
 
@@ -1218,12 +1218,12 @@ fn login_settings_with(
 }
 
 fn start_proxied_configured(
-  server: Server,
   first_delay: Int,
-  configure: fn(ConnectionConfig(String)) -> ConnectionConfig(String),
+  server: Server,
+  run configure: fn(ConnectionConfig(String)) -> ConnectionConfig(String),
 ) -> Result(ProxiedConnection, String) {
   use #(port, proxy) <- try(start_proxy(server.port))
-  start_through_proxy(server, first_delay, configure, port, proxy)
+  start_through_proxy(first_delay, configure, port, proxy, server)
   |> map_error(fn(error) {
     stop_proxy(proxy)
     error
@@ -1231,11 +1231,11 @@ fn start_proxied_configured(
 }
 
 fn start_through_proxy(
-  server: Server,
   first_delay: Int,
   configure: fn(ConnectionConfig(String)) -> ConnectionConfig(String),
   port: Int,
   proxy: Proxy,
+  server: Server,
 ) -> Result(ProxiedConnection, String) {
   let events = new_subject()
   use config <- try(connection_config(port))
@@ -1246,7 +1246,7 @@ fn start_through_proxy(
     events,
   ))
   use control <- try(
-    start_connection(server.port) |> map_error(stop_after_error(connection, _)),
+    start_connection(server.port) |> map_error(stop_after_error(_, connection)),
   )
   let lock_key = unique_lock_key()
   Ok(ProxiedConnection(connection:, control:, proxy:, events:, lock_key:))
@@ -1317,12 +1317,12 @@ fn suspend(pid: Pid) -> Nil
 fn resume(pid: Pid) -> Nil
 
 fn wait_for_text(
-  control: Connection(String),
   sql: String,
   text: String,
   deadline: Int,
+  control: Connection(String),
 ) -> Result(Nil, String) {
-  let reached = query_text(control, sql) == Ok(text)
+  let reached = query_text(sql, control) == Ok(text)
   let expired = now_milliseconds() > deadline
   case reached, expired {
     True, _ -> Ok(Nil)
@@ -1334,7 +1334,7 @@ fn wait_for_text(
         <> text
         <> " within 30 seconds",
       )
-    False, False -> wait_for_text(control, sql, text, deadline)
+    False, False -> wait_for_text(sql, text, deadline, control)
   }
 }
 
@@ -1346,28 +1346,28 @@ fn lock_waiters(key: Int, column: String) -> String {
 }
 
 fn wait_for_one(
-  control: Connection(String),
   sql: String,
   deadline: Int,
+  control: Connection(String),
 ) -> Result(Nil, String) {
-  let answer = run_simple_query(control, statement(sql), Within(5000))
+  let answer = run_simple_query(statement(sql), Within(5000), control)
   let expired = now_milliseconds() > deadline
   case answer, expired {
     Ok([Outcome(result: CommandResult(rows: [[Text(<<"1">>)]], ..), ..)]), _ ->
       Ok(Nil)
     Error(error), _ -> Error("could not ask for waiters: " <> inspect(error))
     _, True -> Error("no session waited within 5 seconds: " <> sql)
-    _, False -> wait_for_one(control, sql, deadline)
+    _, False -> wait_for_one(sql, deadline, control)
   }
 }
 
 fn wait_for_value(
-  connection: Connection(String),
   name: String,
   value: String,
   deadline: Int,
+  connection: Connection(String),
 ) -> Result(Nil, String) {
-  let reached = server_parameter(connection, name) == Ok(Some(value))
+  let reached = get_server_parameter(name, connection) == Ok(Some(value))
   let expired = now_milliseconds() > deadline
   case reached, expired {
     True, _ -> Ok(Nil)
@@ -1379,7 +1379,7 @@ fn wait_for_value(
         <> value
         <> " within 5 seconds",
       )
-    False, False -> wait_for_value(connection, name, value, deadline)
+    False, False -> wait_for_value(name, value, deadline, connection)
   }
 }
 

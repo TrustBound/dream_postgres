@@ -19,8 +19,8 @@ pub type ReconnectStep {
 /// The default reconnect strategy, "full jitter": a random wait from 0 to
 /// the capped delay of the step. Connections that lost the server at the
 /// same moment then come back at different moments.
-pub fn full_jitter(step: ReconnectStep) -> Int {
-  connection_backoff.full_jitter(BackoffStep(
+pub fn get_jitter_delay(step: ReconnectStep) -> Int {
+  connection_backoff.get_jitter_delay(BackoffStep(
     attempt: step.attempt,
     capped_delay_milliseconds: step.capped_delay_milliseconds,
     previous_wait_milliseconds: step.previous_wait_milliseconds,

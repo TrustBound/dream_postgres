@@ -5,7 +5,7 @@ import dream_errors.{Invalid}
 import dream_postgres/config.{
   AuthorityFile, CheckAuthority, CheckAuthorityAndHost, NoCertificateCheck,
   SystemAuthorities, TlsOff, TlsPreferred, TlsRequired, database, default_config,
-  get_connection_settings, host, password, pool_size, port, tls, user,
+  get_connection_settings, host, password, port, set_pool_size, tls, user,
 }
 import dream_postgres/error.{
   DirectNegotiationNeedsRequiredTls, InvalidConfig, InvalidDatabaseUrl,
@@ -435,7 +435,7 @@ pub fn tests() -> TestSuite {
       }),
       it("gives back the pool size", fn() {
         // Arrange
-        let config = default_config() |> pool_size(12)
+        let config = default_config() |> set_pool_size(12)
 
         // Act
         let settings = get_connection_settings(config)

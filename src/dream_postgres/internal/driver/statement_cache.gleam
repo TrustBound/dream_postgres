@@ -90,7 +90,7 @@ pub fn lookup(
 /// ## Returns
 ///
 /// The cache and the name, for example `dream_postgres_1`.
-pub fn new_name(
+pub fn create_name(
   cache: StatementCache(text),
 ) -> #(StatementCache(text), String) {
   let name = "dream_postgres_" <> to_string(cache.next_name)
@@ -135,7 +135,9 @@ pub fn insert(
 /// ## Returns
 ///
 /// The cache, with room for one more statement.
-pub fn make_room(cache: StatementCache(text)) -> StatementCache(text) {
+pub fn remove_oldest_entry(
+  cache: StatementCache(text),
+) -> StatementCache(text) {
   let full = size(cache.entries) >= cache.limit
   case full, to_list(cache.entries) {
     True, [first, ..others] -> forget(cache, least_recent(first, others))
@@ -175,7 +177,7 @@ pub fn forget(cache: StatementCache(text), sql: text) -> StatementCache(text) {
 /// ## Returns
 ///
 /// The cache with no names to close, and the names.
-pub fn take_stale(
+pub fn remove_stale_entries(
   cache: StatementCache(text),
 ) -> #(StatementCache(text), List(String)) {
   #(StatementCache(..cache, stale: []), cache.stale)
@@ -202,11 +204,11 @@ fn least_recent(
   first: #(text, Entry(text)),
   others: List(#(text, Entry(text))),
 ) -> text {
-  let #(sql, _entry) = fold(others, first, older_entry)
+  let #(sql, _entry) = fold(others, first, get_older_entry)
   sql
 }
 
-fn older_entry(
+fn get_older_entry(
   oldest: #(text, Entry(text)),
   candidate: #(text, Entry(text)),
 ) -> #(text, Entry(text)) {

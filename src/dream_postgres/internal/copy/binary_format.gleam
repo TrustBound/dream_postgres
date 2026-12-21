@@ -59,13 +59,13 @@ type Parsed {
 /// The name as a quoted PostgreSQL identifier: in double quotes, with each
 /// double quote in it doubled. The name is taken as it is, with its case,
 /// its spaces and its dots.
-pub fn quote_identifier(name: String) -> String {
+pub fn serialize_identifier(name: String) -> String {
   "\"" <> replace(name, "\"", "\"\"") <> "\""
 }
 
 /// The quoted names, separated by commas.
-pub fn quote_identifiers(names: List(String)) -> String {
-  names |> map(quote_identifier) |> join(", ")
+pub fn serialize_identifiers(names: List(String)) -> String {
+  names |> map(serialize_identifier) |> join(", ")
 }
 
 // --- Writing -----------------------------------------------------------------
@@ -81,8 +81,8 @@ pub fn trailer() -> BitArray {
 }
 
 /// One tuple: the bytes of each field in order, or `None` for NULL.
-pub fn encode_tuple(fields: List(Option(BitArray))) -> BitArray {
-  fold(fields, <<{ list.length(fields) }:size(16)>>, encode_field)
+pub fn serialize_tuple(fields: List(Option(BitArray))) -> BitArray {
+  fold(fields, <<{ list.length(fields) }:size(16)>>, serialize_field)
 }
 
 /// A reader at the start of a stream.
@@ -94,11 +94,11 @@ pub fn new_reader() -> StreamReader {
 /// the header or a field: the reader keeps the bytes of a part that is not
 /// whole yet, for the next chunk. Gives the tuples that the chunk ended,
 /// each as one cell for each field.
-pub fn read_chunk(
+pub fn parse_chunk(
   reader: StreamReader,
   chunk: BitArray,
 ) -> Result(#(StreamReader, List(List(Cell))), CopyStreamFault) {
-  read_parts(reader.stage, <<reader.buffer:bits, chunk:bits>>, [])
+  parse_parts(reader.stage, <<reader.buffer:bits, chunk:bits>>, [])
 }
 
 /// Checks that the stream ended with its trailer.
@@ -109,7 +109,7 @@ pub fn finish(reader: StreamReader) -> Result(Nil, CopyStreamFault) {
   }
 }
 
-fn encode_field(tuple: BitArray, field: Option(BitArray)) -> BitArray {
+fn serialize_field(tuple: BitArray, field: Option(BitArray)) -> BitArray {
   case field {
     Some(bytes) -> <<
       tuple:bits,
@@ -120,38 +120,39 @@ fn encode_field(tuple: BitArray, field: Option(BitArray)) -> BitArray {
   }
 }
 
-fn read_parts(
+fn parse_parts(
   stage: Stage,
   buffer: BitArray,
   tuples: List(List(Cell)),
 ) -> Result(#(StreamReader, List(List(Cell))), CopyStreamFault) {
   case stage {
     AwaitingHeader ->
-      parse_header(buffer) |> try(next_part(_, stage, buffer, tuples))
+      parse_header(buffer) |> try(get_next_part(_, stage, buffer, tuples))
     ReadingTuples ->
-      parse_tuple(buffer) |> try(next_part(_, stage, buffer, tuples))
-    Ended -> after_trailer(buffer, tuples)
+      parse_tuple(buffer) |> try(get_next_part(_, stage, buffer, tuples))
+    Ended -> validate_trailer(buffer, tuples)
   }
 }
 
 // Goes on after one parse step: with the bytes after a whole part, or with
 // the reader that waits for more bytes.
-fn next_part(
+fn get_next_part(
   parsed: Parsed,
   stage: Stage,
   buffer: BitArray,
   tuples: List(List(Cell)),
 ) -> Result(#(StreamReader, List(List(Cell))), CopyStreamFault) {
   case parsed {
-    Complete(part: HeaderPart, rest:) -> read_parts(ReadingTuples, rest, tuples)
+    Complete(part: HeaderPart, rest:) ->
+      parse_parts(ReadingTuples, rest, tuples)
     Complete(part: TuplePart(cells:), rest:) ->
-      read_parts(ReadingTuples, rest, [cells, ..tuples])
-    Complete(part: TrailerPart, rest:) -> read_parts(Ended, rest, tuples)
+      parse_parts(ReadingTuples, rest, [cells, ..tuples])
+    Complete(part: TrailerPart, rest:) -> parse_parts(Ended, rest, tuples)
     Incomplete -> Ok(#(StreamReader(stage:, buffer:), reverse(tuples)))
   }
 }
 
-fn after_trailer(
+fn validate_trailer(
   buffer: BitArray,
   tuples: List(List(Cell)),
 ) -> Result(#(StreamReader, List(List(Cell))), CopyStreamFault) {
@@ -172,12 +173,15 @@ fn parse_header(buffer: BitArray) -> Result(Parsed, CopyStreamFault) {
       extension_length:size(32),
       _extension:bytes-size(extension_length),
       rest:bits,
-    >> -> check_flags(flags, rest)
-    _ -> partial_header(buffer)
+    >> -> validate_flags(flags, rest)
+    _ -> parse_partial_header(buffer)
   }
 }
 
-fn check_flags(flags: Int, rest: BitArray) -> Result(Parsed, CopyStreamFault) {
+fn validate_flags(
+  flags: Int,
+  rest: BitArray,
+) -> Result(Parsed, CopyStreamFault) {
   case bitwise_and(flags, critical_flags) {
     0 -> Ok(Complete(part: HeaderPart, rest:))
     _ -> Error(UnsupportedCopyFlags(flags:))
@@ -186,7 +190,7 @@ fn check_flags(flags: Int, rest: BitArray) -> Result(Parsed, CopyStreamFault) {
 
 // Too few bytes for the whole header: valid while the bytes so far agree
 // with the signature.
-fn partial_header(buffer: BitArray) -> Result(Parsed, CopyStreamFault) {
+fn parse_partial_header(buffer: BitArray) -> Result(Parsed, CopyStreamFault) {
   let size = min(byte_size(buffer), byte_size(signature))
   case slice(buffer, 0, size) == slice(signature, 0, size) {
     True -> Ok(Incomplete)

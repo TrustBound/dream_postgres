@@ -1,7 +1,7 @@
 //// The boot check `verify` on PostgreSQL 16 to 19: each query is
 //// prepared and checked against the live database, and none runs.
 
-import dream_postgres/boot_check.{verify_queries}
+import dream_postgres/boot_check.{validate_queries}
 import dream_test/context.{setup}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -40,7 +40,7 @@ pub fn tests() -> TestSuite {
             let actual_value =
               pools
               |> should
-              |> run_on_pool(check_unchanged(_, "schema_unchanged"))
+              |> run_on_pool(check_unchanged("schema_unchanged", _))
 
             // Assert
             actual_value
@@ -54,7 +54,7 @@ pub fn tests() -> TestSuite {
           let actual_value =
             pools
             |> should
-            |> run_on_pool(check_after_dropping_not_null(_, "schema_not_null"))
+            |> run_on_pool(check_after_dropping_not_null("schema_not_null", _))
 
           // Assert
           actual_value
@@ -87,7 +87,7 @@ pub fn tests() -> TestSuite {
             pools
             |> should
             |> run_with_temporary_table("checked_users", columns, fn(held) {
-              verify_queries(held, [queries()])
+              validate_queries([queries()], held)
             })
 
           // Assert
@@ -101,7 +101,9 @@ pub fn tests() -> TestSuite {
           let actual_value =
             pools
             |> should
-            |> run_on_pool(fn(pool) { verify_queries(pool, [[add_one()], []]) })
+            |> run_on_pool(fn(pool) {
+              validate_queries([[add_one()], []], pool)
+            })
 
           // Assert
           actual_value
@@ -117,7 +119,7 @@ pub fn tests() -> TestSuite {
             |> run_with_temporary_table(
               "checked_events",
               container_columns,
-              fn(held) { verify_queries(held, [[read_array()]]) },
+              fn(held) { validate_queries([[read_array()]], held) },
             )
 
           // Assert
@@ -134,7 +136,7 @@ pub fn tests() -> TestSuite {
             |> run_with_temporary_table(
               "checked_events",
               container_columns,
-              fn(held) { verify_queries(held, [[read_range()]]) },
+              fn(held) { validate_queries([[read_range()]], held) },
             )
 
           // Assert
@@ -151,7 +153,7 @@ pub fn tests() -> TestSuite {
             |> run_with_temporary_table(
               "checked_events",
               container_columns,
-              fn(held) { verify_queries(held, [[read_multirange()]]) },
+              fn(held) { validate_queries([[read_multirange()]], held) },
             )
 
           // Assert
@@ -168,7 +170,7 @@ pub fn tests() -> TestSuite {
             |> run_with_temporary_table(
               "checked_events",
               container_columns,
-              fn(held) { verify_queries(held, [[read_composite()]]) },
+              fn(held) { validate_queries([[read_composite()]], held) },
             )
 
           // Assert
@@ -185,7 +187,7 @@ pub fn tests() -> TestSuite {
             |> run_with_temporary_table(
               "checked_users",
               changed_columns,
-              fn(held) { verify_queries(held, [[read()]]) },
+              fn(held) { validate_queries([[read()]], held) },
             )
 
           // Assert
@@ -205,7 +207,7 @@ pub fn tests() -> TestSuite {
             |> run_with_temporary_table(
               "checked_users",
               missing_columns,
-              fn(held) { verify_queries(held, [[read()]]) },
+              fn(held) { validate_queries([[read()]], held) },
             )
 
           // Assert
@@ -223,7 +225,7 @@ pub fn tests() -> TestSuite {
             pools
             |> should
             |> run_with_temporary_table("checked_users", columns, fn(held) {
-              verify_queries(held, [[find_with_wrong_codec()]])
+              validate_queries([[find_with_wrong_codec()]], held)
             })
 
           // Assert
@@ -244,10 +246,13 @@ pub fn tests() -> TestSuite {
               "checked_users",
               changed_columns,
               fn(held) {
-                verify_queries(held, [
-                  queries(),
-                  [find_with_wrong_codec()],
-                ])
+                validate_queries(
+                  [
+                    queries(),
+                    [find_with_wrong_codec()],
+                  ],
+                  held,
+                )
               },
             )
 
@@ -268,7 +273,7 @@ pub fn tests() -> TestSuite {
             pools
             |> should
             |> run_with_table("checked_rows", fn(held) {
-              verify_queries(held, [[insert_one()]])
+              validate_queries([[insert_one()]], held)
             })
 
           // Assert
@@ -284,7 +289,7 @@ pub fn tests() -> TestSuite {
             pools
             |> should
             |> run_on_stopped_pool(fn(stopped) {
-              verify_queries(stopped, [[add_one()]])
+              validate_queries([[add_one()]], stopped)
             })
 
           // Assert
@@ -323,7 +328,7 @@ pub fn unit_tests() -> TestSuite {
   unit.describe("verify with no database", [
     unit.it("a connection with no database gives NoDatabaseToVerify", fn() {
       // Act
-      let actual_value = verify_queries(connection(), [queries()])
+      let actual_value = validate_queries([queries()], connection())
 
       // Assert
       actual_value

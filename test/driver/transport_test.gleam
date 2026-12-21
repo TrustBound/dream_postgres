@@ -18,7 +18,8 @@ import dream_postgres/internal/driver/transport.{
   ServerRefusedTls, SocketClosed, SocketFailed, SystemAuthorities, TlsAlert,
   TlsAlertRaised, TlsFailed, TlsRequestAnsweredWithError, TransportConfig,
   UnexpectedTlsAnswer, UnknownAuthority, Unlisted, address, close, connect_error,
-  receive_next, send, server_certificate, socket_error, socket_event,
+  create_socket_error, get_server_certificate, load_next_message, send,
+  socket_event,
 }
 import dream_test/context.{setup}
 import dream_test/matchers.{
@@ -189,7 +190,7 @@ fn server_tests(server: Server) {
         use connection <- try(
           try(config, connect_with_minute_deadline) |> map_error(inspect),
         )
-        let certificate = server_certificate(connection)
+        let certificate = get_server_certificate(connection)
         close(connection)
         Ok(#(certificate, Some(expected)))
       }
@@ -682,10 +683,10 @@ fn socket_tests() {
           |> try(connect_with_minute_deadline)
           |> map_error(inspect),
         )
-        use Nil <- try(receive_next(connection) |> map_error(inspect))
+        use Nil <- try(load_next_message(connection) |> map_error(inspect))
         use Nil <- try(send_bad_record(server))
         use message <- try(next_message())
-        Ok(socket_event(connection, message))
+        Ok(socket_event(message, connection))
       }
 
       // Assert
@@ -704,11 +705,11 @@ fn socket_tests() {
           |> try(connect_with_minute_deadline)
           |> map_error(inspect),
         )
-        use Nil <- try(receive_next(connection) |> map_error(inspect))
+        use Nil <- try(load_next_message(connection) |> map_error(inspect))
         // The fake server resets once it read 8 bytes.
-        use Nil <- try(send(connection, <<8:32, 0:32>>) |> map_error(inspect))
+        use Nil <- try(send(<<8:32, 0:32>>, connection) |> map_error(inspect))
         use message <- try(next_socket_message())
-        Ok(socket_event(connection, message))
+        Ok(socket_event(message, connection))
       }
 
       // Assert
@@ -834,7 +835,7 @@ fn connect_reason_test(reason: SocketFailure, expected: TransportError) {
 fn socket_reason_test(reason: SocketFailure, expected: SocketError) {
   it("maps the reason " <> inspect(reason) <> " of a socket call", fn() {
     // Act
-    let error = socket_error(reason)
+    let error = create_socket_error(reason)
 
     // Assert
     error

@@ -92,8 +92,12 @@ pub fn start(target: SpanTarget, query: SpanQuery) -> Span {
     ]
     |> append(optional("db.query.summary", query.summary))
     |> append(optional("db.query.text", query.text))
-  let context = start_client_span(name, strings, port_attributes(target.port))
-  Span(context:, target_without_summary: target_without_summary(query, target))
+  let context =
+    start_client_span(name, strings, get_port_attributes(target.port))
+  Span(
+    context:,
+    target_without_summary: get_target_without_summary(query, target),
+  )
 }
 
 /// Ends the span of a statement with its result.
@@ -110,7 +114,7 @@ pub fn end(span: Span, ending: SpanEnd) -> Nil {
   case ending {
     Worked(operation:, warning_code:) -> {
       rename(span, operation)
-      end_span(
+      stop_span(
         span.context,
         append(
           optional("db.operation.name", operation),
@@ -120,7 +124,7 @@ pub fn end(span: Span, ending: SpanEnd) -> Nil {
       )
     }
     Failed(error_type:, status_code:) ->
-      end_span(
+      stop_span(
         span.context,
         [
           #("error.type", error_type),
@@ -148,8 +152,8 @@ pub fn end(span: Span, ending: SpanEnd) -> Nil {
 ///
 /// - `Some(code)`: the last code of class 01
 /// - `None`: no code of class 01
-pub fn last_warning_code(codes: List(String)) -> Option(String) {
-  fold(codes, None, later_warning_code)
+pub fn get_last_warning_code(codes: List(String)) -> Option(String) {
+  fold(codes, None, get_later_warning_code)
 }
 
 /// The last warning code after one more notice: `code` when it is of
@@ -163,7 +167,7 @@ pub fn last_warning_code(codes: List(String)) -> Option(String) {
 /// ## Returns
 ///
 /// The last warning code.
-pub fn later_warning_code(
+pub fn get_later_warning_code(
   last: Option(String),
   code: String,
 ) -> Option(String) {
@@ -184,13 +188,13 @@ pub fn later_warning_code(
 /// ## Returns
 ///
 /// The operation.
-pub fn operation_of_tag(tag: String) -> String {
+pub fn get_operation_of_tag(tag: String) -> String {
   split(tag, " ")
   |> filter(is_word)
   |> join(" ")
 }
 
-fn target_without_summary(
+fn get_target_without_summary(
   query: SpanQuery,
   target: SpanTarget,
 ) -> Option(String) {
@@ -209,7 +213,7 @@ fn target_without_summary(
 fn rename(span: Span, operation: Option(String)) -> Nil {
   case span.target_without_summary, operation {
     Some(target), Some(operation_name) if operation_name != "" ->
-      update_name(span.context, operation_name <> " " <> target)
+      set_name(span.context, operation_name <> " " <> target)
     Some(_target), Some(_empty_operation) -> Nil
     Some(_target), None -> Nil
     None, _operation -> Nil
@@ -223,7 +227,7 @@ fn is_word(part: String) -> Bool {
 /// `server.port` is conditionally required: when the port is not the
 /// default (semantic conventions at commit 7c8eb86d04, docs/db/postgresql.md,
 /// note 5 on `server.port`).
-fn port_attributes(port: Int) -> List(#(String, Int)) {
+fn get_port_attributes(port: Int) -> List(#(String, Int)) {
   case port == default_port {
     True -> []
     False -> [#("server.port", port)]
@@ -245,10 +249,10 @@ fn start_client_span(
 ) -> SpanContext
 
 @external(erlang, "dream_postgres_trace_ffi", "update_name")
-fn update_name(context: SpanContext, name: String) -> Nil
+fn set_name(context: SpanContext, name: String) -> Nil
 
 @external(erlang, "dream_postgres_trace_ffi", "end_span")
-fn end_span(
+fn stop_span(
   context: SpanContext,
   strings: List(#(String, String)),
   failed: Bool,

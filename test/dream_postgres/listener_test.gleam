@@ -5,7 +5,7 @@ import dream_postgres/error.{
   ConnectFailed, ConnectionProcessDown, ConnectionRefused, InvalidConfig,
   InvalidPort, ListenerInitFailed, ListenerProcessExited, ListenerStartFailed,
   ListenerStartTimedOut, ListenerStopped, QueryTimeout, RequestNotWritable,
-  Server, UnexpectedListenAnswer, ZeroByteInString, describe_error,
+  Server, UnexpectedListenAnswer, ZeroByteInString, format_error,
   report_to_server_error,
 }
 import dream_postgres/internal/driver/connection/event as connection_event
@@ -18,8 +18,9 @@ import dream_postgres/internal/driver/listener/process_message.{
 import dream_postgres/internal/driver/message.{Idle}
 import dream_postgres/listener.{
   ListenFailed, Listening, NotListening, NotificationArrived,
-  create_listener_name, listen, listener_name_to_hidden, monitor_listener,
-  named_listener, start_listener, stop_listener, supervised_listener, unlisten,
+  create_listener_child, create_listener_name, listen, listener_name_to_hidden,
+  named_listener, start_listener, start_listener_monitor, stop_listener,
+  unlisten,
 } as _
 import dream_postgres/query.{run_sql}
 import dream_test/context.{setup}
@@ -131,7 +132,7 @@ pub fn tests() -> TestSuite {
               |> run_with_supervised_listener(name, fn(gate, connection) {
                 use _subscription <- try(
                   listen(named_listener(name), "named_jobs", messages)
-                  |> map_error(describe_error),
+                  |> map_error(format_error),
                 )
                 open_gate(gate)
                 use states <- try(receive_messages(
@@ -141,7 +142,7 @@ pub fn tests() -> TestSuite {
                 ))
                 use Nil <- try(
                   run_sql("NOTIFY named_jobs, 'by name'", connection)
-                  |> map_error(describe_error),
+                  |> map_error(format_error),
                 )
                 receive_messages(messages, count: 1, within: 5000)
                 |> result.map(append(states, _))
@@ -174,7 +175,7 @@ pub fn tests() -> TestSuite {
               |> run_with_supervised_listener(name, fn(gate, connection) {
                 use _subscription <- try(
                   listen(named_listener(name), "revived_jobs", messages)
-                  |> map_error(describe_error),
+                  |> map_error(format_error),
                 )
                 open_gate(gate)
                 use first_states <- try(receive_messages(
@@ -184,7 +185,7 @@ pub fn tests() -> TestSuite {
                 ))
                 kill(
                   listener_session_pid(
-                    listener.from_name(listener_name_to_hidden(name)),
+                    listener.create_from_name(listener_name_to_hidden(name)),
                   ),
                 )
                 use crash_states <- try(receive_messages(
@@ -194,7 +195,7 @@ pub fn tests() -> TestSuite {
                 ))
                 use Nil <- try(
                   run_sql("NOTIFY revived_jobs, 'after the crash'", connection)
-                  |> map_error(describe_error),
+                  |> map_error(format_error),
                 )
                 receive_messages(messages, count: 1, within: 5000)
                 |> result.map(fn(notified) {
@@ -223,7 +224,7 @@ pub fn tests() -> TestSuite {
             pools
             |> should
             |> run_with_listener(fn(listener, _connection) {
-              use monitor <- try(monitor_listener(listener))
+              use monitor <- try(start_listener_monitor(listener))
               stop_listener(listener)
               Ok(wait_for_down(monitor, within: 5000))
             })
@@ -368,7 +369,7 @@ pub fn mapping_tests() -> TestSuite {
         // Act
         let actual_value =
           named_listener(create_listener_name("no_listener_runs"))
-          |> monitor_listener
+          |> start_listener_monitor
 
         // Assert
         actual_value
@@ -383,7 +384,7 @@ pub fn mapping_tests() -> TestSuite {
         // Act
         let actual_value =
           config(70_000)
-          |> supervised_listener(name: create_listener_name(
+          |> create_listener_child(name: create_listener_name(
             "supervised_listener_bad_port",
           ))
 

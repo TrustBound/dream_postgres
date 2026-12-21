@@ -11,7 +11,8 @@ import dream_postgres/error.{
 import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/internal/query/definition.{named, parameter}
 import dream_postgres/internal/query/runner.{
-  DatabaseLayer, RunFailed, StatementChanged, affected, all, maybe_one, one,
+  DatabaseLayer, RunFailed, StatementChanged, affected, all, load_optional_row,
+  one,
 }
 import dream_postgres/raw.{Binary, ParameterDescription, StatementDescription}
 import dream_postgres/row.{row_to_hidden, single}
@@ -139,7 +140,7 @@ pub fn tests() -> TestSuite {
 
       // Act
       let found =
-        maybe_one(
+        load_optional_row(
           posts.query(),
           row_to_hidden(reader()),
           DatabaseLayer(executor),
@@ -159,7 +160,7 @@ pub fn tests() -> TestSuite {
 
       // Act
       let found =
-        maybe_one(
+        load_optional_row(
           posts.query(),
           row_to_hidden(reader()),
           DatabaseLayer(executor),
@@ -184,7 +185,7 @@ pub fn tests() -> TestSuite {
 
       // Act
       let found =
-        maybe_one(
+        load_optional_row(
           posts.query(),
           row_to_hidden(reader()),
           DatabaseLayer(executor),

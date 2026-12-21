@@ -91,7 +91,7 @@ fn connection_tests() -> TestSuite {
           sinks,
         ))
         let code = {
-          use Nil <- try(run_control_simple_query(connection, warning_sql))
+          use Nil <- try(run_control_simple_query(warning_sql, connection))
           receive_sent(codes)
         }
         stop(connection)
@@ -118,7 +118,7 @@ fn connection_tests() -> TestSuite {
           sinks,
         ))
         let payload = {
-          use Nil <- try(notify_self(connection, "svc895_sink_mapped", "mapped"))
+          use Nil <- try(notify_self("svc895_sink_mapped", "mapped", connection))
           receive_sent(payloads)
         }
         stop(connection)
@@ -149,7 +149,7 @@ fn connection_tests() -> TestSuite {
           sinks,
         ))
         let code = {
-          use Nil <- try(run_control_simple_query(connection, warning_sql))
+          use Nil <- try(run_control_simple_query(warning_sql, connection))
           receive_sent(codes)
         }
         stop(connection)
@@ -174,8 +174,8 @@ fn connection_tests() -> TestSuite {
           sinks,
         ))
         let answer = {
-          use Nil <- try(run_control_simple_query(connection, warning_sql))
-          query_text(connection, "SELECT 'still here'")
+          use Nil <- try(run_control_simple_query(warning_sql, connection))
+          query_text("SELECT 'still here'", connection)
         }
         stop(connection)
         answer
@@ -205,8 +205,8 @@ fn connection_tests() -> TestSuite {
           sinks,
         ))
         let code = {
-          use Nil <- try(notify_self(connection, "svc895_sink_crash", "lost"))
-          use Nil <- try(run_control_simple_query(connection, warning_sql))
+          use Nil <- try(notify_self("svc895_sink_crash", "lost", connection))
+          use Nil <- try(run_control_simple_query(warning_sql, connection))
           receive_sent(codes)
         }
         stop(connection)
@@ -499,7 +499,7 @@ fn listener_tests() -> TestSuite {
     listener_session_setup(first_driver_server),
     [
       after_each(stop_listener_session),
-      before_each(start_test_listener(first_driver_server, 10)),
+      before_each(start_test_listener(10, first_driver_server)),
       it("send each notification, mapped", fn(session: ListenerSession) {
         // Arrange
         let texts = new_subject()
@@ -512,9 +512,9 @@ fn listener_tests() -> TestSuite {
             to(texts, listener_message_text),
           ))
           use Nil <- try(send_notification(
-            session.control,
             session.channel,
             "mapped",
+            session.control,
           ))
           receive_sent(texts)
         }
@@ -545,9 +545,9 @@ fn listener_tests() -> TestSuite {
               to(texts, listener_message_text),
             ))
             use Nil <- try(send_notification(
-              session.control,
               session.channel,
               "both",
+              session.control,
             ))
             receive_sent(texts)
           }
@@ -579,9 +579,9 @@ fn listener_tests() -> TestSuite {
               to(texts, listener_message_text),
             ))
             use Nil <- try(send_notification(
-              session.control,
               session.channel,
               "both",
+              session.control,
             ))
             use _text <- try(receive_sent(texts))
             subscribe_sink(
@@ -612,14 +612,14 @@ fn listener_tests() -> TestSuite {
               to(new_subject(), crash),
             ))
             use Nil <- try(send_notification(
-              session.control,
               session.channel,
               "dropped",
+              session.control,
             ))
             wait_for_statement(
-              session.control,
               session.application_name,
               unlisten,
+              session.control,
             )
           }
 
@@ -649,9 +649,9 @@ fn listener_tests() -> TestSuite {
               })
             use _subscription <- try(caller_answer(caller) |> flatten)
             wait_for_statement(
-              session.control,
               session.application_name,
               unlisten,
+              session.control,
             )
           }
 

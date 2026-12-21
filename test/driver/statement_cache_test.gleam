@@ -2,7 +2,8 @@
 //// named statements of one connection.
 
 import dream_postgres/internal/driver/statement_cache.{
-  CachedStatement, forget, insert, lookup, make_room, new, new_name, take_stale,
+  CachedStatement, create_name, forget, insert, lookup, new, remove_oldest_entry,
+  remove_stale_entries,
 }
 import dream_postgres/raw.{StatementDescription}
 import dream_test/matchers.{be_equal, be_none, be_some, or_fail_with, should}
@@ -30,7 +31,7 @@ pub fn tests() -> TestSuite {
     }),
     it("gives the first name dream_postgres_1", fn() {
       // Act
-      let #(_cache, first) = new_name(new(2))
+      let #(_cache, first) = create_name(new(2))
 
       // Assert
       first
@@ -40,10 +41,10 @@ pub fn tests() -> TestSuite {
     }),
     it("gives a new name each time", fn() {
       // Arrange
-      let #(cache, _first) = new_name(new(2))
+      let #(cache, _first) = create_name(new(2))
 
       // Act
-      let #(_cache, second) = new_name(cache)
+      let #(_cache, second) = create_name(cache)
 
       // Assert
       second
@@ -62,7 +63,8 @@ pub fn tests() -> TestSuite {
       let #(after_c, _found_c) = lookup(after_a, "c")
 
       // Act
-      let #(_cache, closing) = take_stale(make_room(after_c))
+      let #(_cache, closing) =
+        remove_stale_entries(remove_oldest_entry(after_c))
 
       // Assert
       closing
@@ -75,7 +77,7 @@ pub fn tests() -> TestSuite {
       let cache = new(3) |> insert("a", "s1", description)
 
       // Act
-      let #(_cache, closing) = take_stale(make_room(cache))
+      let #(_cache, closing) = remove_stale_entries(remove_oldest_entry(cache))
 
       // Assert
       closing
@@ -88,7 +90,7 @@ pub fn tests() -> TestSuite {
       let cache = new(2) |> insert("a", "s1", description) |> forget("a")
 
       // Act
-      let #(_cache, closing) = take_stale(cache)
+      let #(_cache, closing) = remove_stale_entries(cache)
 
       // Assert
       closing
@@ -114,7 +116,7 @@ pub fn tests() -> TestSuite {
       let cache = new(2) |> forget("missing")
 
       // Act
-      let #(_cache, closing) = take_stale(cache)
+      let #(_cache, closing) = remove_stale_entries(cache)
 
       // Assert
       closing

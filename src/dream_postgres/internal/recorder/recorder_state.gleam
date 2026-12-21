@@ -60,7 +60,7 @@ pub fn start_failure(reason: Reason) -> Error(PostgresError) {
   |> postgres_error_to_dream_error
 }
 
-pub fn recorder_down(_down: Down) -> Result(answer, Reason) {
+pub fn handle_recorder_down(_down: Down) -> Result(answer, Reason) {
   Error(RecorderStopped)
 }
 

@@ -4,9 +4,9 @@
 import dream_postgres/codec.{int}
 import dream_postgres/error.{SecretColumnNotReplaced}
 import dream_postgres/internal/secrets.{
-  column, replace_columns, replace_text, secrets,
+  apply_column_replacements, apply_text_replacements, column, secrets,
 }
-import dream_postgres/pool.{create_pool_name, named_connection}
+import dream_postgres/pool.{create_named_connection, create_pool_name}
 import dream_postgres/query.{one, query}
 import dream_postgres/raw.{Binary, Null, StatementDescription}
 import dream_postgres/row.{single}
@@ -37,7 +37,7 @@ pub fn unit_tests() -> TestSuite {
         query("SELECT 'sk_live_1'")
         |> one(
           single(codec.text),
-          named_connection(create_pool_name("no_pool")),
+          create_named_connection(create_pool_name("no_pool")),
         )
 
       // Assert
@@ -55,7 +55,7 @@ pub fn unit_tests() -> TestSuite {
         secrets()
         |> secrets.text("sk_live_", with: "sk_test_")
         |> secrets.text("sk_test_1", with: "one")
-        |> replace_text("SELECT 'sk_live_1', 'sk_live_2'")
+        |> apply_text_replacements("SELECT 'sk_live_1', 'sk_live_2'")
 
       // Assert
       actual_value
@@ -68,7 +68,7 @@ pub fn unit_tests() -> TestSuite {
       let actual_value =
         secrets()
         |> column("token", codec.text, with: "token-redacted")
-        |> replace_columns(
+        |> apply_column_replacements(
           StatementDescription(parameters: [], columns: [
             new("id", 1),
             new("token", 1),
@@ -90,7 +90,7 @@ pub fn unit_tests() -> TestSuite {
       let actual_value =
         secrets()
         |> column("token", codec.text, with: "token-redacted")
-        |> replace_columns(
+        |> apply_column_replacements(
           StatementDescription(parameters: [], columns: [
             new("token", 1),
           ]),
@@ -109,7 +109,7 @@ pub fn unit_tests() -> TestSuite {
       let actual_value =
         secrets()
         |> column("token", int, with: 1)
-        |> replace_columns(
+        |> apply_column_replacements(
           StatementDescription(parameters: [], columns: [
             new("token", 1),
           ]),
@@ -133,7 +133,7 @@ pub fn unit_tests() -> TestSuite {
       let actual_value =
         secrets()
         |> column("small", int, with: 100_000)
-        |> replace_columns(
+        |> apply_column_replacements(
           StatementDescription(parameters: [], columns: [
             new("small", 1),
           ]),
@@ -159,7 +159,7 @@ pub fn unit_tests() -> TestSuite {
         let actual_value =
           secrets()
           |> column("token", codec.text, with: "token-redacted")
-          |> replace_columns(
+          |> apply_column_replacements(
             StatementDescription(parameters: [], columns: [
               new("token", 2),
             ]),

@@ -1,13 +1,13 @@
 //// Opens transport connections for the tests whose subject is not the
 //// setup deadline, and reads the first answer of a login.
 
-import dream_postgres/internal/driver/deadline.{from_now}
-import dream_postgres/internal/driver/decode.{decode_backend}
+import dream_postgres/internal/driver/deadline.{create_deadline}
+import dream_postgres/internal/driver/decode.{deserialize_backend}
 import dream_postgres/internal/driver/message.{type BackendMessage, Decoded}
 import dream_postgres/internal/driver/session_text.{utf8_text}
 import dream_postgres/internal/driver/transport.{
   type Connection, type TransportConfig, type TransportError, close, connect,
-  receive, send, server_certificate,
+  get_server_certificate, receive, send,
 }
 import driver/servers.{database}
 import fixtures/login_message_bytes.{startup_message_bytes}
@@ -26,7 +26,7 @@ pub type StartupAnswer {
 pub fn connect_with_minute_deadline(
   config: TransportConfig,
 ) -> Result(Connection, TransportError) {
-  connect(config, from_now(60_000))
+  connect(config, create_deadline(60_000))
 }
 
 /// Opens a connection with `config`, logs in as `dream_trust`, reads the
@@ -48,7 +48,7 @@ pub fn read_startup_answer(
   connection: Connection,
 ) -> Result(StartupAnswer, String) {
   let answer = first_answer(connection)
-  let encrypted = server_certificate(connection) != None
+  let encrypted = get_server_certificate(connection) != None
   close(connection)
   use message <- map(answer)
   StartupAnswer(message:, encrypted:)
@@ -59,13 +59,13 @@ fn first_answer(
 ) -> Result(BackendMessage(String), String) {
   let startup =
     startup_message_bytes(0, "dream_trust", [#("database", database)])
-  use Nil <- try(send(connection, startup) |> map_error(inspect))
-  use answer <- try(receive(connection, 5000) |> map_error(inspect))
+  use Nil <- try(send(startup, connection) |> map_error(inspect))
+  use answer <- try(receive(5000, connection) |> map_error(inspect))
   first_message(answer)
 }
 
 fn first_message(bytes: BitArray) -> Result(BackendMessage(String), String) {
-  case decode_backend(bytes, utf8_text()) {
+  case deserialize_backend(bytes, utf8_text()) {
     Ok(Decoded(message, _rest)) -> Ok(message)
     other -> Error(inspect(other))
   }

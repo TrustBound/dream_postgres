@@ -3,7 +3,7 @@
 //// step's messages, decodes each message of the server, gives it to the
 //// step function, and sends what the step asks, until the step is done.
 
-import dream_postgres/internal/driver/decode.{decode_backend}
+import dream_postgres/internal/driver/decode.{deserialize_backend}
 import dream_postgres/internal/driver/encode.{encode}
 import dream_postgres/internal/driver/login/login_config.{PreferChannelBinding}
 import dream_postgres/internal/driver/message.{
@@ -57,7 +57,7 @@ pub fn open_session(server: Server) -> Result(Session, QueryFailure) {
       channel_binding: PreferChannelBinding,
       protocol_version: Protocol30,
     )
-  open_logged_in(server, test_login)
+  open_logged_in(test_login, server)
   |> map(session_of)
   |> map_error(LoginFailed)
 }
@@ -69,7 +69,7 @@ pub fn run_step(
   start: Start(state, String),
   step: StepFunction(state, outcome),
 ) -> Result(#(outcome, Session), QueryFailure) {
-  use Nil <- try(send_messages(session.connection, start.messages))
+  use Nil <- try(send_messages(start.messages, session.connection))
   read_messages(session, start.state, step)
 }
 
@@ -82,7 +82,7 @@ fn read_messages(
   state: state,
   step: StepFunction(state, outcome),
 ) -> Result(#(outcome, Session), QueryFailure) {
-  case decode_backend(session.bytes, utf8_text()) {
+  case deserialize_backend(session.bytes, utf8_text()) {
     Ok(Decoded(message, rest)) ->
       step(state, message)
       |> map_error(StepRefused)
@@ -111,7 +111,7 @@ fn send_and_read(
   state: state,
   step: StepFunction(state, outcome),
 ) -> Result(#(outcome, Session), QueryFailure) {
-  use Nil <- try(send(session.connection, bytes) |> map_error(SendRefused))
+  use Nil <- try(send(bytes, session.connection) |> map_error(SendRefused))
   read_messages(session, state, step)
 }
 
@@ -121,7 +121,7 @@ fn read_more(
   step: StepFunction(state, outcome),
 ) -> Result(#(outcome, Session), QueryFailure) {
   use more <- try(
-    receive(session.connection, 5000) |> map_error(ReceiveRefused),
+    receive(5000, session.connection) |> map_error(ReceiveRefused),
   )
   read_messages(
     Session(..session, bytes: <<session.bytes:bits, more:bits>>),
@@ -131,11 +131,11 @@ fn read_more(
 }
 
 fn send_messages(
-  connection: Connection,
   messages: List(FrontendMessage(String)),
+  connection: Connection,
 ) -> Result(Nil, QueryFailure) {
   use bytes <- try(try_each_encoded(messages) |> map_error(EncodeFailed))
-  send(connection, bytes) |> map_error(SendRefused)
+  send(bytes, connection) |> map_error(SendRefused)
 }
 
 fn try_each_encoded(

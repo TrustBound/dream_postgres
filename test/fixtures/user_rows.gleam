@@ -4,7 +4,9 @@
 import dream_postgres/codec.{int}
 import dream_postgres/internal/row/reader.{type DescribedColumn}
 import dream_postgres/raw.{type Cell, Binary}
-import dream_postgres/row.{type Row, column, column_at, column_named, row}
+import dream_postgres/row.{
+  type Row, column, get_column_at, get_column_named, row,
+}
 import fixtures/described_column.{new}
 import fixtures/type_catalog.{int4}
 
@@ -54,8 +56,8 @@ pub fn reader() -> Row(#(Int, String, String)) {
 /// // -> Ok(#("9.5", 7))
 /// ```
 pub fn score_and_id_reader() -> Row(#(String, Int)) {
-  use score <- column_at(3, codec.numeric)
-  use id <- column_named("id", int)
+  use score <- get_column_at(3, codec.numeric)
+  use id <- get_column_named("id", int)
   row(#(score, id))
 }
 

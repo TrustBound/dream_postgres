@@ -6,7 +6,7 @@ import dream_postgres/error.{NoRows}
 import dream_postgres/network.{Ipv4, Ipv6}
 import dream_postgres/query.{named, parameter, query}
 import dream_postgres/sql_state.{UniqueViolation, parse_sql_state}
-import dream_postgres/table.{table, table_in_schema}
+import dream_postgres/table.{create_table_in_schema, table}
 import dream_postgres/vector.{
   dict_to_sparse_vector, list_to_half_vector, list_to_vector,
 }
@@ -230,7 +230,7 @@ pub fn tests() -> TestSuite {
     group("reading a table", [
       it("names the audit table of a table in a schema", fn() {
         // Arrange
-        let subject = table_in_schema("billing", "invoices")
+        let subject = create_table_in_schema("billing", "invoices")
 
         // Act
         let found = format_audit_table(subject)
@@ -243,7 +243,7 @@ pub fn tests() -> TestSuite {
       }),
       it("gives the schema and the name of a table in a schema", fn() {
         // Arrange
-        let subject = table_in_schema("billing", "invoices")
+        let subject = create_table_in_schema("billing", "invoices")
 
         // Act
         let found = format_qualified_name(subject)

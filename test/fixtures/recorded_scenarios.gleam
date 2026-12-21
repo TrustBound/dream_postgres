@@ -6,25 +6,26 @@
 import dream_errors.{type Error}
 import dream_postgres/codec.{array, bool, int, text}
 import dream_postgres/config.{type Config}
-import dream_postgres/copy.{copy_from, copy_to}
+import dream_postgres/copy.{run_copy_from, run_copy_to}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/interceptor.{type Request, SqlAnswer}
 import dream_postgres/normalize.{generated_uuids, timestamps_near_now}
 import dream_postgres/pool.{
-  type Connection, type PoolName, start_pool, stop_pool, supervised_pool,
-  with_connection,
+  type Connection, type PoolName, create_pool_child, run_with_connection,
+  start_pool, stop_pool,
 }
 import dream_postgres/query.{
-  type Query, affected, all, maybe_one, named, one, parameter, query, run_sql,
+  type Query, affected, all, load_optional_row, named, one, parameter, query,
+  run_sql,
 }
 import dream_postgres/recorder.{
-  type Recorder, type RecorderBuilder, Passthrough, Record, intercept, match_on,
-  mode, sql_only, start_recorder,
+  type Recorder, type RecorderBuilder, Passthrough, Record, create_sql_key,
+  intercept, match_on, mode, start_recorder,
 }
 import dream_postgres/row.{single}
 import dream_postgres/table.{table}
 import dream_postgres/transaction.{
-  commit, keep_both_errors, run_transaction, step, transaction,
+  commit, create_rollback_failure, run_transaction, step, transaction,
 }
 import dream_uuid.{to_string}
 import fixtures/copy_users.{user_fields, users}
@@ -194,7 +195,7 @@ pub fn start_supervised_playback(
     server_pools.config(closed_port)
     |> settings.app_settings
     |> config.record(test_recorder)
-    |> supervised_pool(name: pool_name)
+    |> create_pool_child(name: pool_name)
     |> map_error(inspect),
   )
   new(OneForOne)
@@ -309,7 +310,7 @@ pub fn scenarios() -> List(Scenario) {
     scenario("secret", check_password),
     Scenario(
       ..scenario("series_sql_only", select_series),
-      recorder_settings: match_on(_, sql_only),
+      recorder_settings: match_on(_, create_sql_key),
     ),
     Scenario(
       ..scenario("named_key", check_password),
@@ -337,7 +338,7 @@ pub fn scenarios() -> List(Scenario) {
 pub fn api_key() -> Scenario {
   Scenario(
     ..scenario("api_key", fn(connection) {
-      create_api_key(connection, 7, "s3cret")
+      create_api_key(7, "s3cret", connection)
       |> map(fn(created) {
         to_string(created.id)
         <> " "
@@ -467,7 +468,7 @@ pub const stored_hash =
 /// // -> Ok("True")
 /// ```
 pub fn check_password(connection: Connection) -> ScenarioResult {
-  password_matches(connection, password, stored_hash) |> inspected
+  password_matches(password, stored_hash, connection) |> inspected
 }
 
 /// `password_matches` of another password and the hash of `password`: a
@@ -481,7 +482,7 @@ pub fn check_password(connection: Connection) -> ScenarioResult {
 /// // -> Ok("True") in playback of "secret"
 /// ```
 pub fn check_other_password(connection: Connection) -> ScenarioResult {
-  password_matches(connection, "battery staple", stored_hash) |> inspected
+  password_matches("battery staple", stored_hash, connection) |> inspected
 }
 
 /// `password_matches` of `password` and another hash: a request that
@@ -497,7 +498,7 @@ pub fn check_other_password(connection: Connection) -> ScenarioResult {
 pub fn check_password_against_other_hash(
   connection: Connection,
 ) -> ScenarioResult {
-  password_matches(connection, password, "00") |> inspected
+  password_matches(password, "00", connection) |> inspected
 }
 
 /// The SQL of `password_matches` with the password as a parameter that is
@@ -560,7 +561,7 @@ pub fn count_with_text(connection: Connection) -> ScenarioResult {
 /// ```
 pub fn select_nothing(connection: Connection) -> ScenarioResult {
   query("SELECT 1 WHERE false")
-  |> maybe_one(single(int), connection)
+  |> load_optional_row(single(int), connection)
   |> inspected
 }
 
@@ -573,7 +574,7 @@ pub fn select_nothing(connection: Connection) -> ScenarioResult {
 /// // -> Ok("3")
 /// ```
 pub fn update_rows(connection: Connection) -> ScenarioResult {
-  with_connection(connection, fn(held) {
+  run_with_connection(connection, run: fn(held) {
     use Nil <- try(run_sql(
       "CREATE TEMPORARY TABLE counters (id int4); INSERT INTO counters VALUES (1), (2), (3)",
       held,
@@ -622,7 +623,7 @@ pub fn count_in_transaction(connection: Connection) -> ScenarioResult {
   transaction(
     connection,
     database: identity,
-    rollback_also_failed: keep_both_errors,
+    rollback_also_failed: create_rollback_failure,
   )
   |> step(run_sql(
     "CREATE TEMPORARY TABLE notes (id int4) ON COMMIT DROP; INSERT INTO notes VALUES (1)",
@@ -648,7 +649,7 @@ pub fn commit_after_conflict(connection: Connection) -> ScenarioResult {
   transaction(
     connection,
     database: identity,
-    rollback_also_failed: keep_both_errors,
+    rollback_also_failed: create_rollback_failure,
   )
   |> run_transaction(fn(held) {
     use Nil <- try(run_sql(
@@ -673,12 +674,12 @@ pub fn commit_after_conflict(connection: Connection) -> ScenarioResult {
 /// // -> Ok("#(3, 3)")
 /// ```
 pub fn store_users(connection: Connection) -> ScenarioResult {
-  with_connection(connection, fn(held) {
+  run_with_connection(connection, run: fn(held) {
     use Nil <- try(run_sql(
       "CREATE TEMPORARY TABLE copied_users (id int4, email text)",
       held,
     ))
-    use stored <- try(copy_from(
+    use stored <- try(run_copy_from(
       held,
       into: table("copied_users"),
       columns: ["id", "email"],
@@ -702,7 +703,7 @@ pub fn store_users(connection: Connection) -> ScenarioResult {
 /// // -> Error(undefined table)
 /// ```
 pub fn store_into_missing_table(connection: Connection) -> ScenarioResult {
-  copy_from(
+  run_copy_from(
     connection,
     into: table("no_such_table"),
     columns: ["id", "email"],
@@ -721,9 +722,9 @@ pub fn store_into_missing_table(connection: Connection) -> ScenarioResult {
 /// // -> Ok("[3, 2, 1]")
 /// ```
 pub fn read_series(connection: Connection) -> ScenarioResult {
-  copy_to(
-    connection,
+  run_copy_to(
     query("SELECT x FROM generate_series(1, 3) AS x"),
+    connection,
     read: single(int),
     from: [],
     with: prepend,
@@ -740,9 +741,9 @@ pub fn read_series(connection: Connection) -> ScenarioResult {
 /// // -> Error(division by zero)
 /// ```
 pub fn read_series_divided_by_zero(connection: Connection) -> ScenarioResult {
-  copy_to(
-    connection,
+  run_copy_to(
     query("SELECT 1 / (3 - x) FROM generate_series(1, 5) AS x"),
+    connection,
     read: single(int),
     from: [],
     with: prepend,
@@ -759,9 +760,9 @@ pub fn read_series_divided_by_zero(connection: Connection) -> ScenarioResult {
 /// // -> Error(undefined column)
 /// ```
 pub fn read_missing_column(connection: Connection) -> ScenarioResult {
-  copy_to(
-    connection,
+  run_copy_to(
     query("SELECT no_such_column"),
+    connection,
     read: single(int),
     from: [],
     with: prepend,
@@ -779,9 +780,9 @@ pub fn read_missing_column(connection: Connection) -> ScenarioResult {
 /// // -> Error(UnexpectedNull)
 /// ```
 pub fn read_null(connection: Connection) -> ScenarioResult {
-  copy_to(
-    connection,
+  run_copy_to(
     query("SELECT NULL::int4"),
+    connection,
     read: single(int),
     from: [],
     with: prepend,
@@ -799,7 +800,7 @@ pub fn read_null(connection: Connection) -> ScenarioResult {
 /// // -> Error(Conflict)
 /// ```
 pub fn insert_twice(connection: Connection) -> ScenarioResult {
-  with_connection(connection, fn(held) {
+  run_with_connection(connection, run: fn(held) {
     use Nil <- try(run_sql(
       "CREATE TEMPORARY TABLE names (name text UNIQUE)",
       held,

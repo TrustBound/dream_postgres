@@ -114,12 +114,12 @@ pub type EndedCopy(text) {
 /// Makes where the connection process pushes the rows and the end of a
 /// COPY: a monitor of the process that is also an alias of the caller.
 @external(erlang, "dream_postgres_connection_ffi", "open_pushes")
-pub fn open_pushes(pid: Pid) -> ReplyTo(CopyPush(text))
+pub fn start_pushes(pid: Pid) -> ReplyTo(CopyPush(text))
 
 /// Waits for the next push, for the end of the connection process, or for
 /// the time of `wait`. An `Unbounded` wait has no time.
 @external(erlang, "dream_postgres_connection_ffi", "receive_push")
-pub fn receive_push(
+pub fn handle_push(
   pushes: ReplyTo(CopyPush(text)),
   wait: RequestDeadline,
 ) -> Result(CopyPush(text), CallFailure)
@@ -128,7 +128,7 @@ pub fn receive_push(
 /// for the time of `wait`. An `Unbounded` wait has no time. A row is not
 /// an end: no row comes after the caller ended its side.
 @external(erlang, "dream_postgres_connection_ffi", "receive_end")
-pub fn receive_end(
+pub fn handle_end(
   pushes: ReplyTo(CopyPush(text)),
   wait: RequestDeadline,
 ) -> Result(#(Result(Int, CopyFault(text)), Option(String)), CallFailure)
@@ -136,4 +136,4 @@ pub fn receive_end(
 /// Turns the pushes off: a push that comes later is dropped, and the
 /// pushes that wait in the mailbox are taken out.
 @external(erlang, "dream_postgres_connection_ffi", "close_pushes")
-pub fn close_pushes(pushes: ReplyTo(CopyPush(text))) -> Nil
+pub fn stop_pushes(pushes: ReplyTo(CopyPush(text))) -> Nil

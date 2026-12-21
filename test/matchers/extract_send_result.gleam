@@ -21,6 +21,6 @@ pub fn extract_send_result(
 ) -> MatchResult(Result(Nil, SendError)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(connection) -> MatchOk(send(connection, bytes))
+    MatchOk(connection) -> MatchOk(send(bytes, connection))
   }
 }

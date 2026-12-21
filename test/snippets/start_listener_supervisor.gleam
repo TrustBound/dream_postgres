@@ -1,6 +1,6 @@
 import dream_postgres/config.{type Config}
-import dream_postgres/error.{describe_error}
-import dream_postgres/listener.{type ListenerName, supervised_listener}
+import dream_postgres/error.{format_error}
+import dream_postgres/listener.{type ListenerName, create_listener_child}
 import gleam/otp/actor.{type Started}
 import gleam/otp/static_supervisor.{type Supervisor, OneForOne, add, new, start}
 import gleam/result.{map_error, replace_error, try}
@@ -12,8 +12,8 @@ pub fn start_listener_supervisor(
   notifications: ListenerName,
 ) -> Result(Started(Supervisor), String) {
   use listener_child <- try(
-    supervised_listener(config, name: notifications)
-    |> map_error(describe_error),
+    create_listener_child(config, name: notifications)
+    |> map_error(format_error),
   )
   new(OneForOne)
   |> add(listener_child)

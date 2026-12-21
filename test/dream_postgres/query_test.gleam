@@ -6,7 +6,7 @@ import dream_postgres/error.{
 }
 import dream_postgres/internal/driver/message.{BinaryFormat}
 import dream_postgres/internal/query/definition.{
-  WrittenParameters, parameter_count,
+  WrittenParameters, get_parameter_count,
 }
 import dream_postgres/query.{
   get_statement_name, get_statement_parameters, get_statement_sql, named,
@@ -135,7 +135,7 @@ pub fn tests() -> TestSuite {
           |> definition.parameter(codec_to_hidden(codec.numeric), "9.5")
 
         // Act
-        let count = parameter_count(subject)
+        let count = get_parameter_count(subject)
 
         // Assert
         count

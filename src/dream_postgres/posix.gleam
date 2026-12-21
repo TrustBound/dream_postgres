@@ -208,7 +208,7 @@ pub type NotAnAtom {
 
 /// Every listed `Posix` value (not `Unlisted`), in the order of their
 /// names. A test checks this list against the lists of OTP.
-pub fn posix_codes() -> List(Posix) {
+pub fn get_codes() -> List(Posix) {
   [
     E2big,
     ECancelled,
@@ -406,4 +406,4 @@ pub fn reason_to_posix(reason: Dynamic) -> Result(Posix, NotAnAtom)
 
 /// The name that OTP gives an error, for example `"econnrefused"`.
 @external(erlang, "dream_postgres_posix_ffi", "name")
-pub fn posix_name(posix: Posix) -> String
+pub fn get_name(posix: Posix) -> String

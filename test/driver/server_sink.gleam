@@ -184,10 +184,10 @@ pub fn replace_after_events_crash(
 /// gives the answer of a query.
 pub fn raise_notice(connection: Connection(String)) -> Result(String, String) {
   use _ran <- try(run_control_simple_query(
-    connection,
     "DO $$BEGIN RAISE WARNING 'through a pool sink'; END$$",
+    connection,
   ))
-  query_text(connection, "SELECT 'answered'")
+  query_text("SELECT 'answered'", connection)
 }
 
 /// Makes the connection's session notify itself, then gives the answer of
@@ -195,14 +195,14 @@ pub fn raise_notice(connection: Connection(String)) -> Result(String, String) {
 pub fn raise_notification(
   connection: Connection(String),
 ) -> Result(String, String) {
-  use _notified <- try(notify_self(connection, "pool_sink", "through a pool"))
-  query_text(connection, "SELECT 'answered'")
+  use _notified <- try(notify_self("pool_sink", "through a pool", connection))
+  query_text("SELECT 'answered'", connection)
 }
 
 /// Runs `sql` on a connection of the pool, and gives the one text value of
 /// its result.
 pub fn hold_text(pool: Pool(Nil), sql: String) -> Result(String, String) {
-  hold(pool, 5000, query_text(_, sql))
+  hold(pool, 5000, query_text(sql, _))
   |> map_error(fn(error) { "the hold failed: " <> inspect(error) })
   |> flatten
 }
@@ -210,13 +210,13 @@ pub fn hold_text(pool: Pool(Nil), sql: String) -> Result(String, String) {
 /// Makes the connection's session listen on `channel`, then notify it with
 /// `payload`, so the session gets its own notification.
 pub fn notify_self(
-  connection: Connection(String),
   channel: String,
   payload: String,
+  connection: Connection(String),
 ) -> Result(Nil, String) {
   run_control_simple_query(
-    connection,
     "LISTEN " <> channel <> "; NOTIFY " <> channel <> ", '" <> payload <> "'",
+    connection,
   )
 }
 

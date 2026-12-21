@@ -65,7 +65,7 @@ import dream_postgres/error.{
   UnreadableCatalog, UnreadableRow, UnsupportedClientEncoding,
   UnsupportedCopyFlags, UnsupportedLoginMethod, UnsupportedProtocolVersion,
   UnsupportedSignatureAlgorithm, ValueOutOfRange, WarningSeverity,
-  ZeroByteInParameter, ZeroByteInPassword, ZeroByteInString, describe_error,
+  ZeroByteInParameter, ZeroByteInPassword, ZeroByteInString, format_error,
   get_column_name, get_constraint_name, get_server_error, get_sql_state,
   get_table_name, postgres_error_to_dream_error, report_to_server_error,
 }
@@ -78,7 +78,7 @@ import dream_postgres/sql_state.{
   SerializationFailure, StatementCompletionUnknown, SuccessfulCompletion,
   TooManyConnections, UniqueViolation, Unlisted,
 }
-import dream_postgres/transaction.{keep_both_errors}
+import dream_postgres/transaction.{create_rollback_failure}
 import dream_test/matchers.{be_equal, be_none, be_some, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
@@ -4728,7 +4728,7 @@ pub fn tests() -> TestSuite {
             ),
           )
         let failure =
-          postgres_error_to_dream_error(keep_both_errors(
+          postgres_error_to_dream_error(create_rollback_failure(
             step_error,
             with_reason(PoolStopped),
           ))
@@ -4904,7 +4904,7 @@ pub fn tests() -> TestSuite {
           )
 
         // Act
-        let found = describe_error(failure)
+        let found = format_error(failure)
 
         // Assert
         found

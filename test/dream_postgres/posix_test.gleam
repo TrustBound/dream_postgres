@@ -4,7 +4,7 @@
 //// error).
 
 import dream_postgres/posix.{
-  Econnrefused, NotAnAtom, Unlisted, posix_codes, posix_name, reason_to_posix,
+  Econnrefused, NotAnAtom, Unlisted, get_codes, get_name, reason_to_posix,
 }
 import dream_test/matchers.{
   be_equal, be_error, be_ok, be_true, or_fail_with, should,
@@ -25,8 +25,8 @@ pub fn tests() -> TestSuite {
 
       // Act
       let listed =
-        posix_codes()
-        |> map(posix_name)
+        get_codes()
+        |> map(get_name)
         |> sort(compare)
 
       // Assert
@@ -38,8 +38,8 @@ pub fn tests() -> TestSuite {
     it("gives each listed name its own variant", fn() {
       // Act
       let round_trips =
-        all(posix_codes(), fn(code) {
-          reason_to_posix(from_name(posix_name(code))) == Ok(code)
+        all(get_codes(), fn(code) {
+          reason_to_posix(from_name(get_name(code))) == Ok(code)
         })
 
       // Assert
@@ -92,7 +92,7 @@ pub fn tests() -> TestSuite {
     }),
     it("names an Unlisted value by the name it holds", fn() {
       // Act
-      let name = posix_name(Unlisted("errno_999"))
+      let name = get_name(Unlisted("errno_999"))
 
       // Assert
       name

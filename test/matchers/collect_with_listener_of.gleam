@@ -3,7 +3,7 @@
 
 import dream_errors.{type Error}
 import dream_postgres/config.{type Config}
-import dream_postgres/error.{type PostgresError, describe_error}
+import dream_postgres/error.{type PostgresError, format_error}
 import dream_postgres/listener.{type Listener, start_listener, stop_listener}
 import dream_postgres/pool.{type Connection, start_pool, stop_pool}
 import dream_test/types.{
@@ -68,7 +68,7 @@ fn collect_on(
         operator: "collect_with_listener_of",
         message: "",
         payload: Some(CustomMatcherFailure(
-          actual: describe_error(failure),
+          actual: format_error(failure),
           description: "expected the listener and the pool to start and the work to succeed",
         )),
       ))

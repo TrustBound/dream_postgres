@@ -61,20 +61,20 @@ import dream_postgres/internal/copy/request.{
   type RowFeed, type RowWatcher, RecordedRows, RowWatcher, copy_rows,
 }
 import dream_postgres/internal/query/definition.{
-  type Value, WrittenCell, WrittenSecret, codec_name, written,
+  type Value, WrittenCell, WrittenSecret, format_codec_name, written,
 }
 import dream_postgres/internal/recorder/recorder_process.{handle_message}
 import dream_postgres/internal/recorder/recorder_state.{
   type Message, type Session, type State, AbortedBy, OwnerDown, PassingThrough,
-  PlayingBack, Save, Saving, State, Stop, Take, claim, recorder_down,
+  PlayingBack, Save, Saving, State, Stop, Take, claim, handle_recorder_down,
   start_failure,
 }
 import dream_postgres/internal/recorder/recording_file.{
-  is_file, read_recording, write_recording,
+  is_file, load_recording, save_recording,
 }
 import dream_postgres/internal/recorder/replay.{type Replay, Replay}
 import dream_postgres/internal/recorder/written_entry.{
-  every_type, receive_all, watched_request, written_request,
+  get_every_type, load_all, watched_request, written_request,
 }
 import dream_postgres/internal/secrets.{type Secrets}
 import dream_postgres/raw.{
@@ -172,7 +172,7 @@ pub fn recorder(file path: String) -> RecorderBuilder {
   RecorderBuilder(
     path:,
     mode: Playback,
-    key: sql_and_parameters,
+    key: create_sql_and_parameters_key,
     interceptors: [],
   )
 }
@@ -319,7 +319,7 @@ pub fn start_recorder(
   |> on_message(handle_message)
   |> start
   |> map_error(RecorderNotStarted)
-  |> try(started_recorder)
+  |> try(get_started_recorder)
   |> map_error(start_failure)
 }
 
@@ -392,23 +392,23 @@ pub fn stop(active_recorder: Recorder) -> Nil {
 ///   |> start_recorder
 /// }
 /// ```
-pub fn sql_and_parameters(request: Request) -> String {
+pub fn create_sql_and_parameters_key(request: Request) -> String {
   let parameter_lines =
     index_map(request.parameters, fn(parameter, position) {
-      "$" <> to_string(position + 1) <> " " <> field_text(parameter)
+      "$" <> to_string(position + 1) <> " " <> format_field_text(parameter)
     })
   let row_lines = case request.kind {
     CopyFrom(rows:, ..) ->
-      feed_rows(row_feed_to_hidden(rows), [])
+      run_row_feed(row_feed_to_hidden(rows), [])
       |> index_map(fn(row, number) {
         "row "
         <> to_string(number + 1)
         <> " "
-        <> join(list.map(row, parameter_text), ", ")
+        <> join(list.map(row, format_parameter_text), ", ")
       })
     Statement | Sql | CopyTo -> []
   }
-  join([sql_only(request), ..append(parameter_lines, row_lines)], "\n")
+  join([create_sql_key(request), ..append(parameter_lines, row_lines)], "\n")
 }
 
 /// The key of the kind and the SQL of the request: the parameters and the
@@ -434,11 +434,11 @@ pub fn sql_and_parameters(request: Request) -> String {
 ///   |> start_recorder
 /// }
 /// ```
-pub fn sql_only(request: Request) -> String {
-  kind_name(request) <> "\n" <> request.sql
+pub fn create_sql_key(request: Request) -> String {
+  format_kind_name(request) <> "\n" <> request.sql
 }
 
-fn started_recorder(
+fn get_started_recorder(
   started: Started(#(Subject(Message), Result(Session, Reason))),
 ) -> Result(Recorder, Reason) {
   let #(subject, loaded) = started.data
@@ -453,7 +453,7 @@ fn started_recorder(
   }
 }
 
-fn kind_name(request: Request) -> String {
+fn format_kind_name(request: Request) -> String {
   case request.kind {
     Statement -> "statement"
     Sql -> "sql"
@@ -462,22 +462,22 @@ fn kind_name(request: Request) -> String {
   }
 }
 
-fn field_text(field: Field) -> String {
+fn format_field_text(field: Field) -> String {
   field
   |> field_to_hidden
-  |> parameter_text
+  |> format_parameter_text
 }
 
-fn parameter_text(parameter: Value) -> String {
+fn format_parameter_text(parameter: Value) -> String {
   case written(parameter) {
     Some(WrittenCell(type_description:, cell:)) ->
-      type_description.name <> " " <> cell_text(cell)
-    Some(WrittenSecret(..)) -> "secret " <> codec_name(parameter)
-    None -> "not written " <> codec_name(parameter)
+      type_description.name <> " " <> format_cell_text(cell)
+    Some(WrittenSecret(..)) -> "secret " <> format_codec_name(parameter)
+    None -> "not written " <> format_codec_name(parameter)
   }
 }
 
-fn cell_text(cell: Cell) -> String {
+fn format_cell_text(cell: Cell) -> String {
   case cell {
     Binary(bytes:) -> "binary " <> base16_encode(bytes)
     Text(bytes:) -> "text " <> base16_encode(bytes)
@@ -485,9 +485,9 @@ fn cell_text(cell: Cell) -> String {
   }
 }
 
-fn feed_rows(rows: RowFeed, read: List(List(Value))) -> List(List(Value)) {
-  case request.next_row(rows) {
-    Some(#(values, rest)) -> feed_rows(rest, [values, ..read])
+fn run_row_feed(rows: RowFeed, read: List(List(Value))) -> List(List(Value)) {
+  case request.get_next_row(rows) {
+    Some(#(values, rest)) -> run_row_feed(rest, [values, ..read])
     None -> reverse(read)
   }
 }
@@ -529,11 +529,11 @@ fn load(
   })
   case builder.mode, is_file(path) {
     Record, _ | RecordMissing, False ->
-      write_recording(path, [])
+      save_recording(path, [])
       |> replace(#(Saving, []))
       |> map_error(RecordingNotWritten(path, _))
     Playback, True | RecordMissing, True ->
-      read_recording(path)
+      load_recording(path)
       |> result.map(fn(entries) { #(PlayingBack, entries) })
     Playback, False -> Error(RecordingNotFound(path:))
     Passthrough, _ -> Ok(#(PassingThrough, []))
@@ -552,7 +552,7 @@ fn ask(
   let answer =
     new_selector()
     |> select_map(reply_to, Ok)
-    |> select_specific_monitor(monitor, recorder_down)
+    |> select_specific_monitor(monitor, handle_recorder_down)
     |> selector_receive_forever
   demonitor_process(monitor)
   answer
@@ -574,7 +574,7 @@ fn record(
 ) -> Outcome {
   let seen = new_subject()
   let outcome = next(watched_request(request, seen))
-  let events = receive_all(seen, [])
+  let events = load_all(seen, [])
   let copy = written_request(request, events)
   case outcome {
     Ok(CopyToAnswer(description:, types:, rows:)) ->
@@ -588,9 +588,15 @@ fn record(
           |> hidden_to_copy_rows,
       ))
     Ok(StatementAnswer(types:, ..)) ->
-      save(active_recorder, secrets, copy, outcome, every_type(events, types))
+      save(
+        active_recorder,
+        secrets,
+        copy,
+        outcome,
+        get_every_type(events, types),
+      )
     Ok(SqlAnswer(..)) | Ok(CopyFromAnswer(..)) | Error(_) ->
-      save(active_recorder, secrets, copy, outcome, every_type(events, []))
+      save(active_recorder, secrets, copy, outcome, get_every_type(events, []))
   }
 }
 
@@ -631,7 +637,7 @@ fn stream_watcher(
             copy_rows(RecordedRows(rows: reverse(rows), ending:), []),
           ),
         ))
-      save(active_recorder, secrets, copy, outcome, every_type([], types))
+      save(active_recorder, secrets, copy, outcome, get_every_type([], types))
       |> replace(Nil)
     },
   )

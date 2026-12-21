@@ -7,17 +7,19 @@
 //// The codec reads a value with a row reader, the same as a row of a
 //// query, and writes it as a list of fields in the type's order.
 
-import dream_postgres/error.{reason_message}
+import dream_postgres/error.{format_reason_message}
 import dream_postgres/internal/codec/codec_type.{
   type Codec, type Origin, type ReadIssue, FieldsOrigin, NotSameType,
   ReadByParts, coerce, new,
 }
 import dream_postgres/internal/codec/value_reading.{
   type DecodeIssue, type TypeLookup, Malformed, NullValue, OutOfRange,
-  binary_bytes,
+  serialize_binary_bytes,
 }
 import dream_postgres/internal/driver/message.{BinaryFormat}
-import dream_postgres/internal/query/definition.{type Value, part, write_values}
+import dream_postgres/internal/query/definition.{
+  type Value, part, serialize_values,
+}
 import dream_postgres/internal/row/reader.{
   type DescribedColumn, type Row, DescribedColumn,
 }
@@ -51,21 +53,21 @@ pub fn composite(
     },
     decode: fn(value, description, lookup) {
       decode(reader, value, description, lookup)
-      |> map_error(fn(issue) { name_issue(type_name, issue) })
+      |> map_error(fn(issue) { create_name_issue(type_name, issue) })
     },
     placeholder:,
     reading: ReadByParts(
       origin: FieldsOrigin(type_name:, parts: fn(content) {
-        composite_parts(to_fields, content)
+        get_composite_parts(to_fields, content)
       }),
       read: fn(content, origin) {
-        read_composite(type_name, reader, content, origin)
+        parse_composite(type_name, reader, content, origin)
       },
     ),
   )
 }
 
-fn composite_parts(
+fn get_composite_parts(
   to_fields: fn(a) -> List(Value),
   content: Dynamic,
 ) -> List(#(Dynamic, Origin)) {
@@ -76,7 +78,7 @@ fn composite_parts(
 
 // A composite parameter reads as this codec's type when it is a value of a
 // composite type of the same name, and the reader reads each of its parts.
-fn read_composite(
+fn parse_composite(
   type_name: String,
   reader: Row(a),
   content: Dynamic,
@@ -85,7 +87,7 @@ fn read_composite(
   case origin {
     FieldsOrigin(type_name: field_type_name, parts:)
       if field_type_name == type_name
-    -> reader.read_parts(reader, parts(content))
+    -> reader.parse_parts(reader, parts(content))
     _ -> Error(NotSameType)
   }
 }
@@ -93,7 +95,7 @@ fn read_composite(
 // A part of a composite value is read like a column of a row, so the
 // messages of the row readers name its fields as columns. The type name in
 // front says which composite value they belong to.
-fn name_issue(type_name: String, issue: DecodeIssue) -> DecodeIssue {
+fn create_name_issue(type_name: String, issue: DecodeIssue) -> DecodeIssue {
   case issue {
     Malformed(reason:) -> Malformed(type_name <> ": " <> reason)
     NullValue | OutOfRange(..) -> issue
@@ -101,13 +103,13 @@ fn name_issue(type_name: String, issue: DecodeIssue) -> DecodeIssue {
 }
 
 // The fields of a composite type, each with the description of its type.
-fn described_fields(
+fn get_described_fields(
   description: TypeDescription,
   lookup: TypeLookup,
 ) -> Result(List(DescribedColumn), String) {
   case description.kind {
     Composite(fields:) ->
-      try_map(fields, fn(field) { describe_field(field, lookup) })
+      try_map(fields, fn(field) { create_field_description(field, lookup) })
     Base
     | Enum(..)
     | Domain(..)
@@ -118,7 +120,7 @@ fn described_fields(
   }
 }
 
-fn describe_field(
+fn create_field_description(
   field: #(String, Int),
   lookup: TypeLookup,
 ) -> Result(DescribedColumn, String) {
@@ -153,12 +155,12 @@ fn accepts(
 ) -> Bool {
   description.name == type_name
   && {
-    described_fields(description, lookup)
+    get_described_fields(description, lookup)
     |> replace_error(Nil)
     |> try(fn(fields) {
       reader.check(reader, fields, lookup) |> replace_error(Nil)
     })
-    |> result.map(reader.reads_only_binary)
+    |> result.map(reader.is_binary_only)
     |> unwrap(False)
   }
 }
@@ -168,20 +170,20 @@ fn encode(
   description: TypeDescription,
   lookup: TypeLookup,
 ) -> Result(Cell, String) {
-  use described <- try(described_fields(description, lookup))
+  use described <- try(get_described_fields(description, lookup))
   let types = list.map(described, fn(field) { field.type_description })
   use written <- try(
-    write_values(fields, types, lookup)
-    |> map_error(reason_message),
+    serialize_values(fields, types, lookup)
+    |> map_error(format_reason_message),
   )
   use body <- try(
     zip(described, written.values)
-    |> try_fold(<<>>, encode_field),
+    |> try_fold(<<>>, serialize_field),
   )
   Ok(Binary(<<{ list.length(described) }:size(32), body:bits>>))
 }
 
-fn encode_field(
+fn serialize_field(
   body: BitArray,
   field: #(DescribedColumn, Cell),
 ) -> Result(BitArray, String) {
@@ -211,20 +213,20 @@ fn decode(
   description: TypeDescription,
   lookup: TypeLookup,
 ) -> Result(a, DecodeIssue) {
-  use bytes <- try(binary_bytes(value))
+  use bytes <- try(serialize_binary_bytes(value))
   use described <- try(
-    described_fields(description, lookup) |> map_error(Malformed),
+    get_described_fields(description, lookup) |> map_error(Malformed),
   )
   use cells <- try(case bytes {
-    <<count:size(32), rest:bits>> -> decode_fields(rest, count, [])
+    <<count:size(32), rest:bits>> -> deserialize_fields(rest, count, [])
     _ -> Error(Malformed("the composite value is cut short"))
   })
   reader.check(reader, described, lookup)
   |> try(reader.read(_, cells, lookup))
-  |> map_error(fn(reason) { Malformed(reason_message(reason)) })
+  |> map_error(fn(reason) { Malformed(format_reason_message(reason)) })
 }
 
-fn decode_fields(
+fn deserialize_fields(
   bytes: BitArray,
   remaining: Int,
   cells: List(Cell),
@@ -234,7 +236,7 @@ fn decode_fields(
     0, _ ->
       Error(Malformed("the composite value has bytes after its last field"))
     _, <<_type_id:size(32), -1:signed-size(32), rest:bits>> ->
-      decode_fields(rest, remaining - 1, [Null, ..cells])
+      deserialize_fields(rest, remaining - 1, [Null, ..cells])
     _,
       <<
         _type_id:size(32),
@@ -242,7 +244,7 @@ fn decode_fields(
         field:bytes-size(length),
         rest:bits,
       >>
-    -> decode_fields(rest, remaining - 1, [Binary(field), ..cells])
+    -> deserialize_fields(rest, remaining - 1, [Binary(field), ..cells])
     _, _ -> Error(Malformed("the fields of the composite value are cut short"))
   }
 }

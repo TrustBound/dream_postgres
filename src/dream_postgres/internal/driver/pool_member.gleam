@@ -20,7 +20,7 @@
 //// This module is internal to Dream Postgres.
 
 import dream_postgres/internal/driver/connection
-import dream_postgres/internal/driver/connection/backoff.{backoff_wait}
+import dream_postgres/internal/driver/connection/backoff.{create_backoff_wait}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/connection/event.{
   type ConnectError, type ConnectionEnd, type ConnectionEvent, ConnectFailed,
@@ -30,10 +30,10 @@ import dream_postgres/internal/driver/connection/settings.{
   type ConnectionConfig, ConnectionConfig,
 }
 import dream_postgres/internal/driver/connection/simple_query.{
-  check_connection_works, roll_back_transaction,
+  run_transaction_rollback, validate_connection_health,
 }
 import dream_postgres/internal/driver/connection/status.{
-  settled_transaction_status,
+  get_settled_transaction_status,
 }
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/message.{Idle}
@@ -160,7 +160,7 @@ pub fn supervised(
 /// ## Returns
 ///
 /// The member's process ID.
-pub fn member_pid(member: Member) -> Pid {
+pub fn get_pid(member: Member) -> Pid {
   member.pid
 }
 
@@ -192,7 +192,7 @@ pub fn reset(member: Member, connection: Connection(String)) -> Nil {
 /// ## Returns
 ///
 /// `Nil` at once. The member does the work in its own process.
-pub fn check_health(member: Member, connection: Connection(String)) -> Nil {
+pub fn validate_health(member: Member, connection: Connection(String)) -> Nil {
   send(member.subject, CheckHealth(connection))
 }
 
@@ -241,10 +241,10 @@ fn handle_message(state: State, message: Message) -> Next(State, Message) {
   case message {
     Connect(attempt:, previous_wait_milliseconds:) ->
       continue(connect(state, attempt, previous_wait_milliseconds))
-    Reset(connection:) -> continue(reset_connection(state, connection))
-    CheckHealth(connection:) -> continue(check_connection(state, connection))
+    Reset(connection:) -> continue(restore_connection(state, connection))
+    CheckHealth(connection:) -> continue(validate_connection(state, connection))
     EventReceived(event:) -> {
-      map(report_of_event(state.slot, event), report(state, _))
+      map(get_report_of_event(state.slot, event), report(state, _))
       continue(tell(state, event))
     }
     ExitReceived(exit:) -> exit_received(state, exit)
@@ -271,7 +271,7 @@ fn connect(
     Error(error) -> {
       report(state, MemberConnectFailed(state.slot, error))
       let wait =
-        backoff_wait(
+        create_backoff_wait(
           state.config.connection.reconnect,
           attempt,
           previous_wait_milliseconds,
@@ -286,25 +286,25 @@ fn connect(
 /// one whose process is gone, gets a ROLLBACK. The status is the one after
 /// every request that the connection has: a request of a caller that
 /// stopped waiting still runs, and may begin a transaction.
-fn reset_connection(state: State, held: Connection(String)) -> State {
+fn restore_connection(state: State, held: Connection(String)) -> State {
   let deadline = Within(state.config.rollback_deadline_milliseconds)
-  case settled_transaction_status(held, deadline) {
+  case get_settled_transaction_status(deadline, held) {
     Ok(Idle) -> ready(state)
-    _in_transaction_or_down -> roll_back(state, held)
+    _in_transaction_or_down -> run_rollback(state, held)
   }
 }
 
-fn roll_back(state: State, held: Connection(String)) -> State {
+fn run_rollback(state: State, held: Connection(String)) -> State {
   let deadline = Within(state.config.rollback_deadline_milliseconds)
-  case roll_back_transaction(held, deadline) {
+  case run_transaction_rollback(deadline, held) {
     Ok(_outcomes) -> ready(state)
     Error(_error) -> replace(state, held)
   }
 }
 
-fn check_connection(state: State, idle: Connection(String)) -> State {
+fn validate_connection(state: State, idle: Connection(String)) -> State {
   let deadline = Within(state.config.health_check_deadline_milliseconds)
-  case check_connection_works(idle, deadline) {
+  case validate_connection_health(deadline, idle) {
     Ok(_outcomes) -> ready(state)
     Error(_error) -> replace(state, idle)
   }
@@ -321,7 +321,7 @@ fn ready(state: State) -> State {
 /// pool hears `MemberReplacing`.
 fn replace(state: State, broken: Connection(String)) -> State {
   connection.stop(broken)
-  let state = drop_stale_events(state)
+  let state = omit_stale_events(state)
   report(state, MemberReplacing(state.slot))
   connect(state, 0, 0)
 }
@@ -331,9 +331,9 @@ fn replace(state: State, broken: Connection(String)) -> State {
 /// connection. The stop waits for the process's answer, and the process
 /// sent each of its events before that answer, so they are all here. The
 /// subscriber still gets each of them.
-fn drop_stale_events(state: State) -> State {
+fn omit_stale_events(state: State) -> State {
   case receive(state.events, 0) {
-    Ok(event) -> tell(state, event) |> drop_stale_events
+    Ok(event) -> tell(state, event) |> omit_stale_events
     Error(Nil) -> state
   }
 }
@@ -341,7 +341,7 @@ fn drop_stale_events(state: State) -> State {
 /// The report of a connection event. The member reports a new connection
 /// itself, as `MemberConnected`, once its start worked, and a member's
 /// connection starts with `start`, which never sends `ConnectFailed`.
-fn report_of_event(
+fn get_report_of_event(
   slot: Int,
   event: ConnectionEvent(String),
 ) -> Option(MemberReport) {
@@ -365,7 +365,7 @@ fn exit_received(state: State, exit: ExitMessage) -> Next(State, Message) {
     }
     False, Normal -> continue(state)
     False, _crashed -> {
-      let state = drop_stale_events(state)
+      let state = omit_stale_events(state)
       report(state, MemberReplacing(state.slot))
       continue(connect(state, 0, 0))
     }
@@ -380,14 +380,14 @@ fn report(state: State, member_report: MemberReport) -> Nil {
 /// connection settings, if they have one.
 fn tell(state: State, event: ConnectionEvent(String)) -> State {
   case state.config.connection.events {
-    Some(events) -> deliver(events, event) |> keep_events(state, _)
+    Some(events) -> deliver(events, event) |> add_events(state, _)
     None -> state
   }
 }
 
 /// An events sink whose map crashed is dropped: the member sends nothing
 /// to it again.
-fn keep_events(state: State, delivery: Delivery) -> State {
+fn add_events(state: State, delivery: Delivery) -> State {
   case delivery {
     Delivered -> state
     MapFailed -> {

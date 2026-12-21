@@ -35,7 +35,7 @@ import gleam/result.{map}
 /// - `Error(ProcessGone)`: the process is gone
 /// - `Error(NoAnswerInTime)`: the process did not answer within the reply
 ///   margin
-pub fn transaction_status(
+pub fn get_transaction_status(
   connection: Connection(text),
 ) -> Result(TransactionStatus, ConnectionStateError) {
   snapshot(connection) |> map(snapshot_status)
@@ -59,11 +59,11 @@ pub fn transaction_status(
 ///   connected yet
 /// - `Error(SettleFailed(failure))`: the connection is lost, the process
 ///   is gone, or the deadline passed
-pub fn settled_transaction_status(
-  connection: Connection(text),
+pub fn get_settled_transaction_status(
   deadline: RequestDeadline,
+  connection: Connection(text),
 ) -> Result(TransactionStatus, SettleError(text)) {
-  request(connection, SettledStatusRequest, deadline, SettleFailed)
+  request(SettledStatusRequest, deadline, connection, run: SettleFailed)
 }
 
 /// The report of the statement that failed the transaction.
@@ -86,10 +86,10 @@ pub fn settled_transaction_status(
 /// - `Error(ProcessGone)`: the process is gone
 /// - `Error(NoAnswerInTime)`: the process did not answer within the reply
 ///   margin
-pub fn aborted_by(
+pub fn get_abort_reason(
   connection: Connection(text),
 ) -> Result(Option(ServerReport(text)), ConnectionStateError) {
-  snapshot(connection) |> map(snapshot_aborted_by)
+  snapshot(connection) |> map(get_snapshot_aborted_by)
 }
 
 /// A run-time parameter that the server reported, for example
@@ -112,21 +112,23 @@ pub fn aborted_by(
 /// - `Error(ProcessGone)`: the process is gone
 /// - `Error(NoAnswerInTime)`: the process did not answer within the reply
 ///   margin
-pub fn server_parameter(
-  connection: Connection(text),
+pub fn get_server_parameter(
   name: String,
+  connection: Connection(text),
 ) -> Result(Option(text), ConnectionStateError) {
-  snapshot(connection) |> map(parameter_of(_, name))
+  snapshot(connection) |> map(get_parameter_of(_, name))
 }
 
 fn snapshot_status(snapshot: Snapshot(text)) -> TransactionStatus {
   snapshot.transaction_status
 }
 
-fn snapshot_aborted_by(snapshot: Snapshot(text)) -> Option(ServerReport(text)) {
+fn get_snapshot_aborted_by(
+  snapshot: Snapshot(text),
+) -> Option(ServerReport(text)) {
   snapshot.aborted_by
 }
 
-fn parameter_of(snapshot: Snapshot(text), name: String) -> Option(text) {
+fn get_parameter_of(snapshot: Snapshot(text), name: String) -> Option(text) {
   get(snapshot.parameters, name) |> from_result
 }

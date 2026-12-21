@@ -8,9 +8,9 @@ import gleam/int.{to_string}
 import snippets/upgrade_show_user.{type Response, Response}
 
 pub fn create_user(
-  connection: Connection,
   name: String,
   email: String,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   "INSERT INTO users (name, email) VALUES ($1, $2) RETURNING id"
   |> query

@@ -6,7 +6,7 @@ import dream_postgres/internal/driver/connection.{stop}
 import dream_postgres/internal/driver/connection/backoff.{Backoff}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/listener.{
-  type Listener, from_name, monitor_registry, supervised,
+  type Listener, create_from_name, start_registry_monitor, supervised,
 }
 import dream_postgres/internal/driver/listener/process_message.{
   type ListenerConfig, type ListenerMessage, type ListenerProcessMessage,
@@ -98,7 +98,7 @@ pub fn start_configured_named_listener(
     |> map_error(fn(_timeout) { "the owner gave no supervisor in 5 seconds" })
     |> flatten,
   )
-  Ok(NamedListener(name:, handle: from_name(name), supervisor:, owner:))
+  Ok(NamedListener(name:, handle: create_from_name(name), supervisor:, owner:))
 }
 
 /// Stops the owner, which stops the supervisor and the listener.
@@ -137,7 +137,7 @@ pub fn listener_session_pid(listener: Listener) -> Pid
 /// Monitors the registry of the listener with `monitor_registry`, kills
 /// the registry, and gives the reason of the monitor's `Down`.
 pub fn crash_registry(named: NamedListener) -> Result(ExitReason, String) {
-  use monitor <- try(monitor_registry(named.handle) |> map_error(inspect))
+  use monitor <- try(start_registry_monitor(named.handle) |> map_error(inspect))
   use registry <- try(
     process.named(named.name) |> replace_error("no registry has the name"),
   )
@@ -156,7 +156,7 @@ pub fn start_gated_named_listener(
 ) -> Result(GatedNamedListener, String) {
   use #(port, gate) <- try(start_gate(server.port))
   break_gate(gate)
-  start_behind_gate(server, port, gate)
+  start_behind_gate(port, gate, server)
   |> map_error(fn(error) {
     stop_gate(gate)
     error
@@ -204,7 +204,7 @@ pub fn crash_session(
   process.kill(listener_session_pid(handle))
   let lost = receive_message(gated.subscriber)
   let again = receive_message(gated.subscriber)
-  use Nil <- try(send_notification(gated.control, gated.channel, "again"))
+  use Nil <- try(send_notification(gated.channel, "again", gated.control))
   let notified = receive_message(gated.subscriber)
   Ok(SessionCrash(lost:, again:, notified:))
 }
@@ -324,9 +324,9 @@ fn down_reason(down: Down) -> ExitReason {
 }
 
 fn start_behind_gate(
-  server: Server,
   port: Int,
   gate: Gate,
+  server: Server,
 ) -> Result(GatedNamedListener, String) {
   let number = to_string(unique_number())
   use config <- try(listener_config(

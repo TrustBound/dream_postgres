@@ -3,7 +3,8 @@
 //// type reads its value with a row reader too.
 
 import dream_postgres/codec.{
-  type Codec, type Field, codec_to_hidden, hidden_to_codec, write_hidden_fields,
+  type Codec, type Field, codec_to_hidden, hidden_to_codec,
+  serialize_hidden_fields,
 }
 import dream_postgres/internal/codec/composite
 import dream_postgres/internal/row/reader
@@ -30,23 +31,26 @@ pub fn column(codec: Codec(a), next: fn(a) -> Row(b)) -> Row(b) {
 }
 
 /// Reads the column at a position. Positions count from 1, like `$1`.
-pub fn column_at(
+pub fn get_column_at(
   position: Int,
   codec: Codec(a),
   next: fn(a) -> Row(b),
 ) -> Row(b) {
-  reader.column_at(position, codec_to_hidden(codec), next_hidden_row(_, next))
+  reader.get_column_at(position, codec_to_hidden(codec), next_hidden_row(
+    _,
+    next,
+  ))
   |> Row
 }
 
 /// Reads the column with this name. The name must belong to one column
 /// only.
-pub fn column_named(
+pub fn get_column_named(
   name: String,
   codec: Codec(a),
   next: fn(a) -> Row(b),
 ) -> Row(b) {
-  reader.column_named(name, codec_to_hidden(codec), next_hidden_row(_, next))
+  reader.get_column_named(name, codec_to_hidden(codec), next_hidden_row(_, next))
   |> Row
 }
 
@@ -110,7 +114,7 @@ pub fn composite(
   composite.composite(
     type_name:,
     read: reader.hidden,
-    write: write_hidden_fields(_, to_fields),
+    write: serialize_hidden_fields(_, to_fields),
     placeholder:,
   )
   |> hidden_to_codec

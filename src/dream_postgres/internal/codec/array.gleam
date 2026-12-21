@@ -6,10 +6,11 @@
 
 import dream_postgres/internal/codec/codec_type.{
   type Codec, type Origin, type ReadIssue, ListOrigin, NotSameType, accepts,
-  coerce, decode, encode, format, gleam_type, name, new, read, wrapped_reading,
+  coerce, decode, encode, format, get_gleam_type, name, new, read,
+  wrapped_reading,
 }
 import dream_postgres/internal/codec/value_reading.{
-  type DecodeIssue, type TypeLookup, Malformed, NullValue, utf8_bytes,
+  type DecodeIssue, type TypeLookup, Malformed, NullValue, serialize_utf8_text,
 }
 import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/raw.{
@@ -28,45 +29,47 @@ import gleam/string.{drop_end, ends_with, to_graphemes, trim}
 pub fn array(element: Codec(a)) -> Codec(List(a)) {
   new(
     name: "array of " <> name(element),
-    gleam_type: "List(" <> gleam_type(element) <> ")",
+    gleam_type: "List(" <> get_gleam_type(element) <> ")",
     format: format(element),
     accepts: fn(description, lookup) {
-      array_accepts(element, description, lookup)
+      is_array_compatible(element, description, lookup)
     },
     encode: fn(values, description, lookup) {
-      use element_type <- try(array_element_type(description, lookup))
+      use element_type <- try(get_array_element_type(description, lookup))
       case format(element) {
         BinaryFormat ->
-          encode_binary_array(
+          serialize_binary_array(
             element,
             values,
             description,
             element_type,
             lookup,
           )
-        TextFormat -> encode_text_array(element, values, element_type, lookup)
+        TextFormat ->
+          serialize_text_array(element, values, element_type, lookup)
       }
     },
     decode: fn(value, description, lookup) {
       use element_type <- try(
-        array_element_type(description, lookup)
+        get_array_element_type(description, lookup)
         |> map_error(Malformed),
       )
       case value {
         Null -> Error(NullValue)
         Binary(bytes:) ->
-          decode_binary_array(element, bytes, element_type, lookup)
-        Text(bytes:) -> decode_text_array(element, bytes, element_type, lookup)
+          deserialize_binary_array(element, bytes, element_type, lookup)
+        Text(bytes:) ->
+          deserialize_text_array(element, bytes, element_type, lookup)
       }
     },
     placeholder: [],
     reading: wrapped_reading(element, ListOrigin, fn(content, origin) {
-      read_array(element, content, origin)
+      parse_array(element, content, origin)
     }),
   )
 }
 
-fn read_array(
+fn parse_array(
   element: Codec(a),
   content: Dynamic,
   origin: Origin,
@@ -79,14 +82,14 @@ fn read_array(
   }
 }
 
-fn array_accepts(
+fn is_array_compatible(
   element: Codec(a),
   description: TypeDescription,
   lookup: TypeLookup,
 ) -> Bool {
   case description.kind {
     Array(element_type_id:) ->
-      element_type_accepted(element, element_type_id, lookup)
+      is_element_type_accepted(element, element_type_id, lookup)
     Base
     | Enum(..)
     | Composite(..)
@@ -97,7 +100,7 @@ fn array_accepts(
   }
 }
 
-fn element_type_accepted(
+fn is_element_type_accepted(
   element: Codec(a),
   element_type_id: Int,
   lookup: TypeLookup,
@@ -108,7 +111,7 @@ fn element_type_accepted(
   }
 }
 
-fn array_element_type(
+fn get_array_element_type(
   description: TypeDescription,
   lookup: TypeLookup,
 ) -> Result(TypeDescription, String) {
@@ -133,7 +136,7 @@ fn array_element_type(
 // The binary form of an array: the number of dimensions, a flag for NULL
 // elements, the element type's OID, then for each dimension its size and
 // lower bound, then each element as a length (-1 for NULL) and its bytes.
-fn encode_binary_array(
+fn serialize_binary_array(
   element: Codec(a),
   values: List(a),
   array_type: TypeDescription,
@@ -147,7 +150,7 @@ fn encode_binary_array(
     True -> 1
     False -> 0
   }
-  use lower_bound <- try(lower_bound(array_type, cells, has_null))
+  use get_lower_bound <- try(get_lower_bound(array_type, cells, has_null))
   let header = case cells {
     [] -> <<0:size(32), 0:size(32), element_type.id:size(32)>>
     _ -> <<
@@ -155,13 +158,13 @@ fn encode_binary_array(
       has_null:size(32),
       element_type.id:size(32),
       { list.length(cells) }:size(32),
-      lower_bound:size(32),
+      get_lower_bound:size(32),
     >>
   }
   Ok(
     Binary(
       fold(cells, header, fn(bytes, cell) {
-        append(bytes, binary_element(cell))
+        append(bytes, get_binary_element(cell))
       }),
     ),
   )
@@ -170,7 +173,7 @@ fn encode_binary_array(
 // An array counts from 1. The vector types int2vector and oidvector count
 // from 0, and their receive functions take only one dimension, with no
 // NULL element.
-fn lower_bound(
+fn get_lower_bound(
   array_type: TypeDescription,
   cells: List(Cell),
   has_null: Int,
@@ -189,7 +192,7 @@ fn is_base_vector(array_type: TypeDescription) -> Bool {
   && { array_type.name == "int2vector" || array_type.name == "oidvector" }
 }
 
-fn binary_element(cell: Cell) -> BitArray {
+fn get_binary_element(cell: Cell) -> BitArray {
   case cell {
     Null -> <<-1:size(32)>>
     Binary(bytes:) | Text(bytes:) -> <<
@@ -199,7 +202,7 @@ fn binary_element(cell: Cell) -> BitArray {
   }
 }
 
-fn decode_binary_array(
+fn deserialize_binary_array(
   element: Codec(a),
   bytes: BitArray,
   element_type: TypeDescription,
@@ -215,7 +218,14 @@ fn decode_binary_array(
       _lower_bound:signed-size(32),
       elements:bits,
     >> ->
-      decode_binary_elements(element, elements, count, element_type, lookup, [])
+      deserialize_binary_elements(
+        element,
+        elements,
+        count,
+        element_type,
+        lookup,
+        [],
+      )
     <<dimensions:size(32), _:bits>> ->
       Error(Malformed(
         "the array has "
@@ -226,7 +236,7 @@ fn decode_binary_array(
   }
 }
 
-fn decode_binary_elements(
+fn deserialize_binary_elements(
   element: Codec(a),
   bytes: BitArray,
   remaining: Int,
@@ -238,7 +248,7 @@ fn decode_binary_elements(
     0, <<>> -> Ok(reverse(decoded))
     0, _ -> Error(Malformed("the array has bytes after its last element"))
     _, <<-1:signed-size(32), rest:bits>> ->
-      decode_binary_element(
+      deserialize_binary_element(
         element,
         Null,
         rest,
@@ -248,7 +258,7 @@ fn decode_binary_elements(
         decoded,
       )
     _, <<length:size(32), item:bytes-size(length), rest:bits>> ->
-      decode_binary_element(
+      deserialize_binary_element(
         element,
         Binary(item),
         rest,
@@ -261,7 +271,7 @@ fn decode_binary_elements(
   }
 }
 
-fn decode_binary_element(
+fn deserialize_binary_element(
   element: Codec(a),
   cell: Cell,
   rest: BitArray,
@@ -271,15 +281,19 @@ fn decode_binary_element(
   decoded: List(a),
 ) -> Result(List(a), DecodeIssue) {
   use value <- try(decode(element, cell, element_type, lookup))
-  decode_binary_elements(element, rest, remaining - 1, element_type, lookup, [
-    value,
-    ..decoded
-  ])
+  deserialize_binary_elements(
+    element,
+    rest,
+    remaining - 1,
+    element_type,
+    lookup,
+    [value, ..decoded],
+  )
 }
 
 // The text form of an array: `{a,"b c",NULL}`. Each element is quoted, with
 // each backslash and quote escaped, so no element needs other checks.
-fn encode_text_array(
+fn serialize_text_array(
   element: Codec(a),
   values: List(a),
   element_type: TypeDescription,
@@ -288,7 +302,7 @@ fn encode_text_array(
   use cells <- try(
     try_map(values, fn(value) { encode(element, value, element_type, lookup) }),
   )
-  let items = map(cells, text_array_item)
+  let items = map(cells, get_text_array_item)
   Ok(
     Text(<<
       "{":utf8,
@@ -298,36 +312,36 @@ fn encode_text_array(
   )
 }
 
-fn text_array_item(cell: Cell) -> BitArray {
+fn get_text_array_item(cell: Cell) -> BitArray {
   case cell {
     Null -> <<"NULL":utf8>>
     Binary(bytes:) | Text(bytes:) -> <<
       "\"":utf8,
-      { escape_bytes(bytes, <<>>) }:bits,
+      { serialize_escaped_bytes(bytes, <<>>) }:bits,
       "\"":utf8,
     >>
   }
 }
 
-fn escape_bytes(bytes: BitArray, escaped: BitArray) -> BitArray {
+fn serialize_escaped_bytes(bytes: BitArray, escaped: BitArray) -> BitArray {
   case bytes {
     <<"\\":utf8, rest:bits>> ->
-      escape_bytes(rest, <<escaped:bits, "\\\\":utf8>>)
+      serialize_escaped_bytes(rest, <<escaped:bits, "\\\\":utf8>>)
     <<"\"":utf8, rest:bits>> ->
-      escape_bytes(rest, <<escaped:bits, "\\\"":utf8>>)
-    <<byte, rest:bits>> -> escape_bytes(rest, <<escaped:bits, byte>>)
+      serialize_escaped_bytes(rest, <<escaped:bits, "\\\"":utf8>>)
+    <<byte, rest:bits>> -> serialize_escaped_bytes(rest, <<escaped:bits, byte>>)
     // The end of the bytes.
     _ -> escaped
   }
 }
 
-fn decode_text_array(
+fn deserialize_text_array(
   element: Codec(a),
   bytes: BitArray,
   element_type: TypeDescription,
   lookup: TypeLookup,
 ) -> Result(List(a), DecodeIssue) {
-  use text <- try(utf8_bytes(bytes))
+  use text <- try(serialize_utf8_text(bytes))
   use items <- try(parse_text_array(text))
   try_map(items, fn(item) {
     let cell = case item {
@@ -366,23 +380,23 @@ fn parse_items(
       ))
     ["\"", ..rest] -> {
       use #(item, after) <- try(parse_quoted(rest, ""))
-      finish_item(after, [Some(item), ..items])
+      parse_final_item(after, [Some(item), ..items])
     }
     _ -> {
       let #(item, after) = parse_unquoted(characters, "")
-      finish_item(after, [unquoted_item(item), ..items])
+      parse_final_item(after, [parse_unquoted_item(item), ..items])
     }
   }
 }
 
-fn unquoted_item(item: String) -> Option(String) {
+fn parse_unquoted_item(item: String) -> Option(String) {
   case trim(item) {
     "NULL" -> None
     other -> Some(other)
   }
 }
 
-fn finish_item(
+fn parse_final_item(
   after: List(String),
   items: List(Option(String)),
 ) -> Result(List(Option(String)), DecodeIssue) {

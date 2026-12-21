@@ -16,31 +16,33 @@ import dream_postgres/interceptor.{
 }
 import dream_postgres/internal/codec/value_reading.{type TypeLookup}
 import dream_postgres/internal/copy/binary_format.{
-  type StreamReader, encode_tuple, finish, header, new_reader, quote_identifiers,
-  trailer,
+  type StreamReader, finish, header, new_reader, serialize_identifiers,
+  serialize_tuple, trailer,
 }
 import dream_postgres/internal/copy/request.{
   type CopyRows, type RowFeed, type RowWatcher, type Table, DatabaseRows,
-  RecordedRows, copy_rows, rows_source, rows_watchers,
+  RecordedRows, copy_rows, get_rows_watchers, rows_source,
 }
 import dream_postgres/internal/driver/catalog.{type Catalog}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/connection/copy_caller.{
-  type CopySender, send_chunk,
+  type CopySender, run_chunk_write,
 } as connection_copy_caller
 import dream_postgres/internal/driver/connection/statement as connection_statement
 import dream_postgres/internal/driver/deadline.{type RequestDeadline}
 import dream_postgres/internal/query/definition.{
-  type Query, type Value, codec_name, parameter_count, write_values,
+  type Query, type Value, format_codec_name, get_parameter_count,
+  serialize_values,
 }
 import dream_postgres/internal/query/driver_executor.{
-  type Endpoint, Endpoint, chunk_error_reason, copy_error_reason,
+  type Endpoint, Endpoint, copy_error_reason, create_chunk_error_reason,
 }
 import dream_postgres/internal/query/query_end.{
-  type QueryEnd, from_deadline, next_call_deadline,
+  type QueryEnd, get_from_deadline, get_next_call_deadline,
 }
 import dream_postgres/internal/query/runner.{
-  type Executor, answer_types, describe_every_type, describe_types, intercept,
+  type Executor, get_answer_types, get_describe_every_type, get_describe_types,
+  intercept,
 }
 import dream_postgres/internal/row/reader.{
   type CheckedRow, type Row, DescribedColumn,
@@ -87,9 +89,9 @@ type CopyOut(accumulator) {
 /// as an identifier.
 pub fn copy_from_sql(table: Table, columns: List(String)) -> String {
   "COPY "
-  <> request.table_sql(table)
+  <> request.get_table_sql(table)
   <> " ("
-  <> quote_identifiers(columns)
+  <> serialize_identifiers(columns)
   <> ") FROM STDIN (FORMAT binary)"
 }
 
@@ -137,17 +139,16 @@ pub fn copy_from(
 /// COPY starts. A later row that cannot be written ends the COPY with no
 /// row stored.
 pub fn copy_from_database(
-  connection: Connection(String),
   catalog: Catalog,
   endpoint: Endpoint,
   secrets: Secrets,
   deadline: RequestDeadline,
+  connection: Connection(String),
 ) -> fn(Request) -> Outcome {
   fn(request: Request) {
     case request.kind {
       CopyFrom(table:, columns:, rows:) ->
         store_rows(
-          connection,
           catalog,
           endpoint,
           secrets,
@@ -156,6 +157,7 @@ pub fn copy_from_database(
           table_to_hidden(table),
           columns,
           row_feed_to_hidden(rows),
+          connection,
         )
         |> result.map(CopyFromAnswer)
       Statement | Sql | CopyTo ->
@@ -170,16 +172,16 @@ pub fn copy_from_database(
 /// types of the columns, as the parameters of a query, and gives the bytes
 /// of each field, or `None` for a NULL. A codec that writes text is
 /// `CopyNeedsBinaryCodec`, with the column's name from `names`.
-pub fn write_row(
+pub fn serialize_row_fields(
   values: List(Value),
   types: List(TypeDescription),
   lookup: TypeLookup,
   names: List(String),
 ) -> Result(List(Option(BitArray)), Reason) {
-  use written <- try(write_values(values, types, lookup))
+  use written <- try(serialize_values(values, types, lookup))
   zip(zip(values, names), written.values)
   |> index_map(fn(field, index) { #(index + 1, field) })
-  |> try_map(binary_field)
+  |> try_map(get_binary_field)
 }
 
 /// The cell of a field of a binary COPY.
@@ -203,7 +205,7 @@ pub fn copy_to(
   initial: accumulator,
   fold: fn(accumulator, a) -> accumulator,
 ) -> Result(accumulator, Reason) {
-  use Nil <- try(no_parameters(parameter_count(query)))
+  use Nil <- try(validate_no_parameters(get_parameter_count(query)))
   let request =
     Request(
       sql: definition.sql(query),
@@ -213,8 +215,8 @@ pub fn copy_to(
     )
   use answer <- try(intercept(interceptors, request, last))
   use #(description, types, rows) <- try(copy_to_answer(answer))
-  use Nil <- try(no_parameters(length(description.parameters)))
-  use #(column_types, lookup) <- try(answer_types(
+  use Nil <- try(validate_no_parameters(length(description.parameters)))
+  use #(column_types, lookup) <- try(get_answer_types(
     types,
     list.map(description.columns, fn(column) { column.type_id }),
   ))
@@ -225,24 +227,24 @@ pub fn copy_to(
   ))
   use Nil <- try(reader.require_binary_reads(checked))
   let reading = Reading(checked:, lookup:, fold:)
-  let start = CopyOut(new_reader(), initial, rows_watchers(rows))
+  let start = CopyOut(new_reader(), initial, get_rows_watchers(rows))
   let streamed = case rows_source(rows) {
     DatabaseRows(connection:, sql:, name:, query_end:, host:, port:, secrets:) ->
-      stream_database_rows(
-        connection,
+      run_row_stream(
         driver_executor.statement(copy_to_sql(sql), name, secrets),
         query_end,
         Endpoint(host:, port:),
         start,
         reading,
+        connection,
       )
     RecordedRows(rows: recorded, ending:) ->
       try_fold(recorded, start, fn(copy_out, cells) {
-        read_row(copy_out, cells, reading)
+        parse_row(copy_out, cells, reading)
       })
       |> try(fn(copy_out) { replace(ending, copy_out) })
   }
-  finish_watchers(streamed, rows_watchers(rows))
+  stop_watchers(streamed, get_rows_watchers(rows))
 }
 
 /// The end of the chain of a `copy_to` on a driver connection. It prepares
@@ -250,18 +252,18 @@ pub fn copy_to(
 /// COPY itself starts when the reader is checked, and must end before the
 /// deadline that starts here.
 pub fn copy_to_database(
-  connection: Connection(String),
   catalog: Catalog,
   endpoint: Endpoint,
   secrets: Secrets,
   deadline: RequestDeadline,
+  connection: Connection(String),
 ) -> fn(Request) -> Outcome {
   fn(request: Request) {
-    let query_end = from_deadline(deadline)
+    let query_end = get_from_deadline(deadline)
     let executor =
-      driver_executor.executor(connection, catalog, endpoint, secrets, deadline)
+      driver_executor.executor(catalog, endpoint, secrets, deadline, connection)
     use description <- try(executor.prepare(request.sql, request.name))
-    use types <- try(describe_every_type(
+    use types <- try(get_describe_every_type(
       executor,
       list.map(description.columns, fn(column) { column.type_id }),
     ))
@@ -287,7 +289,6 @@ pub fn copy_to_database(
 }
 
 fn store_rows(
-  connection: Connection(String),
   catalog: Catalog,
   endpoint: Endpoint,
   secrets: Secrets,
@@ -296,18 +297,19 @@ fn store_rows(
   table: Table,
   columns: List(String),
   rows: RowFeed,
+  connection: Connection(String),
 ) -> Result(Int, Reason) {
-  let query_end = from_deadline(deadline)
+  let query_end = get_from_deadline(deadline)
   let executor =
-    driver_executor.executor(connection, catalog, endpoint, secrets, deadline)
+    driver_executor.executor(catalog, endpoint, secrets, deadline, connection)
   use target <- try(target(executor, table, columns))
   use #(first_chunk, rest) <- try(start_stream(rows, target))
-  use copy_deadline <- try(next_call_deadline(query_end))
+  use copy_deadline <- try(get_next_call_deadline(query_end))
   connection_copy_caller.copy_from(
-    connection,
     driver_executor.statement(sql, None, secrets),
     copy_deadline,
-    send_rows(_, rest, target, first_chunk),
+    connection,
+    run: get_send_rows(_, rest, target, first_chunk),
   )
   |> map_error(copy_error_reason(_, endpoint))
 }
@@ -319,12 +321,12 @@ fn target(
 ) -> Result(Target, Reason) {
   use description <- try(executor.prepare(
     "SELECT "
-      <> quote_identifiers(columns)
+      <> serialize_identifiers(columns)
       <> " FROM "
-      <> request.table_sql(table),
+      <> request.get_table_sql(table),
     None,
   ))
-  use #(types, lookup) <- try(describe_types(
+  use #(types, lookup) <- try(get_describe_types(
     executor,
     list.map(description.columns, fn(column) { column.type_id }),
   ))
@@ -340,33 +342,33 @@ fn start_stream(
   rows: RowFeed,
   target: Target,
 ) -> Result(#(BitArray, RowFeed), Reason) {
-  case request.next_row(rows) {
+  case request.get_next_row(rows) {
     None -> Ok(#(header(), rows))
     Some(#(first, rest)) ->
-      encode_row(first, target)
+      serialize_row(first, target)
       |> result.map(fn(tuple) { #(<<header():bits, tuple:bits>>, rest) })
   }
 }
 
-fn send_rows(
+fn get_send_rows(
   sender: CopySender(String),
   rows: RowFeed,
   target: Target,
   pending: BitArray,
 ) -> Result(Nil, Reason) {
-  case request.next_row(rows) {
+  case request.get_next_row(rows) {
     None -> send(sender, <<pending:bits, trailer():bits>>)
     Some(#(row, rest)) -> {
-      use tuple <- try(encode_row(row, target))
-      use pending <- try(send_full(sender, <<pending:bits, tuple:bits>>))
-      send_rows(sender, rest, target, pending)
+      use tuple <- try(serialize_row(row, target))
+      use pending <- try(get_send_full(sender, <<pending:bits, tuple:bits>>))
+      get_send_rows(sender, rest, target, pending)
     }
   }
 }
 
 // Sends the pending bytes once they fill a chunk, and gives what is still
 // pending.
-fn send_full(
+fn get_send_full(
   sender: CopySender(String),
   pending: BitArray,
 ) -> Result(BitArray, Reason) {
@@ -377,16 +379,19 @@ fn send_full(
 }
 
 fn send(sender: CopySender(String), chunk: BitArray) -> Result(Nil, Reason) {
-  send_chunk(sender, chunk)
-  |> map_error(chunk_error_reason)
+  run_chunk_write(sender, chunk)
+  |> map_error(create_chunk_error_reason)
 }
 
-fn encode_row(values: List(Value), target: Target) -> Result(BitArray, Reason) {
-  write_row(values, target.types, target.lookup, target.names)
-  |> result.map(encode_tuple)
+fn serialize_row(
+  values: List(Value),
+  target: Target,
+) -> Result(BitArray, Reason) {
+  serialize_row_fields(values, target.types, target.lookup, target.names)
+  |> result.map(serialize_tuple)
 }
 
-fn binary_field(
+fn get_binary_field(
   numbered: #(Int, #(#(Value, String), Cell)),
 ) -> Result(Option(BitArray), Reason) {
   let #(position, #(#(value, name), written)) = numbered
@@ -394,7 +399,11 @@ fn binary_field(
     Binary(bytes:) -> Ok(Some(bytes))
     Null -> Ok(None)
     Text(..) ->
-      Error(CopyNeedsBinaryCodec(position:, name:, codec: codec_name(value)))
+      Error(CopyNeedsBinaryCodec(
+        position:,
+        name:,
+        codec: format_codec_name(value),
+      ))
   }
 }
 
@@ -417,7 +426,7 @@ fn copy_to_answer(
 // Each watcher gets how the stream ended: the watchers after the last
 // row, or the first watchers when the stream failed. The error of the
 // stream comes first, then the first error of a watcher.
-fn finish_watchers(
+fn stop_watchers(
   streamed: Result(CopyOut(accumulator), Reason),
   first_watchers: List(RowWatcher),
 ) -> Result(accumulator, Reason) {
@@ -431,29 +440,29 @@ fn finish_watchers(
   replace(finished, copy_out.accumulator)
 }
 
-fn no_parameters(count: Int) -> Result(Nil, Reason) {
+fn validate_no_parameters(count: Int) -> Result(Nil, Reason) {
   case count {
     0 -> Ok(Nil)
     _ -> Error(CopyQueryHasParameters(count:))
   }
 }
 
-fn stream_database_rows(
-  connection: Connection(String),
+fn run_row_stream(
   statement: connection_statement.Statement(String),
   query_end: QueryEnd,
   endpoint: Endpoint,
   start: CopyOut(accumulator),
   reading: Reading(a, accumulator),
+  connection: Connection(String),
 ) -> Result(CopyOut(accumulator), Reason) {
-  use copy_deadline <- try(next_call_deadline(query_end))
+  use copy_deadline <- try(get_next_call_deadline(query_end))
   use copied <- try(
     connection_copy_caller.copy_to(
-      connection,
       statement,
       copy_deadline,
       start,
-      fn(copy_out, chunk) { read_chunk(copy_out, chunk, reading) },
+      connection,
+      run: fn(copy_out, chunk) { parse_chunk(copy_out, chunk, reading) },
     )
     |> map_error(copy_error_reason(_, endpoint)),
   )
@@ -462,22 +471,22 @@ fn stream_database_rows(
   |> replace(copied)
 }
 
-fn read_chunk(
+fn parse_chunk(
   copy_out: CopyOut(accumulator),
   chunk: BitArray,
   reading: Reading(a, accumulator),
 ) -> Result(CopyOut(accumulator), Reason) {
   use #(reader, tuples) <- try(
-    binary_format.read_chunk(copy_out.reader, chunk)
+    binary_format.parse_chunk(copy_out.reader, chunk)
     |> map_error(MalformedCopyStream),
   )
   try_fold(tuples, CopyOut(..copy_out, reader:), fn(next, cells) {
-    read_row(next, cells, reading)
+    parse_row(next, cells, reading)
   })
 }
 
 // Each watcher sees the row before it is read.
-fn read_row(
+fn parse_row(
   copy_out: CopyOut(accumulator),
   cells: List(Cell),
   reading: Reading(a, accumulator),

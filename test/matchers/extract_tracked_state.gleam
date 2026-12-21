@@ -5,7 +5,7 @@ import dream_postgres/internal/driver/message.{
   type ServerReport, type TransactionStatus,
 }
 import dream_postgres/internal/driver/transaction.{
-  type TransactionTracker, aborting_error, transaction_status,
+  type TransactionTracker, create_aborting_error, get_transaction_status,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/option.{type Option, map}
@@ -26,7 +26,10 @@ pub fn extract_tracked_state(
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(tracker) ->
-      MatchOk(#(transaction_status(tracker), map(aborting_error(tracker), code)))
+      MatchOk(#(
+        get_transaction_status(tracker),
+        map(create_aborting_error(tracker), code),
+      ))
   }
 }
 

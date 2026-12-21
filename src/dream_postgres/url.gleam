@@ -4,14 +4,14 @@ import dream_errors.{type Error}
 import dream_postgres/config.{
   type CertificateCheck, type Config, type Tls, AuthorityFile, CheckAuthority,
   CheckAuthorityAndHost, NoCertificateCheck, SystemAuthorities, TlsOff,
-  TlsPreferred, TlsRequired, config_with_url_parts,
+  TlsPreferred, TlsRequired, apply_url_parts,
 }
 import dream_postgres/error.{
   type PostgresError, type UrlFault, DirectNegotiationNeedsRequiredTls,
   InvalidConfig, InvalidDatabaseUrl, RootCertificateNeedsCertificateCheck,
   SystemRootCertificateNeedsVerifyFull,
 }
-import dream_postgres/internal/error/failure.{failure_with_no_query}
+import dream_postgres/internal/error/failure.{create_queryless_failure}
 import dream_postgres/internal/url/database_url.{
   type DatabaseUrl, type RootCertificate, type SslMode, DefaultRootCertificate,
   Disable, Prefer, Require, RootCertificateFile, SystemRootCertificate, VerifyCa,
@@ -73,15 +73,15 @@ import gleam/result.{map_error, try}
 /// ```
 pub fn parse_database_url(url: String) -> Result(Config, Error(PostgresError)) {
   parse(url)
-  |> try(config_of_url)
+  |> try(create_config)
   |> map_error(fn(fault) {
-    failure_with_no_query(InvalidConfig(InvalidDatabaseUrl(fault:)))
+    create_queryless_failure(InvalidConfig(InvalidDatabaseUrl(fault:)))
   })
 }
 
-fn config_of_url(url: DatabaseUrl) -> Result(Config, UrlFault) {
-  use url_tls <- try(tls_of_url(url))
-  Ok(config_with_url_parts(
+fn create_config(url: DatabaseUrl) -> Result(Config, UrlFault) {
+  use url_tls <- try(get_tls(url))
+  Ok(apply_url_parts(
     host: url.host,
     port: url.port,
     user: url.user,
@@ -91,13 +91,16 @@ fn config_of_url(url: DatabaseUrl) -> Result(Config, UrlFault) {
   ))
 }
 
-fn tls_of_url(url: DatabaseUrl) -> Result(Tls, UrlFault) {
-  use checked_tls <- try(certificate_tls(url.ssl_mode, url.root_certificate))
-  negotiated_tls(checked_tls, url.direct_negotiation)
+fn get_tls(url: DatabaseUrl) -> Result(Tls, UrlFault) {
+  use checked_tls <- try(create_certificate_tls(
+    url.ssl_mode,
+    url.root_certificate,
+  ))
+  get_negotiated_tls(checked_tls, url.direct_negotiation)
 }
 
 // The TLS of an `sslmode` and an `sslrootcert`, as libpq uses them.
-fn certificate_tls(
+fn create_certificate_tls(
   mode: SslMode,
   root_certificate: RootCertificate,
 ) -> Result(Tls, UrlFault) {
@@ -136,7 +139,7 @@ fn required_tls(check: CertificateCheck) -> Tls {
 // `sslnegotiation=direct` starts TLS at once, so it needs TLS that is
 // required. Only `disable` gives `TlsOff`, and only `prefer` gives
 // `TlsPreferred`.
-fn negotiated_tls(tls: Tls, direct: Bool) -> Result(Tls, UrlFault) {
+fn get_negotiated_tls(tls: Tls, direct: Bool) -> Result(Tls, UrlFault) {
   case tls, direct {
     TlsRequired(check:, ..), _ -> Ok(TlsRequired(check:, direct:))
     TlsOff, False | TlsPreferred, False -> Ok(tls)

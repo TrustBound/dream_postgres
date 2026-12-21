@@ -63,26 +63,26 @@ pub fn encode(
     SslRequest -> Ok(ssl_request())
     GssEncryptionRequest -> Ok(<<8:32, gss_encryption_request_code:32>>)
     CancelRequest(process_id:, secret_key:) ->
-      cancel_request(process_id, secret_key)
+      serialize_cancel_request(process_id, secret_key)
     GssResponse(data:) -> framed(data, "p")
     Parse(statement:, query:, parameter_type_ids:) ->
       parse(statement, query, parameter_type_ids, session_text)
     Bind(portal:, statement:, parameters:, result_formats:) ->
       bind(portal, statement, parameters, result_formats)
-    Describe(target:) -> target_message("D", target)
+    Describe(target:) -> serialize_target_message("D", target)
     Execute(portal:, row_limit:) -> execute(portal, row_limit)
     Sync -> Ok(sync())
     Flush -> Ok(<<"H", 4:32>>)
-    Close(target:) -> target_message("C", target)
+    Close(target:) -> serialize_target_message("C", target)
     Query(query:) -> {
-      use body <- try(text_field(session_text, "query", query))
+      use body <- try(serialize_text_field(session_text, "query", query))
       framed(body, "Q")
     }
     FunctionCall(function_id:, arguments:, result_format:) ->
-      function_call(function_id, arguments, result_format)
+      serialize_function_call(function_id, arguments, result_format)
     CopyData(data:) -> framed(data, "d")
     CopyDone -> Ok(copy_done())
-    CopyFail(message:) -> string_message("f", "message", message)
+    CopyFail(message:) -> serialize_string_message("f", "message", message)
     Terminate -> Ok(terminate())
   }
 }
@@ -188,7 +188,7 @@ pub fn terminate() -> BitArray {
 /// - `Ok(bytes)`: the four bytes of the length
 /// - `Error(byte_count)`: the length is above 2147483647, so it is the
 ///   only failure and the error is the length itself
-pub fn length_field(byte_count: Int) -> Result(BitArray, Int) {
+pub fn serialize_length_field(byte_count: Int) -> Result(BitArray, Int) {
   use <- guard(byte_count > largest_length, Error(byte_count))
   Ok(<<byte_count:32>>)
 }
@@ -206,11 +206,11 @@ fn copy_data_message(piece: BitArray) -> BitArray {
   <<"d", { byte_size(piece) + 4 }:32, piece:bits>>
 }
 
-fn cancel_request(
+fn serialize_cancel_request(
   process_id: Int,
   secret_key: BitArray,
 ) -> Result(BitArray, EncodeError) {
-  use process <- try(unsigned_32("process_id", process_id))
+  use process <- try(serialize_unsigned_32("process_id", process_id))
   let key_length = byte_size(secret_key)
   let wrong_length = key_length < 4 || key_length > 256
   use <- guard(wrong_length, Error(SecretKeyLengthOutOfRange(key_length)))
@@ -223,10 +223,10 @@ fn parse(
   parameter_type_ids: List(Int),
   session_text: SessionText(text),
 ) -> Result(BitArray, EncodeError) {
-  use name <- try(string_field("statement", statement))
-  use text <- try(text_field(session_text, "query", query))
+  use name <- try(serialize_string_field("statement", statement))
+  use text <- try(serialize_text_field(session_text, "query", query))
   use count <- try(count_field("parameter_type_ids", parameter_type_ids))
-  use type_ids <- try(try_map(parameter_type_ids, object_id))
+  use type_ids <- try(try_map(parameter_type_ids, serialize_object_id))
   framed(<<name:bits, text:bits, count:bits, concat(type_ids):bits>>, "P")
 }
 
@@ -236,8 +236,8 @@ fn bind(
   parameters: List(Cell),
   result_formats: List(Format),
 ) -> Result(BitArray, EncodeError) {
-  use portal_name <- try(string_field("portal", portal))
-  use statement_name <- try(string_field("statement", statement))
+  use portal_name <- try(serialize_string_field("portal", portal))
+  use statement_name <- try(serialize_string_field("statement", statement))
   use values <- try(cells("parameters", parameters))
   use formats <- try(format_codes("result_formats", result_formats))
   framed(
@@ -246,12 +246,12 @@ fn bind(
   )
 }
 
-fn function_call(
+fn serialize_function_call(
   function_id: Int,
   arguments: List(Cell),
   result_format: Format,
 ) -> Result(BitArray, EncodeError) {
-  use function <- try(object_id(function_id))
+  use function <- try(serialize_object_id(function_id))
   use values <- try(cells("arguments", arguments))
   framed(<<function:bits, values:bits, format_code(result_format):16>>, "F")
 }
@@ -260,8 +260,8 @@ fn function_call(
 /// values: the layout that Bind and FunctionCall share.
 fn cells(field: String, values: List(Cell)) -> Result(BitArray, EncodeError) {
   use count <- try(count_field(field, values))
-  use bodies <- try(try_map(values, cell_value))
-  let codes = list.map(values, cell_format_code)
+  use bodies <- try(try_map(values, serialize_cell_value))
+  let codes = list.map(values, serialize_cell_format_code)
   Ok(<<
     count:bits,
     concat(codes):bits,
@@ -270,25 +270,27 @@ fn cells(field: String, values: List(Cell)) -> Result(BitArray, EncodeError) {
   >>)
 }
 
-fn cell_format_code(value: Cell) -> BitArray {
+fn serialize_cell_format_code(value: Cell) -> BitArray {
   case value {
     Binary(_) -> <<1:16>>
     Text(_) | Null -> <<0:16>>
   }
 }
 
-fn cell_value(value: Cell) -> Result(BitArray, EncodeError) {
+fn serialize_cell_value(value: Cell) -> Result(BitArray, EncodeError) {
   case value {
-    Binary(bytes:) | Text(bytes:) -> optional_value(Some(bytes))
-    Null -> optional_value(None)
+    Binary(bytes:) | Text(bytes:) -> serialize_optional_value(Some(bytes))
+    Null -> serialize_optional_value(None)
   }
 }
 
 /// A value with its 32-bit length, or the length -1 for NULL.
-fn optional_value(value: Option(BitArray)) -> Result(BitArray, EncodeError) {
+fn serialize_optional_value(
+  value: Option(BitArray),
+) -> Result(BitArray, EncodeError) {
   case value {
     Some(bytes) -> {
-      use size <- map(encoded_length(byte_size(bytes)))
+      use size <- map(serialize_encoded_length(byte_size(bytes)))
       <<size:bits, bytes:bits>>
     }
     None -> Ok(<<-1:32>>)
@@ -315,7 +317,7 @@ fn format_code(format: Format) -> Int {
   }
 }
 
-fn target_message(
+fn serialize_target_message(
   type_byte: String,
   target: Target,
 ) -> Result(BitArray, EncodeError) {
@@ -323,44 +325,47 @@ fn target_message(
     Statement(name:) -> #("S", "statement", name)
     Portal(name:) -> #("P", "portal", name)
   }
-  use name_field <- try(string_field(field, name))
+  use name_field <- try(serialize_string_field(field, name))
   framed(<<kind:utf8, name_field:bits>>, type_byte)
 }
 
 fn execute(portal: String, row_limit: Int) -> Result(BitArray, EncodeError) {
-  use name <- try(string_field("portal", portal))
+  use name <- try(serialize_string_field("portal", portal))
   let wrong_limit = row_limit < 0 || row_limit > largest_length
   use <- guard(wrong_limit, Error(NumberOutOfRange("row_limit", row_limit)))
   framed(<<name:bits, row_limit:32>>, "E")
 }
 
-fn string_message(
+fn serialize_string_message(
   type_byte: String,
   field: String,
   text: String,
 ) -> Result(BitArray, EncodeError) {
-  use body <- try(string_field(field, text))
+  use body <- try(serialize_string_field(field, text))
   framed(body, type_byte)
 }
 
 /// A string as the protocol writes it: its UTF-8 bytes and a zero byte.
-fn string_field(field: String, text: String) -> Result(BitArray, EncodeError) {
-  bytes_field(field, <<text:utf8>>)
+fn serialize_string_field(
+  field: String,
+  text: String,
+) -> Result(BitArray, EncodeError) {
+  serialize_bytes_field(field, <<text:utf8>>)
 }
 
 /// A text of the session as the protocol writes it: the bytes that the
 /// session writes for it and a zero byte.
-fn text_field(
+fn serialize_text_field(
   session_text: SessionText(text),
   field: String,
   text: text,
 ) -> Result(BitArray, EncodeError) {
-  bytes_field(field, write(session_text, text))
+  serialize_bytes_field(field, write(session_text, text))
 }
 
 /// Bytes with a zero byte after them, or an error when they hold a zero
 /// byte, which would end the field early.
-fn bytes_field(
+fn serialize_bytes_field(
   field: String,
   bytes: BitArray,
 ) -> Result(BitArray, EncodeError) {
@@ -382,11 +387,14 @@ fn count_field(field: String, items: List(a)) -> Result(BitArray, EncodeError) {
   Ok(<<count:16>>)
 }
 
-fn object_id(id: Int) -> Result(BitArray, EncodeError) {
-  unsigned_32("object id", id)
+fn serialize_object_id(id: Int) -> Result(BitArray, EncodeError) {
+  serialize_unsigned_32("object id", id)
 }
 
-fn unsigned_32(field: String, value: Int) -> Result(BitArray, EncodeError) {
+fn serialize_unsigned_32(
+  field: String,
+  value: Int,
+) -> Result(BitArray, EncodeError) {
   let out_of_range = value < 0 || value > largest_unsigned_32
   use <- guard(out_of_range, Error(NumberOutOfRange(field, value)))
   Ok(<<value:32>>)
@@ -394,22 +402,22 @@ fn unsigned_32(field: String, value: Int) -> Result(BitArray, EncodeError) {
 
 /// A message with a type byte: the byte, the length, the body.
 fn framed(body: BitArray, type_byte: String) -> Result(BitArray, EncodeError) {
-  use length_field <- map(message_length(body))
-  <<type_byte:utf8, length_field:bits, body:bits>>
+  use serialize_length_field <- map(serialize_message_length(body))
+  <<type_byte:utf8, serialize_length_field:bits, body:bits>>
 }
 
 /// A message without a type byte, as the first messages of a connection
 /// are: the length, then the body.
 fn unframed(body: BitArray) -> Result(BitArray, EncodeError) {
-  use length_field <- map(message_length(body))
-  <<length_field:bits, body:bits>>
+  use serialize_length_field <- map(serialize_message_length(body))
+  <<serialize_length_field:bits, body:bits>>
 }
 
 /// The length field counts itself and the body, not the type byte.
-fn message_length(body: BitArray) -> Result(BitArray, EncodeError) {
-  encoded_length(byte_size(body) + 4)
+fn serialize_message_length(body: BitArray) -> Result(BitArray, EncodeError) {
+  serialize_encoded_length(byte_size(body) + 4)
 }
 
-fn encoded_length(byte_count: Int) -> Result(BitArray, EncodeError) {
-  length_field(byte_count) |> map_error(MessageTooLong)
+fn serialize_encoded_length(byte_count: Int) -> Result(BitArray, EncodeError) {
+  serialize_length_field(byte_count) |> map_error(MessageTooLong)
 }

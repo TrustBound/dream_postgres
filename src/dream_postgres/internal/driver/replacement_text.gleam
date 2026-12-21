@@ -16,7 +16,7 @@ import gleam/string.{from_utf_codepoints}
 /// becomes one U+FFFD: a lead byte with the continuation bytes that could
 /// still have made a character, or one byte that no character starts
 /// with. `<<"caf":utf8, 0xC3>>` is `"caf\u{FFFD}"`.
-pub fn text_with_replacements(bytes: BitArray) -> String {
+pub fn get_text_with_replacements(bytes: BitArray) -> String {
   case to_string(bytes) {
     Ok(text) -> text
     Error(Nil) -> replaced(bytes, "")
@@ -29,7 +29,7 @@ fn replaced(bytes: BitArray, text: String) -> String {
       replaced(rest, text <> from_utf_codepoints([character]))
     <<lead, rest:bytes>> ->
       replaced(
-        after_subpart(rest, continuation_ranges(lead)),
+        get_after_subpart(rest, get_continuation_ranges(lead)),
         text <> "\u{FFFD}",
       )
     _ -> text
@@ -39,11 +39,11 @@ fn replaced(bytes: BitArray, text: String) -> String {
 // The bytes after the continuation bytes of a maximal subpart: those that
 // fall in the ranges that a well-formed sequence of the lead byte allows,
 // in order, up to the first that does not.
-fn after_subpart(bytes: BitArray, ranges: List(#(Int, Int))) -> BitArray {
+fn get_after_subpart(bytes: BitArray, ranges: List(#(Int, Int))) -> BitArray {
   case ranges, bytes {
     [#(lowest, highest), ..more], <<byte, rest:bytes>>
       if byte >= lowest && byte <= highest
-    -> after_subpart(rest, more)
+    -> get_after_subpart(rest, more)
     _, _ -> bytes
   }
 }
@@ -52,7 +52,7 @@ const any_continuation = #(0x80, 0xBF)
 
 // The ranges of the continuation bytes after a lead byte, from table 3-7
 // of the Unicode Standard. A byte that starts no character has none.
-fn continuation_ranges(lead: Int) -> List(#(Int, Int)) {
+fn get_continuation_ranges(lead: Int) -> List(#(Int, Int)) {
   case lead {
     0xE0 -> [#(0xA0, 0xBF), any_continuation]
     0xED -> [#(0x80, 0x9F), any_continuation]

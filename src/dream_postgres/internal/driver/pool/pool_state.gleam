@@ -101,12 +101,12 @@ pub type State(attachment) {
 /// whose map crashed is dropped: the pool sends nothing to it again.
 pub fn tell(state: State(attachment), event: PoolEvent) -> State(attachment) {
   case state.settings.events {
-    Some(events) -> after_delivery(state, deliver(events, event))
+    Some(events) -> handle_delivery(state, deliver(events, event))
     None -> state
   }
 }
 
-fn after_delivery(
+fn handle_delivery(
   state: State(attachment),
   delivery: Delivery,
 ) -> State(attachment) {

@@ -5,7 +5,7 @@
 //// `before_all`.
 
 import dream_postgres/config.{type Config}
-import dream_postgres/error.{describe_error}
+import dream_postgres/error.{format_error}
 import dream_postgres/pool.{type Connection}
 import driver/servers.{type Server, database, driver_servers, password}
 import gleam/int.{to_string}
@@ -38,7 +38,7 @@ pub fn config(port: Int) -> Config {
   |> config.database(database)
   |> config.user("dream")
   |> config.password(password)
-  |> config.pool_size(4)
+  |> config.set_pool_size(4)
   |> config.tls(config.TlsOff)
 }
 
@@ -107,7 +107,7 @@ fn start_pool(server: Server) -> Result(ServerPool, String) {
   config(server.port)
   |> pool.start_pool
   |> result.map(ServerPool(server.version, server.port, _))
-  |> map_error(describe_error)
+  |> map_error(format_error)
 }
 
 fn stop_pool(pool: ServerPool) -> Nil {

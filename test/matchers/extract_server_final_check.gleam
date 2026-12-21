@@ -1,7 +1,7 @@
 //// Checks a server-final-message against a SCRAM exchange.
 
 import dream_postgres/internal/driver/scram.{
-  type ClientFinal, type ServerFinalError, verify_server_final,
+  type ClientFinal, type ServerFinalError, validate_server_final,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
@@ -23,6 +23,6 @@ pub fn extract_server_final_check(
 ) -> MatchResult(Result(Nil, ServerFinalError)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(final) -> MatchOk(verify_server_final(final, server_final))
+    MatchOk(final) -> MatchOk(validate_server_final(final, server_final))
   }
 }

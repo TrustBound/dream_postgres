@@ -9,10 +9,10 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/internal/driver/encode.{length_field}
+import dream_postgres/internal/driver/encode.{serialize_length_field}
 import dream_postgres/internal/driver/message.{type ProtocolVersion}
 import dream_postgres/internal/driver/session_text.{
-  type SessionText, client_encoding,
+  type SessionText, get_client_encoding,
 }
 import gleam/bool.{guard}
 import gleam/list.{append, filter, fold, try_each, try_fold}
@@ -118,7 +118,7 @@ pub fn password(text: String) -> Password {
 /// ## Returns
 ///
 /// The password function.
-pub fn password_function(read: fn() -> String) -> Password {
+pub fn get_password_function(read: fn() -> String) -> Password {
   Password(read:)
 }
 
@@ -155,7 +155,7 @@ pub fn user(config: LoginConfig(text)) -> String {
 }
 
 /// The password of the settings.
-pub fn login_password(config: LoginConfig(text)) -> Password {
+pub fn create_login_password(config: LoginConfig(text)) -> Password {
   config.password
 }
 
@@ -167,7 +167,7 @@ pub fn parameters(config: LoginConfig(text)) -> List(#(String, String)) {
 }
 
 /// When the login binds SCRAM to the TLS connection.
-pub fn channel_binding(config: LoginConfig(text)) -> ChannelBindingSetting {
+pub fn get_channel_binding(config: LoginConfig(text)) -> ChannelBindingSetting {
   config.channel_binding
 }
 
@@ -187,7 +187,7 @@ pub fn session_text(config: LoginConfig(text)) -> SessionText(text) {
 ///
 /// - `Some(text)`: the text that the password's function gives
 /// - `None`: the settings have no password
-pub fn password_text(given_password: Password) -> Option(String) {
+pub fn format_password_text(given_password: Password) -> Option(String) {
   case given_password {
     Password(read:) -> Some(read())
     NoPassword -> None
@@ -231,18 +231,18 @@ pub fn new(
   text session_text: SessionText(text),
 ) -> Result(LoginConfig(text), ConfigError) {
   use <- guard(user_name == "", Error(EmptyUser))
-  use _ <- try(check_password(given_password))
+  use _ <- try(validate_password(given_password))
   let given = [
     #("user", user_name),
     #("database", database_name),
     ..caller_parameters
   ]
-  use _ <- try(try_each(given, check_parameter))
-  use _ <- try(try_fold(given, set.new(), check_unique_name))
-  use _ <- try(try_each(caller_parameters, check_client_encoding))
+  use _ <- try(try_each(given, validate_parameter))
+  use _ <- try(try_fold(given, set.new(), validate_unique_name))
+  use _ <- try(try_each(caller_parameters, validate_client_encoding))
   let startup =
-    startup_parameters(database_name, caller_parameters, session_text)
-  use _ <- try(check_startup_length(user_name, startup))
+    get_startup_parameters(database_name, caller_parameters, session_text)
+  use _ <- try(validate_startup_length(user_name, startup))
   Ok(LoginConfig(
     user: user_name,
     database: database_name,
@@ -254,19 +254,21 @@ pub fn new(
   ))
 }
 
-pub fn check_password_text(text: String) -> Result(Nil, ConfigError) {
+pub fn validate_password_text(text: String) -> Result(Nil, ConfigError) {
   use <- guard(string.contains(text, "\u{0000}"), Error(ZeroByteInPassword))
   Ok(Nil)
 }
 
-fn check_password(given_password: Password) -> Result(Nil, ConfigError) {
+fn validate_password(given_password: Password) -> Result(Nil, ConfigError) {
   case given_password {
-    Password(read:) -> check_password_text(read())
+    Password(read:) -> validate_password_text(read())
     NoPassword -> Ok(Nil)
   }
 }
 
-fn check_parameter(parameter: #(String, String)) -> Result(Nil, ConfigError) {
+fn validate_parameter(
+  parameter: #(String, String),
+) -> Result(Nil, ConfigError) {
   let #(name, value) = parameter
   use <- guard(name == "", Error(EmptyParameterName))
   let zero_byte =
@@ -275,7 +277,7 @@ fn check_parameter(parameter: #(String, String)) -> Result(Nil, ConfigError) {
   Ok(Nil)
 }
 
-fn check_unique_name(
+fn validate_unique_name(
   seen: Set(String),
   parameter: #(String, String),
 ) -> Result(Set(String), ConfigError) {
@@ -288,7 +290,7 @@ fn check_unique_name(
 /// encoding name, in lower case. `utf8` and `unicode` both name UTF-8.
 /// Only the value of `client_encoding` is read: the graphemes of a long
 /// value of another parameter would take a long time to find.
-fn check_client_encoding(
+fn validate_client_encoding(
   parameter: #(String, String),
 ) -> Result(Nil, ConfigError) {
   let #(name, value) = parameter
@@ -301,12 +303,12 @@ fn check_client_encoding(
 
 /// The length is worked out from the lengths of the texts, so that no
 /// bytes of the message are built for the check.
-fn check_startup_length(
+fn validate_startup_length(
   user_name: String,
   startup: List(#(String, String)),
 ) -> Result(Nil, ConfigError) {
-  let length = startup_message_length(user_name, startup)
-  length_field(length)
+  let length = get_startup_message_length(user_name, startup)
+  serialize_length_field(length)
   |> replace_error(StartupMessageTooLong(length))
   |> replace(Nil)
 }
@@ -315,7 +317,7 @@ fn check_startup_length(
 /// worked out from the lengths of the texts alone, with no bytes built:
 /// the length field itself, the protocol version, each name and value with
 /// its zero byte, and the zero byte that ends the list.
-fn startup_message_length(
+fn get_startup_message_length(
   user_name: String,
   startup: List(#(String, String)),
 ) -> Int {
@@ -323,17 +325,19 @@ fn startup_message_length(
   let end_of_list = 1
   fold(
     startup,
-    length_and_version + end_of_list + parameter_length(#("user", user_name)),
+    length_and_version
+      + end_of_list
+      + get_parameter_length(#("user", user_name)),
     add_parameter_length,
   )
 }
 
 fn add_parameter_length(total: Int, parameter: #(String, String)) -> Int {
-  total + parameter_length(parameter)
+  total + get_parameter_length(parameter)
 }
 
 /// A name and a value, each with its zero byte.
-fn parameter_length(parameter: #(String, String)) -> Int {
+fn get_parameter_length(parameter: #(String, String)) -> Int {
   byte_size(parameter.0) + 1 + byte_size(parameter.1) + 1
 }
 
@@ -345,7 +349,7 @@ fn is_letter_or_digit(grapheme: String) -> Bool {
   string.contains(letters_and_digits, grapheme)
 }
 
-fn startup_parameters(
+fn get_startup_parameters(
   database_name: String,
   caller_parameters: List(#(String, String)),
   session_text: SessionText(text),
@@ -359,7 +363,7 @@ fn startup_parameters(
   ]
   |> append([
     application_name,
-    #("client_encoding", client_encoding(session_text)),
+    #("client_encoding", get_client_encoding(session_text)),
   ])
 }
 

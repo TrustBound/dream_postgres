@@ -2,7 +2,7 @@ import dream_errors.{type Error}
 import dream_postgres/codec.{int, text, timestamp_with_time_zone, uuid}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
-import dream_postgres/query.{named, one, parameter, query, secret_parameter}
+import dream_postgres/query.{add_secret_parameter, named, one, parameter, query}
 import dream_postgres/row.{type Row, column, row}
 import dream_uuid.{type Uuid}
 import gleam/result.{try}
@@ -15,9 +15,9 @@ pub type ApiKey {
 /// The code under test: it creates an API key for the owner, then reads
 /// it back by the id that the database made.
 pub fn create_api_key(
-  connection: Connection,
   owner: Int,
   password: String,
+  connection: Connection,
 ) -> Result(ApiKey, Error(PostgresError)) {
   use created <- try(
     "INSERT INTO api_keys (owner, token, password_hash)
@@ -26,7 +26,7 @@ RETURNING id, owner, token, created_at"
     |> query
     |> named("api_key.create")
     |> parameter(int, owner)
-    |> secret_parameter(text, password)
+    |> add_secret_parameter(text, password)
     |> one(api_key_row(), connection),
   )
   "SELECT id, owner, token, created_at FROM api_keys WHERE id = $1"
