@@ -14,7 +14,7 @@ import dream_postgres/internal/driver/pool/pool_settings.{
 }
 import dream_postgres/internal/driver/pool_member.{type Member}
 import dream_postgres/internal/driver/sink.{
-  type Delivery, Delivered, MapFailed, deliver,
+  type Delivery, Delivered, DeliveryFailed, deliver,
 }
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject, type Timer}
@@ -98,7 +98,7 @@ pub type State(attachment) {
 }
 
 /// Sends the event through the events sink, if the pool has one. A sink
-/// whose map crashed is dropped: the pool sends nothing to it again.
+/// whose delivery failed is dropped: the pool sends nothing to it again.
 pub fn tell(state: State(attachment), event: PoolEvent) -> State(attachment) {
   case state.settings.events {
     Some(events) -> handle_delivery(state, deliver(events, event))
@@ -112,7 +112,7 @@ fn handle_delivery(
 ) -> State(attachment) {
   case delivery {
     Delivered -> state
-    MapFailed ->
+    DeliveryFailed ->
       State(..state, settings: Settings(..state.settings, events: None))
   }
 }

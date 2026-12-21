@@ -13,7 +13,7 @@ import dream_postgres/internal/driver/query/step.{
   type AsynchronousMessage, type StatementResult, Notice, ParameterChanged,
 } as query_step
 import dream_postgres/internal/driver/sink.{
-  type Delivery, Delivered, MapFailed, deliver,
+  type Delivery, Delivered, DeliveryFailed, deliver,
 }
 import dream_postgres/internal/driver/trace.{get_later_warning_code}
 import gleam/dict.{insert}
@@ -108,20 +108,20 @@ pub fn handle_step(
   fold(messages, state, handle_message)
 }
 
-/// A notices sink whose map crashed is dropped.
+/// A notices sink whose delivery failed is dropped.
 fn add_notices(state: State(text), delivery: Delivery) -> State(text) {
   case delivery {
     Delivered -> state
-    MapFailed ->
+    DeliveryFailed ->
       State(..state, config: ConnectionConfig(..state.config, notices: None))
   }
 }
 
-/// A notifications sink whose map crashed is dropped.
+/// A notifications sink whose delivery failed is dropped.
 fn add_notifications(state: State(text), delivery: Delivery) -> State(text) {
   case delivery {
     Delivered -> state
-    MapFailed ->
+    DeliveryFailed ->
       State(
         ..state,
         config: ConnectionConfig(..state.config, notifications: None),

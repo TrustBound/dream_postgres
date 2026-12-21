@@ -51,7 +51,7 @@ pub type Settings(attachment) {
     size: Int,
     health_check_interval_milliseconds: Int,
     shutdown_deadline_milliseconds: Int,
-    /// The events sink, `None` from the time its map crashed.
+    /// The events sink, `None` from the time a delivery failed.
     events: Option(Sink(PoolEvent)),
     attachment: attachment,
     /// `False` for a pool from `supervised_without_database`, which has no

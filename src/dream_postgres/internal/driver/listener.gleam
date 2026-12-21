@@ -25,7 +25,7 @@
 ////
 //// The registry sends each message to a subscriber through the
 //// subscriber's sink, so the map of the sink runs in the registry's
-//// process. When that map crashes, the registry drops the sink: it ends
+//// process. When delivery fails, the registry drops the sink: it ends
 //// the subscription, the same as when the subscriber's process stops, and
 //// asks for `UNLISTEN` when it was the last one of its channel. The other
 //// subscribers and the listener go on (see `driver/sink`).
@@ -272,7 +272,7 @@ pub fn stop(listener: Listener) -> Nil {
 /// Subscribes a sink to a channel. The first subscription of a channel
 /// makes the session send `LISTEN`. The registry monitors the process that
 /// owns the sink's subject, and ends the subscription when that process
-/// stops, or when the sink's map crashes.
+/// stops, or when delivery fails.
 ///
 /// ## Parameters
 ///

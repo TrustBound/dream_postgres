@@ -44,7 +44,7 @@ import dream_postgres/internal/driver/message.{
   Idle, InFailedTransaction, InTransaction,
 }
 import dream_postgres/internal/driver/sink.{
-  type Delivery, Delivered, MapFailed, deliver, to,
+  type Delivery, Delivered, DeliveryFailed, deliver, to,
 }
 import gleam/erlang/process.{
   type ExitMessage, type ExitReason, type Pid, type Subject, ExitMessage, Normal,
@@ -69,7 +69,7 @@ pub type MemberConfig {
     /// The settings of the connection process. Its `events` sink gets
     /// every event of each connection process of the member: a replacement
     /// starts with its own `Connected`. The member sends each event to it,
-    /// and drops it when its map crashes.
+    /// and drops it when a delivery fails.
     connection: ConnectionConfig(String),
     /// The longest time that the query of a health check may take.
     health_check_deadline_milliseconds: Int,
@@ -384,12 +384,12 @@ fn tell(state: State, event: ConnectionEvent(String)) -> State {
   }
 }
 
-/// An events sink whose map crashed is dropped: the member sends nothing
+/// An events sink whose delivery failed is dropped: the member sends nothing
 /// to it again.
 fn add_events(state: State, delivery: Delivery) -> State {
   case delivery {
     Delivered -> state
-    MapFailed -> {
+    DeliveryFailed -> {
       let connection = ConnectionConfig(..state.config.connection, events: None)
       State(..state, config: MemberConfig(..state.config, connection:))
     }

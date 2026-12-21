@@ -1003,7 +1003,9 @@ pub fn set_statement_cache(
 /// Sends each notice of each connection of the pool to the subject, as it
 /// arrives: the notices of the statements, and the notices that come
 /// between them. A notice that came before the pool stopped reaches the
-/// subject before `stop_pool` returns.
+/// subject before `stop_pool` returns. If a named recipient is missing
+/// at delivery, the pool drops that notice subscription on every member.
+/// Queries continue. Start a new pool to subscribe again.
 ///
 /// ### Send the notices to a subject <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_pool_with_notices.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
@@ -1032,7 +1034,8 @@ pub fn notices(
 
 /// Sends each event of the pool to the subject, in the order the pool
 /// changed. An event that came before the pool stopped reaches the
-/// subject before `stop_pool` returns.
+/// subject before `stop_pool` returns. If delivery to a named recipient
+/// fails, the pool drops that subscription and continues serving queries.
 ///
 /// ### Send the pool events to a subject <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_pool_with_events.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///

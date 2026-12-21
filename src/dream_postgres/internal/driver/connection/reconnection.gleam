@@ -19,7 +19,7 @@ import dream_postgres/internal/driver/connection/state.{
   type State, Lost, Open, State,
 }
 import dream_postgres/internal/driver/sink.{
-  type Delivery, Delivered, MapFailed, deliver,
+  type Delivery, Delivered, DeliveryFailed, deliver,
 }
 import dream_postgres/internal/driver/transaction.{new_tracker}
 import dream_postgres/internal/driver/transport.{
@@ -107,11 +107,11 @@ pub fn run_loss_delivery(error: SendError) -> LossReason {
   }
 }
 
-/// An events sink whose map crashed is dropped.
+/// An events sink whose delivery failed is dropped.
 fn add_events(state: State(text), delivery: Delivery) -> State(text) {
   case delivery {
     Delivered -> state
-    MapFailed ->
+    DeliveryFailed ->
       State(..state, config: ConnectionConfig(..state.config, events: None))
   }
 }

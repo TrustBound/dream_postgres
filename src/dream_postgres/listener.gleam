@@ -313,7 +313,8 @@ pub fn stop_listener(listener: Listener) -> Nil {
 
 /// Subscribes the subject to the channel. The channel name is exact: `Jobs`
 /// and `jobs` are two channels. The subscription ends with `unlisten`, or
-/// when the process of the subject ends.
+/// when the process of the subject ends. A failed delivery to a missing
+/// registered name also ends that subscription. Other subscribers remain.
 ///
 /// The result is `Ok` when the session listens on the channel, and also
 /// when the connection is not up: then the subject gets `NotListening` at

@@ -16,6 +16,7 @@ import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite, group}
 import dream_test/unit
 import dream_test/unit_context.{after_each, before_each, describe, it}
+import driver/public_delivery_test
 import driver/server_connection.{
   caller_answer, query_text, run_control_simple_query, start_caller,
 }
@@ -33,16 +34,32 @@ import fixtures/sink_maps.{
   type Wrapped, Wrapped, crash, crash_after_telling, listener_message_text,
   notification_payload, report_code,
 }
+import fixtures/subscribers.{warn_without_receiver}
 import gleam/erlang/process.{type Subject, new_subject, receive}
 import gleam/option.{None, Some}
 import gleam/result.{flatten, map_error, try}
 import gleam/string.{inspect}
+import matchers/be_equal_parts.{be_equal_parts}
 import matchers/extract_later_call.{extract_later_call}
 import matchers/extract_replaced_answers.{extract_replaced_answers}
 
 /// The tests of the sinks.
 pub fn tests() -> TestSuite {
   group("dream_postgres/internal/driver/sink", [
+    unit.describe("named recipients", [
+      unit.it("keeps the same backend when a notice has no receiver", fn() {
+        // Act
+        let result = warn_without_receiver()
+
+        // Assert
+        result
+        |> should
+        |> be_ok
+        |> be_equal_parts
+        |> or_fail_with("Expected the same backend after sending a notice")
+      }),
+    ]),
+    public_delivery_test.tests(),
     connection_tests(),
     pool_tests(),
     listener_tests(),

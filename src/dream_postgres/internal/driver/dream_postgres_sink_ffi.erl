@@ -12,27 +12,22 @@
 new_drop_flag() ->
     atomics:new(1, []).
 
-%% Map is the function of the sink's user. A crash of it, of any class,
-%% sets the flag and gives map_failed, and the caller drops the sink, so a
-%% bad map never stops a pool, a connection or a listener. A sink whose
-%% flag is set calls nothing and gives map_failed. Send runs after the
-%% try, in the "of" part, which the catch does not cover: only the map is
-%% caught.
-%%
+%% A named subject can lose its registration between conversion and
+%% send. Keep both operations inside the guard. No failed delivery may
+%% take down a database session, its pool or other listeners.
 %% The atoms are the constructors of the Gleam type Delivery.
 deliver(Dropped, Map, Send, Event) ->
     case atomics:get(Dropped, 1) of
-        1 -> map_failed;
+        1 -> delivery_failed;
         0 -> deliver_live(Dropped, Map, Send, Event)
     end.
 
 deliver_live(Dropped, Map, Send, Event) ->
-    try Map(Event) of
-        Message ->
-            Send(Message),
-            delivered
+    try
+        Send(Map(Event)),
+        delivered
     catch
         _Class:_Reason ->
             atomics:put(Dropped, 1, 1),
-            map_failed
+            delivery_failed
     end.

@@ -43,7 +43,7 @@ pub type ConnectionConfig(text) {
     /// to no one.
     ///
     /// The map of each of these three sinks runs in the connection
-    /// process. When it crashes, the process drops that sink: it sets the
+    /// process. If delivery fails, the process drops that sink: it sets the
     /// field to `None` in its own settings, and sends nothing to it again
     /// (see `driver/sink`). A notification after a dropped
     /// `notifications` sink goes with the next outcome.

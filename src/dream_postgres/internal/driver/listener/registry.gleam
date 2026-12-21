@@ -18,7 +18,7 @@ import dream_postgres/internal/driver/listener/process_message.{
 }
 import dream_postgres/internal/driver/listener/session.{start as start_session}
 import dream_postgres/internal/driver/sink.{
-  type Delivery, type Sink, Delivered, MapFailed,
+  type Delivery, type Sink, Delivered, DeliveryFailed,
 }
 import gleam/dict.{
   type Dict, delete, get, insert, map_values, new, to_list, values,
@@ -397,7 +397,7 @@ fn deliver(
 }
 
 /// A step of a fold over subscriptions: sends the message through the
-/// sink of one subscription. A sink whose map crashed is dropped: its
+/// sink of one subscription. A sink whose delivery failed is dropped: its
 /// subscription ends, the same as when the subscriber's process stops.
 fn tell(
   message: ListenerMessage,
@@ -412,7 +412,7 @@ fn store_subscriber(
 ) -> RegistryState {
   case delivery {
     Delivered -> state
-    MapFailed -> remove_subscriber(state, monitor)
+    DeliveryFailed -> remove_subscriber(state, monitor)
   }
 }
 
