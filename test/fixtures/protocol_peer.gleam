@@ -6,13 +6,14 @@ import dream_postgres/codec.{field, int}
 import dream_postgres/config.{
   AuthorityFile, CacheStatements, CheckAuthority, CheckAuthorityAndHost,
   NoStatementCache, SystemAuthorities, TlsRequired, host, notices, password,
-  set_connect_timeout, set_setup_timeout, tls,
+  set_checkout_timeout, set_connect_timeout, set_pool_size, set_setup_timeout,
+  tls,
 }
 import dream_postgres/copy.{run_copy_from}
 import dream_postgres/error.{
   type PostgresError, type Reason, ConnectFailed, ConnectionRefused,
 }
-import dream_postgres/pool.{start_pool, stop_pool}
+import dream_postgres/pool.{run_with_connection, start_pool, stop_pool}
 import dream_postgres/query.{affected, query, run_sql}
 import dream_postgres/raw.{StatementDescription}
 import dream_postgres/server_text.{start_connection, stop_connection}
@@ -344,6 +345,49 @@ pub fn observe_connection(settings, options) {
       Error("Expected a failed startup")
     }
   }
+}
+
+/// Ask for a second member while holding the only available connection.
+pub fn full_checkout() {
+  use pool <- try(
+    config(first_driver_server.port)
+    |> set_pool_size(1)
+    |> set_checkout_timeout(300)
+    |> start_pool
+    |> map_error(inspect),
+  )
+  let answer =
+    run_with_connection(pool, run: fn(_held) { run_sql("SELECT 1", pool) })
+    |> map_error(inspect)
+  stop_pool(pool)
+  read_failure(answer)
+}
+
+/// Observe a stalled login from a waiting public checkout.
+pub fn failed_checkout() {
+  use port <- try(start_silent_server())
+  use pool <- try(
+    config(port)
+    |> set_pool_size(1)
+    |> set_setup_timeout(100)
+    |> start_pool
+    |> map_error(inspect),
+  )
+  let answer = run_sql("SELECT 1", pool)
+  stop_pool(pool)
+  read_failure(Ok(answer))
+}
+
+/// Request a connection after the pool has finished stopping.
+pub fn stopped_checkout() {
+  use pool <- try(
+    config(first_driver_server.port)
+    |> set_pool_size(1)
+    |> start_pool
+    |> map_error(inspect),
+  )
+  stop_pool(pool)
+  read_failure(Ok(run_sql("SELECT 1", pool)))
 }
 
 fn secure_settings(port) {

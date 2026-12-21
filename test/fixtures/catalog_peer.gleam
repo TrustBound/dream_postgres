@@ -7,7 +7,9 @@ import dream_postgres/error.{type Reason}
 import dream_postgres/interceptor.{StatementAnswer}
 import dream_postgres/pool.{add_connection_interceptor, start_pool, stop_pool}
 import dream_postgres/query.{affected, all, query, run_sql}
-import dream_postgres/raw.{type Cell, type TypeDescription, StatementDescription}
+import dream_postgres/raw.{
+  type Cell, type TypeDescription, Null, StatementDescription, Text,
+}
 import dream_postgres/row.{single}
 import driver/proxy.{
   type Exchange, finish_script, start_proxy, start_script, stop_proxy,
@@ -39,6 +41,37 @@ pub fn rejected_lookup(
   reply: Exchange,
 ) -> Result(Reason, String) {
   run_peer(type_id, [reply], read_failure)
+}
+
+/// An OID with an unknown PostgreSQL type kind.
+pub fn invalid_kind() {
+  catalog_rows([type_row("x", "0")])
+}
+
+/// A domain referring to a missing base type.
+pub fn missing_part() {
+  catalog_rows([type_row("d", "90001")])
+}
+
+/// A domain whose base is itself.
+pub fn circular_domain() {
+  catalog_rows([type_row("d", "90000")])
+}
+
+fn type_row(kind, base) {
+  [
+    Text(<<"type">>),
+    Text(<<"90000">>),
+    Null,
+    Text(<<"public">>),
+    Text(<<"example">>),
+    Text(<<kind:utf8>>),
+    Text(<<"N">>),
+    Text(<<"0">>),
+    Text(<<base:utf8>>),
+    Text(<<"0">>),
+    Text(<<"0">>),
+  ]
 }
 
 fn run_peer(type_id, replies, run) {

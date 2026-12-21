@@ -44,20 +44,17 @@ import dream_postgres/error.{
   UnsupportedProtocolVersion, ZeroByteInParameter, ZeroByteInPassword,
 }
 import dream_postgres/internal/driver/catalog.{LoadFailed}
-import dream_postgres/internal/driver/catalog_table
 import dream_postgres/internal/driver/channel_binding
 import dream_postgres/internal/driver/connection/event.{
-  LoginRequiresTls, ProtocolViolation, ServerEndedConnection,
-  ServerStoppedReading, SetupExited, SocketFailed, TransportRefused,
+  LoginRequiresTls, ProtocolViolation, ServerStoppedReading, SetupExited,
+  SocketFailed, TransportRefused,
 } as connection_event
 import dream_postgres/internal/driver/connection/outcome as connection_outcome
 import dream_postgres/internal/driver/connection/request_failure.{
   AppFailed, ChunkCopyNotRunning, ChunkFailed, ConnectionEnded, CopyFailed,
-  CopyNotConnected, CopyUnencodable, DeadlinePassed,
-  FixedStatementAnswerUnexpected, FixedStatementFailed,
-  FixedStatementNotConnected, FixedStatementRefused, NoAnswerInTime,
-  PrepareFailed, PrepareNotConnected, ProcessGone, RunNotConnected,
-  RunStatementChanged, RunUnencodable, SimpleQueryNotConnected,
+  CopyNotConnected, CopyUnencodable, DeadlinePassed, FixedStatementFailed,
+  FixedStatementNotConnected, NoAnswerInTime, PrepareNotConnected, ProcessGone,
+  RunNotConnected, RunStatementChanged, RunUnencodable, SimpleQueryNotConnected,
   SimpleQueryRequestFailed,
 } as connection_request_failure
 
@@ -67,9 +64,9 @@ import dream_postgres/internal/driver/login.{
 }
 
 import dream_postgres/internal/driver/login/login_config
-import dream_postgres/internal/driver/message.{Idle}
+import dream_postgres/internal/driver/message
 import dream_postgres/internal/driver/pool/pool_failure.{
-  HoldDeadlinePassed, NoDatabase, PoolProcessStartFailed,
+  NoDatabase, PoolProcessStartFailed,
 }
 import dream_postgres/internal/driver/transport.{
   ConnectRefused, ConnectUnlisted, ConnectionReset, OtherTlsFailure, SendFailed,
@@ -96,19 +93,26 @@ import dream_test/unit_context.{before_all, describe, group, it}
 import driver/fake_server.{
   Answer, Reset as ResetPeer, Tls, start_closing_server, start_fake_server,
 }
+import driver/proxy.{Portal}
+import driver/server_prepare.{describe_on_stopped_connection}
+import driver/servers.{first_driver_server}
+import fixtures/catalog_peer.{
+  circular_domain, invalid_kind, missing_part, rejected_lookup,
+}
 import fixtures/postgres_failure.{run_refused_query}
 import fixtures/protocol_peer.{
   authority_failure, challenge_failure, close_failure, closed_login,
   config_failure, copy_failure, copy_reply, duplicate_reply, execute_failure,
-  final_failure, frame, insert_reply, invalid_query, invalid_sql, login_failure,
-  long_password, mismatched_host, missing_password, observe_connection,
-  portal_failure, prepare_failure, read_notice, refusal, refused_connection,
-  shutdown_reply, sql_failure, stalled_login, tls_failure, tls_refusal,
+  failed_checkout, final_failure, frame, full_checkout, insert_reply,
+  invalid_query, invalid_sql, login_failure, long_password, mismatched_host,
+  missing_password, observe_connection, portal_failure, prepare_failure,
+  read_notice, refusal, refused_connection, shutdown_reply, sql_failure,
+  stalled_login, stopped_checkout, tls_failure, tls_refusal,
   untrusted_connection, write_failure,
 }
+import fixtures/query_peer.{catalog_rows}
 import fixtures/reported_errors.{duplicate_error, shutdown_error}
 import fixtures/server_pools.{choose_version, config, start, stop}
-import fixtures/server_reports.{administrator_shutdown}
 import fixtures/server_versions.{group_name}
 import gleam/dynamic.{string}
 import gleam/erlang/process.{Abnormal, Killed, Normal}
@@ -596,14 +600,9 @@ pub fn mapping_tests() -> TestSuite {
         },
       ),
       unit.it("an ended connection is Server", fn() {
-        // Arrange
-        let report = administrator_shutdown()
-
         // Act
         let actual_value =
-          ConnectionEnded(ServerEndedConnection(report))
-          |> should
-          |> map_request_failure()
+          execute_failure(shutdown_reply()) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -766,9 +765,9 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("a process that is down is ConnectionProcessDown", fn() {
         // Act
         let actual_value =
-          connection_request_failure.ConnectionProcessDown
+          describe_on_stopped_connection(first_driver_server.port)
           |> should
-          |> map_request_failure()
+          |> be_ok()
 
         // Assert
         actual_value
@@ -917,9 +916,9 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("a failed request is its reason", fn() {
         // Act
         let actual_value =
-          PrepareFailed(connection_request_failure.ConnectionProcessDown)
+          describe_on_stopped_connection(first_driver_server.port)
           |> should
-          |> map_prepare_error()
+          |> be_ok()
 
         // Assert
         actual_value
@@ -2272,9 +2271,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("UnknownType(90000) maps", fn() {
         // Act
         let actual_value =
-          catalog.UnknownType(90_000)
-          |> should
-          |> map_catalog_error()
+          rejected_lookup(90_000, catalog_rows([])) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -2323,9 +2320,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("LoadFailed(FixedStatementRefused(report, Idle)) maps", fn() {
         // Act
         let actual_value =
-          LoadFailed(FixedStatementRefused(administrator_shutdown(), Idle))
-          |> should
-          |> map_catalog_error()
+          rejected_lookup(90_000, Portal(shutdown_reply())) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -2335,9 +2330,12 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("LoadFailed(FixedStatementAnswerUnexpected) maps", fn() {
         // Act
         let actual_value =
-          LoadFailed(FixedStatementAnswerUnexpected)
+          rejected_lookup(
+            90_000,
+            Portal(<<"1", 4:32, "2", 4:32, "n", 4:32, { copy_reply() }:bits>>),
+          )
           |> should
-          |> map_catalog_error()
+          |> be_ok()
 
         // Assert
         actual_value
@@ -2359,11 +2357,9 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("UnreadableCatalog(UnreadableRow([Text(\"x\")])) maps", fn() {
         // Act
         let actual_value =
-          catalog.UnreadableCatalog(
-            catalog_table.UnreadableRow([Text(<<"x">>)]),
-          )
+          rejected_lookup(90_000, catalog_rows([[Text(<<"x">>)]]))
           |> should
-          |> map_catalog_error()
+          |> be_ok()
 
         // Assert
         actual_value
@@ -2377,9 +2373,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("UnreadableCatalog(UnknownTypeKind(90000, \"x\")) maps", fn() {
         // Act
         let actual_value =
-          catalog.UnreadableCatalog(catalog_table.UnknownTypeKind(90_000, "x"))
-          |> should
-          |> map_catalog_error()
+          rejected_lookup(90_000, invalid_kind()) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -2391,9 +2385,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("UnreadableCatalog(MissingPart(90000, 90001)) maps", fn() {
         // Act
         let actual_value =
-          catalog.UnreadableCatalog(catalog_table.MissingPart(90_000, 90_001))
-          |> should
-          |> map_catalog_error()
+          rejected_lookup(90_000, missing_part()) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -2403,9 +2395,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("UnreadableCatalog(CircularDomain(90000)) maps", fn() {
         // Act
         let actual_value =
-          catalog.UnreadableCatalog(catalog_table.CircularDomain(90_000))
-          |> should
-          |> map_catalog_error()
+          rejected_lookup(90_000, circular_domain()) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -2416,10 +2406,7 @@ pub fn mapping_tests() -> TestSuite {
     unit.group("checkout errors", [
       unit.it("a checkout timeout", fn() {
         // Act
-        let actual_value =
-          HoldDeadlinePassed
-          |> should
-          |> map_checkout_error("db", 5432)
+        let actual_value = full_checkout() |> should |> be_ok()
 
         // Assert
         actual_value
@@ -2428,10 +2415,7 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("a failed connect", fn() {
         // Act
-        let actual_value =
-          pool_failure.ConnectFailed(connection_event.SetupTimedOut)
-          |> should
-          |> map_checkout_error("db", 5432)
+        let actual_value = failed_checkout() |> should |> be_ok()
 
         // Assert
         actual_value
@@ -2440,10 +2424,7 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("a stopped pool", fn() {
         // Act
-        let actual_value =
-          pool_failure.PoolStopped
-          |> should
-          |> map_checkout_error("db", 5432)
+        let actual_value = stopped_checkout() |> should |> be_ok()
 
         // Assert
         actual_value
