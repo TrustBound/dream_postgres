@@ -44,14 +44,10 @@ import dream_postgres/internal/driver/login.{
   TrustLogin, UnexpectedMessage,
 }
 import dream_postgres/internal/driver/login/login_config
-import dream_postgres/internal/driver/message.{
-  BinaryFormat, CopyDataFromServer, CopyDoneFromServer, Idle,
-  ParameterDescriptions,
-}
+import dream_postgres/internal/driver/message.{Idle}
 import dream_postgres/internal/driver/pool/pool_failure.{
   HoldDeadlinePassed, InvalidSize, NoDatabase, PoolProcessStartFailed,
 }
-import dream_postgres/internal/driver/query/step.{ReadingSimpleQueryRows} as query_step
 import dream_postgres/internal/driver/scram
 import dream_postgres/internal/driver/transport.{
   BytesBeforeTls, ConnectRefused, ConnectUnlisted, ConnectionReset,
@@ -76,11 +72,12 @@ import dream_test/matchers.{
 import dream_test/suite.{type TestSuite}
 import dream_test/unit
 import dream_test/unit_context.{before_all, describe, group, it}
-import fixtures/driver_errors.{
-  undecodable_message, unexpected_message, unexpected_message_in_phase,
-}
 import fixtures/driver_outcomes.{insert_outcome}
 import fixtures/postgres_failure.{run_refused_query}
+import fixtures/protocol_peer.{
+  close_failure, execute_failure, frame, login_failure, portal_failure,
+  prepare_failure, read_notice, refusal, sql_failure, write_failure,
+}
 import fixtures/reported_errors.{duplicate_error, shutdown_error}
 import fixtures/server_pools.{choose_version, start, stop}
 import fixtures/server_reports.{administrator_shutdown, unique_violation}
@@ -736,10 +733,7 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("an undecodable message is UndecodableServerMessage", fn() {
         // Act
-        let actual_value =
-          undecodable_message(message.UnknownMessageType(33))
-          |> should
-          |> map_request_failure()
+        let actual_value = prepare_failure(<<"!", 4:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1259,10 +1253,7 @@ pub fn mapping_tests() -> TestSuite {
     unit.group("protocol errors", [
       unit.it("UnknownMessageType(33) is UndecodableServerMessage", fn() {
         // Act
-        let actual_value =
-          undecodable_message(message.UnknownMessageType(33))
-          |> should
-          |> map_request_failure()
+        let actual_value = prepare_failure(<<"!", 4:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1273,10 +1264,7 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("InvalidMessageLength(68, 2) is UndecodableServerMessage", fn() {
         // Act
-        let actual_value =
-          undecodable_message(message.InvalidMessageLength(68, 2))
-          |> should
-          |> map_request_failure()
+        let actual_value = prepare_failure(<<"D", 2:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1288,9 +1276,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("InvalidMessageBody(68) is UndecodableServerMessage", fn() {
         // Act
         let actual_value =
-          undecodable_message(message.InvalidMessageBody(68))
-          |> should
-          |> map_request_failure()
+          prepare_failure(<<"D", 5:32, 0>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1302,9 +1288,11 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("InvalidUtf8(84) is UndecodableServerMessage", fn() {
         // Act
         let actual_value =
-          undecodable_message(message.InvalidUtf8(84))
+          prepare_failure(
+            frame(84, <<1:16, 255, 0, 0:32, 0:16, 23:32, 4:16, -1:32, 0:16>>),
+          )
           |> should
-          |> map_request_failure()
+          |> be_ok()
 
         // Assert
         actual_value
@@ -1316,9 +1304,7 @@ pub fn mapping_tests() -> TestSuite {
         fn() {
           // Act
           let actual_value =
-            undecodable_message(message.UnknownAuthenticationRequest(99))
-            |> should
-            |> map_request_failure()
+            prepare_failure(<<"R", 8:32, 99:32>>) |> should |> be_ok()
 
           // Assert
           actual_value
@@ -1333,9 +1319,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("UnknownTransactionStatus(88) is UndecodableServerMessage", fn() {
         // Act
         let actual_value =
-          undecodable_message(message.UnknownTransactionStatus(88))
-          |> should
-          |> map_request_failure()
+          prepare_failure(<<"Z", 5:32, "X">>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1349,9 +1333,21 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("UnknownFormatCode(84, 2) is UndecodableServerMessage", fn() {
         // Act
         let actual_value =
-          undecodable_message(message.UnknownFormatCode(84, 2))
+          prepare_failure(<<
+            "T",
+            27:32,
+            1:16,
+            "id",
+            0,
+            0:32,
+            0:16,
+            23:32,
+            4:16,
+            -1:32,
+            2:16,
+          >>)
           |> should
-          |> map_request_failure()
+          |> be_ok()
 
         // Assert
         actual_value
@@ -1363,9 +1359,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("InvalidSecretKeyLength(2) is UndecodableServerMessage", fn() {
         // Act
         let actual_value =
-          undecodable_message(message.InvalidSecretKeyLength(2))
-          |> should
-          |> map_request_failure()
+          prepare_failure(<<"K", 10:32, 1:32, 1, 2>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1377,9 +1371,9 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("MissingReportField(69, 67) is UndecodableServerMessage", fn() {
         // Act
         let actual_value =
-          undecodable_message(message.MissingReportField(69, 67))
+          prepare_failure(frame(69, <<"SERROR", 0, "VERROR", 0, "Mm", 0, 0>>))
           |> should
-          |> map_request_failure()
+          |> be_ok()
 
         // Assert
         actual_value
@@ -1393,9 +1387,23 @@ pub fn mapping_tests() -> TestSuite {
         fn() {
           // Act
           let actual_value =
-            undecodable_message(message.InvalidReportNumber(69, 80, "x"))
+            prepare_failure(
+              frame(69, <<
+                "SERROR",
+                0,
+                "VERROR",
+                0,
+                "C42601",
+                0,
+                "Mm",
+                0,
+                "Px",
+                0,
+                0,
+              >>),
+            )
             |> should
-            |> map_request_failure()
+            |> be_ok()
 
           // Assert
           actual_value
@@ -1412,9 +1420,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("AuthenticationOk is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.AuthenticationOk)
-          |> should
-          |> map_request_failure()
+          execute_failure(<<"2", 4:32, "R", 8:32, 0:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1429,9 +1435,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("AuthenticationKerberosV5 is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.AuthenticationKerberosV5)
-          |> should
-          |> map_request_failure()
+          execute_failure(<<"2", 4:32, "R", 8:32, 2:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1448,9 +1452,7 @@ pub fn mapping_tests() -> TestSuite {
         fn() {
           // Act
           let actual_value =
-            unexpected_message(message.AuthenticationCleartextPassword)
-            |> should
-            |> map_request_failure()
+            execute_failure(<<"2", 4:32, "R", 8:32, 3:32>>) |> should |> be_ok()
 
           // Assert
           actual_value
@@ -1466,9 +1468,9 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("AuthenticationMd5Password is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.AuthenticationMd5Password(<<1, 2, 3, 4>>))
+          execute_failure(<<"2", 4:32, "R", 12:32, 5:32, 1, 2, 3, 4>>)
           |> should
-          |> map_request_failure()
+          |> be_ok()
 
         // Assert
         actual_value
@@ -1483,9 +1485,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("AuthenticationGss is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.AuthenticationGss)
-          |> should
-          |> map_request_failure()
+          execute_failure(<<"2", 4:32, "R", 8:32, 7:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1500,9 +1500,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("AuthenticationGssContinue is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.AuthenticationGssContinue(<<>>))
-          |> should
-          |> map_request_failure()
+          execute_failure(<<"2", 4:32, "R", 8:32, 8:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1517,9 +1515,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("AuthenticationSspi is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.AuthenticationSspi)
-          |> should
-          |> map_request_failure()
+          execute_failure(<<"2", 4:32, "R", 8:32, 9:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1534,9 +1530,18 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("AuthenticationSasl is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.AuthenticationSasl(["SCRAM-SHA-256"]))
+          execute_failure(<<
+            "2",
+            4:32,
+            "R",
+            23:32,
+            10:32,
+            "SCRAM-SHA-256",
+            0,
+            0,
+          >>)
           |> should
-          |> map_request_failure()
+          |> be_ok()
 
         // Assert
         actual_value
@@ -1551,9 +1556,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("AuthenticationSaslContinue is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.AuthenticationSaslContinue(<<>>))
-          |> should
-          |> map_request_failure()
+          execute_failure(<<"2", 4:32, "R", 8:32, 11:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1568,9 +1571,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("AuthenticationSaslFinal is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.AuthenticationSaslFinal(<<>>))
-          |> should
-          |> map_request_failure()
+          execute_failure(<<"2", 4:32, "R", 8:32, 12:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1585,9 +1586,9 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("BackendKeyData is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.BackendKeyData(1, <<1, 2, 3, 4>>))
+          execute_failure(<<"2", 4:32, "K", 12:32, 1:32, 1, 2, 3, 4>>)
           |> should
-          |> map_request_failure()
+          |> be_ok()
 
         // Assert
         actual_value
@@ -1602,9 +1603,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("BindComplete is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.BindComplete)
-          |> should
-          |> map_request_failure()
+          execute_failure(<<"2", 4:32, "2", 4:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1619,9 +1618,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("CloseComplete is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.CloseComplete)
-          |> should
-          |> map_request_failure()
+          execute_failure(<<"2", 4:32, "3", 4:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1636,26 +1633,22 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("CommandComplete is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.CommandComplete("SELECT 1"))
-          |> should
-          |> map_request_failure()
+          prepare_failure(<<"C", 13:32, "SELECT 1", 0>>) |> should |> be_ok()
 
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
           message: error.CommandComplete,
-          step: error.ReadingExecuteRows,
+          step: error.AwaitingParseComplete,
         ))
         |> or_fail_with(
-          "Expected UnexpectedServerMessage(message: CommandComplete, step: ReadingExecuteRows)",
+          "Expected UnexpectedServerMessage(message: CommandComplete, step: AwaitingParseComplete)",
         )
       }),
       unit.it("CopyData is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(CopyDataFromServer(<<>>))
-          |> should
-          |> map_request_failure()
+          execute_failure(<<"2", 4:32, "d", 4:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1670,9 +1663,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("CopyDone is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(CopyDoneFromServer)
-          |> should
-          |> map_request_failure()
+          execute_failure(<<"2", 4:32, "c", 4:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1687,111 +1678,98 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("CopyInResponse is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.CopyInResponse(BinaryFormat, []))
-          |> should
-          |> map_request_failure()
+          prepare_failure(<<"G", 7:32, 1, 0:16>>) |> should |> be_ok()
 
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
           message: error.CopyInResponse,
-          step: error.ReadingExecuteRows,
+          step: error.AwaitingParseComplete,
         ))
         |> or_fail_with(
-          "Expected UnexpectedServerMessage(message: CopyInResponse, step: ReadingExecuteRows)",
+          "Expected UnexpectedServerMessage(message: CopyInResponse, step: AwaitingParseComplete)",
         )
       }),
       unit.it("CopyOutResponse is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.CopyOutResponse(BinaryFormat, []))
-          |> should
-          |> map_request_failure()
+          prepare_failure(<<"H", 7:32, 1, 0:16>>) |> should |> be_ok()
 
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
           message: error.CopyOutResponse,
-          step: error.ReadingExecuteRows,
+          step: error.AwaitingParseComplete,
         ))
         |> or_fail_with(
-          "Expected UnexpectedServerMessage(message: CopyOutResponse, step: ReadingExecuteRows)",
+          "Expected UnexpectedServerMessage(message: CopyOutResponse, step: AwaitingParseComplete)",
         )
       }),
       unit.it("CopyBothResponse is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.CopyBothResponse(BinaryFormat, []))
-          |> should
-          |> map_request_failure()
+          prepare_failure(<<"W", 7:32, 1, 0:16>>) |> should |> be_ok()
 
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
           message: error.CopyBothResponse,
-          step: error.ReadingExecuteRows,
+          step: error.AwaitingParseComplete,
         ))
         |> or_fail_with(
-          "Expected UnexpectedServerMessage(message: CopyBothResponse, step: ReadingExecuteRows)",
+          "Expected UnexpectedServerMessage(message: CopyBothResponse, step: AwaitingParseComplete)",
         )
       }),
       unit.it("DataRow is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.DataRow([]))
-          |> should
-          |> map_request_failure()
+          prepare_failure(<<"D", 6:32, 0:16>>) |> should |> be_ok()
 
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
           message: error.DataRow,
-          step: error.ReadingExecuteRows,
+          step: error.AwaitingParseComplete,
         ))
         |> or_fail_with(
-          "Expected UnexpectedServerMessage(message: DataRow, step: ReadingExecuteRows)",
+          "Expected UnexpectedServerMessage(message: DataRow, step: AwaitingParseComplete)",
         )
       }),
       unit.it("EmptyQueryResponse is UnexpectedServerMessage", fn() {
         // Act
-        let actual_value =
-          unexpected_message(message.EmptyQueryResponse)
-          |> should
-          |> map_request_failure()
+        let actual_value = prepare_failure(<<"I", 4:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
           message: error.EmptyQueryResponse,
-          step: error.ReadingExecuteRows,
+          step: error.AwaitingParseComplete,
         ))
         |> or_fail_with(
-          "Expected UnexpectedServerMessage(message: EmptyQueryResponse, step: ReadingExecuteRows)",
+          "Expected UnexpectedServerMessage(message: EmptyQueryResponse, step: AwaitingParseComplete)",
         )
       }),
       unit.it("ErrorResponse is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.ErrorResponse(administrator_shutdown()))
+          prepare_failure(<<{ refusal() }:bits, { refusal() }:bits>>)
           |> should
-          |> map_request_failure()
+          |> be_ok()
 
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
           message: error.ErrorResponse,
-          step: error.ReadingExecuteRows,
+          step: error.AwaitingReadyForQueryAfterError,
         ))
         |> or_fail_with(
-          "Expected UnexpectedServerMessage(message: ErrorResponse, step: ReadingExecuteRows)",
+          "Expected UnexpectedServerMessage(message: ErrorResponse, step: AwaitingReadyForQueryAfterError)",
         )
       }),
       unit.it("FunctionCallResponse is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.FunctionCallResponse(None))
-          |> should
-          |> map_request_failure()
+          execute_failure(<<"2", 4:32, "V", 8:32, -1:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1806,9 +1784,9 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("NegotiateProtocolVersion is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.NegotiateProtocolVersion(3, 196_608, []))
+          execute_failure(<<"2", 4:32, "v", 12:32, 3:16, 0:16, 0:32>>)
           |> should
-          |> map_request_failure()
+          |> be_ok()
 
         // Assert
         actual_value
@@ -1823,9 +1801,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("NoData is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.NoData)
-          |> should
-          |> map_request_failure()
+          execute_failure(<<"2", 4:32, "n", 4:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1837,46 +1813,45 @@ pub fn mapping_tests() -> TestSuite {
           "Expected UnexpectedServerMessage(message: NoData, step: ReadingExecuteRows)",
         )
       }),
-      unit.it("NoticeResponse is UnexpectedServerMessage", fn() {
-        // Act
-        let actual_value =
-          unexpected_message(message.NoticeResponse(administrator_shutdown()))
-          |> should
-          |> map_request_failure()
+      unit.it(
+        "NoticeResponse during execution is delivered without failing the statement",
+        fn() {
+          // Act
+          let actual_value = read_notice()
 
-        // Assert
-        actual_value
-        |> be_equal(UnexpectedServerMessage(
-          message: error.NoticeResponse,
-          step: error.ReadingExecuteRows,
-        ))
-        |> or_fail_with(
-          "Expected UnexpectedServerMessage(message: NoticeResponse, step: ReadingExecuteRows)",
-        )
-      }),
-      unit.it("NotificationResponse is UnexpectedServerMessage", fn() {
-        // Act
-        let actual_value =
-          unexpected_message(message.NotificationResponse(1, "jobs", ""))
+          // Assert
+          actual_value
           |> should
-          |> map_request_failure()
+          |> be_ok()
+          |> be_equal(#("progress", 0))
+          |> or_fail_with("Expected the notice and the completed query")
+        },
+      ),
+      unit.it(
+        "NotificationResponse before authentication is UnexpectedLoginMessage",
+        fn() {
+          // Act
+          let actual_value =
+            login_failure(<<"A", 14:32, 1:32, "jobs", 0, 0>>)
+            |> should
+            |> be_ok()
 
-        // Assert
-        actual_value
-        |> be_equal(UnexpectedServerMessage(
-          message: error.NotificationResponse,
-          step: error.ReadingExecuteRows,
-        ))
-        |> or_fail_with(
-          "Expected UnexpectedServerMessage(message: NotificationResponse, step: ReadingExecuteRows)",
-        )
-      }),
+          // Assert
+          actual_value
+          |> be_equal(
+            error.ConnectFailed(error.UnexpectedLoginMessage(
+              error.NotificationResponse,
+            )),
+          )
+          |> or_fail_with(
+            "Expected NotificationResponse to fail before authentication",
+          )
+        },
+      ),
       unit.it("ParameterDescription is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(ParameterDescriptions([]))
-          |> should
-          |> map_request_failure()
+          execute_failure(<<"2", 4:32, "t", 6:32, 0:16>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1888,29 +1863,31 @@ pub fn mapping_tests() -> TestSuite {
           "Expected UnexpectedServerMessage(message: ParameterDescription, step: ReadingExecuteRows)",
         )
       }),
-      unit.it("ParameterStatus is UnexpectedServerMessage", fn() {
-        // Act
-        let actual_value =
-          unexpected_message(message.ParameterStatus("TimeZone", "UTC"))
-          |> should
-          |> map_request_failure()
+      unit.it(
+        "ParameterStatus before authentication is UnexpectedLoginMessage",
+        fn() {
+          // Act
+          let actual_value =
+            login_failure(<<"S", 17:32, "TimeZone", 0, "UTC", 0>>)
+            |> should
+            |> be_ok()
 
-        // Assert
-        actual_value
-        |> be_equal(UnexpectedServerMessage(
-          message: error.ParameterStatus,
-          step: error.ReadingExecuteRows,
-        ))
-        |> or_fail_with(
-          "Expected UnexpectedServerMessage(message: ParameterStatus, step: ReadingExecuteRows)",
-        )
-      }),
+          // Assert
+          actual_value
+          |> be_equal(
+            error.ConnectFailed(error.UnexpectedLoginMessage(
+              error.ParameterStatus,
+            )),
+          )
+          |> or_fail_with(
+            "Expected ParameterStatus to fail before authentication",
+          )
+        },
+      ),
       unit.it("ParseComplete is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.ParseComplete)
-          |> should
-          |> map_request_failure()
+          execute_failure(<<"2", 4:32, "1", 4:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1925,9 +1902,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("PortalSuspended is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.PortalSuspended)
-          |> should
-          |> map_request_failure()
+          execute_failure(<<"2", 4:32, "s", 4:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1942,9 +1917,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("ReadyForQuery is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.ReadyForQuery(Idle))
-          |> should
-          |> map_request_failure()
+          execute_failure(<<"2", 4:32, "Z", 5:32, "I">>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1959,9 +1932,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("RowDescription is UnexpectedServerMessage", fn() {
         // Act
         let actual_value =
-          unexpected_message(message.RowDescription([]))
-          |> should
-          |> map_request_failure()
+          execute_failure(<<"2", 4:32, "T", 6:32, 0:16>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1977,10 +1948,7 @@ pub fn mapping_tests() -> TestSuite {
     unit.group("protocol phases", [
       unit.it("AwaitingParseComplete is the step", fn() {
         // Act
-        let actual_value =
-          unexpected_message_in_phase(query_step.AwaitingParseComplete)
-          |> should
-          |> map_request_failure()
+        let actual_value = prepare_failure(<<"n", 4:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -1995,9 +1963,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("AwaitingParameterDescription is the step", fn() {
         // Act
         let actual_value =
-          unexpected_message_in_phase(query_step.AwaitingParameterDescription)
-          |> should
-          |> map_request_failure()
+          prepare_failure(<<"1", 4:32, "n", 4:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -2012,26 +1978,23 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("AwaitingStatementColumns is the step", fn() {
         // Act
         let actual_value =
-          unexpected_message_in_phase(query_step.AwaitingStatementColumns)
+          prepare_failure(<<"1", 4:32, "t", 6:32, 0:16, "1", 4:32>>)
           |> should
-          |> map_request_failure()
+          |> be_ok()
 
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
-          message: error.NoData,
+          message: error.ParseComplete,
           step: error.AwaitingStatementColumns,
         ))
         |> or_fail_with(
-          "Expected UnexpectedServerMessage(message: NoData, step: AwaitingStatementColumns)",
+          "Expected UnexpectedServerMessage(message: ParseComplete, step: AwaitingStatementColumns)",
         )
       }),
       unit.it("AwaitingBindComplete is the step", fn() {
         // Act
-        let actual_value =
-          unexpected_message_in_phase(query_step.AwaitingBindComplete)
-          |> should
-          |> map_request_failure()
+        let actual_value = execute_failure(<<"n", 4:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -2046,26 +2009,24 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("AwaitingPortalColumns is the step", fn() {
         // Act
         let actual_value =
-          unexpected_message_in_phase(query_step.AwaitingPortalColumns)
+          portal_failure(<<"1", 4:32, "2", 4:32, "1", 4:32>>)
           |> should
-          |> map_request_failure()
+          |> be_ok()
 
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
-          message: error.NoData,
+          message: error.ParseComplete,
           step: error.AwaitingPortalColumns,
         ))
         |> or_fail_with(
-          "Expected UnexpectedServerMessage(message: NoData, step: AwaitingPortalColumns)",
+          "Expected UnexpectedServerMessage(message: ParseComplete, step: AwaitingPortalColumns)",
         )
       }),
       unit.it("ReadingExecuteRows is the step", fn() {
         // Act
         let actual_value =
-          unexpected_message_in_phase(query_step.ReadingExecuteRows)
-          |> should
-          |> map_request_failure()
+          execute_failure(<<"2", 4:32, "n", 4:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -2079,10 +2040,7 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("AwaitingStatementResult is the step", fn() {
         // Act
-        let actual_value =
-          unexpected_message_in_phase(query_step.AwaitingStatementResult)
-          |> should
-          |> map_request_failure()
+        let actual_value = sql_failure(<<"n", 4:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -2097,9 +2055,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("ReadingSqlRows is the step", fn() {
         // Act
         let actual_value =
-          unexpected_message_in_phase(ReadingSimpleQueryRows)
-          |> should
-          |> map_request_failure()
+          sql_failure(<<"T", 6:32, 0:16, "n", 4:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -2114,9 +2070,9 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("ReadingCopyOut is the step", fn() {
         // Act
         let actual_value =
-          unexpected_message_in_phase(query_step.ReadingCopyOut)
+          execute_failure(<<"2", 4:32, "H", 7:32, 1, 0:16, "n", 4:32>>)
           |> should
-          |> map_request_failure()
+          |> be_ok()
 
         // Assert
         actual_value
@@ -2131,9 +2087,20 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("AwaitingCopyComplete is the step", fn() {
         // Act
         let actual_value =
-          unexpected_message_in_phase(query_step.AwaitingCopyComplete)
+          execute_failure(<<
+            "2",
+            4:32,
+            "H",
+            7:32,
+            1,
+            0:16,
+            "c",
+            4:32,
+            "n",
+            4:32,
+          >>)
           |> should
-          |> map_request_failure()
+          |> be_ok()
 
         // Assert
         actual_value
@@ -2148,9 +2115,9 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("AwaitingReadyForQuery is the step", fn() {
         // Act
         let actual_value =
-          unexpected_message_in_phase(query_step.AwaitingReadyForQuery)
+          prepare_failure(<<"1", 4:32, "t", 6:32, 0:16, "n", 4:32, "n", 4:32>>)
           |> should
-          |> map_request_failure()
+          |> be_ok()
 
         // Assert
         actual_value
@@ -2165,11 +2132,9 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("AwaitingReadyForQueryAfterError is the step", fn() {
         // Act
         let actual_value =
-          unexpected_message_in_phase(
-            query_step.AwaitingReadyForQueryAfterError,
-          )
+          prepare_failure(<<{ refusal() }:bits, "n", 4:32>>)
           |> should
-          |> map_request_failure()
+          |> be_ok()
 
         // Assert
         actual_value
@@ -2183,10 +2148,7 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("AwaitingCloseComplete is the step", fn() {
         // Act
-        let actual_value =
-          unexpected_message_in_phase(query_step.AwaitingCloseComplete)
-          |> should
-          |> map_request_failure()
+        let actual_value = close_failure(<<"n", 4:32>>) |> should |> be_ok()
 
         // Assert
         actual_value
@@ -2201,9 +2163,9 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("CopyingIn is the step", fn() {
         // Act
         let actual_value =
-          unexpected_message_in_phase(query_step.CopyingIn)
+          write_failure(<<"n", 4:32>>)
           |> should
-          |> map_request_failure()
+          |> be_ok()
 
         // Assert
         actual_value

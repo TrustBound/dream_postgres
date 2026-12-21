@@ -38,7 +38,7 @@ import dream_postgres/recorder_test
 import dream_postgres/recording_test
 import dream_postgres/row_test
 import dream_postgres/runner_test
-import dream_postgres/secrets_test
+import dream_postgres/secrets_test.{recording_tests}
 import dream_postgres/server_text_test
 import dream_postgres/sql_state_test
 import dream_postgres/supervision_test
@@ -110,7 +110,7 @@ pub fn main() {
     table_test.tests(),
     reader_snippets_test.tests(),
     recording_test.tests(),
-    secrets_test.recording_tests(),
+    recording_tests(),
     secrets_test.tests(),
     match_test.tests(),
     normalize_test.tests(),

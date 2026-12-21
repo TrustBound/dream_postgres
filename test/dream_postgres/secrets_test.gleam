@@ -1,7 +1,7 @@
 //// The secrets of a config, on text and on the rows of answers, with no
 //// database.
 
-import dream_postgres/codec.{int}
+import dream_postgres/codec.{int, text}
 import dream_postgres/config.{add_secret_column, add_secret_text}
 import dream_postgres/error.{SecretColumnNotReplaced, UnknownType}
 import dream_postgres/pool.{create_named_connection, create_pool_name}
@@ -37,7 +37,7 @@ pub fn recording_tests() -> TestSuite {
       let actual_value =
         query("SELECT 'sk_live_1'")
         |> one(
-          single(codec.text),
+          single(text),
           create_named_connection(create_pool_name("no_pool")),
         )
 
@@ -70,7 +70,7 @@ pub fn recording_tests() -> TestSuite {
       // Act
       let actual_value =
         settings()
-        |> add_secret_column("token", codec.text, with: "token-redacted")
+        |> add_secret_column("token", text, with: "token-redacted")
         |> read_rows("SELECT '7'::text AS id, 'sk_live_abc'::text AS token")
 
       // Assert
@@ -84,7 +84,7 @@ pub fn recording_tests() -> TestSuite {
       // Act
       let actual_value =
         settings()
-        |> add_secret_column("token", codec.text, with: "token-redacted")
+        |> add_secret_column("token", text, with: "token-redacted")
         |> read_rows("SELECT NULL::text AS token")
 
       // Assert
@@ -167,7 +167,7 @@ pub fn tests() -> TestSuite {
               |> should
               |> run_on_configured_pool(app_config, fn(connection) {
                 query("SELECT 'sk_live_1' +")
-                |> one(single(codec.text), connection)
+                |> one(single(text), connection)
               })
 
             // Assert
@@ -191,7 +191,7 @@ pub fn tests() -> TestSuite {
                 record_spans_here()
                 let _token =
                   query("SELECT 'sk_live_1'")
-                  |> one(single(codec.text), connection)
+                  |> one(single(text), connection)
                 spans_now()
               })
 
@@ -209,7 +209,7 @@ pub fn tests() -> TestSuite {
             |> should
             |> run_on_configured_pool(app_config, fn(connection) {
               query("SELECT 'sk_live_1' AS token")
-              |> one(single(codec.text), connection)
+              |> one(single(text), connection)
             })
 
           // Assert

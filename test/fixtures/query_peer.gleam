@@ -3,7 +3,10 @@
 //// response while checking the exact request a production client sent.
 
 import dream_postgres/codec.{int}
-import dream_postgres/config.{TimeoutAfter, set_pool_size, set_query_timeout}
+import dream_postgres/config.{
+  type Config, type StatementCache, CacheStatements, TimeoutAfter, set_pool_size,
+  set_query_timeout, set_statement_cache,
+}
 import dream_postgres/pool.{type Connection, start_pool, stop_pool}
 import dream_postgres/query.{affected, one, query, run_sql}
 import dream_postgres/raw.{
@@ -40,8 +43,26 @@ pub fn run_script(
   steps: List(Exchange),
   run: fn(Connection) -> a,
 ) -> Result(a, String) {
+  run_with_cache(CacheStatements(32), steps, run)
+}
+
+/// Select the cache mode when testing statement eviction and unnamed portals.
+pub fn run_with_cache(
+  cache: StatementCache,
+  steps: List(Exchange),
+  run: fn(Connection) -> a,
+) -> Result(a, String) {
+  run_configured(set_statement_cache(_, cache), steps, run)
+}
+
+/// Keep the authenticated connection while selecting an event destination.
+pub fn run_configured(
+  configure: fn(Config) -> Config,
+  steps: List(Exchange),
+  run: fn(Connection) -> a,
+) -> Result(a, String) {
   use #(port, proxy) <- try(start_proxy(first_driver_server.port))
-  let result = run_session(port, proxy, steps, run)
+  let result = run_session(port, proxy, configure, steps, run)
   stop_proxy(proxy)
   result
 }
@@ -121,11 +142,12 @@ fn span_name(span: RecordedSpan) {
   span.name
 }
 
-fn run_session(port, proxy, steps, run) {
+fn run_session(port, proxy, configure, steps, run) {
   use pool <- try(
     config(port)
     |> set_pool_size(1)
     |> set_query_timeout(TimeoutAfter(700))
+    |> configure
     |> start_pool
     |> map_error(inspect),
   )

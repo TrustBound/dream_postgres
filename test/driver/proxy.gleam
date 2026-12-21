@@ -13,6 +13,14 @@ pub type Exchange {
   Prepare(BitArray)
   /// Bind a portal, execute and sync.
   Execute(BitArray)
+  /// One simple query.
+  Simple(BitArray)
+  /// Send an error while a COPY is still in progress.
+  CopyReply(BitArray)
+  /// Close an evicted statement before parsing a replacement.
+  Closing(BitArray)
+  /// A statement run through an unnamed portal.
+  Portal(BitArray)
   /// Verify parameter formats, bytes and result formats in Bind.
   Bind(BitArray, BitArray)
   /// Wait for the separate CancelRequest before returning an error.

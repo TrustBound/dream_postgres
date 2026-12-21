@@ -64,6 +64,12 @@ finish_copy({Owner, Ref}, [{$S, <<>>}, {$c, <<>>} | Chunks], Reply) ->
     {ok, Reply};
 finish_copy(_Watch, _Frames, _Reply) -> {error, incomplete_copy}.
 
+answer({copy_reply, Reply}, [{$P, _}, {$B, _}, {$E, _}, {$S, _}], _Listen) ->
+    {ok, Reply};
+answer({simple, Reply}, [{$Q, _}], _Listen) -> {ok, Reply};
+answer({closing, Reply}, [{$C, _} | _], _Listen) -> {ok, Reply};
+answer({portal, Reply}, [{$P, _}, {$B, _}, {$D, _}, {$E, _}, {$S, _}], _Listen) ->
+    {ok, Reply};
 answer({prepare, Reply}, [{$C, _} | Frames], Listen) ->
     maybe
         {ok, Answer} ?= answer({prepare, Reply}, Frames, Listen),
