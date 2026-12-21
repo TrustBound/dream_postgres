@@ -116,10 +116,7 @@ pub fn read_report(copy) {
 
 /// End a COPY that cannot run as a query. Verify the exact response bytes.
 pub fn read_rejection(simple, both, with_error) {
-  let #(begin, end) = case both {
-    True -> #(<<"W", 7:32, 0, 0:16>>, done)
-    False -> #(<<"G", 7:32, 0, 0:16>>, refusal)
-  }
+  let #(begin, end) = select_response(both)
   let reply = end_copy(with_error, both)
   case simple {
     True -> read_simple([Simple(begin), CheckSingle(end, reply)])
@@ -212,4 +209,11 @@ fn complete_copy(both) {
     False -> <<>>
   }
   <<prefix:bits, { command("COPY 0") }:bits, ready:bits>>
+}
+
+fn select_response(both) {
+  case both {
+    True -> #(<<"W", 7:32, 0, 0:16>>, done)
+    False -> #(<<"G", 7:32, 0, 0:16>>, refusal)
+  }
 }
