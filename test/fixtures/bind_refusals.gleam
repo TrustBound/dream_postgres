@@ -79,10 +79,7 @@ fn with_pool(port, proxy, fault, run) {
 }
 
 fn provoke(proxy, fault, run, held) {
-  let statement = case fault {
-    ShortUuid -> query("SELECT $1::uuid") |> parameter(uuid, nil)
-    Missing | Extra -> query(select_integer) |> parameter(int, 1)
-  }
+  let statement = create_statement(fault)
   use _count <- try(affected(statement, held) |> map_error(inspect))
   replace_bind(proxy, fields(fault))
   use code <- try(affected(statement, held) |> read_server_code)
@@ -97,5 +94,12 @@ fn fields(fault) {
     Missing -> <<0:16, 0:16, 0:16>>
     Extra -> <<0:16, 2:16, 1:32, "1":utf8, 1:32, "2":utf8, 0:16>>
     ShortUuid -> <<1:16, 1:16, 1:16, 5:32, 1, 2, 3, 4, 5, 0:16>>
+  }
+}
+
+fn create_statement(fault) {
+  case fault {
+    ShortUuid -> query("SELECT $1::uuid") |> parameter(uuid, nil)
+    Missing | Extra -> query(select_integer) |> parameter(int, 1)
   }
 }
