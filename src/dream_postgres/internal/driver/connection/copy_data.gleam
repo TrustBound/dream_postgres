@@ -2,10 +2,10 @@
 //// FROM STDIN, and the next row to the caller for a COPY TO STDOUT.
 
 import dream_postgres/internal/driver/connection/copy_exchange.{
-  type CopySession, type EndedCopy, CopySession, EndedCopy,
+  type CopySession, CopySession, EndedCopy,
 }
 import dream_postgres/internal/driver/connection/copy_process.{
-  create_chunk_answer, get_running_copy, handle_chunk_refusal,
+  create_chunk_answer, get_running_copy,
 }
 import dream_postgres/internal/driver/connection/reconnection.{run_loss_delivery}
 import dream_postgres/internal/driver/connection/reply.{type ReplyTo, reply}
@@ -31,7 +31,7 @@ import dream_postgres/internal/driver/transport.{
   type Connection, type SendError, send,
 }
 import gleam/erlang/reference.{type Reference}
-import gleam/option.{Some}
+import gleam/option.{None, Some}
 
 /// The caller took the row that the process pushed: the process reads on.
 /// A row taken after the process stopped the COPY, or after its end,
@@ -66,16 +66,11 @@ pub fn handle_chunk_received(
   chunk: BitArray,
   reply_to: ReplyTo(Result(Nil, ChunkError(text))),
 ) -> State(text) {
-  case state.running, state.copy, state.link {
-    Some(RunningCopy(state: copy_state, session:)), _, Open(socket:, ..)
+  case state.running, state.link {
+    Some(RunningCopy(state: copy_state, session:)), Open(socket:, ..)
       if session.id == id
     -> get_send_copy_chunk(state, copy_state, session, chunk, reply_to, socket)
-    // Only an earlier failure has more information than CopyNotRunning.
-    // A successfully completed stream refuses late data like any other
-    // stream that is no longer active.
-    _, Some(EndedCopy(result: Error(_), ..) as ended), _ if ended.id == id ->
-      handle_chunk_answer(reply_to, ended, state)
-    _, _, _ -> handle_refused_chunk(reply_to, state)
+    _, _ -> handle_late_chunk(state, id, reply_to)
   }
 }
 
@@ -126,20 +121,17 @@ fn handle_chunk_sent(
   }
 }
 
-fn handle_chunk_answer(
-  reply_to: ReplyTo(Result(Nil, ChunkError(text))),
-  ended: EndedCopy(text),
+fn handle_late_chunk(
   state: State(text),
-) {
-  reply(reply_to, create_chunk_answer(ended.result))
-  state
-}
-
-fn handle_refused_chunk(
+  id: Reference,
   reply_to: ReplyTo(Result(Nil, ChunkError(text))),
-  state: State(text),
 ) {
-  handle_chunk_refusal(reply_to)
+  let failure = case state.copy {
+    Some(EndedCopy(id: stream, result: Error(fault), ..)) if stream == id ->
+      Some(fault)
+    _ -> None
+  }
+  reply(reply_to, create_chunk_answer(failure))
   state
 }
 

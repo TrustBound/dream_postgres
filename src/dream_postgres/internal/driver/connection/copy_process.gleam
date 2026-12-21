@@ -8,7 +8,7 @@ import dream_postgres/internal/driver/connection/copy_exchange.{
 }
 import dream_postgres/internal/driver/connection/notices.{get_pending}
 import dream_postgres/internal/driver/connection/outcome.{Outcome}
-import dream_postgres/internal/driver/connection/reply.{type ReplyTo, reply}
+import dream_postgres/internal/driver/connection/reply.{reply}
 import dream_postgres/internal/driver/connection/request_failure.{
   type ChunkError, type RequestFailure, ChunkCopyNotRunning, ChunkFailed,
   ChunkRefused, DeadlinePassed,
@@ -94,7 +94,11 @@ pub fn get_answer_session(
   ended: Result(Int, CopyFault(text)),
   warning_code: Option(String),
 ) -> Nil {
-  each(session.waiting_chunks, reply(_, create_chunk_answer(ended)))
+  let failure = case ended {
+    Error(fault) -> Some(fault)
+    Ok(_) -> None
+  }
+  each(session.waiting_chunks, reply(_, create_chunk_answer(failure)))
   case session.start {
     Some(start) ->
       reply(start, result.replace(ended, Nil) |> map_error(StartEnded))
@@ -102,25 +106,17 @@ pub fn get_answer_session(
   }
 }
 
-/// A chunk that met the end of its COPY: the failure or the refusal that
-/// ended it. A COPY that ended with no failure takes no more data.
+/// Both waiting and late chunks must see the failure of their own
+/// stream. No matching failure means the stream accepts no more data.
 pub fn create_chunk_answer(
-  ended: Result(Int, CopyFault(text)),
+  failure: Option(CopyFault(text)),
 ) -> Result(Nil, ChunkError(text)) {
-  case ended {
-    Error(CopyFaultFailed(failure)) -> Error(ChunkFailed(failure))
-    Error(CopyFaultRefused(report, status)) ->
+  case failure {
+    Some(CopyFaultFailed(cause)) -> Error(ChunkFailed(cause))
+    Some(CopyFaultRefused(report, status)) ->
       Error(ChunkRefused(report, status))
-    Ok(_count) | Error(CopyFaultNotStarted(..)) -> Error(ChunkCopyNotRunning)
+    Some(CopyFaultNotStarted(..)) | None -> Error(ChunkCopyNotRunning)
   }
-}
-
-/// A chunk for a COPY that does not run, and that did not end with a
-/// failure that the process keeps: it gets `ChunkCopyNotRunning`.
-pub fn handle_chunk_refusal(
-  reply_to: ReplyTo(Result(Nil, ChunkError(text))),
-) -> Nil {
-  reply(reply_to, Error(ChunkCopyNotRunning))
 }
 
 /// The process pushed a row that the caller did not take yet, so it reads

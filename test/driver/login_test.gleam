@@ -189,7 +189,7 @@ fn settings_tests() {
         // Assert
         result
         |> should
-        |> be_equal(Ok(InvalidConfig(StartupMessageTooLong(2_147_483_741))))
+        |> be_equal(Ok(InvalidConfig(StartupMessageTooLong(2_148_532_316))))
         |> or_fail_with("Expected the full length including each terminator")
       },
     ),
@@ -209,13 +209,16 @@ fn settings_tests() {
 // The public API permits three caller-supplied startup strings. Reuse one
 // ref-counted binary for all three. No 2 GiB message should be allocated.
 fn read_oversize() {
-  let value = repeat_byte("x", 715_827_883)
+  // Copy full blocks so the stress case does not monopolize a scheduler
+  // with hundreds of millions of single-byte copies.
+  let block = repeat_bytes("x", 1_048_576)
+  let value = repeat_bytes(block, 683)
   let settings = config(5436) |> user(value) |> database(value)
   observe_connection(settings, value)
 }
 
 @external(erlang, "binary", "copy")
-fn repeat_byte(value: String, count: Int) -> String
+fn repeat_bytes(value: String, count: Int) -> String
 
 fn setting_test(name, settings, reason) {
   it(name, fn() {
