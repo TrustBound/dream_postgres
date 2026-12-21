@@ -59,7 +59,9 @@ import gleam/option.{type Option, None, Some, map, unwrap}
 import gleam/result.{map_error, try}
 
 /// The settings of a pool. Build one with `default_config` and the
-/// functions that set one field each.
+/// functions that set one field each. The password is kept out of the
+/// printed config. For logging, use `get_connection_settings` so that
+/// other private values, such as text replacements, also stay out.
 ///
 /// ### Start a pool of 15 connections <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_app_pool.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
@@ -89,7 +91,7 @@ pub opaque type Config {
     port: Int,
     database: String,
     user: String,
-    password: Option(String),
+    password: login_config.Password,
     pool_size: Int,
     query_timeout: QueryTimeout,
     checkout_timeout_milliseconds: Int,
@@ -317,7 +319,7 @@ pub fn default_config() -> Config {
     port: 5432,
     database: "postgres",
     user: "postgres",
-    password: None,
+    password: login_config.no_password(),
     pool_size: 10,
     query_timeout: TimeoutAfter(milliseconds: 5000),
     checkout_timeout_milliseconds: 5000,
@@ -494,7 +496,7 @@ pub fn user(config: Config, user: String) -> Config {
 /// }
 /// ```
 pub fn password(config: Config, password: String) -> Config {
-  Config(..config, password: Some(password))
+  Config(..config, password: login_config.password(password))
 }
 
 /// Sets the number of connections of the pool.
@@ -1298,7 +1300,7 @@ fn create_login_config(
   login_config.new(
     user: config.user,
     database: config.database,
-    password: get_login_password(config.password),
+    password: config.password,
     parameters:,
     channel_binding: login_config.PreferChannelBinding,
     protocol_version: message.Protocol30,
@@ -1510,7 +1512,7 @@ pub fn apply_url_parts(
     host: unwrap(host, default.host),
     port: unwrap(port, default.port),
     user: url_user,
-    password:,
+    password: get_login_password(password),
     database: unwrap(database, url_user),
     tls:,
   )
