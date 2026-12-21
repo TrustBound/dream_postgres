@@ -4,16 +4,15 @@ import dream_postgres/config.{Connected, Free, Replacing, Returned}
 import dream_postgres/error.{ClosedByServer, ConnectionLost}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
-import dream_test/types.{Test}
 import dream_test/unit.{describe, group, it}
 import driver/servers.{type Server, driver_servers}
 import fixtures/member_health.{
   Closed, Replacement, ServerTerminated, SocketClosed, Stalled, read_health_loss,
   read_idle_loss, read_interval, read_replacement, read_shutdown,
 }
+import fixtures/pool_deadline.{set_pool_deadline}
 import gleam/int.{to_string}
 import gleam/list.{map}
-import gleam/option.{Some}
 
 /// Exercise the pool with a real PostgreSQL server and a local connection proxy.
 pub fn tests() -> TestSuite {
@@ -51,7 +50,7 @@ pub fn tests() -> TestSuite {
       |> be_equal(Ok(#(<<"Q", 13:32, "SELECT 1", 0>>, True)))
       |> or_fail_with("Expected the health query followed by a new backend")
     })
-      |> allow_health_deadline,
+      |> set_pool_deadline,
     it("ignores the failed connection after replacement", fn() {
       // Act
       let result = read_health_loss(Closed)
@@ -119,13 +118,4 @@ fn server_tests(server: Server) {
       |> or_fail_with("Expected SQLSTATE 57P01 and a new backend")
     }),
   ])
-}
-
-// The public health timeout alone takes five seconds. Allow time to connect
-// and observe the next backend after that real deadline has elapsed.
-fn allow_health_deadline(node) {
-  case node {
-    Test(..) -> Test(..node, timeout_ms: Some(15_000))
-    other -> other
-  }
 }

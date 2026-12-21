@@ -1,12 +1,14 @@
 //// Verify transaction cleanup with real savepoints and server-side locks.
 
+import dream_postgres/error.{ConnectionProcessDown, NoConnection, PoolStopped}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import driver/servers.{type Server, driver_servers}
+import fixtures/pool_deadline.{set_pool_deadline}
 import fixtures/pool_rollback.{
-  BlockedCallerDied, CallerDied, Recovery, ReturnedNormally, read_recovery,
-  read_timeout,
+  AfterDeadline, BeforeDeadline, BlockedCallerDied, CallerDied, Drain, Recovery,
+  ReturnedNormally, read_drain, read_recovery, read_stop_events, read_timeout,
 }
 import gleam/int.{to_string}
 import gleam/list.{map}
@@ -14,6 +16,41 @@ import gleam/list.{map}
 /// Check every supported version before simulating a lost rollback.
 pub fn tests() -> TestSuite {
   describe("returning open transactions", [
+    it("waits for a blocked caller while refusing new checkouts", fn() {
+      // Act
+      let answer = read_drain(BeforeDeadline)
+
+      // Assert
+      answer
+      |> should
+      |> be_equal(Ok(Drain(Ok(Nil), PoolStopped, PoolStopped)))
+      |> or_fail_with("Expected only the original statement to finish")
+    }),
+    it("closes a blocked query at the public shutdown deadline", fn() {
+      // Act
+      let answer = read_drain(AfterDeadline)
+
+      // Assert
+      answer
+      |> should
+      |> be_equal(
+        Ok(Drain(Error(ConnectionProcessDown), PoolStopped, PoolStopped)),
+      )
+      |> or_fail_with("Expected shutdown to end the still blocked statement")
+    })
+      |> set_pool_deadline,
+    it("reports holds, waits, refusals, shutdown and return in order", fn() {
+      // Act
+      let answer = read_stop_events()
+
+      // Assert
+      answer
+      |> should
+      |> be_equal(Ok(#(NoConnection, PoolStopped, True)))
+      |> or_fail_with(
+        "Expected matching public refusals and the original held session",
+      )
+    }),
     group("server sessions", map(driver_servers(), server_tests)),
     it("replaces a session whose ROLLBACK misses its deadline", fn() {
       // Act

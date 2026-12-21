@@ -1,11 +1,14 @@
 //// Verify recovery with one database session, a second connection for
 //// lock control and a local proxy that can withhold a single rollback.
 
+import dream_errors.{type Error, get_cause}
 import dream_postgres/codec.{bool, int}
 import dream_postgres/config.{
-  Returned, set_pool_events, set_pool_size, set_return_rollback_timeout,
+  Connected, Free, Held, Refused, Returned, Stopping, TimeoutAfter, Waiting,
+  set_checkout_timeout, set_pool_events, set_pool_size, set_query_timeout,
+  set_return_rollback_timeout,
 }
-import dream_postgres/error.{get_sql_state}
+import dream_postgres/error.{type PostgresError, type Reason, get_sql_state}
 import dream_postgres/pool.{run_with_connection, start_pool, stop_pool}
 import dream_postgres/query.{one, query, run_sql}
 import dream_postgres/row.{single}
@@ -34,6 +37,41 @@ pub type End {
 pub type Recovery {
   /// Compare the server PID and try a transaction-only operation.
   Recovery(same_backend: Bool, outside_transaction: Bool)
+}
+
+/// When to release the advisory lock that prevents a query finishing.
+pub type Release {
+  /// Release while the pool is draining, before its deadline.
+  BeforeDeadline
+  /// Release after the pool has closed the session.
+  AfterDeadline
+}
+
+/// The outcome of a checkout that was waiting for the control session.
+pub type Drain {
+  /// The running query result, a checkout during drain and one after the stop.
+  Drain(running: Result(Nil, Reason), during: Reason, after: Reason)
+}
+
+/// Wait for a real lock conflict before asking the pool to drain.
+pub fn read_drain(release) {
+  let port = first_driver_server.port
+  let events = new_subject()
+  let options =
+    settings(port)
+    |> set_query_timeout(TimeoutAfter(20_000))
+    |> set_pool_events(events)
+  with_pool(options, drain_with_control(port, release, events, _))
+}
+
+/// Observe each event and refusal when a waiter times out before a stop.
+pub fn read_stop_events() {
+  let events = new_subject()
+  let options =
+    settings(first_driver_server.port)
+    |> set_pool_events(events)
+    |> set_checkout_timeout(150)
+  with_pool(options, walk_events(events, _))
 }
 
 /// A single checkout opens a savepoint and leaves the transaction open.
@@ -219,6 +257,136 @@ fn retry_lock(blocked, statement, control, deadline) {
     True, _ -> Ok(Nil)
     False, True -> Error("The server never reported the blocked checkout")
     False, False -> check_lock(statement, control, deadline)
+  }
+}
+
+fn drain_with_control(port, release, events, pool) {
+  with_pool(settings(port), check_drain(pool, release, events, _))
+}
+
+fn check_drain(pool, release, events, control) {
+  with_hold(control, stop_while_locked(pool, release, events, _))
+}
+
+fn stop_while_locked(pool, release, events, control) {
+  use key <- try(backend(control))
+  let argument = to_string(key) <> ")"
+  use Nil <- try(
+    run_sql("SELECT pg_advisory_lock(" <> argument, control)
+    |> map_error(inspect),
+  )
+  let started = new_subject()
+  let replies = new_subject()
+  spawn_unlinked(fn() {
+    send(replies, with_hold(pool, run_blocked(started, key, _)))
+  })
+  use _blocked <- try(wait_until_blocked(started, control))
+  let stopped = new_subject()
+  spawn_unlinked(fn() { send(stopped, stop_pool(pool)) })
+  use Nil <- try(wait_for_stop(events, 12))
+  use during <- try(refused(pool))
+  use running <- try(finish_drain(release, control, argument, replies))
+  use Nil <- try(
+    receive(stopped, 7000) |> replace_error("Pool did not finish draining"),
+  )
+  use after <- try(refused(pool))
+  Ok(Drain(running, during, after))
+}
+
+fn run_blocked(started, key, held) {
+  use id <- try(backend(held))
+  send(started, Ok(id))
+  let sql = "SELECT pg_advisory_xact_lock(" <> to_string(key) <> ")"
+  Ok(run_sql(sql, held) |> map_error(reason))
+}
+
+fn reason(failure: Error(PostgresError)) {
+  get_cause(failure).reason
+}
+
+fn wait_for_stop(events, left) {
+  case receive(events, 2000) {
+    Ok(Stopping) -> Ok(Nil)
+    Ok(_) if left > 0 -> wait_for_stop(events, left - 1)
+    other -> Error("Expected the drain event: " <> inspect(other))
+  }
+}
+
+fn finish_drain(release, control, argument, replies) {
+  case release {
+    BeforeDeadline -> {
+      use Nil <- try(unlock(argument, control))
+      running_result(replies)
+    }
+    AfterDeadline -> {
+      let result = running_result(replies)
+      use Nil <- try(unlock(argument, control))
+      result
+    }
+  }
+}
+
+fn running_result(replies) {
+  receive(replies, 10_000)
+  |> replace_error("The running query never returned")
+  |> flatten
+}
+
+fn refused(pool) {
+  case run_sql("SELECT 1", pool) {
+    Error(failure) -> Ok(reason(failure))
+    Ok(Nil) -> Error("An unavailable pool accepted another checkout")
+  }
+}
+
+fn walk_events(events, pool) {
+  use Nil <- try(expect(events, Connected(0)))
+  use Nil <- try(expect(events, Free(0)))
+  let done = new_subject()
+  use result <- try(with_hold(pool, stop_inside(events, done, pool, _)))
+  use Nil <- try(expect(events, Returned(0)))
+  use Nil <- try(
+    receive(done, 5000) |> replace_error("No stop after the final return"),
+  )
+  Ok(result)
+}
+
+fn stop_inside(events, done, pool, held) {
+  use id <- try(backend(held))
+  use Nil <- try(expect(events, Held(0)))
+  use first <- try(refused(pool))
+  use Nil <- try(expect(events, Waiting(1)))
+  use Nil <- try(check_refusal(events, first))
+  spawn_unlinked(fn() { send(done, stop_pool(pool)) })
+  use Nil <- try(expect(events, Stopping))
+  use second <- try(refused(pool))
+  use Nil <- try(check_refusal(events, second))
+  use current <- try(backend(held))
+  Ok(#(first, second, id == current))
+}
+
+fn expect(events, wanted) {
+  case receive(events, 3000) {
+    Ok(event) if event == wanted -> Ok(Nil)
+    other ->
+      Error(
+        "Expected " <> inspect(wanted) <> " but received " <> inspect(other),
+      )
+  }
+}
+
+fn check_refusal(events, wanted) {
+  case receive(events, 3000) {
+    Ok(Refused(failure)) -> compare_failure(reason(failure), wanted)
+    other -> Error("Expected a refusal event: " <> inspect(other))
+  }
+}
+
+fn compare_failure(actual, wanted) {
+  case actual == wanted {
+    True -> Ok(Nil)
+    False ->
+      Error("Caller and subscriber disagree: " <> inspect(#(wanted, actual)))
   }
 }
 
