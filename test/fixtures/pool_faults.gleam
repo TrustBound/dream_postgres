@@ -6,6 +6,7 @@ import dream_postgres/codec.{int}
 import dream_postgres/config.{
   set_cancel_timeout, set_pool_size, set_setup_timeout, user,
 }
+import dream_postgres/copy.{run_copy_to}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{
   type Connection, create_named_connection, create_pool_child, create_pool_name,
@@ -89,6 +90,18 @@ pub fn read_lost_command() {
   })
 }
 
+/// Start a COPY after the checked out session has stopped.
+pub fn read_lost_copy() {
+  use root, pool <- supervised
+  query_after_shutdown(root, pool, run_copy_to(
+    query("SELECT 1"),
+    _,
+    read: single(int),
+    from: 0,
+    with: add_count,
+  ))
+}
+
 /// Read a live session's OTP status as an operator would see it.
 pub fn read_session_status() {
   use root, pool <- supervised_with(status_settings(), _)
@@ -101,6 +114,20 @@ pub fn read_supervisor_status() {
   use root, pool <- supervised_with(status_settings(), _)
   use _id <- try(backend(pool))
   read_supervisors(root)
+}
+
+/// Check out the only connection and identify its process via the owned
+/// OTP tree. The callback uses the public handle and ordinary OTP operations.
+pub fn run_observed_session(options, run) {
+  use root, pool <- supervised_with(options, _)
+  use _ready <- try(backend(pool))
+  run_with_connection(pool, run: check_session(root, run, _))
+  |> map_error(inspect)
+  |> flatten
+}
+
+fn check_session(root, run, held) {
+  with_session(root, run(held, _)) |> flatten
 }
 
 // This account's user name differs from its password. Only the password
@@ -243,3 +270,7 @@ fn stop_branch(root, pool) {
 
 @external(erlang, "pool_fault_ffi", "interrupt")
 fn interrupt(root: Pid, target: Target) -> Result(Dynamic, String)
+
+fn add_count(total, count) {
+  total + count
+}

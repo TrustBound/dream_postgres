@@ -47,8 +47,9 @@ import dream_postgres/error.{
   UnexpectedServerMessage, UnexpectedTlsAnswer, UnknownAuthenticationRequest,
   UnknownAuthority, UnknownFormatCode, UnknownMessageType,
   UnknownTransactionStatus, UnknownType, UnknownTypeKind, UnreadableCatalog,
-  UnreadableRow, UnsupportedProtocolVersion, ZeroByteInParameter,
-  ZeroByteInPassword, ZeroByteInString,
+  UnreadableRow, UnsupportedLoginMethod, UnsupportedProtocolVersion,
+  UnsupportedSignatureAlgorithm, ZeroByteInParameter, ZeroByteInPassword,
+  ZeroByteInString,
 }
 import dream_postgres/internal/driver/channel_binding
 import dream_postgres/internal/driver/connection/event.{
@@ -2899,7 +2900,7 @@ pub fn mapping_tests() -> TestSuite {
         result
         |> should
         |> be_equal(
-          Ok(ConnectFailed(error.UnsupportedLoginMethod("SASL (SCRAM-SHA-1)"))),
+          Ok(ConnectFailed(UnsupportedLoginMethod("SASL (SCRAM-SHA-1)"))),
         )
         |> or_fail_with("Expected the rejected mechanism list")
       }),
@@ -2912,7 +2913,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(ConnectFailed(error.UnsupportedLoginMethod("SASL (A, B)")))
+        |> be_equal(ConnectFailed(UnsupportedLoginMethod("SASL (A, B)")))
         |> or_fail_with("Expected UnsupportedLoginMethod(\"SASL (A, B)\")")
       }),
       unit.it("an unsupported Kerberos login", fn() {
@@ -2922,7 +2923,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(ConnectFailed(error.UnsupportedLoginMethod("Kerberos V5")))
+        |> be_equal(ConnectFailed(UnsupportedLoginMethod("Kerberos V5")))
         |> or_fail_with("Expected UnsupportedLoginMethod(\"Kerberos V5\")")
       }),
       unit.it("an unsupported GSSAPI login", fn() {
@@ -2932,7 +2933,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(ConnectFailed(error.UnsupportedLoginMethod("GSSAPI")))
+        |> be_equal(ConnectFailed(UnsupportedLoginMethod("GSSAPI")))
         |> or_fail_with("Expected UnsupportedLoginMethod(\"GSSAPI\")")
       }),
       unit.it("an unsupported SSPI login", fn() {
@@ -2942,7 +2943,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(ConnectFailed(error.UnsupportedLoginMethod("SSPI")))
+        |> be_equal(ConnectFailed(UnsupportedLoginMethod("SSPI")))
         |> or_fail_with("Expected UnsupportedLoginMethod(\"SSPI\")")
       }),
       unit.it("a missing password", fn() {
@@ -2991,7 +2992,7 @@ pub fn mapping_tests() -> TestSuite {
           Ok(
             ConnectFailed(
               error.CertificateHashFailed(
-                error.UnsupportedSignatureAlgorithm([1, 3, 101, 112]),
+                UnsupportedSignatureAlgorithm([1, 3, 101, 112]),
               ),
             ),
           ),

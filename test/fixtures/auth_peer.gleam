@@ -4,7 +4,7 @@
 
 import dream_errors.{get_cause}
 import dream_postgres/config.{
-  NoCertificateCheck, TlsRequired, host, password, tls, user,
+  NoCertificateCheck, TlsRequired, database, host, password, tls, user,
 }
 import dream_postgres/error.{
   ConnectFailed, ScramFailed, ServerNonceMismatch, TlsAlert, TlsFailed,
@@ -98,11 +98,7 @@ pub fn check_short_signature() {
       use size <- try(read_exchange(reference))
       Ok(size == 178)
     }
-    Error(failure) ->
-      case get_cause(failure).reason {
-        ConnectFailed(TlsFailed(TlsAlert("illegal_parameter"))) -> Ok(True)
-        reason -> Error(inspect(reason))
-      }
+    Error(failure) -> check_alert(get_cause(failure).reason)
   }
 }
 
@@ -133,8 +129,15 @@ pub fn read_unsupported_certificate() {
   observe_connection(connection(port, EdIssuer, "fixture"), "")
 }
 
+fn check_alert(reason) {
+  case reason {
+    ConnectFailed(TlsFailed(TlsAlert("illegal_parameter"))) -> Ok(True)
+    other -> Error(inspect(other))
+  }
+}
+
 fn startup_settings(port, secret) {
-  config(port) |> user("ada") |> config.database("shop") |> password(secret)
+  config(port) |> user("ada") |> database("shop") |> password(secret)
 }
 
 fn connection(port, profile, secret) {

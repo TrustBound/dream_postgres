@@ -12,7 +12,6 @@ import dream_postgres/error.{ConnectFailed, TooManyItems, ZeroByteInString}
 import dream_postgres/internal/driver/connection.{start, stop, supervised}
 import dream_postgres/internal/driver/connection/backoff.{Backoff}
 import dream_postgres/internal/driver/connection/call.{type Connection}
-import dream_postgres/internal/driver/connection/copy_caller.{copy_from}
 import dream_postgres/internal/driver/connection/event.{
   type ConnectionEnd, type ConnectionEvent, ClosedAfterDeadline, ConnectionLost,
   LoginSocketFailed, LoginUndecodable, ProtocolViolation, Reconnected,
@@ -26,10 +25,10 @@ import dream_postgres/internal/driver/connection/outcome.{
 }
 import dream_postgres/internal/driver/connection/request_failure.{
   type ConnectionStateError, type RunError, type SettleError,
-  type SimpleQueryError, ConnectionEnded, ConnectionProcessDown, CopyFailed,
-  DeadlinePassed, FixedStatementFailed, NoAnswerInTime, PrepareFailed,
-  PrepareUnencodable, ProcessGone, RunCopyRefused, RunFailed, RunUnencodable,
-  SettleFailed, SimpleQueryRequestFailed, SimpleQueryUnencodable,
+  type SimpleQueryError, ConnectionEnded, ConnectionProcessDown, DeadlinePassed,
+  FixedStatementFailed, NoAnswerInTime, PrepareFailed, PrepareUnencodable,
+  ProcessGone, RunCopyRefused, RunFailed, RunUnencodable, SettleFailed,
+  SimpleQueryRequestFailed, SimpleQueryUnencodable,
 }
 import dream_postgres/internal/driver/connection/settings.{
   type ConnectionConfig, CacheStatements, ConnectionConfig, UnnamedStatements,
@@ -96,7 +95,6 @@ import driver/server_connection.{
 }
 import driver/servers.{type Server, driver_servers, first_driver_server}
 import fixtures/backoff_strategies.{capped_delay}
-import fixtures/copy_callbacks.{send_nothing}
 import fixtures/driver_tls.{verify_full}
 import fixtures/endpoint_faults.{read_blocked_login, read_blocked_send}
 import fixtures/pool_deadline.{set_pool_deadline}
@@ -763,24 +761,6 @@ fn first_server_tests() -> List(ContextNode(Connection(String))) {
         |> or_fail_with("Expected FixedStatementFailed(ConnectionProcessDown)")
       },
     ),
-    it("gives CopyFailed for a COPY after it stopped", fn(connection) {
-      // Act
-      stop(connection)
-      let copied =
-        copy_from(
-          statement("COPY items FROM STDIN"),
-          Within(5000),
-          connection,
-          run: send_nothing,
-        )
-
-      // Assert
-      copied
-      |> should
-      |> be_error
-      |> be_equal(CopyFailed(ConnectionProcessDown))
-      |> or_fail_with("Expected CopyFailed(ConnectionProcessDown)")
-    }),
     it("refuses SQL with a zero byte before it sends anything", fn(connection) {
       // Act
       let answer =
