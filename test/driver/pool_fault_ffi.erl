@@ -1,5 +1,5 @@
 -module(pool_fault_ffi).
--export([interrupt/2, swap/3]).
+-export([interrupt/2, swap/3, run_checkout/2]).
 
 %% Use only the OTP tree owned by this test process. Do not inspect a
 %% connection, driver record, process dictionary or private protocol.
@@ -84,11 +84,13 @@ swap(Root, Call, Replace) ->
         _ -> {error, <<"No uniquely owned pool for the scheduling test">>}
     end.
 
+run_checkout(Parent, Call) ->
+    Parent ! {self(), Call()}.
+
 start_paused(Manager, Call) ->
-    Parent = self(),
     erlang:suspend_process(Manager),
     try
-        {Caller, Ref} = spawn_monitor(fun() -> Parent ! {self(), Call()} end),
+        {Caller, Ref} = spawn_monitor(?MODULE, run_checkout, [self(), Call]),
         case pending(Manager) of
             ok ->
                 erlang:suspend_process(Caller),

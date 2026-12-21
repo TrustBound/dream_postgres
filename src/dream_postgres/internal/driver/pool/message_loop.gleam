@@ -45,9 +45,9 @@ pub fn handle_message(
 // manager's settings. An offline child still refuses every checkout
 // with its specific NoDatabase failure through the normal queue.
 fn check_manager(state: State(attachment), selected, caller, deadline, reply) {
-  case state.settings.has_database && selected != self() {
-    True -> refuse_stale(state, reply)
-    False -> handle_checkout(state, caller, deadline, reply) |> next
+  case state.settings.has_database, selected == self() {
+    True, False -> refuse_stale(state, reply)
+    _, _ -> handle_checkout(state, caller, deadline, reply) |> next
   }
 }
 
