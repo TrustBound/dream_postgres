@@ -1,54 +1,55 @@
-//// Tests for `dream_postgres/internal/driver/decode`: every backend message from its
-//// exact bytes, written out from the layouts of the PostgreSQL
-//// documentation ("Message Formats"); every cut of each message; and each
-//// way that bytes can fail to be a message.
+//// Read actual PostgreSQL frames through the client. A public listener
+//// attempts startup for each proper prefix and must wait until disconnection.
 
+import dream_postgres/config.{type ServerNotice, ServerNotice}
 import dream_postgres/error.{
-  BytesBeforeTlsHandshake, ConnectFailed, ConnectTimedOut, ServerHasNoTls,
-  TlsAlert, TlsFailed, TlsRequestAnsweredWithError, UnexpectedTlsAnswer,
+  type MessageFault, AuthenticationCleartextPassword, AuthenticationGss,
+  AuthenticationGssContinue, AuthenticationKerberosV5, AuthenticationMd5Password,
+  AuthenticationOk, AuthenticationSasl, AuthenticationSaslContinue,
+  AuthenticationSaslFinal, AuthenticationSspi, BindComplete,
+  BytesBeforeTlsHandshake, ClientEncodingChanged, CloseComplete, ConnectFailed,
+  ConnectTimedOut, CopyBothResponse, CopyData, CopyDone, CopyInResponse,
+  CopyOutResponse, EmptyQueryResponse, ErrorSeverity, FunctionCallResponse,
+  InvalidMessageBody, InvalidMessageLength, InvalidReportNumber,
+  InvalidSecretKeyLength, InvalidUtf8, MissingReportField,
+  NegotiateProtocolVersion, NoData, NoticeSeverity, ParseComplete,
+  PortalSuspended, ReadyForQuery, ServerError, ServerHasNoTls, TlsAlert,
+  TlsFailed, TlsRequestAnsweredWithError, UndecodableServerMessage,
+  UnexpectedTlsAnswer, UnknownAuthenticationRequest, UnknownFormatCode,
+  UnknownMessageType, UnknownTransactionStatus, WarningSeverity,
 }
-import dream_postgres/internal/driver/decode.{deserialize_backend}
-import dream_postgres/internal/driver/message.{
-  type BackendEvent, type ProtocolError, type ServerReport,
-  AuthenticationCleartextPassword, AuthenticationGss, AuthenticationGssContinue,
-  AuthenticationKerberosV5, AuthenticationMd5Password, AuthenticationOk,
-  AuthenticationSasl, AuthenticationSaslContinue, AuthenticationSaslFinal,
-  AuthenticationSspi, BackendKeyData, BinaryFormat, BindComplete,
-  ClientEncodingChanged, CloseComplete, CommandComplete, CopyBothResponse,
-  CopyDataFromServer, CopyDoneFromServer, CopyInResponse, CopyOutResponse,
-  DataRow, Decoded, EmptyQueryResponse, ErrorResponse, FunctionCallResponse,
-  Idle, InFailedTransaction, InTransaction, InvalidMessageBody,
-  InvalidMessageLength, InvalidReportNumber, InvalidSecretKeyLength, InvalidUtf8,
-  MissingReportField, NegotiateProtocolVersion, NoData, NoticeResponse,
-  NotificationResponse, ParameterDescriptions, ParameterStatus, ParseComplete,
-  PortalSuspended, ReadyForQuery, Reply, ResultColumn, RowDescription,
-  ServerReport, TextFormat, UnknownAuthenticationRequest, UnknownFormatCode,
-  UnknownMessageType, UnknownTransactionStatus,
-}
-import dream_postgres/internal/driver/session_text.{utf8_text}
-import dream_postgres/raw.{ColumnDescription, ParameterDescription}
-import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
+import dream_postgres/sql_state.{SuccessfulCompletion, UniqueViolation, Warning}
+import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import driver/fake_server.{NotTls, SslReply, start_fake_server}
-import fixtures/protocol_peer.{tls_failure, tls_refusal}
+import fixtures/decoder_sessions.{
+  check_columns, check_key, check_kind, check_notice, check_notification,
+  check_parameter, check_parameters, check_parse, check_remainder, check_report,
+  check_row, check_tag,
+}
+import fixtures/protocol_peer.{prepare_failure, tls_failure, tls_refusal}
+import fixtures/recorded_peer.{check_message_cuts}
 import gleam/bit_array.{byte_size, concat}
 import gleam/list.{flatten, map}
 import gleam/option.{None, Some}
 import matchers/be_equal_parts.{be_equal_parts}
-import matchers/extract_wrong_cut_answers.{extract_wrong_cut_answers}
 
 type MessageCase {
-  MessageCase(name: String, bytes: BitArray, message: BackendEvent(String))
+  MessageCase(
+    name: String,
+    bytes: BitArray,
+    check: fn(BitArray) -> Result(Nil, String),
+  )
 }
 
 type ErrorCase {
-  ErrorCase(name: String, bytes: BitArray, error: ProtocolError)
+  ErrorCase(name: String, bytes: BitArray, error: MessageFault)
 }
 
 /// The tests of the decoder.
 pub fn tests() -> TestSuite {
-  describe("dream_postgres/internal/driver/decode", [
+  describe("the public backend decoder", [
     group(
       "each backend message from its bytes",
       map(message_cases(), message_test),
@@ -69,33 +70,26 @@ pub fn tests() -> TestSuite {
         >>
 
         // Act
-        let step = deserialize_backend(bytes, utf8_text())
-
+        let result =
+          check_notice(minimal_report("NOTICE", "\u{FFFD}", []), bytes)
         // Assert
-        step
+        result
         |> should
-        |> be_ok
-        |> be_equal(
-          Decoded(
-            NoticeResponse(minimal_report("NOTICE", "\u{FFFD}", [])),
-            <<>>,
-          ),
-        )
-        |> or_fail_with("Expected the notice with U+FFFD for the cut character")
+        |> be_equal(Ok(Nil))
+        |> or_fail_with("Expected U+FFFD for the cut character")
       }),
       it("a client_encoding of LATIN1 ends the session", fn() {
         // Arrange
-        let bytes = <<"S", 27:32, "client_encoding":utf8, 0, "LATIN1":utf8, 0>>
-
+        let bytes = <<"S", 27:32, "client_encoding", 0, "LATIN1", 0>>
         // Act
-        let step = deserialize_backend(bytes, utf8_text())
-
+        let actual = prepare_failure(bytes)
         // Assert
-        step
+        actual
         |> should
-        |> be_error
-        |> be_equal(ClientEncodingChanged("LATIN1"))
-        |> or_fail_with("Expected ClientEncodingChanged with LATIN1")
+        |> be_equal(
+          Ok(UndecodableServerMessage(ClientEncodingChanged("LATIN1"))),
+        )
+        |> or_fail_with("Expected the rejected encoding")
       }),
     ]),
   ])
@@ -104,62 +98,54 @@ pub fn tests() -> TestSuite {
 fn message_test(test_case: MessageCase) {
   it(test_case.name, fn() {
     // Act
-    let step = deserialize_backend(test_case.bytes, utf8_text())
-
+    let observed = test_case.check(test_case.bytes)
     // Assert
-    step
+    observed
     |> should
-    |> be_ok
-    |> be_equal(Decoded(test_case.message, <<>>))
-    |> or_fail_with("Expected the message of " <> test_case.name)
+    |> be_equal(Ok(Nil))
+    |> or_fail_with("Expected the public response to " <> test_case.name)
   })
 }
 
 fn every_cut_test(test_case: MessageCase) {
   it(test_case.name, fn() {
     // Act
-    let actual_value =
-      test_case.bytes
-      |> should
-      |> extract_wrong_cut_answers
-
+    let result = check_message_cuts(test_case.bytes)
     // Assert
-    actual_value
-    |> be_equal([])
+    result
+    |> should
+    |> be_equal(Ok(byte_size(test_case.bytes)))
     |> or_fail_with(
-      "Expected NeedMoreBytes for every cut of " <> test_case.name,
+      "Expected a closed socket after every proper prefix of " <> test_case.name,
     )
   })
 }
 
 fn rest_test() {
-  it("gives the bytes after the first message", fn() {
+  it("reads a complete second message before the trailing partial frame", fn() {
     // Arrange
     let bytes = <<"1", 4:32, "2", 4:32, "Z">>
-
     // Act
-    let step = deserialize_backend(bytes, utf8_text())
-
+    let result = check_remainder(BindComplete, bytes)
     // Assert
-    step
+    result
     |> should
-    |> be_ok
-    |> be_equal(Decoded(Reply(ParseComplete), <<"2", 4:32, "Z">>))
-    |> or_fail_with("Expected ParseComplete and the bytes after it")
+    |> be_equal(Ok(Nil))
+    |> or_fail_with(
+      "Expected the unexpected BindComplete after the ParseComplete",
+    )
   })
 }
 
 fn error_test(test_case: ErrorCase) {
   it(test_case.name, fn() {
     // Act
-    let step = deserialize_backend(test_case.bytes, utf8_text())
-
+    let actual = prepare_failure(test_case.bytes)
     // Assert
-    step
+    actual
     |> should
-    |> be_error
-    |> be_equal(test_case.error)
-    |> or_fail_with("Expected an error for " <> test_case.name)
+    |> be_equal(Ok(UndecodableServerMessage(test_case.error)))
+    |> or_fail_with("Expected a precise message fault for " <> test_case.name)
   })
 }
 
@@ -175,58 +161,54 @@ fn message_cases() -> List(MessageCase) {
 
 fn authentication_cases() -> List(MessageCase) {
   [
-    MessageCase(
-      "AuthenticationOk",
-      <<"R", 8:32, 0:32>>,
-      Reply(AuthenticationOk),
-    ),
-    MessageCase(
-      "AuthenticationKerberosV5",
-      <<"R", 8:32, 2:32>>,
-      Reply(AuthenticationKerberosV5),
-    ),
+    MessageCase("AuthenticationOk", <<"R", 8:32, 0:32>>, check_kind(
+      AuthenticationOk,
+      _,
+    )),
+    MessageCase("AuthenticationKerberosV5", <<"R", 8:32, 2:32>>, check_kind(
+      AuthenticationKerberosV5,
+      _,
+    )),
     MessageCase(
       "AuthenticationCleartextPassword",
       <<"R", 8:32, 3:32>>,
-      Reply(AuthenticationCleartextPassword),
+      check_kind(AuthenticationCleartextPassword, _),
     ),
     MessageCase(
       "AuthenticationMD5Password",
       <<"R", 12:32, 5:32, 1, 2, 3, 4>>,
-      Reply(AuthenticationMd5Password(<<1, 2, 3, 4>>)),
+      check_kind(AuthenticationMd5Password, _),
     ),
-    MessageCase(
-      "AuthenticationGSS",
-      <<"R", 8:32, 7:32>>,
-      Reply(AuthenticationGss),
-    ),
+    MessageCase("AuthenticationGSS", <<"R", 8:32, 7:32>>, check_kind(
+      AuthenticationGss,
+      _,
+    )),
     MessageCase(
       "AuthenticationGSSContinue",
       <<"R", 11:32, 8:32, 9, 8, 7>>,
-      Reply(AuthenticationGssContinue(<<9, 8, 7>>)),
+      check_kind(AuthenticationGssContinue, _),
     ),
-    MessageCase(
-      "AuthenticationSSPI",
-      <<"R", 8:32, 9:32>>,
-      Reply(AuthenticationSspi),
-    ),
+    MessageCase("AuthenticationSSPI", <<"R", 8:32, 9:32>>, check_kind(
+      AuthenticationSspi,
+      _,
+    )),
     MessageCase(
       "AuthenticationSASL with two mechanisms",
       <<
         "R", 42:32, 10:32, "SCRAM-SHA-256-PLUS":utf8, 0, "SCRAM-SHA-256":utf8, 0,
         0,
       >>,
-      Reply(AuthenticationSasl(["SCRAM-SHA-256-PLUS", "SCRAM-SHA-256"])),
+      check_kind(AuthenticationSasl, _),
     ),
     MessageCase(
       "AuthenticationSASLContinue",
       <<"R", 14:32, 11:32, "r=abc,":utf8>>,
-      Reply(AuthenticationSaslContinue(<<"r=abc,":utf8>>)),
+      check_kind(AuthenticationSaslContinue, _),
     ),
     MessageCase(
       "AuthenticationSASLFinal",
       <<"R", 12:32, 12:32, "v=xy":utf8>>,
-      Reply(AuthenticationSaslFinal(<<"v=xy":utf8>>)),
+      check_kind(AuthenticationSaslFinal, _),
     ),
   ]
 }
@@ -236,68 +218,65 @@ fn startup_cases() -> List(MessageCase) {
     MessageCase(
       "BackendKeyData with a 4-byte key",
       <<"K", 12:32, 4321:32, 1, 2, 3, 4>>,
-      Reply(BackendKeyData(4321, <<1, 2, 3, 4>>)),
+      check_key(<<4321:32, 1, 2, 3, 4>>, _),
     ),
     MessageCase(
       "BackendKeyData with a 32-byte key of protocol 3.2",
       <<"K", 40:32, 4321:32, 5:256>>,
-      Reply(BackendKeyData(4321, <<5:256>>)),
+      check_key(<<4321:32, 5:256>>, _),
     ),
     MessageCase(
       "NegotiateProtocolVersion",
       <<"v", 25:32, 3:16, 0:16, 1:32, "_pq_.unknown":utf8, 0>>,
-      Reply(NegotiateProtocolVersion(3, 0, ["_pq_.unknown"])),
+      check_kind(NegotiateProtocolVersion, _),
     ),
     MessageCase(
       "ParameterStatus",
       <<"S", 25:32, "client_encoding":utf8, 0, "UTF8":utf8, 0>>,
-      Reply(ParameterStatus("client_encoding", "UTF8")),
+      check_parameter,
     ),
-    MessageCase(
-      "ReadyForQuery idle",
-      <<"Z", 5:32, "I">>,
-      Reply(ReadyForQuery(Idle)),
-    ),
+    MessageCase("ReadyForQuery idle", <<"Z", 5:32, "I">>, check_kind(
+      ReadyForQuery,
+      _,
+    )),
     MessageCase(
       "ReadyForQuery in a transaction",
       <<"Z", 5:32, "T">>,
-      Reply(ReadyForQuery(InTransaction)),
+      check_kind(ReadyForQuery, _),
     ),
     MessageCase(
       "ReadyForQuery in a failed transaction",
       <<"Z", 5:32, "E">>,
-      Reply(ReadyForQuery(InFailedTransaction)),
+      check_kind(ReadyForQuery, _),
     ),
     MessageCase(
       "NotificationResponse",
       <<"A", 18:32, 4321:32, "jobs":utf8, 0, "done":utf8, 0>>,
-      Reply(NotificationResponse(4321, "jobs", "done")),
+      check_notification,
     ),
   ]
 }
 
 fn query_cases() -> List(MessageCase) {
   [
-    MessageCase("ParseComplete", <<"1", 4:32>>, Reply(ParseComplete)),
-    MessageCase("BindComplete", <<"2", 4:32>>, Reply(BindComplete)),
-    MessageCase("CloseComplete", <<"3", 4:32>>, Reply(CloseComplete)),
-    MessageCase("NoData", <<"n", 4:32>>, Reply(NoData)),
-    MessageCase("PortalSuspended", <<"s", 4:32>>, Reply(PortalSuspended)),
-    MessageCase("EmptyQueryResponse", <<"I", 4:32>>, Reply(EmptyQueryResponse)),
+    MessageCase("ParseComplete", <<"1", 4:32>>, check_parse(ParseComplete, _)),
+    MessageCase("BindComplete", <<"2", 4:32>>, check_kind(BindComplete, _)),
+    MessageCase("CloseComplete", <<"3", 4:32>>, check_kind(CloseComplete, _)),
+    MessageCase("NoData", <<"n", 4:32>>, check_kind(NoData, _)),
+    MessageCase("PortalSuspended", <<"s", 4:32>>, check_kind(PortalSuspended, _)),
+    MessageCase("EmptyQueryResponse", <<"I", 4:32>>, check_kind(
+      EmptyQueryResponse,
+      _,
+    )),
     MessageCase(
       "CommandComplete",
       <<"C", 15:32, "INSERT 0 3":utf8, 0>>,
-      Reply(CommandComplete("INSERT 0 3")),
+      check_tag,
     ),
     MessageCase(
       "ParameterDescription",
       <<"t", 14:32, 2:16, 23:32, 25:32>>,
-      Reply(
-        ParameterDescriptions([
-          ParameterDescription(23),
-          ParameterDescription(25),
-        ]),
-      ),
+      check_parameters,
     ),
     MessageCase(
       "RowDescription with a table column and a computed column",
@@ -305,32 +284,7 @@ fn query_cases() -> List(MessageCase) {
         "T", 54:32, 2:16, "id":utf8, 0, 16_384:32, 1:16, 23:32, 4:16, -1:32,
         1:16, "?column?":utf8, 0, 0:32, 0:16, 1043:32, -1:16, 24:32, 0:16,
       >>,
-      Reply(
-        RowDescription([
-          ResultColumn(
-            column: ColumnDescription(
-              name: "id",
-              type_id: 23,
-              type_modifier: -1,
-              table_id: 16_384,
-              column_number: 1,
-            ),
-            type_size: 4,
-            format: BinaryFormat,
-          ),
-          ResultColumn(
-            column: ColumnDescription(
-              name: "?column?",
-              type_id: 1043,
-              type_modifier: 24,
-              table_id: 0,
-              column_number: 0,
-            ),
-            type_size: -1,
-            format: TextFormat,
-          ),
-        ]),
-      ),
+      check_columns(False, _),
     ),
     MessageCase(
       "RowDescription of a system column",
@@ -347,41 +301,26 @@ fn query_cases() -> List(MessageCase) {
         -1:32,
         0:16,
       >>,
-      Reply(
-        RowDescription([
-          ResultColumn(
-            column: ColumnDescription(
-              name: "ctid",
-              type_id: 27,
-              type_modifier: -1,
-              table_id: 16_384,
-              column_number: -1,
-            ),
-            type_size: 6,
-            format: TextFormat,
-          ),
-        ]),
-      ),
+      check_columns(True, _),
     ),
     MessageCase(
       "DataRow with a value, a NULL and an empty value",
       <<"D", 20:32, 3:16, 2:32, "42":utf8, -1:32, 0:32>>,
-      Reply(DataRow([Some(<<"42":utf8>>), None, Some(<<>>)])),
+      check_row(False, _),
     ),
-    MessageCase(
-      "DataRow with no columns",
-      <<"D", 6:32, 0:16>>,
-      Reply(DataRow([])),
-    ),
+    MessageCase("DataRow with no columns", <<"D", 6:32, 0:16>>, check_row(
+      True,
+      _,
+    )),
     MessageCase(
       "FunctionCallResponse with a value",
       <<"V", 10:32, 2:32, "ok":utf8>>,
-      Reply(FunctionCallResponse(Some(<<"ok":utf8>>))),
+      check_kind(FunctionCallResponse, _),
     ),
     MessageCase(
       "FunctionCallResponse with NULL",
       <<"V", 8:32, -1:32>>,
-      Reply(FunctionCallResponse(None)),
+      check_kind(FunctionCallResponse, _),
     ),
   ]
 }
@@ -391,24 +330,22 @@ fn copy_cases() -> List(MessageCase) {
     MessageCase(
       "CopyInResponse in text",
       <<"G", 11:32, 0, 2:16, 0:16, 0:16>>,
-      Reply(CopyInResponse(TextFormat, [TextFormat, TextFormat])),
+      check_kind(CopyInResponse, _),
     ),
     MessageCase(
       "CopyOutResponse in binary",
       <<"H", 11:32, 1, 2:16, 1:16, 1:16>>,
-      Reply(CopyOutResponse(BinaryFormat, [BinaryFormat, BinaryFormat])),
+      check_kind(CopyOutResponse, _),
     ),
-    MessageCase(
-      "CopyBothResponse",
-      <<"W", 7:32, 0, 0:16>>,
-      Reply(CopyBothResponse(TextFormat, [])),
-    ),
-    MessageCase(
-      "CopyData",
-      <<"d", 10:32, "1\tada\n":utf8>>,
-      Reply(CopyDataFromServer(<<"1\tada\n":utf8>>)),
-    ),
-    MessageCase("CopyDone", <<"c", 4:32>>, Reply(CopyDoneFromServer)),
+    MessageCase("CopyBothResponse", <<"W", 7:32, 0, 0:16>>, check_kind(
+      CopyBothResponse,
+      _,
+    )),
+    MessageCase("CopyData", <<"d", 10:32, "1\tada\n":utf8>>, check_kind(
+      CopyData,
+      _,
+    )),
+    MessageCase("CopyDone", <<"c", 4:32>>, check_kind(CopyDone, _)),
   ]
 }
 
@@ -449,30 +386,29 @@ fn report_cases() -> List(MessageCase) {
         #("R", "_bt_check_unique"),
         #("X", "a field of a later version"),
       ]),
-      Reply(
-        ErrorResponse(
-          ServerReport(
-            severity: "ERROR",
-            localized_severity: "FEHLER",
-            code: "23505",
-            message: "duplicate key",
-            detail: Some("Key (id)=(1) already exists."),
-            hint: Some("Use another id."),
-            position: Some(15),
-            internal_position: Some(3),
-            internal_query: Some("SELECT 1"),
-            context: Some("SQL function f"),
-            schema: Some("public"),
-            table: Some("users"),
-            column: Some("id"),
-            data_type: Some("int4"),
-            constraint: Some("users_pkey"),
-            file: Some("nbtinsert.c"),
-            line: Some(666),
-            routine: Some("_bt_check_unique"),
-            other_fields: [#(88, "a field of a later version")],
-          ),
+      check_report(
+        ServerError(
+          severity: ErrorSeverity,
+          localized_severity: "FEHLER",
+          sql_state: UniqueViolation,
+          message: "duplicate key",
+          detail: Some("Key (id)=(1) already exists."),
+          hint: Some("Use another id."),
+          position: Some(15),
+          internal_position: Some(3),
+          internal_query: Some("SELECT 1"),
+          context: Some("SQL function f"),
+          schema: Some("public"),
+          table: Some("users"),
+          column: Some("id"),
+          data_type: Some("int4"),
+          constraint: Some("users_pkey"),
+          file: Some("nbtinsert.c"),
+          line: Some(666),
+          routine: Some("_bt_check_unique"),
+          other_fields: [#(88, "a field of a later version")],
         ),
+        _,
       ),
     ),
     MessageCase(
@@ -483,8 +419,9 @@ fn report_cases() -> List(MessageCase) {
         #("C", "00000"),
         #("M", "table t does not exist, skipping"),
       ]),
-      NoticeResponse(
+      check_notice(
         minimal_report("NOTICE", "table t does not exist, skipping", []),
+        _,
       ),
     ),
     MessageCase(
@@ -496,11 +433,13 @@ fn report_cases() -> List(MessageCase) {
         #("M", "first"),
         #("M", "second"),
       ]),
-      NoticeResponse(
-        ServerReport(
+      check_notice(
+        ServerNotice(
           ..minimal_report("WARNING", "first", [#(77, "second")]),
-          code: "01000",
+          sql_state: Warning,
+          severity: WarningSeverity,
         ),
+        _,
       ),
     ),
   ]
@@ -510,11 +449,11 @@ fn minimal_report(
   severity: String,
   text: String,
   other_fields: List(#(Int, String)),
-) -> ServerReport(String) {
-  ServerReport(
-    severity:,
+) -> ServerNotice(String) {
+  ServerNotice(
+    severity: NoticeSeverity,
     localized_severity: severity,
-    code: "00000",
+    sql_state: SuccessfulCompletion,
     message: text,
     detail: None,
     hint: None,

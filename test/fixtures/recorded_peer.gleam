@@ -41,6 +41,11 @@ pub fn negotiate(version) {
 pub fn cancel(version) {
   use bytes <- try(startup(version))
   use key <- try(read_key(bytes))
+  check_cancel_key(bytes, key)
+}
+
+/// Require a real CancelRequest to carry the exact key given by this peer.
+pub fn check_cancel_key(bytes, key) {
   let cancelled = <<
     "E",
     37:32,
@@ -72,6 +77,11 @@ pub fn read_version(version) {
 /// Close a connection for every proper prefix of a valid startup.
 pub fn check_cuts(version) {
   use bytes <- try(startup(version))
+  check_message_cuts(bytes)
+}
+
+/// Disconnect a real listener after every proper prefix of one message.
+pub fn check_message_cuts(bytes) {
   use port <- try(start_prefixes(bytes))
   check_prefixes(config(port), 0, byte_size(bytes))
 }
@@ -87,6 +97,12 @@ pub fn read_columns(version) {
   use bytes <- try(read_file(version, "rows"))
   use fields <- try(check_fields(bytes))
   let answer = <<"1", 4:32, "t", 6:32, 0:16, fields:bits, "Z", 5:32, "I">>
+  use description <- try(read_description(answer))
+  Ok(description.columns)
+}
+
+/// A public Describe returns the server's own encoded bytes and type IDs.
+pub fn read_description(answer) {
   use port <- try(start_recording(ready, [Prepare(answer)]))
   use session <- try(
     start_connection(config(port), options: "") |> map_error(inspect),
@@ -94,7 +110,7 @@ pub fn read_columns(version) {
   let result = describe(session, <<"SELECT * FROM pg_class">>)
   stop_connection(session)
   use description <- try(result |> map_error(inspect))
-  Ok(description.description.columns)
+  Ok(description.description)
 }
 
 /// Observe the exact returned cells using a public SQL interceptor.
