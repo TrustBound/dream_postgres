@@ -1,6 +1,6 @@
 -module(driver_proxy_ffi).
 %% Process entry points for this test server.
--export([listen/3, watch_bind/1, read_bind/1]).
+-export([listen/3, watch_bind/1, read_bind/1, script/2, finish_script/1]).
 -export([start/1, inject/2, close_client/1, reset_client/1, stop_reading/1,
          stop_listening/1, answer_next_request/2, freeze/1, next_kept/1,
          watch_client_end/1, client_end/1, stop/1]).
@@ -194,6 +194,10 @@ describe(Reason) ->
 
 %% After a close or a reset the session is over, and the proxy waits for
 %% the next client.
+after_command({script, Owner, Reference, Exchanges}, Client, Server, Last, Watch) ->
+    Result = driver_script_ffi:respond(Client, get(listen_socket), Exchanges),
+    Owner ! {Reference, Result},
+    read_client(Client, Server, Last, Watch);
 after_command(continue, Client, Server, Last, Watch) ->
     loop(Client, Server, Last, Watch);
 after_command(ended, _Client, Server, _Last, Watch) ->
@@ -209,6 +213,9 @@ pass_or_keep({Keeper, Reference}, _Server, Bytes) ->
 report_end({From, Reference}, Last) -> From ! {Reference, Last};
 report_end(none, _Last) -> ok.
 
+run({script, _, _, _} = Script, Client) ->
+    inet:setopts(Client, [{active, false}]),
+    Script;
 run({bind_watch, Observer, Reference}, _Client) ->
     put(bind_watch, {Observer, Reference, <<>>}),
     continue;
@@ -264,3 +271,16 @@ check_frame($B, Observer, Reference, Payload, _More) ->
     Observer ! {Reference, Parameters};
 check_frame(_Tag, Observer, Reference, _Payload, More) ->
     read_frame(Observer, Reference, More).
+
+%% Arm only between queries. The proxy owns the client socket throughout.
+script(Proxy, Exchanges) ->
+    Reference = make_ref(),
+    command(Proxy, {script, self(), Reference, Exchanges}),
+    Reference.
+
+finish_script(Reference) ->
+    receive
+        {Reference, ok} -> {ok, nil};
+        {Reference, {error, Reason}} -> {error, describe(Reason)}
+    after 3000 -> {error, <<"No script completion">>}
+    end.

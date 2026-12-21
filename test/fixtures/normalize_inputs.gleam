@@ -142,10 +142,6 @@ pub fn read_normalized_uuid() -> Result(List(List(Cell)), String) {
   map_error(result, inspect)
 }
 
-fn collect_uuid(rows, value) {
-  [[Binary(to_bit_array(value))], ..rows]
-}
-
 /// Capture the public request after playback encodes the parameter.
 pub fn write_statement(
   subject,
@@ -206,52 +202,6 @@ pub fn write_numbers(numbers) -> Result(Request, String) {
   write_rows(numbers, nullable(int), int4())
 }
 
-fn write_rows(values: List(a), writer: Codec(a), description: TypeDescription) {
-  let sql = "COPY \"items\" (\"value\") FROM STDIN (FORMAT binary)"
-  let stored = WrittenRows(types: [description], rows: map(values, empty_row))
-  let request =
-    RecordedCopyFrom(
-      sql:,
-      rows: Some(stored),
-      types: [description],
-      outcome: Ok(length(values)),
-    )
-  let recording =
-    Recording(entries: [RecordedEntry(key: "copy_from\n" <> sql, request:)])
-  capture_request(
-    recording,
-    run_copy_from(
-      _,
-      into: table("items"),
-      columns: ["value"],
-      rows: values,
-      write: one_field(writer, _),
-    ),
-  )
-}
-
-fn empty_row(_value) {
-  [Null]
-}
-
-fn one_field(writer, value) {
-  [field(writer, value)]
-}
-
-fn capture_request(recording, run) {
-  let seen = new_subject()
-  use database <- try(start_matched_playback(recording, capture_key(_, seen)))
-  let result = run(database)
-  stop_pool(database)
-  use _count <- try(map_error(result, inspect))
-  receive(seen, 1000) |> replace_error("Recorder did not receive the request")
-}
-
-fn capture_key(request, seen) {
-  send(seen, request)
-  create_sql_key(request)
-}
-
 /// A statement with the SQL and the parameters.
 ///
 /// ## Example
@@ -308,4 +258,54 @@ pub fn now_cell() -> Cell {
 /// ```
 pub fn fixed_timestamp_cell() -> Cell {
   Binary(<<757_382_400_000_000:64>>)
+}
+
+fn write_rows(values: List(a), writer: Codec(a), description: TypeDescription) {
+  let sql = "COPY \"items\" (\"value\") FROM STDIN (FORMAT binary)"
+  let stored = WrittenRows(types: [description], rows: map(values, empty_row))
+  let request =
+    RecordedCopyFrom(
+      sql:,
+      rows: Some(stored),
+      types: [description],
+      outcome: Ok(length(values)),
+    )
+  let recording =
+    Recording(entries: [RecordedEntry(key: "copy_from\n" <> sql, request:)])
+  capture_request(
+    recording,
+    run_copy_from(
+      _,
+      into: table("items"),
+      columns: ["value"],
+      rows: values,
+      write: one_field(writer, _),
+    ),
+  )
+}
+
+fn empty_row(_value) {
+  [Null]
+}
+
+fn one_field(writer, value) {
+  [field(writer, value)]
+}
+
+fn capture_request(recording, run) {
+  let seen = new_subject()
+  use database <- try(start_matched_playback(recording, capture_key(_, seen)))
+  let result = run(database)
+  stop_pool(database)
+  use _count <- try(map_error(result, inspect))
+  receive(seen, 1000) |> replace_error("Recorder did not receive the request")
+}
+
+fn capture_key(request, seen) {
+  send(seen, request)
+  create_sql_key(request)
+}
+
+fn collect_uuid(rows, value) {
+  [[Binary(to_bit_array(value))], ..rows]
 }

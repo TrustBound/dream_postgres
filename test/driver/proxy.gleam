@@ -4,6 +4,21 @@
 //// place of the server, stops listening, sends the client bytes as if
 //// the server sent them, or keeps the client's bytes from the server.
 
+/// One request and response on an authenticated connection.
+pub type Exchange {
+  /// Parse, describe the statement and sync, possibly after closing a statement.
+  Prepare(BitArray)
+  /// Bind a portal, execute and sync.
+  Execute(BitArray)
+  /// Verify parameter formats, bytes and result formats in Bind.
+  Bind(BitArray, BitArray)
+  /// Wait for the separate CancelRequest before returning an error.
+  Cancel(Int, BitArray)
+}
+
+/// A pending sequence of requests.
+pub type Script
+
 /// A pending observation of the next Bind message.
 pub type BindWatch
 
@@ -75,3 +90,11 @@ pub fn watch_bind(proxy: Proxy) -> BindWatch
 /// Read the formats and parameters following the two names in Bind.
 @external(erlang, "driver_proxy_ffi", "read_bind")
 pub fn read_bind(watch: BindWatch) -> Result(BitArray, String)
+
+/// Answer the next requests locally after the real login and catalog warmup.
+@external(erlang, "driver_proxy_ffi", "script")
+pub fn start_script(proxy: Proxy, steps: List(Exchange)) -> Script
+
+/// Require that every request arrived as expected.
+@external(erlang, "driver_proxy_ffi", "finish_script")
+pub fn finish_script(script: Script) -> Result(Nil, String)

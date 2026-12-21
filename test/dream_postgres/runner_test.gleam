@@ -1,73 +1,70 @@
-//// The runners against a fake executor: the prepare, the checks, the run
-//// and the read of the rows.
+//// Integration tests of public query runners over a PostgreSQL session.
+//// Each proxy observes a real login before emulating a database reply.
 
 import dream_errors.{NotFound}
-import dream_postgres/codec.{codec_to_hidden, int}
+import dream_postgres/codec.{int}
 import dream_postgres/error.{
   ColumnCountMismatch, DecodeFailed, NoRows, ParameterCountMismatch,
   PostgresError, QueryTimeout, StatementChangedDuringRun, TooManyRows,
 }
 import fixtures/postgres_failure.{run_refused_query}
 
-import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
-import dream_postgres/internal/query/definition.{named, parameter}
-import dream_postgres/internal/query/runner.{
-  DatabaseLayer, RunFailed, StatementChanged, affected, all, load_optional_row,
-  one,
+import dream_postgres/query.{
+  affected, all, get_statement_sql, load_optional_row, named, one, parameter,
+  query,
 }
 import dream_postgres/raw.{Binary, ParameterDescription, StatementDescription}
-import dream_postgres/row.{row_to_hidden, single}
+import dream_postgres/row.{single}
 import dream_test/matchers.{
   be_equal, be_error, be_none, be_ok, be_some, or_fail_with, should,
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
 import fixtures/column_description.{new}
-import fixtures/fake_executor.{
-  failing_for_parameters, failing_prepare, failing_run, returning, returning_for,
-  returning_for_name,
-}
 import fixtures/posts.{cells, reader, statement}
+import fixtures/query_peer.{
+  cancel_request, check_bind, describe_statement, read_command_formats,
+  reject_stale_binding, returning, run_named, run_script,
+}
 import gleam/option.{None, Some}
 
 pub fn tests() -> TestSuite {
-  describe("runners", [
+  describe("runners on a loopback session", [
     it("reads every row", fn() {
       // Arrange
-      let executor =
+      let steps =
         returning(statement(), [
           cells(1, "First"),
           cells(2, "Second"),
         ])
 
       // Act
-      let found =
-        all(posts.query(), row_to_hidden(reader()), DatabaseLayer(executor), [])
+      let found = run_script(steps, all(posts.query(), reader(), _))
 
       // Assert
       found
       |> should
+      |> be_ok()
       |> be_ok()
       |> be_equal([#(1, "First"), #(2, "Second")])
       |> or_fail_with("Expected the posts First and Second")
     }),
     it("sends the written parameters and the formats of the reader", fn() {
       // Arrange
-      let executor =
-        returning_for(
-          statement(),
-          [Binary(<<7:size(32)>>)],
-          [BinaryFormat, BinaryFormat],
-          [cells(1, "First")],
-        )
+      let steps = [
+        describe_statement(statement()),
+        check_bind(<<1:16, 1:16, 1:16, 4:32, 7:32, 2:16, 1:16, 1:16>>, [
+          cells(1, "First"),
+        ]),
+      ]
 
       // Act
-      let found =
-        all(posts.query(), row_to_hidden(reader()), DatabaseLayer(executor), [])
+      let found = run_script(steps, all(posts.query(), reader(), _))
 
       // Assert
       found
       |> should
+      |> be_ok()
       |> be_ok()
       |> be_equal([#(1, "First")])
       |> or_fail_with(
@@ -76,38 +73,30 @@ pub fn tests() -> TestSuite {
     }),
     it("gives the name of the query to the prepare and the run", fn() {
       // Arrange
-      let executor =
-        returning_for_name(statement(), Some("post.find"), [
-          cells(1, "First"),
-        ])
+      let steps = returning(statement(), [cells(1, "First")])
 
       // Act
       let found =
-        all(
-          posts.query() |> named("post.find"),
-          row_to_hidden(reader()),
-          DatabaseLayer(executor),
-          [],
-        )
+        run_named(steps, all(posts.query() |> named("post.find"), reader(), _))
 
       // Assert
       found
       |> should
       |> be_ok()
-      |> be_equal([#(1, "First")])
+      |> be_equal(#(Ok([#(1, "First")]), ["post.find", "post.find"]))
       |> or_fail_with("Expected the post First for the query named post.find")
     }),
     it("reads the one row", fn() {
       // Arrange
-      let executor = returning(statement(), [cells(1, "First")])
+      let steps = returning(statement(), [cells(1, "First")])
 
       // Act
-      let found =
-        one(posts.query(), row_to_hidden(reader()), DatabaseLayer(executor), [])
+      let found = run_script(steps, one(posts.query(), reader(), _))
 
       // Assert
       found
       |> should
+      |> be_ok()
       |> be_ok()
       |> be_equal(#(1, "First"))
       |> or_fail_with("Expected the post First")
@@ -115,21 +104,21 @@ pub fn tests() -> TestSuite {
     it("gives NotFound with the query's name when one finds no row", fn() {
       // Arrange
       let subject = posts.query() |> named("post.find")
-      let executor = returning(statement(), [])
+      let steps = returning(statement(), [])
 
       // Act
-      let found =
-        one(subject, row_to_hidden(reader()), DatabaseLayer(executor), [])
+      let found = run_script(steps, one(subject, reader(), _))
 
       // Assert
       found
       |> should
+      |> be_ok()
       |> be_error()
       |> be_equal(NotFound(
         "post.find: the query returned no row",
         PostgresError(
           query_name: Some("post.find"),
-          sql: Some(definition.sql(subject)),
+          sql: Some(get_statement_sql(subject)),
           reason: NoRows,
         ),
       ))
@@ -137,40 +126,32 @@ pub fn tests() -> TestSuite {
     }),
     it("gives None when maybe_one finds no row", fn() {
       // Arrange
-      let executor = returning(statement(), [])
+      let steps = returning(statement(), [])
 
       // Act
       let found =
-        load_optional_row(
-          posts.query(),
-          row_to_hidden(reader()),
-          DatabaseLayer(executor),
-          [],
-        )
+        run_script(steps, load_optional_row(posts.query(), reader(), _))
 
       // Assert
       found
       |> should
+      |> be_ok()
       |> be_ok()
       |> be_none()
       |> or_fail_with("Expected None for no row")
     }),
     it("gives the row when maybe_one finds one", fn() {
       // Arrange
-      let executor = returning(statement(), [cells(1, "First")])
+      let steps = returning(statement(), [cells(1, "First")])
 
       // Act
       let found =
-        load_optional_row(
-          posts.query(),
-          row_to_hidden(reader()),
-          DatabaseLayer(executor),
-          [],
-        )
+        run_script(steps, load_optional_row(posts.query(), reader(), _))
 
       // Assert
       found
       |> should
+      |> be_ok()
       |> be_ok()
       |> be_some()
       |> be_equal(#(1, "First"))
@@ -178,7 +159,7 @@ pub fn tests() -> TestSuite {
     }),
     it("refuses more than one row for maybe_one", fn() {
       // Arrange
-      let executor =
+      let steps =
         returning(statement(), [
           cells(1, "First"),
           cells(2, "Second"),
@@ -186,16 +167,12 @@ pub fn tests() -> TestSuite {
 
       // Act
       let found =
-        load_optional_row(
-          posts.query(),
-          row_to_hidden(reader()),
-          DatabaseLayer(executor),
-          [],
-        )
+        run_script(steps, load_optional_row(posts.query(), reader(), _))
 
       // Assert
       found
       |> should
+      |> be_ok()
       |> be_error()
       |> be_equal(
         run_refused_query(PostgresError(
@@ -209,9 +186,9 @@ pub fn tests() -> TestSuite {
     it("gives the row count of a command", fn() {
       // Arrange
       let subject =
-        definition.query("UPDATE posts SET title = title WHERE user_id = $1")
-        |> parameter(codec_to_hidden(int), 7)
-      let executor =
+        query("UPDATE posts SET title = title WHERE user_id = $1")
+        |> parameter(int, 7)
+      let steps =
         returning(
           StatementDescription(
             parameters: [ParameterDescription(23)],
@@ -221,11 +198,12 @@ pub fn tests() -> TestSuite {
         )
 
       // Act
-      let found = affected(subject, DatabaseLayer(executor), [])
+      let found = run_script(steps, affected(subject, _))
 
       // Assert
       found
       |> should
+      |> be_ok()
       |> be_ok()
       |> be_equal(3)
       |> or_fail_with("Expected the row count 3")
@@ -233,46 +211,28 @@ pub fn tests() -> TestSuite {
     it(
       "asks for text for each column of a command, and describes every part of each type",
       fn() {
-        // Arrange
-        let subject = definition.query("SELECT ...")
-        let executor =
-          returning_for(
-            StatementDescription(parameters: [], columns: [
-              new("numbers", 1007),
-              new("amount", 90_005),
-              new("span", 4451),
-              new("pair", 90_301),
-              new("id", 23),
-            ]),
-            [],
-            [TextFormat, TextFormat, TextFormat, TextFormat, TextFormat],
-            [[]],
-          )
-
         // Act
-        let found = affected(subject, DatabaseLayer(executor), [])
-
+        let found = read_command_formats()
         // Assert
         found
         |> should
         |> be_ok()
-        |> be_equal(1)
-        |> or_fail_with(
-          "Expected the row count 1 for the text format of all five columns",
-        )
+        |> be_equal(#(1, <<0:16, 0:16, 5:16, 0:16, 0:16, 0:16, 0:16, 0:16>>))
+        |> or_fail_with("Expected one row with five text result formats")
       },
     ),
+
     it("gives the failure of the prepare", fn() {
       // Arrange
-      let executor = failing_prepare(QueryTimeout(stopped_on_server: True))
+      let steps = [cancel_request(80)]
 
       // Act
-      let found =
-        all(posts.query(), row_to_hidden(reader()), DatabaseLayer(executor), [])
+      let found = run_script(steps, all(posts.query(), reader(), _))
 
       // Assert
       found
       |> should
+      |> be_ok()
       |> be_error()
       |> be_equal(
         run_refused_query(PostgresError(
@@ -287,22 +247,21 @@ pub fn tests() -> TestSuite {
     }),
     it("gives the failure of a type description", fn() {
       // Arrange
-      let subject = definition.query("SELECT 1")
-      let executor =
-        returning(
-          StatementDescription(parameters: [], columns: [
-            new("x", 999),
-          ]),
-          [],
-        )
+      let subject = query("SELECT 1")
+      let steps = [
+        describe_statement(
+          StatementDescription(parameters: [], columns: [new("x", 90_099)]),
+        ),
+        cancel_request(80),
+      ]
 
       // Act
-      let found =
-        all(subject, row_to_hidden(single(int)), DatabaseLayer(executor), [])
+      let found = run_script(steps, all(subject, single(int), _))
 
       // Assert
       found
       |> should
+      |> be_ok()
       |> be_error()
       |> be_equal(
         run_refused_query(PostgresError(
@@ -312,21 +271,21 @@ pub fn tests() -> TestSuite {
         )),
       )
       |> or_fail_with(
-        "Expected the QueryTimeout(stopped_on_server: True) of the description of type 999",
+        "Expected the QueryTimeout(stopped_on_server: True) of the description of type 90099",
       )
     }),
     it("refuses parameters that do not fit the statement, before the run", fn() {
       // Arrange
-      let subject = definition.query(posts.sql())
-      let executor = returning(statement(), [cells(1, "First")])
+      let subject = query(posts.sql())
+      let steps = [describe_statement(statement())]
 
       // Act
-      let found =
-        all(subject, row_to_hidden(reader()), DatabaseLayer(executor), [])
+      let found = run_script(steps, all(subject, reader(), _))
 
       // Assert
       found
       |> should
+      |> be_ok()
       |> be_error()
       |> be_equal(
         run_refused_query(PostgresError(
@@ -339,20 +298,15 @@ pub fn tests() -> TestSuite {
     }),
     it("refuses a reader that does not fit the statement, before the run", fn() {
       // Arrange
-      let executor = returning(statement(), [cells(1, "First")])
+      let steps = [describe_statement(statement())]
 
       // Act
-      let found =
-        all(
-          posts.query(),
-          row_to_hidden(single(int)),
-          DatabaseLayer(executor),
-          [],
-        )
+      let found = run_script(steps, all(posts.query(), single(int), _))
 
       // Assert
       found
       |> should
+      |> be_ok()
       |> be_error()
       |> be_equal(
         run_refused_query(PostgresError(
@@ -365,19 +319,15 @@ pub fn tests() -> TestSuite {
     }),
     it("gives the failure of the run", fn() {
       // Arrange
-      let executor =
-        failing_run(
-          statement(),
-          RunFailed(QueryTimeout(stopped_on_server: True)),
-        )
+      let steps = [describe_statement(statement()), cancel_request(66)]
 
       // Act
-      let found =
-        all(posts.query(), row_to_hidden(reader()), DatabaseLayer(executor), [])
+      let found = run_script(steps, all(posts.query(), reader(), _))
 
       // Assert
       found
       |> should
+      |> be_ok()
       |> be_error()
       |> be_equal(
         run_refused_query(PostgresError(
@@ -396,43 +346,51 @@ pub fn tests() -> TestSuite {
         StatementDescription(parameters: [ParameterDescription(20)], columns: [
           new("id", 23),
         ])
-      let executor =
-        failing_for_parameters(
+      let steps = [
+        describe_statement(
           StatementDescription(parameters: [ParameterDescription(23)], columns: [
             new("id", 23),
           ]),
-          [Binary(<<7:size(32)>>)],
-          StatementChanged(changed_statement),
-          [[Binary(<<1:size(32)>>)]],
-        )
+        ),
+        reject_stale_binding(<<1:16, 1:16, 1:16, 4:32, 7:32, 1:16, 1:16>>),
+        describe_statement(changed_statement),
+        check_bind(<<1:16, 1:16, 1:16, 8:32, 7:64, 1:16, 1:16>>, [
+          [Binary(<<1:32>>)],
+        ]),
+      ]
 
       // Act
-      let found =
-        all(
-          posts.query(),
-          row_to_hidden(single(int)),
-          DatabaseLayer(executor),
-          [],
-        )
+      let found = run_script(steps, all(posts.query(), single(int), _))
 
       // Assert
       found
       |> should
+      |> be_ok()
       |> be_ok()
       |> be_equal([1])
       |> or_fail_with("Expected the row 1 from the run with the int8 parameter")
     }),
     it("asks for a retry when the statement changes two times", fn() {
       // Arrange
-      let executor = failing_run(statement(), StatementChanged(statement()))
+      let steps = [
+        describe_statement(statement()),
+        reject_stale_binding(<<1:16, 1:16, 1:16, 4:32, 7:32, 2:16, 1:16, 1:16>>),
+        describe_statement(
+          StatementDescription(..statement(), parameters: [
+            ParameterDescription(20),
+          ]),
+        ),
+        reject_stale_binding(<<1:16, 1:16, 1:16, 8:32, 7:64, 2:16, 1:16, 1:16>>),
+        describe_statement(statement()),
+      ]
 
       // Act
-      let found =
-        all(posts.query(), row_to_hidden(reader()), DatabaseLayer(executor), [])
+      let found = run_script(steps, all(posts.query(), reader(), _))
 
       // Assert
       found
       |> should
+      |> be_ok()
       |> be_error()
       |> be_equal(
         run_refused_query(PostgresError(
@@ -445,18 +403,18 @@ pub fn tests() -> TestSuite {
     }),
     it("gives the failure of a row read", fn() {
       // Arrange
-      let executor =
+      let steps =
         returning(statement(), [
           [Binary(<<1>>), Binary(<<"x":utf8>>)],
         ])
 
       // Act
-      let found =
-        all(posts.query(), row_to_hidden(reader()), DatabaseLayer(executor), [])
+      let found = run_script(steps, all(posts.query(), reader(), _))
 
       // Assert
       found
       |> should
+      |> be_ok()
       |> be_error()
       |> be_equal(
         run_refused_query(PostgresError(

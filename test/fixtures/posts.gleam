@@ -2,8 +2,8 @@
 //// `SELECT id, title FROM posts WHERE user_id = $1`, with its statement,
 //// its row reader and the cells of its rows.
 
-import dream_postgres/codec.{codec_to_hidden, int, text}
-import dream_postgres/internal/query/definition.{type Query, parameter}
+import dream_postgres/codec.{int, text}
+import dream_postgres/query.{type Query, parameter}
 import dream_postgres/raw.{
   type Cell, type StatementDescription, Binary, ParameterDescription,
   StatementDescription,
@@ -30,8 +30,8 @@ pub fn sql() -> String {
 /// posts.query() |> query.named("post.find")
 /// ```
 pub fn query() -> Query {
-  definition.query(sql())
-  |> parameter(codec_to_hidden(int), 7)
+  query.query(sql())
+  |> parameter(int, 7)
 }
 
 /// The description of the prepared posts query: one `int4` parameter, and
@@ -40,7 +40,7 @@ pub fn query() -> Query {
 /// ## Example
 ///
 /// ```gleam
-/// fake_executor.returning(posts.statement(), [posts.cells(1, "First")])
+/// query_peer.returning(posts.statement(), [posts.cells(1, "First")])
 /// ```
 pub fn statement() -> StatementDescription(String) {
   StatementDescription(parameters: [ParameterDescription(23)], columns: [
@@ -54,7 +54,7 @@ pub fn statement() -> StatementDescription(String) {
 /// ## Example
 ///
 /// ```gleam
-/// runner.all(posts.query(), posts.reader(), executor, [])
+/// query.all(posts.query(), posts.reader(), connection)
 /// // -> Ok([#(1, "First")])
 /// ```
 pub fn reader() -> Row(#(Int, String)) {

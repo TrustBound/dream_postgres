@@ -67,6 +67,34 @@ pub fn write_query(
   read_key(answer, keys)
 }
 
+/// An update with the parameter types the server would describe.
+pub fn create_parameter_recording(sql, types) {
+  let description =
+    StatementDescription(parameters: map(types, describe_type), columns: [])
+  let parameters =
+    WrittenParameters(
+      types:,
+      parameters: repeat(WrittenCell(Null), length(types)),
+    )
+  let reply =
+    StatementReply(
+      description:,
+      result: CommandResult(tag: "UPDATE 1", count: 1, rows: []),
+    )
+  let request =
+    RecordedStatement(
+      sql:,
+      parameters: Some(parameters),
+      types: append(all(), types),
+      outcome: Ok(reply),
+    )
+  Recording(entries: [RecordedEntry(key: "statement\n" <> sql, request:)])
+}
+
+fn describe_type(description: TypeDescription) {
+  ParameterDescription(description.id)
+}
+
 fn capture_key(request: Request, keys) {
   let sql_key = create_sql_key(request)
   let parameter_key = create_sql_and_parameters_key(request)
@@ -104,32 +132,4 @@ fn parse_cell(line) {
       |> replace_error("Invalid text parameter")
     _ -> Error("Unexpected recorded parameter " <> line)
   }
-}
-
-/// An update with the parameter types the server would describe.
-pub fn create_parameter_recording(sql, types) {
-  let description =
-    StatementDescription(parameters: map(types, describe_type), columns: [])
-  let parameters =
-    WrittenParameters(
-      types:,
-      parameters: repeat(WrittenCell(Null), length(types)),
-    )
-  let reply =
-    StatementReply(
-      description:,
-      result: CommandResult(tag: "UPDATE 1", count: 1, rows: []),
-    )
-  let request =
-    RecordedStatement(
-      sql:,
-      parameters: Some(parameters),
-      types: append(all(), types),
-      outcome: Ok(reply),
-    )
-  Recording(entries: [RecordedEntry(key: "statement\n" <> sql, request:)])
-}
-
-fn describe_type(description: TypeDescription) {
-  ParameterDescription(description.id)
 }
