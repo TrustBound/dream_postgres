@@ -53,15 +53,6 @@ pub opaque type ListenerName {
   ListenerName(hidden: Name(ListenerProcessMessage))
 }
 
-/// The process name inside the listener name, for the modules of this
-/// package.
-@internal
-pub fn listener_name_to_hidden(
-  name: ListenerName,
-) -> Name(ListenerProcessMessage) {
-  name.hidden
-}
-
 /// What the subject of a subscription gets.
 pub type ListenMessage {
   /// A notification on the channel, from the server process with

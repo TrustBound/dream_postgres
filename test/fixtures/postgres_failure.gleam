@@ -5,7 +5,7 @@ import dream_errors.{type Error, Failed, map_cause}
 import dream_postgres/error.{type PostgresError, type Reason, PostgresError}
 import dream_postgres/pool.{add_connection_interceptor, stop_pool}
 import dream_postgres/query.{type Query, affected, named, query}
-import fixtures/no_database
+import fixtures/no_database.{connection}
 import gleam/option.{type Option, None, Some, unwrap}
 
 /// The failure of the unnamed query `select 1` for `reason`.
@@ -40,7 +40,7 @@ pub fn without_query(reason: Reason) -> Error(PostgresError) {
 /// The normal query path assigns its name, SQL and Dream Errors kind.
 pub fn run_refused_query(failure: PostgresError) -> Error(PostgresError) {
   let command = query(unwrap(failure.sql, "select 1"))
-  let pool = no_database.connection()
+  let pool = connection()
   let result =
     affected(
       with_query_name(command, failure.query_name),

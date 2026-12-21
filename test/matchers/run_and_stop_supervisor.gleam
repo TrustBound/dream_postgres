@@ -3,6 +3,7 @@
 
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import fixtures/supervisors.{stop_supervisor}
+import gleam/erlang/process.{type Pid}
 import gleam/otp/actor.{type Started}
 import gleam/otp/static_supervisor.{type Supervisor}
 
@@ -15,7 +16,7 @@ import gleam/otp/static_supervisor.{type Supervisor}
 /// start_database_supervisor(config, database)
 /// |> should
 /// |> be_ok()
-/// |> run_and_stop_supervisor(fn() {
+/// |> run_and_stop_supervisor(fn(_supervisor) {
 ///   query("SELECT 1") |> one(single(codec.int), named_connection(database))
 /// })
 /// |> be_ok()
@@ -24,12 +25,12 @@ import gleam/otp/static_supervisor.{type Supervisor}
 /// ```
 pub fn run_and_stop_supervisor(
   result: MatchResult(Started(Supervisor)),
-  work: fn() -> a,
+  work: fn(Pid) -> a,
 ) -> MatchResult(a) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(started) -> {
-      let outcome = work()
+      let outcome = work(started.pid)
       stop_supervisor(started.pid)
       MatchOk(outcome)
     }

@@ -328,7 +328,7 @@ fn connecting_tests() {
       actual_value
       |> should
       |> be_ok()
-      |> run_and_stop_supervisor(fn() { current_database(pool_name) })
+      |> run_and_stop_supervisor(fn(_supervisor) { current_database(pool_name) })
       |> be_ok()
       |> be_equal("dream_test")
       |> or_fail_with("Expected the database dream_test")

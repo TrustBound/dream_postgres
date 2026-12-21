@@ -6,7 +6,7 @@ import dream_postgres/pool.{
   type Connection, create_named_connection, create_pool_name, start_pool,
 }
 import dream_postgres/recorder.{start_recorder}
-import dream_postgres/recording.{Recording, format_recording}
+import dream_postgres/recording.{type Recording, Recording, format_recording}
 import fixtures/recording_paths.{unique}
 import gleam/result.{lazy_unwrap, map_error, try}
 import gleam/string.{inspect}
@@ -28,14 +28,22 @@ const directory = "build/no_database_recordings"
 /// verify(no_database.connection(), [boot_checks.queries()])
 /// ```
 pub fn connection() -> Connection {
-  let path = unique(in: directory, name: "empty")
+  start_playback(Recording(entries: []))
+  |> lazy_unwrap(fn() {
+    create_named_connection(create_pool_name("no_database"))
+  })
+}
+
+/// Start a playback connection with the supplied sequence of requests.
+pub fn start_playback(recording: Recording) -> Result(Connection, String) {
+  let path = unique(in: directory, name: "recording")
   {
     use Nil <- try(
       create_directory_all(directory)
       |> map_error(inspect),
     )
     use Nil <- try(
-      write(path, format_recording(Recording(entries: [])))
+      write(path, format_recording(recording))
       |> map_error(inspect),
     )
     use test_recorder <- try(
@@ -48,7 +56,4 @@ pub fn connection() -> Connection {
     |> start_pool
     |> map_error(inspect)
   }
-  |> lazy_unwrap(fn() {
-    create_named_connection(create_pool_name("no_database"))
-  })
 }

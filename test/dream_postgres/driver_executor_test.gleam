@@ -12,11 +12,11 @@ import dream_postgres/error.{
   BytesBeforeTlsHandshake, CertificateHostMismatch, ChannelBindingRequiresTls,
   ClosedByServer, ColumnCountMismatch, ColumnTypeMismatch, ConnectionBroke,
   ConnectionRefused, CopyData, CopyDone, CopyNotRunning, CopyQueryHasParameters,
-  CopyStatementRefused, HostNotFound, InvalidConfig, InvalidPoolSize,
-  NoConnection, OsError, OsRefused, ParameterDescription, ParameterTypeMismatch,
-  PoolHasNoDatabase, PoolInitFailed, PoolProcessExited, PoolStartFailed,
-  PoolStartTimedOut, PostgresError, QueryTimeout, ReadingSqlRows,
-  RequestNotWritable, Reset, ScramFailed, Server, ServerHasNoTls,
+  CopyStatementRefused, ErrorSeverity, HostNotFound, InvalidConfig,
+  InvalidPoolSize, NoConnection, OsError, OsRefused, ParameterDescription,
+  ParameterTypeMismatch, PoolHasNoDatabase, PoolInitFailed, PoolProcessExited,
+  PoolStartFailed, PoolStartTimedOut, PostgresError, QueryTimeout,
+  ReadingSqlRows, RequestNotWritable, Reset, ScramFailed, Server, ServerHasNoTls,
   SetupProcessExited, SqlStatementFailed, StatementChangedDuringRun, TlsAlert,
   TooManyRows, UndecodableLoginMessage, UndecodableServerMessage,
   UnexpectedCatalogAnswer, UnexpectedLoginMessage, UnexpectedNull,
@@ -988,7 +988,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(Server(duplicate_error(error.ErrorSeverity)))
+        |> be_equal(Server(duplicate_error(ErrorSeverity)))
         |> or_fail_with("Expected every field of the report, field 90 too")
       }),
     ]),

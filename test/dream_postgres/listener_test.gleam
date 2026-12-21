@@ -19,9 +19,8 @@ import dream_postgres/internal/driver/listener/process_message.{
 import dream_postgres/internal/driver/message.{Idle}
 import dream_postgres/listener.{
   ListenFailed, Listening, NotListening, NotificationArrived,
-  create_listener_child, create_listener_name, listen, listener_name_to_hidden,
-  named_listener, start_listener, start_listener_monitor, stop_listener,
-  unlisten,
+  create_listener_child, create_listener_name, listen, named_listener,
+  start_listener, start_listener_monitor, stop_listener, unlisten,
 } as _
 import dream_postgres/query.{run_sql}
 import dream_test/context.{setup}
@@ -31,14 +30,13 @@ import dream_test/matchers.{
 import dream_test/suite.{type TestSuite}
 import dream_test/unit
 import dream_test/unit_context.{before_all, describe, group, it}
-import driver/listener_gate.{open_gate}
-import driver/server_named_listener.{listener_session_pid}
+import driver/listener_gate.{break_gate, open_gate, wait_refused}
 import fixtures/listen_messages.{receive_messages, wait_for_down}
 import fixtures/postgres_failure.{without_query}
 import fixtures/server_pools.{choose_version, config, start, stop}
 import fixtures/server_reports.{administrator_shutdown}
 import fixtures/server_versions.{all, group_name}
-import gleam/erlang/process.{Killed, kill, named_subject, new_name, new_subject}
+import gleam/erlang/process.{Killed, named_subject, new_name, new_subject}
 import gleam/list.{append, flatten}
 import gleam/otp/actor.{InitExited, InitFailed, InitTimeout}
 import gleam/result.{map_error, try}
@@ -163,7 +161,7 @@ pub fn tests() -> TestSuite {
           },
         ),
         it(
-          "after a session crash the subject hears NotListening, then Listening, then NOTIFY",
+          "after a lost database connection the subject hears NotListening, then Listening, then NOTIFY",
           fn(pools) {
             // Arrange
             let messages = new_subject()
@@ -184,18 +182,19 @@ pub fn tests() -> TestSuite {
                   count: 2,
                   within: 5000,
                 ))
-                kill(
-                  listener_session_pid(
-                    listener.create_from_name(listener_name_to_hidden(name)),
-                  ),
-                )
+                break_gate(gate)
+                wait_refused(gate)
+                open_gate(gate)
                 use crash_states <- try(receive_messages(
                   messages,
                   count: 2,
                   within: 5000,
                 ))
                 use Nil <- try(
-                  run_sql("NOTIFY revived_jobs, 'after the crash'", connection)
+                  run_sql(
+                    "NOTIFY revived_jobs, 'after the disconnect'",
+                    connection,
+                  )
                   |> map_error(format_error),
                 )
                 receive_messages(messages, count: 1, within: 5000)
@@ -212,10 +211,10 @@ pub fn tests() -> TestSuite {
               #("Listening revived_jobs", ""),
               #("NotListening", ""),
               #("Listening revived_jobs", ""),
-              #("revived_jobs", "after the crash"),
+              #("revived_jobs", "after the disconnect"),
             ])
             |> or_fail_with(
-              "Expected NotListening and Listening, again after the crash, then the notification",
+              "Expected NotListening and Listening, again after the disconnect, then the notification",
             )
           },
         ),

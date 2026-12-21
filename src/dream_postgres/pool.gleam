@@ -117,12 +117,6 @@ pub fn create_pool_name(prefix: String) -> PoolName {
   |> PoolName
 }
 
-/// The process name inside the pool name, for the modules of this package.
-@internal
-pub fn pool_name_to_hidden(name: PoolName) -> Name(PoolMessage(Settings)) {
-  name.hidden
-}
-
 /// The child specification of a pool under the app's supervisor, under
 /// the name. After a restart the new pool takes the same name, so a
 /// `create_named_connection` of it keeps working. The config is checked here,

@@ -658,8 +658,7 @@ pub fn run_transaction(
 /// What the command tags of the answer to `COMMIT` mean: `COMMIT` is a
 /// commit, and `ROLLBACK` is a rollback, with the report of the
 /// statement that failed the transaction.
-@internal
-pub fn handle_commit_answer(
+fn handle_commit_answer(
   tags: List(String),
   aborted_by: Option(ServerError),
 ) -> Result(Nil, Error(PostgresError)) {

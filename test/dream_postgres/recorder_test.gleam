@@ -13,7 +13,7 @@ import dream_postgres/interceptor.{SqlAnswer, command}
 import dream_postgres/normalize.{apply_normalizer, create_timestamp_normalizer}
 import dream_postgres/pool.{
   add_connection_interceptor, create_named_connection, create_pool_child,
-  create_pool_name, pool_name_to_hidden, start_pool, stop_pool,
+  create_pool_name, start_pool, stop_pool,
 }
 import dream_postgres/posix.{Eacces, Eisdir, Enotdir}
 import dream_postgres/query.{affected, query}
@@ -1128,7 +1128,7 @@ pub fn tests() -> TestSuite {
         actual_value
         |> should
         |> be_ok()
-        |> run_and_stop_supervisor(fn() {
+        |> run_and_stop_supervisor(fn(_supervisor) {
           let _rows = select_series(create_named_connection(pool_name))
           read(path)
         })
@@ -1150,7 +1150,7 @@ pub fn tests() -> TestSuite {
         actual_value
         |> should
         |> be_ok()
-        |> run_and_stop_supervisor(fn() {
+        |> run_and_stop_supervisor(fn(_supervisor) {
           select_series(create_named_connection(pool_name))
         })
         |> be_ok()
@@ -1173,12 +1173,12 @@ pub fn tests() -> TestSuite {
         actual_value
         |> should
         |> be_ok()
-        |> run_and_stop_supervisor(fn() {
+        |> run_and_stop_supervisor(fn(supervisor) {
           use _series <- try(
             select_series(connection)
             |> map_error(inspect),
           )
-          use Nil <- try(restart_named_pool(pool_name_to_hidden(pool_name)))
+          use Nil <- try(restart_named_pool(supervisor))
           count_array(connection)
           |> map_error(inspect)
         })

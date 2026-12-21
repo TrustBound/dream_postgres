@@ -615,7 +615,7 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
             actual_value
             |> should
             |> be_ok()
-            |> run_and_stop_supervisor(fn() {
+            |> run_and_stop_supervisor(fn(_supervisor) {
               with_api_keys_table(
                 pool.create_named_connection(pool_name),
                 run: create_api_key(7, "s3cret", _),
@@ -656,7 +656,7 @@ CREATE TYPE pg_temp.address AS (street text, city text)",
           actual_value
           |> should
           |> be_ok()
-          |> run_and_stop_supervisor(fn() {
+          |> run_and_stop_supervisor(fn(_supervisor) {
             listen_by_name(notifications, jobs)
             |> is_ok
           })

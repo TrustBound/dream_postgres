@@ -1328,8 +1328,7 @@ pub fn create_server_text_connection_config(
 }
 
 /// The TLS setting of the driver for the TLS of the config.
-@internal
-pub fn transport_tls(tls: Tls) -> transport.Tls {
+fn transport_tls(tls: Tls) -> transport.Tls {
   case tls {
     TlsOff -> NoTls
     TlsPreferred -> PreferTls
@@ -1366,8 +1365,7 @@ fn negotiation(direct: Bool) -> TlsNegotiation {
 
 /// The statement setting of the driver for the statement cache of the
 /// config.
-@internal
-pub fn statement_caching(statement_cache: StatementCache) -> StatementCaching {
+fn statement_caching(statement_cache: StatementCache) -> StatementCaching {
   case statement_cache {
     CacheStatements(limit:) -> connection_settings.CacheStatements(limit:)
     NoStatementCache -> UnnamedStatements
@@ -1376,8 +1374,7 @@ pub fn statement_caching(statement_cache: StatementCache) -> StatementCaching {
 
 /// The notice of the client for a notice report of the driver, with the
 /// texts of the session.
-@internal
-pub fn server_notice(report: ServerReport(text)) -> ServerNotice(text) {
+fn server_notice(report: ServerReport(text)) -> ServerNotice(text) {
   let ServerReport(
     severity:,
     localized_severity:,
@@ -1424,8 +1421,7 @@ pub fn server_notice(report: ServerReport(text)) -> ServerNotice(text) {
 
 /// The pool event of the client for a pool event of the driver. `host`
 /// and `port` are the server of the pool, for a connect error.
-@internal
-pub fn pool_event(
+fn pool_event(
   event: pool_event.PoolEvent,
   host: String,
   port: Int,

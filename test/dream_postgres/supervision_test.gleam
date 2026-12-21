@@ -5,7 +5,6 @@ import dream_postgres/codec.{int}
 import dream_postgres/error.{InvalidConfig, InvalidPort, PoolStopped}
 import dream_postgres/pool.{
   create_named_connection, create_pool_child, create_pool_name,
-  pool_name_to_hidden,
 }
 import dream_postgres/query.{all, query}
 import dream_postgres/row.{single}
@@ -13,9 +12,9 @@ import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
 import fixtures/server_pools.{config}
-import fixtures/supervisors.{wait_for_restarts}
-import gleam/erlang/process.{kill, named}
-import gleam/result.{map, map_error, replace_error, try}
+import fixtures/supervisors.{restart_named_pool}
+import gleam/result.{map_error, try}
+import gleam/string.{inspect}
 import matchers/have_cause.{have_cause}
 import matchers/have_reason.{have_reason}
 import matchers/run_on_supervised_pool.{run_on_supervised_pool}
@@ -49,14 +48,9 @@ pub fn tests() -> TestSuite {
         config(5441)
         |> should
         |> run_on_supervised_pool(name, fn(supervisor) {
-          let first_pool = named(pool_name_to_hidden(name))
-          map(first_pool, kill)
-          |> map(fn(_killed) { wait_for_restarts(supervisor) })
-          |> replace_error(PoolStopped)
-          |> try(fn(_restarted) {
-            all(query("SELECT 2"), single(int), create_named_connection(name))
-            |> map_error(fn(_failure) { PoolStopped })
-          })
+          use Nil <- try(restart_named_pool(supervisor))
+          all(query("SELECT 2"), single(int), create_named_connection(name))
+          |> map_error(inspect)
         })
 
       // Assert

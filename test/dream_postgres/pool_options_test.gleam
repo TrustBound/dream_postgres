@@ -19,17 +19,6 @@ import dream_postgres/error.{
   InvalidStatementCacheLimit, NoConnection, ServerHasNoTls, TlsFailed,
   UndecodableServerMessage,
 }
-import dream_postgres/internal/driver/connection/event as connection_event
-import dream_postgres/internal/driver/connection/settings.{UnnamedStatements} as connection_settings
-import dream_postgres/internal/driver/pool/pool_event.{
-  HoldRefused, HoldWaiting, MemberConnectFailed, MemberConnected,
-  MemberDisconnected, MemberFree, MemberHeld, MemberReconnected, MemberReplacing,
-  MemberReturned, PoolStopping,
-}
-import dream_postgres/internal/driver/pool/pool_failure.{HoldDeadlinePassed}
-import dream_postgres/internal/driver/transport.{
-  DirectNegotiation, NoTls, PostgresNegotiation, PreferTls, RequireTls,
-}
 import dream_postgres/pool.{
   create_named_connection, create_pool_child, create_pool_name,
   run_with_connection, start_pool, stop_pool,
@@ -41,22 +30,22 @@ import dream_test/matchers.{
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
+import driver/fake_server.{start_silent_server}
+import driver/proxy.{close_client, freeze, next_kept, start_proxy, stop_proxy}
 import driver/servers.{first_driver_server, server_without_tls}
+import driver/test_files.{read_pem_certificate}
 import fixtures/driver_tls.{certificate_authority}
 import fixtures/postgres_failure.{without_query}
 import fixtures/server_pools
-import fixtures/server_reports.{unique_violation}
-import gleam/erlang/process.{new_subject}
-import gleam/result.{try}
+import gleam/erlang/process.{new_subject, receive}
+import gleam/list.{reverse}
+import gleam/result.{map_error, try}
+import gleam/string.{inspect}
 import matchers/extract_driver_times.{extract_driver_times}
 import matchers/extract_notice_message.{extract_notice_message}
 import matchers/extract_tree_notice_detail.{extract_tree_notice_detail}
 import matchers/have_cause.{have_cause}
 import matchers/have_reason.{have_reason}
-import matchers/map_pool_event.{map_pool_event}
-import matchers/map_server_notice.{map_server_notice}
-import matchers/map_statement_cache.{map_statement_cache}
-import matchers/map_tls.{map_tls}
 import matchers/receive_all_messages.{receive_all_messages}
 import matchers/receive_message.{receive_message}
 import matchers/run_on_started_pool.{run_on_started_pool}
@@ -65,24 +54,6 @@ import matchers/run_on_supervised_pool.{run_on_supervised_pool}
 /// The mapping of each option to the driver, with no server.
 pub fn unit_tests() -> TestSuite {
   describe("the options of a pool, with no server", [
-    tls_mapping_tests(),
-    statement_cache_mapping_tests(),
-    group("notices", [
-      it("a notice report keeps its message", fn() {
-        // Act
-        let actual_value =
-          unique_violation("NOTICE")
-          |> should
-          |> map_server_notice()
-
-        // Assert
-        actual_value
-        |> extract_notice_message()
-        |> be_equal("duplicate key value violates unique constraint")
-        |> or_fail_with("Expected the message of the report")
-      }),
-    ]),
-    pool_event_mapping_tests(),
     time_setting_tests(),
   ])
 }
@@ -90,10 +61,13 @@ pub fn unit_tests() -> TestSuite {
 /// The options of a pool on the driver servers.
 pub fn tests() -> TestSuite {
   describe("the options of a pool, on a server", [
+    tls_mapping_tests(),
+    statement_cache_mapping_tests(),
     tls_tests(),
     statement_cache_tests(),
     notice_tests(),
     client_encoding_tests(),
+    pool_event_mapping_tests(),
     pool_event_tests(),
   ])
 }
@@ -469,272 +443,492 @@ fn time_setting_tests() {
 }
 
 fn tls_mapping_tests() {
-  group("TLS", [
+  group("TLS negotiation", [
     it("TlsOff is no TLS", fn() {
+      // Arrange
+      let setting = TlsOff
+
       // Act
       let actual_value =
-        TlsOff
+        server_pools.config(first_driver_server.port)
+        |> tls(setting)
+        |> set_pool_size(1)
         |> should
-        |> map_tls()
+        |> run_on_started_pool(read_tls)
 
       // Assert
       actual_value
-      |> be_equal(NoTls)
-      |> or_fail_with("Expected NoTls")
+      |> be_ok()
+      |> be_equal(False)
+      |> or_fail_with(
+        "Expected the server to confirm the TLS setting or its precise refusal",
+      )
     }),
     it("TlsPreferred prefers TLS", fn() {
+      // Arrange
+      let setting = TlsPreferred
+
       // Act
       let actual_value =
-        TlsPreferred
+        server_pools.config(first_driver_server.port)
+        |> tls(setting)
+        |> set_pool_size(1)
         |> should
-        |> map_tls()
+        |> run_on_started_pool(read_tls)
 
       // Assert
       actual_value
-      |> be_equal(PreferTls)
-      |> or_fail_with("Expected PreferTls")
+      |> be_ok()
+      |> be_equal(True)
+      |> or_fail_with(
+        "Expected the server to confirm the TLS setting or its precise refusal",
+      )
     }),
     it("a direct TLS with no check negotiates directly", fn() {
+      // Arrange
+      let setting = TlsRequired(check: NoCertificateCheck, direct: True)
+
       // Act
       let actual_value =
-        TlsRequired(check: NoCertificateCheck, direct: True)
+        server_pools.config(5442)
+        |> tls(setting)
+        |> set_pool_size(1)
         |> should
-        |> map_tls()
+        |> run_on_started_pool(read_tls)
 
       // Assert
       actual_value
-      |> be_equal(RequireTls(transport.NoCertificateCheck, DirectNegotiation))
-      |> or_fail_with("Expected RequireTls with no check, negotiated directly")
+      |> be_ok()
+      |> be_equal(True)
+      |> or_fail_with(
+        "Expected the server to confirm the TLS setting or its precise refusal",
+      )
     }),
-    it("a check of the system authorities asks the server first", fn() {
+    it("a check of the system authorities refuses the local test CA", fn() {
+      // Arrange
+      let setting =
+        TlsRequired(check: CheckAuthority(SystemAuthorities), direct: False)
+
       // Act
       let actual_value =
-        TlsRequired(check: CheckAuthority(SystemAuthorities), direct: False)
+        server_pools.config(first_driver_server.port)
+        |> tls(setting)
+        |> set_pool_size(1)
         |> should
-        |> map_tls()
+        |> run_on_started_pool(read_tls)
 
       // Assert
       actual_value
-      |> be_equal(RequireTls(
-        transport.CheckAuthority(transport.SystemAuthorities),
-        PostgresNegotiation,
-      ))
-      |> or_fail_with("Expected RequireTls with the system authorities")
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(error.ConnectFailed(TlsFailed(error.UnknownAuthority)))
+      |> or_fail_with(
+        "Expected the server to confirm the TLS setting or its precise refusal",
+      )
     }),
     it("a check of the authority file and the host keeps the path", fn() {
-      // Act
-      let actual_value =
+      // Arrange
+      let setting =
         TlsRequired(
-          check: CheckAuthorityAndHost(AuthorityFile("ca.crt")),
+          check: CheckAuthorityAndHost(AuthorityFile(
+            "test/fixtures/ssl/missing.crt",
+          )),
           direct: False,
         )
+
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> tls(setting)
+        |> set_pool_size(1)
         |> should
-        |> map_tls()
+        |> run_on_started_pool(read_tls)
 
       // Assert
       actual_value
-      |> be_equal(RequireTls(
-        transport.CheckAuthorityAndHost(transport.AuthorityFile("ca.crt")),
-        PostgresNegotiation,
-      ))
-      |> or_fail_with("Expected RequireTls with the authority file")
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(
+        error.ConnectFailed(
+          TlsFailed(error.AuthorityFileUnreadable(
+            "test/fixtures/ssl/missing.crt",
+            "enoent",
+          )),
+        ),
+      )
+      |> or_fail_with(
+        "Expected the server to confirm the TLS setting or its precise refusal",
+      )
     }),
-    it("a check of authority certificates keeps the certificates", fn() {
+    it("a check of authority certificates uses the supplied DER", fn() {
       // Act
-      let actual_value =
-        TlsRequired(
-          check: CheckAuthority(AuthorityCertificates([<<1, 2, 3>>])),
-          direct: False,
+      let actual_value = {
+        use certificate <- try(read_pem_certificate(certificate_authority))
+        let setting =
+          TlsRequired(
+            check: CheckAuthority(AuthorityCertificates([certificate])),
+            direct: False,
+          )
+        use connection <- try(
+          server_pools.config(first_driver_server.port)
+          |> tls(setting)
+          |> start_pool
+          |> map_error(inspect),
         )
-        |> should
-        |> map_tls()
+        let answer = read_tls(connection)
+        stop_pool(connection)
+        answer |> map_error(inspect)
+      }
 
       // Assert
       actual_value
-      |> be_equal(RequireTls(
-        transport.CheckAuthority(transport.AuthorityCertificates([<<1, 2, 3>>])),
-        PostgresNegotiation,
-      ))
-      |> or_fail_with("Expected RequireTls with the certificates")
+      |> should
+      |> be_ok()
+      |> be_equal(True)
+      |> or_fail_with("Expected the certificate to verify the server")
     }),
   ])
+}
+
+fn read_tls(connection) {
+  query("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()")
+  |> one(single(bool), connection)
 }
 
 fn statement_cache_mapping_tests() {
-  group("the statement cache", [
+  group("statement lifetime", [
     it("CacheStatements keeps its limit", fn() {
       // Act
-      let actual_value =
-        CacheStatements(limit: 64)
-        |> should
-        |> map_statement_cache()
+      let actual_value = count_prepared(CacheStatements(limit: 2))
 
       // Assert
       actual_value
-      |> be_equal(connection_settings.CacheStatements(limit: 64))
-      |> or_fail_with("Expected CacheStatements(64)")
+      |> should
+      |> be_ok()
+      |> be_equal(2)
+      |> or_fail_with("Expected only the two most recent statements")
     }),
     it("NoStatementCache prepares unnamed statements", fn() {
       // Act
-      let actual_value =
-        NoStatementCache
-        |> should
-        |> map_statement_cache()
+      let actual_value = count_prepared(NoStatementCache)
 
       // Assert
       actual_value
-      |> be_equal(UnnamedStatements)
-      |> or_fail_with("Expected UnnamedStatements")
+      |> should
+      |> be_ok()
+      |> be_equal(0)
+      |> or_fail_with("Expected no named statements")
     }),
   ])
 }
 
+fn count_prepared(setting) {
+  use connection <- try(
+    server_pools.config(first_driver_server.port)
+    |> set_pool_size(1)
+    |> set_statement_cache(setting)
+    |> start_pool,
+  )
+  let answer = read_cache(connection)
+  stop_pool(connection)
+  answer
+}
+
+fn read_cache(connection) {
+  use _one <- try(one(query("SELECT 1"), single(int), connection))
+  use _two <- try(one(query("SELECT 2"), single(int), connection))
+  one(
+    query("SELECT count(*)::int FROM pg_prepared_statements"),
+    single(int),
+    connection,
+  )
+}
+
 fn pool_event_mapping_tests() {
-  group("pool events", [
+  group("pool event details", [
     it("a member that connected is Connected", fn() {
       // Act
-      let actual_value =
-        MemberConnected(slot: 1)
-        |> should
-        |> map_pool_event("db", 5432)
+      let events = observe_checkout()
 
       // Assert
-      actual_value
-      |> be_equal(Connected(slot: 1))
-      |> or_fail_with("Expected Connected(1)")
+      events
+      |> should
+      |> be_ok()
+      |> contain(Connected(slot: 0))
+      |> or_fail_with("Expected Connected on the pool subject")
     }),
     it("a member that lost its session is Disconnected with the reason", fn() {
       // Act
-      let actual_value =
-        MemberDisconnected(
-          slot: 2,
-          error: connection_event.ConnectionLost(
-            connection_event.ClosedAfterDeadline,
-          ),
-        )
-        |> should
-        |> map_pool_event("db", 5432)
+      let events = observe_reconnect(lose_query)
 
       // Assert
-      actual_value
-      |> be_equal(Disconnected(
-        slot: 2,
+      events
+      |> should
+      |> be_ok()
+      |> contain(Disconnected(
+        slot: 0,
         reason: without_query(error.ConnectionLost(error.ClosedAfterDeadline)),
       ))
-      |> or_fail_with("Expected Disconnected(2) with ClosedAfterDeadline")
+      |> or_fail_with("Expected Disconnected on the pool subject")
     }),
     it("a member that connected again is Reconnected", fn() {
       // Act
-      let actual_value =
-        MemberReconnected(slot: 3)
-        |> should
-        |> map_pool_event("db", 5432)
+      let events = observe_reconnect(close_session)
 
       // Assert
-      actual_value
-      |> be_equal(Reconnected(slot: 3))
-      |> or_fail_with("Expected Reconnected(3)")
+      events
+      |> should
+      |> be_ok()
+      |> contain(Reconnected(slot: 0))
+      |> or_fail_with("Expected Reconnected on the pool subject")
     }),
     it("a failed connect is ConnectFailed with the reason", fn() {
       // Act
-      let actual_value =
-        MemberConnectFailed(slot: 0, error: connection_event.SetupTimedOut)
-        |> should
-        |> map_pool_event("db", 5432)
+      let events = observe_login()
 
       // Assert
-      actual_value
-      |> be_equal(ConnectFailed(
+      events
+      |> should
+      |> be_ok()
+      |> contain(ConnectFailed(
         slot: 0,
         error: without_query(error.ConnectFailed(error.SetupTimedOut)),
       ))
-      |> or_fail_with("Expected ConnectFailed(0) with SetupTimedOut")
+      |> or_fail_with("Expected ConnectFailed on the pool subject")
     }),
     it("a member that is replaced is Replacing", fn() {
       // Act
-      let actual_value =
-        MemberReplacing(slot: 1)
-        |> should
-        |> map_pool_event("db", 5432)
+      let events = observe_network(delay_rollback)
 
       // Assert
-      actual_value
-      |> be_equal(Replacing(slot: 1))
-      |> or_fail_with("Expected Replacing(1)")
+      events
+      |> should
+      |> be_ok()
+      |> contain(Replacing(slot: 0))
+      |> or_fail_with("Expected Replacing on the pool subject")
     }),
     it("a free member is Free", fn() {
       // Act
-      let actual_value =
-        MemberFree(slot: 1)
-        |> should
-        |> map_pool_event("db", 5432)
+      let events = observe_checkout()
 
       // Assert
-      actual_value
-      |> be_equal(Free(slot: 1))
-      |> or_fail_with("Expected Free(1)")
+      events
+      |> should
+      |> be_ok()
+      |> contain(Free(slot: 0))
+      |> or_fail_with("Expected Free on the pool subject")
     }),
     it("a hold that waits is Waiting with the count", fn() {
       // Act
-      let actual_value =
-        HoldWaiting(waiting: 4)
-        |> should
-        |> map_pool_event("db", 5432)
+      let events = observe_wait()
 
       // Assert
-      actual_value
-      |> be_equal(Waiting(count: 4))
-      |> or_fail_with("Expected Waiting(4)")
+      events
+      |> should
+      |> be_ok()
+      |> contain(Waiting(count: 1))
+      |> or_fail_with("Expected Waiting on the pool subject")
     }),
     it("a held member is Held", fn() {
       // Act
-      let actual_value =
-        MemberHeld(slot: 2)
-        |> should
-        |> map_pool_event("db", 5432)
+      let events = observe_checkout()
 
       // Assert
-      actual_value
-      |> be_equal(Held(slot: 2))
-      |> or_fail_with("Expected Held(2)")
+      events
+      |> should
+      |> be_ok()
+      |> contain(Held(slot: 0))
+      |> or_fail_with("Expected Held on the pool subject")
     }),
     it("a returned member is Returned", fn() {
       // Act
-      let actual_value =
-        MemberReturned(slot: 2)
-        |> should
-        |> map_pool_event("db", 5432)
+      let events = observe_checkout()
 
       // Assert
-      actual_value
-      |> be_equal(Returned(slot: 2))
-      |> or_fail_with("Expected Returned(2)")
+      events
+      |> should
+      |> be_ok()
+      |> contain(Returned(slot: 0))
+      |> or_fail_with("Expected Returned on the pool subject")
     }),
     it("a refused hold is Refused with the reason", fn() {
       // Act
-      let actual_value =
-        HoldRefused(error: HoldDeadlinePassed)
-        |> should
-        |> map_pool_event("db", 5432)
+      let events = observe_wait()
 
       // Assert
-      actual_value
-      |> be_equal(Refused(error: without_query(NoConnection)))
-      |> or_fail_with("Expected Refused with NoConnection")
+      events
+      |> should
+      |> be_ok()
+      |> contain(Refused(error: without_query(NoConnection)))
+      |> or_fail_with("Expected Refused on the pool subject")
     }),
     it("a pool that stops is Stopping", fn() {
       // Act
-      let actual_value =
-        PoolStopping
-        |> should
-        |> map_pool_event("db", 5432)
+      let events = observe_checkout()
 
       // Assert
-      actual_value
-      |> be_equal(Stopping)
-      |> or_fail_with("Expected Stopping")
+      events
+      |> should
+      |> be_ok()
+      |> contain(Stopping)
+      |> or_fail_with("Expected Stopping on the pool subject")
     }),
   ])
+}
+
+fn observe_checkout() {
+  read_events(server_pools.config(first_driver_server.port), run_checkout)
+}
+
+fn run_checkout(connection) {
+  one(query("SELECT 1"), single(int), connection) |> map_error(inspect)
+}
+
+fn observe_wait() {
+  let settings =
+    server_pools.config(first_driver_server.port) |> set_checkout_timeout(200)
+  read_events(settings, run_second_checkout)
+}
+
+fn run_second_checkout(connection) {
+  use second <- try(
+    run_with_connection(connection, run: fn(_held) {
+      one(query("SELECT 2"), single(int), connection)
+    })
+    |> map_error(inspect),
+  )
+  case second {
+    Error(failure) -> Ok(failure)
+    Ok(number) -> Error("Unexpected second checkout: " <> inspect(number))
+  }
+}
+
+fn observe_login() {
+  use endpoint <- try(start_silent_server())
+  let settings =
+    server_pools.config(endpoint)
+    |> set_setup_timeout(100)
+    |> set_checkout_timeout(500)
+  read_events(settings, expect_failed_checkout)
+}
+
+fn expect_failed_checkout(connection) {
+  case run_checkout(connection) {
+    Error(reason) -> Ok(reason)
+    Ok(number) -> Error("Unexpected query response: " <> inspect(number))
+  }
+}
+
+fn observe_network(work) {
+  use #(endpoint, proxy) <- try(start_proxy(first_driver_server.port))
+  let settings =
+    server_pools.config(endpoint)
+    |> set_reconnect_delays(
+      first_delay_milliseconds: 10,
+      longest_delay_milliseconds: 25,
+    )
+    |> set_return_rollback_timeout(500)
+    |> config.set_query_timeout(config.TimeoutAfter(milliseconds: 150))
+    |> set_cancel_timeout(50)
+  let outcome = read_events(settings, work(proxy, _))
+  stop_proxy(proxy)
+  outcome
+}
+
+fn read_events(settings, work) {
+  let events = new_subject()
+  use connection <- try(
+    settings
+    |> set_pool_size(1)
+    |> set_pool_events(events)
+    |> start_pool
+    |> map_error(inspect),
+  )
+  let outcome = work(connection)
+  stop_pool(connection)
+  use _answer <- try(outcome)
+  collect_events(events, [])
+}
+
+fn collect_events(events, seen) {
+  case receive(events, 1000) {
+    Ok(Stopping) -> Ok(reverse([Stopping, ..seen]))
+    Ok(event) -> collect_events(events, [event, ..seen])
+    Error(Nil) -> Error("Missing stop event after " <> inspect(reverse(seen)))
+  }
+}
+
+fn close_session(proxy, _connection) {
+  close_client(proxy)
+  Ok(Nil)
+}
+
+fn observe_reconnect(disrupt) {
+  use #(endpoint, proxy) <- try(start_proxy(first_driver_server.port))
+  let events = new_subject()
+  let settings =
+    server_pools.config(endpoint)
+    |> set_pool_size(1)
+    |> set_reconnect_delays(
+      first_delay_milliseconds: 10,
+      longest_delay_milliseconds: 25,
+    )
+    |> set_pool_events(events)
+    |> config.set_query_timeout(config.TimeoutAfter(milliseconds: 200))
+    |> set_cancel_timeout(50)
+  let outcome = await_reconnect(settings, proxy, events, disrupt)
+  stop_proxy(proxy)
+  outcome
+}
+
+fn await_reconnect(settings, proxy, events, disrupt) {
+  use connection <- try(start_pool(settings) |> map_error(inspect))
+  let observed = read_reconnected(proxy, events, connection, disrupt)
+  stop_pool(connection)
+  observed
+}
+
+fn read_reconnected(proxy, events, connection, disrupt) {
+  use _answer <- try(run_checkout(connection))
+  use _stopped <- try(disrupt(proxy, connection))
+  use changes <- try(wait_for_reconnect(events, [], 20))
+  use _answer <- try(run_checkout(connection))
+  Ok(changes)
+}
+
+fn wait_for_reconnect(events, seen, remaining) {
+  case receive(events, 2000), seen {
+    Ok(Connected(_) as event), [Replacing(_), ..] ->
+      Ok(reverse([event, ..seen]))
+    Ok(Reconnected(_) as event), _ -> Ok(reverse([event, ..seen]))
+    Ok(event), _ if remaining > 0 ->
+      wait_for_reconnect(events, [event, ..seen], remaining - 1)
+    other, _ -> Error("No reconnect after " <> inspect(#(reverse(seen), other)))
+  }
+}
+
+fn delay_rollback(proxy, connection) {
+  use kept <- try(
+    run_with_connection(connection, run: begin_and_freeze(proxy, _))
+    |> map_error(inspect),
+  )
+  use frozen <- try(kept)
+  use _rollback <- try(next_kept(frozen))
+  run_checkout(connection)
+}
+
+fn begin_and_freeze(proxy, held) {
+  use Nil <- try(run_sql("BEGIN", held) |> map_error(inspect))
+  Ok(freeze(proxy))
+}
+
+fn lose_query(proxy, connection) {
+  let frozen = freeze(proxy)
+  use failure <- try(expect_failed_checkout(connection))
+  use _query <- try(next_kept(frozen))
+  Ok(failure)
 }
 
 fn tls_tests() {
@@ -830,6 +1024,30 @@ fn statement_cache_tests() {
 
 fn notice_tests() {
   group("notices", [
+    it("a notice report keeps its message", fn() {
+      // Arrange
+      let notices = new_subject()
+
+      // Act
+      let actual_value =
+        server_pools.config(first_driver_server.port)
+        |> config.notices(notices)
+        |> should
+        |> run_on_started_pool(fn(connection) {
+          run_sql(
+            "DO $$ BEGIN RAISE NOTICE 'duplicate key value violates unique constraint' USING ERRCODE = '23505'; END $$",
+            connection,
+          )
+        })
+
+      // Assert
+      actual_value
+      |> be_ok()
+      |> receive_message(notices, within: 5000)
+      |> extract_notice_message()
+      |> be_equal("duplicate key value violates unique constraint")
+      |> or_fail_with("Expected the message of the report")
+    }),
     it("the NOTICE of a statement reaches the subject", fn() {
       // Arrange
       let notices = new_subject()

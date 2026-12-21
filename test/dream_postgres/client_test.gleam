@@ -9,7 +9,8 @@ import dream_errors.{Invalid, NotFound, Unavailable, map_cause}
 import dream_postgres/codec.{int, text}
 import dream_postgres/config
 import dream_postgres/error.{
-  InterceptorFailed, NoRows, PostgresError, get_server_error,
+  InterceptorFailed, NoRows, PostgresError, ServerError, SqlStatementFailed,
+  get_server_error,
 }
 
 import dream_postgres/pool.{
@@ -18,12 +19,16 @@ import dream_postgres/pool.{
 import dream_postgres/query.{
   affected, all, load_optional_row, named, one, parameter, query, run_sql,
 }
+import dream_postgres/raw.{CommandResult}
+import dream_postgres/recording.{
+  RecordedEntry, RecordedSql, RecordedSqlFailure, Recording,
+}
 import dream_postgres/row.{column, get_column_at, get_column_named, row, single}
 import dream_postgres/sql_state.{DivisionByZero}
 import dream_postgres/transaction.{
   ReadCommitted, RepeatableRead, Serializable, add_dependent_step, check, commit,
-  create_rollback_failure, handle_commit_answer, isolation, run_transaction,
-  set_read_only, step, transaction,
+  create_rollback_failure, isolation, run_transaction, set_read_only, step,
+  transaction,
 }
 import dream_test/context.{setup}
 import dream_test/matchers.{
@@ -34,6 +39,7 @@ import dream_test/unit
 import dream_test/unit_context.{before_all, describe, group, it}
 import fixtures/client_statements.{divide_by_zero, ids, insert, setting}
 import fixtures/interceptors.{refuse_rollback}
+import fixtures/no_database.{start_playback}
 import fixtures/reported_errors.{division_error}
 import fixtures/server_pools.{choose_version, start, stop}
 import fixtures/server_versions.{group_name}
@@ -1110,11 +1116,12 @@ pub fn unit_tests() -> TestSuite {
     unit.group("the answer to COMMIT", [
       unit.it("COMMIT is a commit", fn() {
         // Act
-        let actual_value = handle_commit_answer(["COMMIT"], None)
+        let actual_value = replay_commit(["COMMIT"], False)
 
         // Assert
         actual_value
         |> should
+        |> be_ok()
         |> be_ok()
         |> be_equal(Nil)
         |> or_fail_with("Expected the tag COMMIT to be a commit")
@@ -1123,12 +1130,12 @@ pub fn unit_tests() -> TestSuite {
         "ROLLBACK is CommitRolledBack with the report that failed it",
         fn() {
           // Act
-          let actual_value =
-            handle_commit_answer(["ROLLBACK"], Some(division_error()))
+          let actual_value = replay_commit(["ROLLBACK"], True)
 
           // Assert
           actual_value
           |> should
+          |> be_ok()
           |> be_error()
           |> summarise_error()
           |> be_equal("failed CommitRolledBack 22012")
@@ -1137,11 +1144,12 @@ pub fn unit_tests() -> TestSuite {
       ),
       unit.it("ROLLBACK with no report is CommitRolledBack with no cause", fn() {
         // Act
-        let actual_value = handle_commit_answer(["ROLLBACK"], None)
+        let actual_value = replay_commit(["ROLLBACK"], False)
 
         // Assert
         actual_value
         |> should
+        |> be_ok()
         |> be_error()
         |> summarise_error()
         |> be_equal("failed CommitRolledBack(None)")
@@ -1149,11 +1157,12 @@ pub fn unit_tests() -> TestSuite {
       }),
       unit.it("other tags are UnexpectedCommitAnswer", fn() {
         // Act
-        let actual_value = handle_commit_answer(["COMMIT", "COMMIT"], None)
+        let actual_value = replay_commit(["COMMIT", "COMMIT"], False)
 
         // Assert
         actual_value
         |> should
+        |> be_ok()
         |> be_error()
         |> summarise_error()
         |> be_equal("failed UnexpectedCommitAnswer([\"COMMIT\", \"COMMIT\"])")
@@ -1189,4 +1198,70 @@ pub fn unit_tests() -> TestSuite {
       }),
     ]),
   ])
+}
+
+// The server can return several command tags for one simple query. Feed
+// the complete transcript through the same transaction API as an app.
+fn replay_commit(tags: List(String), failed: Bool) {
+  let finish = record_command("COMMIT", tags)
+  let tail = case failed {
+    False -> [finish]
+    True -> [
+      RecordedEntry(
+        "sql\nSELECT 1 / 0",
+        RecordedSql(
+          "SELECT 1 / 0",
+          Error(RecordedSqlFailure(division_error(), 0)),
+        ),
+      ),
+      finish,
+    ]
+  }
+  use held <- try(
+    start_playback(Recording([record_command("BEGIN", ["BEGIN"]), ..tail])),
+  )
+  let outcome =
+    transaction(
+      held,
+      database: identity,
+      rollback_also_failed: create_rollback_failure,
+    )
+    |> run_transaction(run_body(_, failed))
+  stop_pool(held)
+  Ok(outcome)
+}
+
+fn run_body(held, failed) {
+  case failed {
+    False -> Ok(Nil)
+    True -> accept_division_failure(run_sql("SELECT 1 / 0", held))
+  }
+}
+
+fn accept_division_failure(result) {
+  case result {
+    Error(Invalid(
+      _,
+      PostgresError(
+        _,
+        _,
+        SqlStatementFailed(
+          server_error: ServerError(sql_state: DivisionByZero, ..),
+          ..,
+        ),
+      ),
+    )) -> Ok(Nil)
+    other -> other
+  }
+}
+
+fn record_command(sql, tags) {
+  RecordedEntry(
+    "sql\n" <> sql,
+    RecordedSql(sql, Ok(list.map(tags, create_result))),
+  )
+}
+
+fn create_result(tag) {
+  CommandResult(rows: [], tag:, count: 0)
 }
