@@ -101,7 +101,7 @@ fn run_stream(held, action, writing, signal) {
         held,
         read: single(int),
         from: 0,
-        with: fn(count, value) { read_row(action, signal, count, value) },
+        with: fn(count, _value) { read_row(action, signal, count) },
       )
   }
 }
@@ -116,7 +116,7 @@ fn write_row(action, signal, index) {
   [field(bytea, from_string(repeat("x", 40_000)))]
 }
 
-fn read_row(action, signal, count, _value) {
+fn read_row(action, signal, count) {
   case count {
     0 -> interrupt(action, signal)
     _ -> Nil

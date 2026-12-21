@@ -61,7 +61,6 @@ import dream_postgres/internal/driver/connection/request_failure.{
 
 import dream_postgres/internal/driver/login
 
-import dream_postgres/internal/driver/login/login_config
 import dream_postgres/internal/driver/pool/pool_failure.{PoolProcessStartFailed}
 import dream_postgres/internal/driver/transport.{ConnectUnlisted}
 import dream_postgres/posix.{Ehostunreach}
@@ -144,7 +143,6 @@ import matchers/have_kind_and_sql_state.{have_kind_and_sql_state}
 import matchers/have_reason.{have_reason}
 import matchers/have_sql_state_message_position.{have_sql_state_message_position}
 import matchers/map_connect_failure.{map_connect_failure}
-import matchers/map_login_config_fault.{map_login_config_fault}
 import matchers/map_pool_start_error.{map_pool_start_error}
 import matchers/map_request_failure.{map_request_failure}
 import matchers/run_on_configured_pool.{run_on_configured_pool}
@@ -2543,54 +2541,6 @@ pub fn mapping_tests() -> TestSuite {
         |> be_ok()
         |> be_equal(InvalidConfig(ZeroByteInParameter("options")))
         |> or_fail_with("Expected a zero byte in a parameter")
-      }),
-      unit.it("an empty parameter name", fn() {
-        // Act
-        let actual_value =
-          login_config.EmptyParameterName
-          |> should
-          |> map_login_config_fault()
-
-        // Assert
-        actual_value
-        |> be_equal(error.EmptyParameterName)
-        |> or_fail_with("Expected EmptyParameterName")
-      }),
-      unit.it("a duplicate parameter", fn() {
-        // Act
-        let actual_value =
-          login_config.DuplicateParameter("a")
-          |> should
-          |> map_login_config_fault()
-
-        // Assert
-        actual_value
-        |> be_equal(error.DuplicateParameter("a"))
-        |> or_fail_with("Expected DuplicateParameter(\"a\")")
-      }),
-      unit.it("a startup message that is too long", fn() {
-        // Act
-        let actual_value =
-          login_config.StartupMessageTooLong(2_147_483_648)
-          |> should
-          |> map_login_config_fault()
-
-        // Assert
-        actual_value
-        |> be_equal(error.StartupMessageTooLong(2_147_483_648))
-        |> or_fail_with("Expected StartupMessageTooLong(2147483648)")
-      }),
-      unit.it("an encoding other than UTF-8", fn() {
-        // Act
-        let actual_value =
-          login_config.UnsupportedClientEncoding("LATIN1")
-          |> should
-          |> map_login_config_fault()
-
-        // Assert
-        actual_value
-        |> be_equal(error.UnsupportedClientEncoding("LATIN1"))
-        |> or_fail_with("Expected UnsupportedClientEncoding(\"LATIN1\")")
       }),
     ]),
     unit.group("connect errors", [

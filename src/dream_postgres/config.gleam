@@ -43,7 +43,7 @@ import dream_postgres/internal/pool/connection_state.{
 }
 import dream_postgres/internal/query/driver_executor.{
   address_fault, create_checkout_error_reason, create_connect_failure,
-  create_connection_end_reason, create_pool_start_failure, login_config_fault,
+  create_connection_end_reason, create_pool_start_failure,
 }
 import dream_postgres/internal/recorder/replay.{type Replay}
 import dream_postgres/internal/recorder/secrets.{
@@ -1267,7 +1267,7 @@ pub fn create_pool_config(
   let settings = get_connection_settings(config)
   let attachment = pool_settings(config, lowest_interceptors, replay)
   use address <- try(get_address(config))
-  use login_config <- try(create_login_config(config, utf8_text(), []))
+  use login_config <- try(create_login_config(config, utf8_text(), None))
   Ok(pool_settings.PoolConfig(
     connection: create_connection_config(
       config,
@@ -1295,13 +1295,13 @@ fn get_address(config: Config) -> Result(Address, Error(PostgresError)) {
 fn create_login_config(
   config: Config,
   text: SessionText(text),
-  parameters: List(#(String, String)),
+  options: Option(String),
 ) -> Result(login_config.LoginConfig(text), Error(PostgresError)) {
   login_config.new(
     user: config.user,
     database: config.database,
     password: config.password,
-    parameters:,
+    options:,
     text:,
   )
   |> map_error(create_login_failure)
@@ -1347,9 +1347,11 @@ pub fn create_server_text_connection_config(
 ) -> Result(ConnectionConfig(BitArray), Error(PostgresError)) {
   use Nil <- try(validate_session_times(config))
   use address <- try(get_address(config))
-  use login_config <- try(
-    create_login_config(config, server_encoded_text(), [#("options", options)]),
-  )
+  use login_config <- try(create_login_config(
+    config,
+    server_encoded_text(),
+    Some(options),
+  ))
   Ok(create_connection_config(config, address, login_config, Some(notices)))
 }
 
@@ -1521,9 +1523,7 @@ fn create_address_failure(address_error) {
 }
 
 fn create_login_failure(config_error) {
-  create_queryless_failure(
-    error.InvalidConfig(login_config_fault(config_error)),
-  )
+  create_queryless_failure(error.InvalidConfig(config_error))
 }
 
 fn has_invalid_delays(first: Int, longest: Int) -> Bool {

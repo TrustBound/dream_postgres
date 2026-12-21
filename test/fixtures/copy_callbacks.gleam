@@ -336,10 +336,15 @@ fn read_million(held, session) {
   result
 }
 
-fn count_and_sample(session, result, _pair) {
+fn count_and_sample(session, result, pair) {
   use #(count, peak) <- try(result)
-  use sampled <- map(sample_every(peak, count, 10_000, session))
-  #(count + 1, sampled)
+  case pair == #(count + 1, "some text") {
+    False -> Error("Unexpected value or row order in the million-row stream")
+    True -> {
+      use sampled <- map(sample_every(peak, count, 10_000, session))
+      #(count + 1, sampled)
+    }
+  }
 }
 
 @external(erlang, "driver_copy_test_ffi", "memory_of")

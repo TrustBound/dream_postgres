@@ -74,7 +74,6 @@ import dream_postgres/internal/driver/login.{
   Md5Login, SaslLogin, ScramLogin, ScramServerFinalFailed,
   ScramServerFirstFailed, ServerRejectedLogin, SspiLogin, UnexpectedMessage,
 }
-import dream_postgres/internal/driver/login/login_config.{type ConfigError}
 import dream_postgres/internal/driver/message.{
   type BackendMessage, type ProtocolError, type ServerReport,
   get_report_with_string_texts,
@@ -391,21 +390,6 @@ pub fn address_fault(address_error: AddressError) -> ConfigFault {
   case address_error {
     transport.InvalidHost(host:) -> error.InvalidHost(host:)
     transport.InvalidPort(port:) -> error.InvalidPort(port:)
-  }
-}
-
-/// The config fault of login settings that the driver refused.
-pub fn login_config_fault(config_error: ConfigError) -> ConfigFault {
-  case config_error {
-    login_config.EmptyUser -> error.EmptyUser
-    login_config.ZeroByteInPassword -> error.ZeroByteInPassword
-    login_config.ZeroByteInParameter(name:) -> error.ZeroByteInParameter(name:)
-    login_config.EmptyParameterName -> error.EmptyParameterName
-    login_config.DuplicateParameter(name:) -> error.DuplicateParameter(name:)
-    login_config.UnsupportedClientEncoding(value:) ->
-      error.UnsupportedClientEncoding(value:)
-    login_config.StartupMessageTooLong(length:) ->
-      error.StartupMessageTooLong(length:)
   }
 }
 
