@@ -15,11 +15,10 @@ import dream_postgres/internal/driver/pool.{
 import dream_postgres/internal/driver/pool/pool_message.{
   type Pool, type PoolMessage,
 }
-import dream_postgres/internal/error/failure.{create_queryless_failure}
 import dream_postgres/internal/pool/connection_state.{
   type Settings, add_interceptor, pooled, replayed, run_with_hold, stop,
 }
-import dream_postgres/internal/query/driver_executor.{start_error_reason}
+import dream_postgres/internal/query/driver_executor.{create_pool_start_failure}
 import dream_postgres/recorder.{NoPool, PlainPool, RecordingPool}
 import gleam/erlang/process.{type Name, new_name}
 import gleam/option.{None, Some}
@@ -329,7 +328,7 @@ fn start_driver_pool(
   start(checked, get_connection_count(config))
   |> map(pooled)
   |> map(Connection)
-  |> map_error(create_start_failure)
+  |> map_error(create_pool_start_failure)
 }
 
 /// The connection of a pool that the driver started.
@@ -345,10 +344,6 @@ fn call_with_connection(
   run callback: fn(Connection) -> a,
 ) -> a {
   callback(Connection(hidden))
-}
-
-fn create_start_failure(start_error) {
-  create_queryless_failure(start_error_reason(start_error))
 }
 
 fn start_attached_pool(config: Config, settings: Settings) {

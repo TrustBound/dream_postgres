@@ -99,6 +99,7 @@ import dream_postgres/internal/driver/transport.{
   ConnectionReset, DnsLookupFailed, HostNameMismatch, OtherTlsFailure,
   SendFailed, ServerRefusedTls, SocketClosed,
 }
+import dream_postgres/internal/error/failure.{create_queryless_failure}
 import dream_postgres/internal/error/report.{report_to_server_error}
 import dream_postgres/internal/query/query_end.{
   get_from_deadline, get_next_call_deadline,
@@ -369,6 +370,11 @@ pub fn create_checkout_error_reason(
     pool_failure.PoolStopped -> error.PoolStopped
     NoDatabase -> PoolHasNoDatabase
   }
+}
+
+/// Both config validation and process startup report the same typed cause.
+pub fn create_pool_start_failure(start_error: StartError) {
+  create_queryless_failure(start_error_reason(start_error))
 }
 
 /// The client reason of a pool that did not start.

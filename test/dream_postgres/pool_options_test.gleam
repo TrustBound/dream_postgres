@@ -893,10 +893,26 @@ fn await_reconnect(settings, proxy, events, disrupt) {
 
 fn read_reconnected(proxy, events, connection, disrupt) {
   use _answer <- try(run_checkout(connection))
+  use Nil <- try(wait_for_return(events, False, 20))
   use _stopped <- try(disrupt(proxy, connection))
   use changes <- try(wait_for_reconnect(events, [], 20))
   use _answer <- try(run_checkout(connection))
   Ok(changes)
+}
+
+// Returning the result and releasing the session are distinct operations.
+// Closing during the rollback would deliberately replace the member.
+fn wait_for_return(events, returned, remaining) {
+  case receive(events, 2000), returned {
+    Ok(Returned(0)), False -> wait_for_return(events, True, remaining - 1)
+    Ok(Free(0)), True -> Ok(Nil)
+    Ok(_event), _ if remaining > 0 ->
+      wait_for_return(events, returned, remaining - 1)
+    other, _ ->
+      Error(
+        "Waiting for the returned session to become free: " <> inspect(other),
+      )
+  }
 }
 
 fn wait_for_reconnect(events, seen, remaining) {

@@ -223,7 +223,8 @@ fn start_child_without_database(
   name: Name(PoolMessage(attachment)),
 ) -> Result(Started(Pool(attachment)), actor.StartError) {
   use Nil <- try(
-    validate_health_check_interval(config) |> map_error(setting_refused),
+    validate_health_check_interval(config.health_check_interval_milliseconds)
+    |> map_error(setting_refused),
   )
   start_manager_with(config, 0, Some(name), False)
   |> map(started_child)

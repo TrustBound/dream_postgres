@@ -9,8 +9,8 @@ import dream_postgres/codec.{type Codec}
 import dream_postgres/error.{
   type ConfigFault, type PostgresError, type Severity, InvalidCancelTimeout,
   InvalidCheckoutTimeout, InvalidConfig, InvalidConnectTimeout,
-  InvalidHealthCheckInterval, InvalidQueryTimeout, InvalidReconnectDelays,
-  InvalidReturnRollbackTimeout, InvalidSetupTimeout, InvalidStatementCacheLimit,
+  InvalidQueryTimeout, InvalidReconnectDelays, InvalidReturnRollbackTimeout,
+  InvalidSetupTimeout, InvalidStatementCacheLimit,
 }
 import dream_postgres/internal/error/report.{parse_severity}
 
@@ -28,7 +28,9 @@ import dream_postgres/internal/driver/deadline.{
 import dream_postgres/internal/driver/login/login_config
 import dream_postgres/internal/driver/message.{type ServerReport, ServerReport}
 import dream_postgres/internal/driver/pool/pool_event
-import dream_postgres/internal/driver/pool/pool_settings.{type PoolConfig}
+import dream_postgres/internal/driver/pool/pool_settings.{
+  type PoolConfig, validate_health_check_interval,
+}
 import dream_postgres/internal/driver/session_text.{
   type SessionText, server_encoded_text, utf8_text,
 }
@@ -43,7 +45,7 @@ import dream_postgres/internal/pool/connection_state.{
 }
 import dream_postgres/internal/query/driver_executor.{
   address_fault, create_checkout_error_reason, create_connect_failure,
-  create_connection_end_reason, login_config_fault,
+  create_connection_end_reason, create_pool_start_failure, login_config_fault,
 }
 import dream_postgres/internal/recorder/replay.{type Replay}
 import dream_postgres/internal/recorder/secrets.{
@@ -1124,9 +1126,9 @@ pub fn validate_times(config: Config) -> Result(Nil, Error(PostgresError)) {
     config.cancel_timeout_milliseconds,
     InvalidCancelTimeout,
   )
-  use <- handle_below_one_refusal(
-    config.health_check_interval_milliseconds,
-    InvalidHealthCheckInterval,
+  use Nil <- try(
+    validate_health_check_interval(config.health_check_interval_milliseconds)
+    |> map_error(create_pool_start_failure),
   )
   use <- handle_below_one_refusal(
     config.return_rollback_timeout_milliseconds,

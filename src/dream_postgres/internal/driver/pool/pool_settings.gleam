@@ -65,13 +65,13 @@ pub fn validate_settings(
   size: Int,
 ) -> Result(Nil, StartError) {
   use <- guard(size < 1, Error(InvalidSize(size)))
-  validate_health_check_interval(config)
+  validate_health_check_interval(config.health_check_interval_milliseconds)
 }
 
+/// Validate the same millisecond limit for config and supervised pools.
 pub fn validate_health_check_interval(
-  config: PoolConfig(attachment),
+  interval: Int,
 ) -> Result(Nil, StartError) {
-  let interval = config.health_check_interval_milliseconds
   use <- guard(interval < 1, Error(InvalidHealthCheckInterval(interval)))
   Ok(Nil)
 }

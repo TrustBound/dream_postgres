@@ -1239,11 +1239,11 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("a refused chunk is Server", fn() {
         // Act
-        let actual_value = write_failure(shutdown_reply()) |> should |> be_ok()
+        let actual_value = write_failure(duplicate_reply()) |> should |> be_ok()
 
         // Assert
         actual_value
-        |> be_equal(Server(shutdown_error()))
+        |> be_equal(Server(duplicate_error(ErrorSeverity)))
         |> or_fail_with("Expected the report as a Server reason")
       }),
     ]),
