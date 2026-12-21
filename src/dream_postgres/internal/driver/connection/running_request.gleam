@@ -572,7 +572,7 @@ fn get_cached_run_refused(
 ) -> State(text) {
   let stale = is_stale_plan(report)
   let state = case stale {
-    True -> State(..state, cache: forget(state.cache, details.sql))
+    True -> State(..state, cache: forget(state.cache, cached))
     False -> state
   }
   retry_cached_run(stale, details, status, state, cached, report, socket)
@@ -610,7 +610,7 @@ fn get_finish_named_prepare(
       prepared(
         State(..state, cache:),
         request,
-        CachedStatement(name, description),
+        CachedStatement(sql, name, description),
         socket,
       )
     }
@@ -820,8 +820,6 @@ fn run_prepared(
   }
 }
 
-/// A run uses the statement of the cache. A prepare always asks the
-/// server, because its answer is the server's description now, which a
 /// A run uses the statement of the cache, and so does a prepare that
 /// takes the cache's description. A prepare that wants the server's
 /// description now closes the cached statement and prepares it again
@@ -836,8 +834,8 @@ fn run_cached_statement(
   case statement {
     PrepareStatement(source: CachedDescription, reply: reply_to, ..) ->
       handle_cached_statement(reply_to, cached, state)
-    PrepareStatement(sql:, source: ServerDescription, ..) ->
-      prepare_uncached_statement(state, sql, statement, socket)
+    PrepareStatement(source: ServerDescription, ..) ->
+      prepare_uncached_statement(state, cached, statement, socket)
     RunStatement(details) -> run_cached(state, details, cached, socket)
   }
 }
@@ -1034,10 +1032,10 @@ fn handle_cached_statement(
 
 fn prepare_uncached_statement(
   state: State(text),
-  sql: text,
+  cached: CachedStatement(text),
   statement: StatementRequest(text),
   socket: Connection,
 ) {
-  let cache = forget(state.cache, sql)
+  let cache = forget(state.cache, cached)
   run_named_prepare(State(..state, cache:), statement, socket)
 }

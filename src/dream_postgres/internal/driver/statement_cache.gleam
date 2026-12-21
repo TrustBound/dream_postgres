@@ -45,7 +45,11 @@ type Entry(text) {
 
 /// A statement of the cache: its name on the server and its description.
 pub type CachedStatement(text) {
-  CachedStatement(name: String, description: StatementDescription(text))
+  CachedStatement(
+    sql: text,
+    name: String,
+    description: StatementDescription(text),
+  )
 }
 
 /// An empty cache.
@@ -76,7 +80,7 @@ pub fn lookup(
   sql: text,
 ) -> #(StatementCache(text), Option(CachedStatement(text))) {
   case get(cache.entries, sql) {
-    Ok(entry) -> #(touch(cache, sql, entry), Some(cached(entry)))
+    Ok(entry) -> #(touch(cache, sql, entry), Some(cached(sql, entry)))
     Error(Nil) -> #(cache, None)
   }
 }
@@ -97,7 +101,7 @@ pub fn create_name(
   #(StatementCache(..cache, next_name: cache.next_name + 1), name)
 }
 
-/// Keeps a statement that the server prepared. Call `make_room` before
+/// Keeps a statement that the server prepared. Call `remove_oldest_entry` before
 /// the prepare, so the cache never holds more than its limit.
 ///
 /// ## Parameters
@@ -140,32 +144,35 @@ pub fn remove_oldest_entry(
 ) -> StatementCache(text) {
   let full = size(cache.entries) >= cache.limit
   case full, to_list(cache.entries) {
-    True, [first, ..others] -> forget(cache, least_recent(first, others))
+    True, [first, ..others] -> {
+      let #(sql, entry) = fold(others, first, get_older_entry)
+      forget(cache, cached(sql, entry))
+    }
     _, _ -> cache
   }
 }
 
-/// Removes the statement of `sql`, and puts its name in the names to
-/// close. A statement that is not in the cache changes nothing.
+/// Removes a statement selected by the connection and queues its name
+/// for Close. The connection serializes requests, so no other statement
+/// can replace this entry before the request finishes.
 ///
 /// ## Parameters
 ///
-/// - `cache`: the cache
-/// - `sql`: the SQL of the statement
+/// - `cache`: the cache of the current session
+/// - `statement`: the entry just selected, inserted or evicted
 ///
 /// ## Returns
 ///
 /// The cache without the statement.
-pub fn forget(cache: StatementCache(text), sql: text) -> StatementCache(text) {
-  case get(cache.entries, sql) {
-    Ok(entry) ->
-      StatementCache(
-        ..cache,
-        entries: delete(cache.entries, sql),
-        stale: append(cache.stale, [entry.name]),
-      )
-    Error(Nil) -> cache
-  }
+pub fn forget(
+  cache: StatementCache(text),
+  statement: CachedStatement(text),
+) -> StatementCache(text) {
+  StatementCache(
+    ..cache,
+    entries: delete(cache.entries, statement.sql),
+    stale: append(cache.stale, [statement.name]),
+  )
 }
 
 /// Takes every name to close on the server, oldest first.
@@ -196,16 +203,8 @@ fn touch(
   )
 }
 
-fn cached(entry: Entry(text)) -> CachedStatement(text) {
-  CachedStatement(name: entry.name, description: entry.description)
-}
-
-fn least_recent(
-  first: #(text, Entry(text)),
-  others: List(#(text, Entry(text))),
-) -> text {
-  let #(sql, _entry) = fold(others, first, get_older_entry)
-  sql
+fn cached(sql: text, entry: Entry(text)) -> CachedStatement(text) {
+  CachedStatement(sql:, name: entry.name, description: entry.description)
 }
 
 fn get_older_entry(
