@@ -20,7 +20,7 @@ import dream_postgres/error.{
   SetupProcessExited, SqlStatementFailed, StatementChangedDuringRun, TlsAlert,
   TooManyRows, UndecodableLoginMessage, UndecodableServerMessage,
   UnexpectedCatalogAnswer, UnexpectedLoginMessage, UnexpectedNull,
-  UnexpectedServerMessage, postgres_error_to_dream_error, report_to_server_error,
+  UnexpectedServerMessage,
 }
 import dream_postgres/internal/driver/catalog.{LoadFailed}
 import dream_postgres/internal/driver/catalog_table
@@ -86,6 +86,8 @@ import fixtures/driver_errors.{
 }
 import fixtures/driver_outcomes.{insert_outcome}
 import fixtures/executor_sessions.{choose_version, start, stop}
+import fixtures/postgres_failure.{run_refused_query}
+import fixtures/reported_errors.{duplicate_error, shutdown_error}
 import fixtures/server_reports.{administrator_shutdown, unique_violation}
 import fixtures/server_versions.{group_name}
 import gleam/dynamic.{string}
@@ -319,7 +321,7 @@ pub fn tests() -> TestSuite {
             |> be_ok()
             |> be_equal(#(
               Error(
-                postgres_error_to_dream_error(PostgresError(
+                run_refused_query(PostgresError(
                   query_name: None,
                   sql: Some("INSERT INTO executor_mismatch VALUES ($1)"),
                   reason: ParameterTypeMismatch(
@@ -370,7 +372,7 @@ pub fn tests() -> TestSuite {
             |> be_ok()
             |> be_equal(#(
               Error(
-                postgres_error_to_dream_error(PostgresError(
+                run_refused_query(PostgresError(
                   query_name: None,
                   sql: Some(
                     "INSERT INTO executor_returning VALUES (5) RETURNING id",
@@ -596,7 +598,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(Server(report_to_server_error(report)))
+        |> be_equal(Server(shutdown_error()))
         |> or_fail_with("Expected the report as a Server reason")
       }),
       unit.it(
@@ -615,7 +617,7 @@ pub fn mapping_tests() -> TestSuite {
           actual_value
           |> be_equal(SqlStatementFailed(
             statements_run: 1,
-            server_error: report_to_server_error(report),
+            server_error: shutdown_error(),
           ))
           |> or_fail_with(
             "Expected SqlStatementFailed after 1 statement with the report",
@@ -634,7 +636,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(Server(report_to_server_error(report)))
+        |> be_equal(Server(shutdown_error()))
         |> or_fail_with("Expected the report of the end as a Server reason")
       }),
       unit.it(
@@ -974,7 +976,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(Server(report_to_server_error(administrator_shutdown())))
+        |> be_equal(Server(shutdown_error()))
         |> or_fail_with("Expected the report as a Server reason")
       }),
       unit.it("a refused statement keeps every field of its report", fn() {
@@ -986,7 +988,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(Server(report_to_server_error(unique_violation("ERROR"))))
+        |> be_equal(Server(duplicate_error(error.ErrorSeverity)))
         |> or_fail_with("Expected every field of the report, field 90 too")
       }),
     ]),
@@ -1103,11 +1105,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(
-          runner.RunFailed(
-            Server(report_to_server_error(administrator_shutdown())),
-          ),
-        )
+        |> be_equal(runner.RunFailed(Server(shutdown_error())))
         |> or_fail_with("Expected RunFailed with the report as a Server reason")
       }),
       unit.it("a COPY statement is RunFailed", fn() {
@@ -1177,7 +1175,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(Server(report_to_server_error(administrator_shutdown())))
+        |> be_equal(Server(shutdown_error()))
         |> or_fail_with("Expected the report as a Server reason")
       }),
       unit.it(
@@ -1251,7 +1249,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(Server(report_to_server_error(administrator_shutdown())))
+        |> be_equal(Server(shutdown_error()))
         |> or_fail_with("Expected the report as a Server reason")
       }),
     ]),
@@ -1277,7 +1275,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(Server(report_to_server_error(administrator_shutdown())))
+        |> be_equal(Server(shutdown_error()))
         |> or_fail_with("Expected the report as a Server reason")
       }),
     ]),
@@ -2402,7 +2400,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(Server(report_to_server_error(administrator_shutdown())))
+        |> be_equal(Server(shutdown_error()))
         |> or_fail_with("Expected the report as a Server reason")
       }),
       unit.it("LoadFailed(FixedStatementAnswerUnexpected) maps", fn() {
@@ -3045,9 +3043,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(
-          error.LoginRefused(report_to_server_error(administrator_shutdown())),
-        )
+        |> be_equal(error.LoginRefused(shutdown_error()))
         |> or_fail_with(
           "Expected LoginRefused(server_error_from_report(report()))",
         )

@@ -8,7 +8,7 @@ import fixtures/document_links.{
   type DocumentLinks, type RelativeLink, heading_anchor,
 }
 import gleam/list.{contains, filter, filter_map, map, reverse, try_map}
-import gleam/option.{None, Some}
+import gleam/option.{None, Some, then}
 import gleam/string.{concat, inspect, split, starts_with}
 import simplifile.{read}
 
@@ -92,7 +92,7 @@ fn anchors_of(content: String) -> List(String) {
 }
 
 fn get_missing_anchor(content: String, link: RelativeLink) {
-  use anchor <- option.then(link.anchor)
+  use anchor <- then(link.anchor)
   case contains(anchors_of(content), anchor) {
     True -> None
     False -> Some(link)

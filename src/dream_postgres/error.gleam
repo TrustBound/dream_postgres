@@ -35,7 +35,6 @@ import dream_errors.{
   type Error, Conflict, Failed, Invalid, NotFound, Retry, Timeout, Unavailable,
   get_cause, get_kind_name, get_message,
 }
-import dream_postgres/internal/driver/message.{type ServerReport, ServerReport}
 import dream_postgres/internal/error/messages.{
   format_column_text, format_statement_ran_text, format_statements_run_text,
   format_timeout_message,
@@ -64,7 +63,7 @@ import dream_postgres/sql_state.{
   SystemErrorClass, TransactionRollbackClass, TriggeredActionExceptionClass,
   TriggeredDataChangeViolationClass, UniqueViolation, UnlistedClass,
   WarningClass, WithCheckOptionViolationClass, XqueryErrorClass,
-  get_sql_state_class, parse_sql_state, sql_state_to_string,
+  get_sql_state_class, sql_state_to_string,
 }
 import gleam/int.{to_string}
 import gleam/json.{type DecodeError}
@@ -798,69 +797,6 @@ pub type LostReason {
   OsError(error: Posix)
   /// The server read nothing within the send timeout of the connection.
   SendTimedOut
-}
-
-/// The server error of a server report.
-@internal
-pub fn report_to_server_error(report: ServerReport(String)) -> ServerError {
-  let ServerReport(
-    severity:,
-    localized_severity:,
-    code:,
-    message:,
-    detail:,
-    hint:,
-    position:,
-    internal_position:,
-    internal_query:,
-    context:,
-    schema:,
-    table:,
-    column:,
-    data_type:,
-    constraint:,
-    file:,
-    line:,
-    routine:,
-    other_fields:,
-  ) = report
-  ServerError(
-    severity: parse_severity(severity),
-    sql_state: parse_sql_state(code),
-    message:,
-    detail:,
-    hint:,
-    position:,
-    internal_position:,
-    internal_query:,
-    context:,
-    schema:,
-    table:,
-    column:,
-    data_type:,
-    constraint:,
-    file:,
-    line:,
-    routine:,
-    localized_severity:,
-    other_fields:,
-  )
-}
-
-/// The severity of the `V` field of a report.
-@internal
-pub fn parse_severity(name: String) -> Severity {
-  case name {
-    "ERROR" -> ErrorSeverity
-    "FATAL" -> FatalSeverity
-    "PANIC" -> PanicSeverity
-    "WARNING" -> WarningSeverity
-    "NOTICE" -> NoticeSeverity
-    "DEBUG" -> DebugSeverity
-    "INFO" -> InfoSeverity
-    "LOG" -> LogSeverity
-    other -> UnlistedSeverity(other)
-  }
 }
 
 /// Gets the error report that PostgreSQL sent for a failure.

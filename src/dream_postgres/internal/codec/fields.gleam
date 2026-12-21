@@ -2,7 +2,7 @@
 
 import dream_postgres/codec.{type Field, field_to_hidden}
 import dream_postgres/internal/query/definition.{type Value}
-import gleam/list
+import gleam/list.{map}
 
 /// The fields of a value, as the hidden values that hidden code writes,
 /// for the modules of this package.
@@ -12,5 +12,5 @@ pub fn serialize_hidden_fields(
 ) -> List(Value) {
   value
   |> to_fields
-  |> list.map(field_to_hidden)
+  |> map(field_to_hidden)
 }

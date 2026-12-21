@@ -10,8 +10,8 @@ import dream_postgres/codec.{int, text}
 import dream_postgres/config
 import dream_postgres/error.{
   InterceptorFailed, NoRows, PostgresError, get_server_error,
-  report_to_server_error,
 }
+
 import dream_postgres/pool.{
   add_connection_interceptor, run_with_connection, start_pool, stop_pool,
 }
@@ -34,8 +34,8 @@ import dream_test/unit
 import dream_test/unit_context.{before_all, describe, group, it}
 import fixtures/client_statements.{divide_by_zero, ids, insert, setting}
 import fixtures/interceptors.{refuse_rollback}
+import fixtures/reported_errors.{division_error}
 import fixtures/server_pools.{choose_version, start, stop}
-import fixtures/server_reports.{division_by_zero}
 import fixtures/server_versions.{group_name}
 import fixtures/transfer_error.{
   DatabaseFailed, NotEnough, RollbackFailed, require_more_than,
@@ -1124,10 +1124,7 @@ pub fn unit_tests() -> TestSuite {
         fn() {
           // Act
           let actual_value =
-            handle_commit_answer(
-              ["ROLLBACK"],
-              Some(report_to_server_error(division_by_zero())),
-            )
+            handle_commit_answer(["ROLLBACK"], Some(division_error()))
 
           // Assert
           actual_value

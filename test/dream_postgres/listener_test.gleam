@@ -6,8 +6,9 @@ import dream_postgres/error.{
   InvalidPort, ListenerInitFailed, ListenerProcessExited, ListenerStartFailed,
   ListenerStartTimedOut, ListenerStopped, QueryTimeout, RequestNotWritable,
   Server, UnexpectedListenAnswer, ZeroByteInString, format_error,
-  report_to_server_error,
 }
+import fixtures/reported_errors.{shutdown_error}
+
 import dream_postgres/internal/driver/connection/event as connection_event
 import dream_postgres/internal/driver/connection/outcome.{Notification}
 import dream_postgres/internal/driver/listener
@@ -497,7 +498,7 @@ fn listen_failure_tests() {
 
       // Assert
       actual_value
-      |> be_equal(Server(report_to_server_error(report)))
+      |> be_equal(Server(shutdown_error()))
       |> or_fail_with("Expected the report as a Server reason")
     }),
     unit.it("an unexpected answer is UnexpectedListenAnswer", fn() {

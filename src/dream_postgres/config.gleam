@@ -11,8 +11,9 @@ import dream_postgres/error.{
   InvalidCheckoutTimeout, InvalidConfig, InvalidConnectTimeout,
   InvalidHealthCheckInterval, InvalidQueryTimeout, InvalidReconnectDelays,
   InvalidReturnRollbackTimeout, InvalidSetupTimeout, InvalidStatementCacheLimit,
-  parse_severity,
 }
+import dream_postgres/internal/error/report.{parse_severity}
+
 import dream_postgres/interceptor.{type Interceptor}
 import dream_postgres/internal/driver/connection/backoff.{
   type BackoffStep, Backoff,

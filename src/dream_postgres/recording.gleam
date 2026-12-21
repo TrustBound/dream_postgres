@@ -44,9 +44,10 @@ import dream_postgres/error.{
   TooManyRows, UndecodableServerMessage, UnexpectedCommitAnswer,
   UnexpectedIdleMessage, UnexpectedListenAnswer, UnexpectedNull,
   UnexpectedServerMessage, UnknownType, UnlistedSeverity, UnreadableCatalog,
-  ValueOutOfRange, WarningSeverity, report_to_server_error,
+  ValueOutOfRange, WarningSeverity,
 }
 import dream_postgres/internal/driver/message.{ServerReport}
+import dream_postgres/internal/error/report.{report_to_server_error}
 import dream_postgres/raw.{
   type Cell, type ColumnDescription, type CommandResult,
   type StatementDescription, type TypeDescription, type TypeKind, Array, Base,

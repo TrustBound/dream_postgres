@@ -1,11 +1,12 @@
 //// Failures of the package, with a reason, for the tests of the mapping to
 //// Dream errors.
 
-import dream_errors.{type Error}
-import dream_postgres/error.{
-  type PostgresError, type Reason, PostgresError, postgres_error_to_dream_error,
-}
-import gleam/option.{None, Some}
+import dream_errors.{type Error, Failed, map_cause}
+import dream_postgres/error.{type PostgresError, type Reason, PostgresError}
+import dream_postgres/pool.{add_connection_interceptor, stop_pool}
+import dream_postgres/query.{type Query, affected, named, query}
+import fixtures/no_database
+import gleam/option.{type Option, None, Some, unwrap}
 
 /// The failure of the unnamed query `select 1` for `reason`.
 ///
@@ -29,6 +30,34 @@ pub fn with_reason(reason: Reason) -> PostgresError {
 /// // -> Unavailable("the pool is stopped", PostgresError(None, None, PoolStopped))
 /// ```
 pub fn without_query(reason: Reason) -> Error(PostgresError) {
-  PostgresError(query_name: None, sql: None, reason:)
-  |> postgres_error_to_dream_error
+  let failure = PostgresError(query_name: None, sql: None, reason:)
+  run_refused_query(failure)
+  |> map_cause(fn(mapped) { PostgresError(..mapped, sql: None) })
+}
+
+/// Return the shared error as an application receives it. A public
+/// connection interceptor refuses the command with the given reason.
+/// The normal query path assigns its name, SQL and Dream Errors kind.
+pub fn run_refused_query(failure: PostgresError) -> Error(PostgresError) {
+  let command = query(unwrap(failure.sql, "select 1"))
+  let pool = no_database.connection()
+  let result =
+    affected(
+      with_query_name(command, failure.query_name),
+      add_connection_interceptor(pool, using: fn(_request, _next) {
+        Error(failure.reason)
+      }),
+    )
+  stop_pool(pool)
+  case result {
+    Error(rejected) -> rejected
+    Ok(_) -> Failed("The query ran despite the refusal interceptor", failure)
+  }
+}
+
+fn with_query_name(command: Query, name: Option(String)) -> Query {
+  case name {
+    None -> command
+    Some(label) -> named(command, label)
+  }
 }

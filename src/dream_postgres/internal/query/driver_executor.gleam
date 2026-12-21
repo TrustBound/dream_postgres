@@ -30,7 +30,7 @@ import dream_postgres/error.{
   UndecodableLoginMessage, UndecodableServerMessage, UnexpectedCatalogAnswer,
   UnexpectedListenAnswer, UnexpectedLoginMessage, UnknownAuthenticationRequest,
   UnknownFormatCode, UnknownMessageType, UnknownTransactionStatus, UnknownType,
-  UnreadableCatalog, ZeroByteInString, report_to_server_error,
+  UnreadableCatalog, ZeroByteInString,
 }
 import dream_postgres/internal/driver/catalog.{type Catalog, type CatalogError}
 import dream_postgres/internal/driver/catalog_table.{type RowError}
@@ -99,6 +99,7 @@ import dream_postgres/internal/driver/transport.{
   ConnectionReset, DnsLookupFailed, HostNameMismatch, OtherTlsFailure,
   SendFailed, ServerRefusedTls, SocketClosed,
 }
+import dream_postgres/internal/error/report.{report_to_server_error}
 import dream_postgres/internal/query/query_end.{
   get_from_deadline, get_next_call_deadline,
 }

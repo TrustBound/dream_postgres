@@ -3,9 +3,7 @@
 //// the server.
 
 import dream_errors.{type Error, Failed, get_cause}
-import dream_postgres/error.{
-  type PostgresError, format_error, postgres_error_to_dream_error,
-}
+import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/transaction.{run_transaction, transaction}
 import dream_test/types.{
@@ -14,6 +12,7 @@ import dream_test/types.{
 import fixtures/server_pools.{type ServerPools, chosen}
 import gleam/option.{Some}
 import gleam/result
+import gleam/string.{inspect}
 
 /// Why the transaction ended.
 type Ending(a) {
@@ -87,10 +86,9 @@ fn run_with_pool(pools: ServerPools, work: fn(Connection) -> a) {
 fn handle_rollback(ended: Result(Nil, Error(Ending(a)))) {
   case result.map_error(ended, get_cause) {
     Error(WorkDone(value:)) -> MatchOk(value)
-    Error(DatabaseFailed(error: failure)) ->
-      not_run(format_error(postgres_error_to_dream_error(failure)))
+    Error(DatabaseFailed(error: failure)) -> not_run(inspect(failure))
     Error(RollbackFailed(rollback_error:, ..)) ->
-      not_run(format_error(postgres_error_to_dream_error(rollback_error)))
+      not_run(inspect(rollback_error))
     Ok(Nil) -> not_run("the transaction committed")
   }
 }

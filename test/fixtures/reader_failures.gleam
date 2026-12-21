@@ -2,11 +2,9 @@
 //// examples of the readers.
 
 import dream_errors.{type Error}
-import dream_postgres/error.{
-  type PostgresError, Server, ServerError, postgres_error_to_dream_error,
-}
+import dream_postgres/error.{type PostgresError, Server, ServerError}
 import dream_postgres/sql_state.{NotNullViolation, UniqueViolation}
-import fixtures/postgres_failure.{with_reason}
+import fixtures/postgres_failure.{run_refused_query, with_reason}
 import fixtures/server_error.{with_sql_state}
 import gleam/option.{None, Some}
 
@@ -15,7 +13,7 @@ pub fn unique_email_failure() -> Error(PostgresError) {
   with_sql_state(UniqueViolation, Some("users_email_key"))
   |> Server
   |> with_reason
-  |> postgres_error_to_dream_error
+  |> run_refused_query
 }
 
 /// The failure of an insert with no value for the column `email` of the
@@ -28,5 +26,5 @@ pub fn missing_column_failure() -> Error(PostgresError) {
   )
   |> Server
   |> with_reason
-  |> postgres_error_to_dream_error
+  |> run_refused_query
 }

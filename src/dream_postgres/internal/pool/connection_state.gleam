@@ -7,7 +7,7 @@
 import dream_errors.{type Error, map_cause}
 import dream_postgres/error.{
   type PostgresError, type Reason, type ServerError, InterceptorFailed,
-  PoolStopped, postgres_error_to_dream_error, report_to_server_error,
+  PoolStopped, postgres_error_to_dream_error,
 }
 import dream_postgres/interceptor.{
   type Answer, type Interceptor, type Outcome, type Request, CopyFromAnswer,
@@ -29,6 +29,7 @@ import dream_postgres/internal/driver/pool/pool_failure.{
 }
 import dream_postgres/internal/driver/pool/pool_message.{type Pool}
 import dream_postgres/internal/error/failure.{failure}
+import dream_postgres/internal/error/report.{report_to_server_error}
 import dream_postgres/internal/query/driver_executor.{
   type Endpoint, Endpoint, create_checkout_error_reason,
   create_connection_state_error_reason, create_simple_query_error_reason,

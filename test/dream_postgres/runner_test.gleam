@@ -6,8 +6,9 @@ import dream_postgres/codec.{codec_to_hidden, int}
 import dream_postgres/error.{
   ColumnCountMismatch, DecodeFailed, NoRows, ParameterCountMismatch,
   PostgresError, QueryTimeout, StatementChangedDuringRun, TooManyRows,
-  postgres_error_to_dream_error,
 }
+import fixtures/postgres_failure.{run_refused_query}
+
 import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
 import dream_postgres/internal/query/definition.{named, parameter}
 import dream_postgres/internal/query/runner.{
@@ -197,7 +198,7 @@ pub fn tests() -> TestSuite {
       |> should
       |> be_error()
       |> be_equal(
-        postgres_error_to_dream_error(PostgresError(
+        run_refused_query(PostgresError(
           query_name: None,
           sql: Some(posts.sql()),
           reason: TooManyRows(2),
@@ -274,7 +275,7 @@ pub fn tests() -> TestSuite {
       |> should
       |> be_error()
       |> be_equal(
-        postgres_error_to_dream_error(PostgresError(
+        run_refused_query(PostgresError(
           query_name: None,
           sql: Some(posts.sql()),
           reason: QueryTimeout(stopped_on_server: True),
@@ -304,7 +305,7 @@ pub fn tests() -> TestSuite {
       |> should
       |> be_error()
       |> be_equal(
-        postgres_error_to_dream_error(PostgresError(
+        run_refused_query(PostgresError(
           query_name: None,
           sql: Some("SELECT 1"),
           reason: QueryTimeout(stopped_on_server: True),
@@ -328,7 +329,7 @@ pub fn tests() -> TestSuite {
       |> should
       |> be_error()
       |> be_equal(
-        postgres_error_to_dream_error(PostgresError(
+        run_refused_query(PostgresError(
           query_name: None,
           sql: Some(posts.sql()),
           reason: ParameterCountMismatch(expected: 1, got: 0),
@@ -354,7 +355,7 @@ pub fn tests() -> TestSuite {
       |> should
       |> be_error()
       |> be_equal(
-        postgres_error_to_dream_error(PostgresError(
+        run_refused_query(PostgresError(
           query_name: None,
           sql: Some(posts.sql()),
           reason: ColumnCountMismatch(expected: 1, got: 2),
@@ -379,7 +380,7 @@ pub fn tests() -> TestSuite {
       |> should
       |> be_error()
       |> be_equal(
-        postgres_error_to_dream_error(PostgresError(
+        run_refused_query(PostgresError(
           query_name: None,
           sql: Some(posts.sql()),
           reason: QueryTimeout(stopped_on_server: True),
@@ -434,7 +435,7 @@ pub fn tests() -> TestSuite {
       |> should
       |> be_error()
       |> be_equal(
-        postgres_error_to_dream_error(PostgresError(
+        run_refused_query(PostgresError(
           query_name: None,
           sql: Some(posts.sql()),
           reason: StatementChangedDuringRun,
@@ -458,7 +459,7 @@ pub fn tests() -> TestSuite {
       |> should
       |> be_error()
       |> be_equal(
-        postgres_error_to_dream_error(PostgresError(
+        run_refused_query(PostgresError(
           query_name: None,
           sql: Some(posts.sql()),
           reason: DecodeFailed(
