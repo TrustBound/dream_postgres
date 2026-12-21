@@ -30,7 +30,7 @@ import fixtures/pool_faults.{read_lost_command, read_lost_statement}
 import fixtures/reconnect.{read_prepared, read_restart}
 import fixtures/session_faults.{
   read_bind_loss, read_catalog_exit, read_closed, read_idle_setting,
-  read_keyless, read_start_loss, read_unnamed_error,
+  read_keyless, read_prepare_loss, read_start_loss, read_unnamed_error,
 }
 import gleam/int.{to_string}
 import gleam/list.{map}
@@ -277,6 +277,16 @@ fn cache_tests() {
       "stores no statement in unnamed mode",
       fn() { read_cache(port, False) },
       [],
+    ),
+    observation(
+      "loses a named prepare after sending the full request",
+      fn() { read_prepare_loss(CacheStatements(32)) },
+      ConnectionLost(ClosedByServer),
+    ),
+    observation(
+      "loses an unnamed prepare after sending the full request",
+      fn() { read_prepare_loss(NoStatementCache) },
+      ConnectionLost(ClosedByServer),
     ),
     observation(
       "a closed connection loses a named prepare",

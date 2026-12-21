@@ -194,6 +194,12 @@ answer({describe_bytes, Sql, Reply}, [{$P, Parse}, {$D, _}, {$S, _}], _Listen) -
     end;
 answer({copy_reply, Reply}, [{$P, _}, {$B, _}, {$E, _}, {$S, _}], _Listen) ->
     {ok, Reply};
+answer({close_prepare, Named}, [{$P, Parse}, {$D, Describe}, {$S, <<>>}], _Listen) ->
+    [Name, _] = binary:split(Parse, <<0>>),
+    case {Name =/= <<>>, Describe} of
+        {Named, <<$S, Name:(byte_size(Name))/binary, 0>>} -> {ok, close};
+        _ -> {error, unexpected_statement_name}
+    end;
 answer(close_portal, [{$P, _}, {$B, _}, {$D, _}, {$E, _}, {$S, _}], _Listen) ->
     {ok, close};
 answer({check_health, Reply}, [{$Q, <<"SELECT 1", 0>>}], _Listen) ->

@@ -17,14 +17,14 @@ import dream_postgres/sql_state.{sql_state_to_string}
 import dream_postgres/table.{table}
 import driver/fake_server.{Answer, start_fake_server}
 import driver/proxy.{
-  close_client, freeze, inject, next_kept, start_proxy, stop_proxy,
+  ClosePrepare, close_client, freeze, inject, next_kept, start_proxy, stop_proxy,
 }
 import driver/server_connection.{caller_answer, start_caller}
 import driver/servers.{first_driver_server}
 import fixtures/column_description.{new}
 import fixtures/pool_faults.{run_observed_session}
 import fixtures/protocol_peer.{frame}
-import fixtures/query_peer.{encode_description}
+import fixtures/query_peer.{encode_description, run_with_cache}
 import fixtures/server_pools.{config}
 import gleam/erlang/process.{type Pid, sleep}
 import gleam/int.{parse, to_string}
@@ -45,6 +45,19 @@ pub fn read_closed(port, mode) {
     })
   stop_proxy(proxy)
   result
+}
+
+/// Close only after the client has sent the entire Prepare request.
+/// The read must fail with the peer closure, even without a named cache.
+pub fn read_prepare_loss(mode) {
+  use result <- try(
+    run_with_cache(mode, [ClosePrepare(mode != NoStatementCache)], one(
+      query("SELECT 42::int4"),
+      single(int),
+      _,
+    )),
+  )
+  read_fault(result)
 }
 
 /// A server can omit BackendKeyData. No other session may be cancelled.

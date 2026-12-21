@@ -14,6 +14,8 @@ pub type CopyWatch
 pub type Exchange {
   /// Parse, describe the statement and sync, possibly after closing a statement.
   Prepare(BitArray)
+  /// Close after receiving the complete Parse, Describe and Sync batch.
+  ClosePrepare(named: Bool)
   /// Bind a portal, execute and sync.
   Execute(BitArray)
   /// One simple query.
