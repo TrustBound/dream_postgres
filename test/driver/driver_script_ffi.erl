@@ -1,5 +1,5 @@
 -module(driver_script_ffi).
--export([respond/3]).
+-export([respond/3, watch/0, read_copy/1]).
 
 %% Script the PostgreSQL peer of one authenticated client. Read through
 %% Sync, regardless of TCP segmentation. SQL may include sensitive data,
@@ -10,7 +10,7 @@ respond(_Client, _Listen, []) -> ok;
 respond(Client, Listen, [Step | Rest]) ->
     maybe
         {ok, Frames} ?= receive_batch(Client, []),
-        {ok, Bytes} ?= answer(Step, Frames, Listen),
+        {ok, Bytes} ?= exchange(Step, Frames, Client, Listen),
         ok ?= gen_tcp:send(Client, Bytes),
         respond(Client, Listen, Rest)
     else
@@ -35,6 +35,34 @@ continue_batch(Tag, _Client, Frames) when Tag =:= $S; Tag =:= $Q ->
     {ok, lists:reverse(Frames)};
 continue_batch(_Tag, Client, Frames) ->
     receive_batch(Client, Frames).
+
+watch() -> {self(), make_ref()}.
+
+read_copy({_Owner, Reference}) ->
+    receive
+        {Reference, Bytes} -> {ok, Bytes}
+    after ?WAIT -> {error, <<"No COPY response">>}
+    end.
+
+exchange({export, {Owner, Ref}, Reply},
+         [{$P, <<0, Query/binary>>}, {$B, _}, {$E, _}, {$S, _}], _Client, _Listen) ->
+    [Sql, _Types] = binary:split(Query, <<0>>),
+    Owner ! {Ref, Sql},
+    {ok, Reply};
+exchange({import, Watch, Ready, Reply},
+         [{$P, _}, {$B, _}, {$E, _}, {$S, _}], Client, _Listen) ->
+    maybe
+        ok ?= gen_tcp:send(Client, Ready),
+        {ok, Chunks} ?= receive_batch(Client, []),
+        finish_copy(Watch, lists:reverse(Chunks), Reply)
+    end;
+exchange(Step, Frames, _Client, Listen) ->
+    answer(Step, Frames, Listen).
+
+finish_copy({Owner, Ref}, [{$S, <<>>}, {$c, <<>>} | Chunks], Reply) ->
+    Owner ! {Ref, iolist_to_binary([Data || {$d, Data} <- lists:reverse(Chunks)])},
+    {ok, Reply};
+finish_copy(_Watch, _Frames, _Reply) -> {error, incomplete_copy}.
 
 answer({prepare, Reply}, [{$C, _} | Frames], Listen) ->
     maybe

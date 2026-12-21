@@ -4,6 +4,9 @@
 //// place of the server, stops listening, sends the client bytes as if
 //// the server sent them, or keeps the client's bytes from the server.
 
+/// An observer of the next COPY through the proxy.
+pub type CopyWatch
+
 /// One request and response on an authenticated connection.
 pub type Exchange {
   /// Parse, describe the statement and sync, possibly after closing a statement.
@@ -14,6 +17,10 @@ pub type Exchange {
   Bind(BitArray, BitArray)
   /// Wait for the separate CancelRequest before returning an error.
   Cancel(Int, BitArray)
+  /// Verify Parse, Bind, Execute and Sync and return the COPY TO rows.
+  Export(CopyWatch, BitArray)
+  /// Read COPY FROM data until CopyDone and a second Sync.
+  Import(CopyWatch, BitArray, BitArray)
 }
 
 /// A pending sequence of requests.
@@ -98,3 +105,11 @@ pub fn start_script(proxy: Proxy, steps: List(Exchange)) -> Script
 /// Require that every request arrived as expected.
 @external(erlang, "driver_proxy_ffi", "finish_script")
 pub fn finish_script(script: Script) -> Result(Nil, String)
+
+/// Capture COPY SQL or data in the process that starts the script.
+@external(erlang, "driver_script_ffi", "watch")
+pub fn watch_copy() -> CopyWatch
+
+/// Wait for the proxy to report the SQL or CopyData.
+@external(erlang, "driver_script_ffi", "read_copy")
+pub fn read_copy(watch: CopyWatch) -> Result(BitArray, String)
