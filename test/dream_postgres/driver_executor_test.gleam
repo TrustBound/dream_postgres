@@ -2,7 +2,10 @@
 //// Each test that writes rows has its own session and temporary table.
 
 import dream_postgres/codec.{array, int, nullable, numeric, text}
-import dream_postgres/config.{TimeoutAfter, set_pool_size, set_query_timeout}
+import dream_postgres/config.{
+  TimeoutAfter, host, password, set_health_check_interval, set_pool_size,
+  set_query_timeout, user,
+}
 import dream_postgres/error.{
   AuthenticationCleartextPassword, AuthenticationGss, AuthenticationGssContinue,
   AuthenticationKerberosV5, AuthenticationMd5Password, AuthenticationOk,
@@ -15,31 +18,33 @@ import dream_postgres/error.{
   ChannelBindingOfferedWithoutTls, ChannelBindingRequiresTls, CloseComplete,
   ClosedByServer, ColumnCountMismatch, ColumnTypeMismatch, CommandComplete,
   ConnectionBroke, ConnectionRefused, CopyBothResponse, CopyData, CopyDone,
-  CopyInResponse, CopyNotRunning, CopyOutResponse, CopyQueryHasParameters,
-  CopyStatementRefused, CopyingIn, DataRow, EmptyQueryResponse, ErrorResponse,
-  ErrorSeverity, FunctionCallResponse, HostNotFound, InvalidConfig,
-  InvalidIterationCount, InvalidMessageBody, InvalidMessageLength,
-  InvalidPoolSize, InvalidReportNumber, InvalidSalt, InvalidSecretKeyLength,
-  InvalidServerFinalMessage, InvalidServerFirstMessage, InvalidUtf8,
-  MandatoryExtension, MissingReportField, NegotiateProtocolVersion, NoConnection,
-  NoData, NotificationResponse, OsError, OsRefused, ParameterDescription,
-  ParameterStatus, ParameterTypeMismatch, ParseComplete, PasswordRequired,
-  PasswordTooLong, PoolHasNoDatabase, PoolInitFailed, PoolProcessExited,
-  PoolStartFailed, PoolStartTimedOut, PortalSuspended, PostgresError,
-  QueryTimeout, ReadingCopyOut, ReadingExecuteRows, ReadingSqlRows,
-  ReadyForQuery, RequestNotWritable, Reset, RowDescription, ScramFailed, Server,
-  ServerHasNoTls, ServerNonceMismatch, ServerNonceTooLong, ServerReportedError,
-  ServerSignatureMismatch, SetupProcessExited, SqlStatementFailed,
-  StatementChangedDuringRun, TlsAlert, TooManyRows, UndecodableLoginMessage,
-  UndecodableServerMessage, UnexpectedCatalogAnswer, UnexpectedLoginMessage,
-  UnexpectedNull, UnexpectedServerMessage, UnknownAuthenticationRequest,
-  UnknownFormatCode, UnknownTransactionStatus, UnsupportedProtocolVersion,
+  CopyInResponse, CopyNotRunning, CopyNotStarted, CopyOutResponse,
+  CopyQueryHasParameters, CopyStatementRefused, CopyingIn, DataRow,
+  EmptyQueryResponse, EmptyUser, ErrorResponse, ErrorSeverity,
+  FunctionCallResponse, HostNotFound, InvalidConfig, InvalidHealthCheckInterval,
+  InvalidHost, InvalidIterationCount, InvalidMessageBody, InvalidMessageLength,
+  InvalidPoolSize, InvalidPort, InvalidReportNumber, InvalidSalt,
+  InvalidSecretKeyLength, InvalidServerFinalMessage, InvalidServerFirstMessage,
+  InvalidUtf8, MandatoryExtension, MissingReportField, NegotiateProtocolVersion,
+  NoConnection, NoData, NotificationResponse, OsError, OsRefused,
+  ParameterDescription, ParameterStatus, ParameterTypeMismatch, ParseComplete,
+  PasswordRequired, PasswordTooLong, PoolHasNoDatabase, PoolInitFailed,
+  PoolProcessExited, PoolStartFailed, PoolStartTimedOut, PortalSuspended,
+  PostgresError, QueryTimeout, ReadingCopyOut, ReadingExecuteRows,
+  ReadingSqlRows, ReadyForQuery, RequestNotWritable, Reset, RowDescription,
+  ScramFailed, Server, ServerHasNoTls, ServerNonceMismatch, ServerNonceTooLong,
+  ServerReportedError, ServerSignatureMismatch, SetupProcessExited,
+  SqlStatementFailed, StatementChangedDuringRun, TlsAlert, TooManyRows,
+  UndecodableLoginMessage, UndecodableServerMessage, UnexpectedCatalogAnswer,
+  UnexpectedLoginMessage, UnexpectedNull, UnexpectedServerMessage,
+  UnknownAuthenticationRequest, UnknownFormatCode, UnknownMessageType,
+  UnknownTransactionStatus, UnsupportedProtocolVersion, ZeroByteInPassword,
 }
 import dream_postgres/internal/driver/catalog.{LoadFailed}
 import dream_postgres/internal/driver/catalog_table
 import dream_postgres/internal/driver/channel_binding
 import dream_postgres/internal/driver/connection/event.{
-  LoginRequiresTls, LoginSocketFailed, ProtocolViolation, ServerEndedConnection,
+  LoginRequiresTls, ProtocolViolation, ServerEndedConnection,
   ServerStoppedReading, SetupExited, SocketFailed, TransportRefused,
 } as connection_event
 import dream_postgres/internal/driver/connection/outcome as connection_outcome
@@ -64,9 +69,8 @@ import dream_postgres/internal/driver/pool/pool_failure.{
   HoldDeadlinePassed, NoDatabase, PoolProcessStartFailed,
 }
 import dream_postgres/internal/driver/transport.{
-  BytesBeforeTls, ConnectRefused, ConnectUnlisted, ConnectionReset,
-  DnsLookupFailed, HostNameMismatch, OtherTlsFailure, SendFailed,
-  ServerRefusedTls, SocketClosed,
+  ConnectRefused, ConnectUnlisted, ConnectionReset, OtherTlsFailure, SendFailed,
+  SocketClosed,
 }
 import dream_postgres/internal/query/query_end.{
   EndsAt, NoEnd, get_next_call_deadline, monotonic_milliseconds,
@@ -86,13 +90,18 @@ import dream_test/matchers.{
 import dream_test/suite.{type TestSuite}
 import dream_test/unit
 import dream_test/unit_context.{before_all, describe, group, it}
+import driver/fake_server.{
+  Answer, Reset as ResetPeer, Tls, start_closing_server, start_fake_server,
+}
 import fixtures/postgres_failure.{run_refused_query}
 import fixtures/protocol_peer.{
-  challenge_failure, close_failure, config_failure, copy_failure, copy_reply,
-  duplicate_reply, execute_failure, final_failure, frame, insert_reply,
-  invalid_query, invalid_sql, login_failure, long_password, missing_password,
-  portal_failure, prepare_failure, read_notice, refusal, shutdown_reply,
-  sql_failure, write_failure,
+  authority_failure, challenge_failure, close_failure, closed_login,
+  config_failure, copy_failure, copy_reply, duplicate_reply, execute_failure,
+  final_failure, frame, insert_reply, invalid_query, invalid_sql, login_failure,
+  long_password, mismatched_host, missing_password, observe_connection,
+  portal_failure, prepare_failure, read_notice, refusal, refused_connection,
+  shutdown_reply, sql_failure, stalled_login, tls_failure, tls_refusal,
+  untrusted_connection, write_failure,
 }
 import fixtures/reported_errors.{duplicate_error, shutdown_error}
 import fixtures/server_pools.{choose_version, config, start, stop}
@@ -105,6 +114,7 @@ import gleam/option.{None, Some}
 import gleam/otp/actor.{InitExited, InitFailed, InitTimeout}
 import gleam/result.{try}
 import gleam/string.{repeat}
+import matchers/be_equal_parts.{be_equal_parts}
 import matchers/have_cause.{have_cause}
 import matchers/have_kind_and_sql_state.{have_kind_and_sql_state}
 import matchers/have_reason.{have_reason}
@@ -669,7 +679,7 @@ pub fn mapping_tests() -> TestSuite {
 
           // Assert
           actual_value
-          |> be_equal(error.CopyNotStarted(statement_ran: True))
+          |> be_equal(CopyNotStarted(statement_ran: True))
           |> or_fail_with("Expected CopyNotStarted(statement_ran: True)")
         },
       ),
@@ -711,7 +721,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(error.CopyNotStarted(statement_ran: False))
+        |> be_equal(CopyNotStarted(statement_ran: False))
         |> or_fail_with("Expected CopyNotStarted")
       }),
       unit.it("a chunk for a COPY that ended is CopyNotRunning", fn() {
@@ -768,7 +778,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(UndecodableServerMessage(error.UnknownMessageType(33)))
+        |> be_equal(UndecodableServerMessage(UnknownMessageType(33)))
         |> or_fail_with(
           "Expected UndecodableServerMessage(UnknownMessageType(33))",
         )
@@ -1267,7 +1277,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(UndecodableServerMessage(error.UnknownMessageType(33)))
+        |> be_equal(UndecodableServerMessage(UnknownMessageType(33)))
         |> or_fail_with(
           "Expected UndecodableServerMessage(UnknownMessageType(33))",
         )
@@ -2464,13 +2474,13 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("an invalid health check interval", fn() {
         // Act
         let actual_value =
-          config_failure(config(5436) |> config.set_health_check_interval(0))
+          config_failure(config(5436) |> set_health_check_interval(0))
           |> should
           |> be_ok()
 
         // Assert
         actual_value
-        |> be_equal(InvalidConfig(error.InvalidHealthCheckInterval(0)))
+        |> be_equal(InvalidConfig(InvalidHealthCheckInterval(0)))
         |> or_fail_with("Expected InvalidConfig(InvalidHealthCheckInterval(0))")
       }),
       unit.it("an init timeout", fn() {
@@ -2546,13 +2556,13 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("an invalid host", fn() {
         // Act
         let actual_value =
-          config_failure(config(5436) |> config.host("a b"))
+          config_failure(config(5436) |> host("a b"))
           |> should
           |> be_ok()
 
         // Assert
         actual_value
-        |> be_equal(InvalidConfig(error.InvalidHost("a b")))
+        |> be_equal(InvalidConfig(InvalidHost("a b")))
         |> or_fail_with("Expected InvalidHost(\"a b\")")
       }),
       unit.it("an invalid port", fn() {
@@ -2561,42 +2571,41 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(InvalidConfig(error.InvalidPort(0)))
+        |> be_equal(InvalidConfig(InvalidPort(0)))
         |> or_fail_with("Expected InvalidPort(0)")
       }),
       unit.it("an empty user", fn() {
         // Act
         let actual_value =
-          config_failure(config(5436) |> config.user("")) |> should |> be_ok()
+          config_failure(config(5436) |> user("")) |> should |> be_ok()
 
         // Assert
         actual_value
-        |> be_equal(InvalidConfig(error.EmptyUser))
+        |> be_equal(InvalidConfig(EmptyUser))
         |> or_fail_with("Expected EmptyUser")
       }),
       unit.it("a zero byte in the password", fn() {
         // Act
         let actual_value =
-          config_failure(config(5436) |> config.password("a\u{0000}b"))
+          config_failure(config(5436) |> password("a\u{0000}b"))
           |> should
           |> be_ok()
 
         // Assert
         actual_value
-        |> be_equal(InvalidConfig(error.ZeroByteInPassword))
+        |> be_equal(InvalidConfig(ZeroByteInPassword))
         |> or_fail_with("Expected ZeroByteInPassword")
       }),
       unit.it("a zero byte in a parameter", fn() {
         // Act
-        let actual_value =
-          login_config.ZeroByteInParameter("a")
-          |> should
-          |> map_login_config_fault()
+        let observed = observe_connection(config(5436), "a\u{0000}b")
 
         // Assert
-        actual_value
-        |> be_equal(error.ZeroByteInParameter("a"))
-        |> or_fail_with("Expected ZeroByteInParameter(\"a\")")
+        observed
+        |> should
+        |> be_ok()
+        |> be_equal(InvalidConfig(error.ZeroByteInParameter("options")))
+        |> or_fail_with("Expected a zero byte in a parameter")
       }),
       unit.it("an empty parameter name", fn() {
         // Act
@@ -2650,135 +2659,145 @@ pub fn mapping_tests() -> TestSuite {
     unit.group("connect errors", [
       unit.it("a refused connect", fn() {
         // Act
-        let actual_value =
-          TransportRefused(ConnectRefused)
-          |> should
-          |> map_connect_failure("db", 5432)
+        let observed = refused_connection()
 
         // Assert
-        actual_value
-        |> be_equal(ConnectionRefused("db", 5432))
-        |> or_fail_with("Expected ConnectionRefused(\"db\", 5432)")
+        observed
+        |> should
+        |> be_ok()
+        |> be_equal_parts
+        |> or_fail_with("Expected a refused connect")
       }),
       unit.it("a connect timeout", fn() {
         // Act
-        let actual_value =
-          TransportRefused(transport.ConnectTimedOut)
-          |> should
-          |> map_connect_failure("db", 5432)
+        let observed =
+          tls_refusal(start_fake_server(Answer(<<"S">>)), error.ConnectTimedOut(
+            "localhost",
+            _,
+          ))
 
         // Assert
-        actual_value
-        |> be_equal(error.ConnectTimedOut("db", 5432))
-        |> or_fail_with("Expected ConnectTimedOut(\"db\", 5432)")
+        observed
+        |> should
+        |> be_ok()
+        |> be_equal_parts
+        |> or_fail_with("Expected a connect timeout")
       }),
       unit.it("a failed DNS lookup", fn() {
         // Act
-        let actual_value =
-          TransportRefused(DnsLookupFailed("db.example"))
-          |> should
-          |> map_connect_failure("db", 5432)
+        let observed =
+          observe_connection(config(5436) |> host("no-such-host.invalid"), "")
 
         // Assert
-        actual_value
-        |> be_equal(HostNotFound("db.example"))
-        |> or_fail_with("Expected HostNotFound(\"db.example\")")
+        observed
+        |> should
+        |> be_ok()
+        |> be_equal(error.ConnectFailed(HostNotFound("no-such-host.invalid")))
+        |> or_fail_with("Expected a failed DNS lookup")
       }),
       unit.it("a failed TLS handshake", fn() {
         // Act
-        let actual_value =
-          TransportRefused(transport.TlsFailed(transport.UnknownAuthority))
-          |> should
-          |> map_connect_failure("db", 5432)
+        let observed = untrusted_connection()
 
         // Assert
-        actual_value
-        |> be_equal(error.TlsFailed(error.UnknownAuthority))
-        |> or_fail_with("Expected TlsFailed(UnknownAuthority)")
+        observed
+        |> should
+        |> be_ok()
+        |> be_equal(
+          error.ConnectFailed(error.TlsFailed(error.UnknownAuthority)),
+        )
+        |> or_fail_with("Expected a failed TLS handshake")
       }),
       unit.it("a server with no TLS", fn() {
         // Act
-        let actual_value =
-          TransportRefused(ServerRefusedTls)
-          |> should
-          |> map_connect_failure("db", 5432)
+        let observed = tls_failure(Answer(<<"N">>))
 
         // Assert
-        actual_value
-        |> be_equal(error.TlsFailed(ServerHasNoTls))
-        |> or_fail_with("Expected TlsFailed(ServerHasNoTls)")
+        observed
+        |> should
+        |> be_ok()
+        |> be_equal(error.ConnectFailed(error.TlsFailed(ServerHasNoTls)))
+        |> or_fail_with("Expected a server with no TLS")
       }),
       unit.it("a TLS request answered with an error", fn() {
         // Act
-        let actual_value =
-          TransportRefused(transport.TlsRequestAnsweredWithError)
-          |> should
-          |> map_connect_failure("db", 5432)
+        let observed = tls_failure(Answer(<<"E", 5:32, 0>>))
 
         // Assert
-        actual_value
-        |> be_equal(error.TlsFailed(error.TlsRequestAnsweredWithError))
-        |> or_fail_with("Expected TlsFailed(TlsRequestAnsweredWithError)")
+        observed
+        |> should
+        |> be_ok()
+        |> be_equal(
+          error.ConnectFailed(error.TlsFailed(error.TlsRequestAnsweredWithError)),
+        )
+        |> or_fail_with("Expected a TLS request answered with an error")
       }),
       unit.it("an unexpected TLS answer", fn() {
         // Act
-        let actual_value =
-          TransportRefused(transport.UnexpectedTlsAnswer(88))
-          |> should
-          |> map_connect_failure("db", 5432)
+        let observed = tls_failure(Answer(<<"X">>))
 
         // Assert
-        actual_value
-        |> be_equal(error.TlsFailed(error.UnexpectedTlsAnswer(88)))
-        |> or_fail_with("Expected TlsFailed(UnexpectedTlsAnswer(88))")
+        observed
+        |> should
+        |> be_ok()
+        |> be_equal(
+          error.ConnectFailed(error.TlsFailed(error.UnexpectedTlsAnswer(88))),
+        )
+        |> or_fail_with("Expected an unexpected TLS answer")
       }),
       unit.it("bytes before TLS", fn() {
         // Act
-        let actual_value =
-          TransportRefused(BytesBeforeTls)
-          |> should
-          |> map_connect_failure("db", 5432)
+        let observed = tls_failure(Answer(<<"S", "R">>))
 
         // Assert
-        actual_value
-        |> be_equal(error.TlsFailed(BytesBeforeTlsHandshake))
-        |> or_fail_with("Expected TlsFailed(BytesBeforeTlsHandshake)")
+        observed
+        |> should
+        |> be_ok()
+        |> be_equal(
+          error.ConnectFailed(error.TlsFailed(BytesBeforeTlsHandshake)),
+        )
+        |> or_fail_with("Expected bytes before TLS")
       }),
       unit.it("a server that closed the connect", fn() {
         // Act
-        let actual_value =
-          TransportRefused(transport.ConnectClosed)
-          |> should
-          |> map_connect_failure("db", 5432)
+        let observed =
+          tls_refusal(start_closing_server(), error.ConnectClosed(
+            "localhost",
+            _,
+          ))
 
         // Assert
-        actual_value
-        |> be_equal(error.ConnectClosed("db", 5432))
-        |> or_fail_with("Expected ConnectClosed(\"db\", 5432)")
+        observed
+        |> should
+        |> be_ok()
+        |> be_equal_parts
+        |> or_fail_with("Expected a server that closed the connect")
       }),
       unit.it("a reset of the connect", fn() {
         // Act
-        let actual_value =
-          TransportRefused(transport.ConnectReset)
-          |> should
-          |> map_connect_failure("db", 5432)
+        let observed =
+          tls_refusal(start_fake_server(ResetPeer), error.ConnectReset(
+            "localhost",
+            _,
+          ))
 
         // Assert
-        actual_value
-        |> be_equal(error.ConnectReset("db", 5432))
-        |> or_fail_with("Expected ConnectReset(\"db\", 5432)")
+        observed
+        |> should
+        |> be_ok()
+        |> be_equal_parts
+        |> or_fail_with("Expected a reset of the connect")
       }),
       unit.it("a socket that failed during the login", fn() {
         // Act
-        let actual_value =
-          LoginSocketFailed(SocketClosed)
-          |> should
-          |> map_connect_failure("db", 5432)
+        let observed = closed_login()
 
         // Assert
-        actual_value
-        |> be_equal(ConnectionBroke(ClosedByServer))
-        |> or_fail_with("Expected ConnectionBroke(ClosedByServer)")
+        observed
+        |> should
+        |> be_ok()
+        |> be_equal(error.ConnectFailed(ConnectionBroke(ClosedByServer)))
+        |> or_fail_with("Expected a socket that failed during the login")
       }),
       unit.it("a send timeout during the login", fn() {
         // Act
@@ -2830,62 +2849,68 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("a host name mismatch", fn() {
         // Act
-        let actual_value =
-          TransportRefused(transport.TlsFailed(HostNameMismatch))
-          |> should
-          |> map_connect_failure("db", 5432)
+        let observed = mismatched_host()
 
         // Assert
-        actual_value
-        |> be_equal(error.TlsFailed(CertificateHostMismatch))
-        |> or_fail_with("Expected TlsFailed(CertificateHostMismatch)")
+        observed
+        |> should
+        |> be_ok()
+        |> be_equal(
+          error.ConnectFailed(error.TlsFailed(CertificateHostMismatch)),
+        )
+        |> or_fail_with("Expected a host name mismatch")
       }),
       unit.it("an expired certificate", fn() {
         // Act
-        let actual_value =
-          TransportRefused(transport.TlsFailed(transport.CertificateExpired))
-          |> should
-          |> map_connect_failure("db", 5432)
+        let observed =
+          tls_failure(Tls(
+            "test/fixtures/ssl/expired.crt",
+            "test/fixtures/ssl/expired.key",
+          ))
 
         // Assert
-        actual_value
-        |> be_equal(error.TlsFailed(error.CertificateExpired))
-        |> or_fail_with("Expected TlsFailed(CertificateExpired)")
+        observed
+        |> should
+        |> be_ok()
+        |> be_equal(
+          error.ConnectFailed(error.TlsFailed(error.CertificateExpired)),
+        )
+        |> or_fail_with("Expected an expired certificate")
       }),
       unit.it("an unreadable authority file", fn() {
         // Act
-        let actual_value =
-          TransportRefused(
-            transport.TlsFailed(transport.AuthorityFileUnreadable(
-              "ca.pem",
-              "enoent",
-            )),
-          )
-          |> should
-          |> map_connect_failure("db", 5432)
+        let observed = authority_failure("test/fixtures/ssl/missing.crt")
 
         // Assert
-        actual_value
+        observed
+        |> should
+        |> be_ok()
         |> be_equal(
-          error.TlsFailed(error.AuthorityFileUnreadable("ca.pem", "enoent")),
+          error.ConnectFailed(
+            error.TlsFailed(error.AuthorityFileUnreadable(
+              "test/fixtures/ssl/missing.crt",
+              "enoent",
+            )),
+          ),
         )
-        |> or_fail_with(
-          "Expected TlsFailed(AuthorityFileUnreadable(\"ca.pem\", \"enoent\"))",
-        )
+        |> or_fail_with("Expected an unreadable authority file")
       }),
       unit.it("an empty authority file", fn() {
         // Act
-        let actual_value =
-          TransportRefused(
-            transport.TlsFailed(transport.AuthorityFileEmpty("ca.pem")),
-          )
-          |> should
-          |> map_connect_failure("db", 5432)
+        let observed = authority_failure("test/fixtures/ssl/no_certificate.pem")
 
         // Assert
-        actual_value
-        |> be_equal(error.TlsFailed(error.AuthorityFileEmpty("ca.pem")))
-        |> or_fail_with("Expected TlsFailed(AuthorityFileEmpty(\"ca.pem\"))")
+        observed
+        |> should
+        |> be_ok()
+        |> be_equal(
+          error.ConnectFailed(
+            error.TlsFailed(error.AuthorityFileEmpty(
+              "test/fixtures/ssl/no_certificate.pem",
+            )),
+          ),
+        )
+        |> or_fail_with("Expected an empty authority file")
       }),
       unit.it("another TLS failure", fn() {
         // Act
@@ -2908,9 +2933,7 @@ pub fn mapping_tests() -> TestSuite {
         // Assert
         actual_value
         |> be_equal(
-          error.ConnectFailed(
-            UndecodableLoginMessage(error.UnknownMessageType(1)),
-          ),
+          error.ConnectFailed(UndecodableLoginMessage(UnknownMessageType(1))),
         )
         |> or_fail_with(
           "Expected UndecodableLoginMessage(UnknownMessageType(1))",
@@ -2918,15 +2941,14 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("a setup timeout", fn() {
         // Act
-        let actual_value =
-          connection_event.SetupTimedOut
-          |> should
-          |> map_connect_failure("db", 5432)
+        let observed = stalled_login()
 
         // Assert
-        actual_value
-        |> be_equal(error.SetupTimedOut)
-        |> or_fail_with("Expected SetupTimedOut")
+        observed
+        |> should
+        |> be_ok()
+        |> be_equal(error.ConnectFailed(error.SetupTimedOut))
+        |> or_fail_with("Expected a setup timeout")
       }),
       unit.it("an exit during the setup", fn() {
         // Act

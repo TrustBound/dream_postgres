@@ -4,7 +4,9 @@
 import dream_errors.{type Error, get_cause}
 import dream_postgres/codec.{field, int}
 import dream_postgres/config.{
-  CacheStatements, NoStatementCache, notices, password,
+  AuthorityFile, CacheStatements, CheckAuthority, CheckAuthorityAndHost,
+  NoStatementCache, SystemAuthorities, TlsRequired, host, notices, password,
+  set_connect_timeout, set_setup_timeout, tls,
 }
 import dream_postgres/copy.{run_copy_from}
 import dream_postgres/error.{type PostgresError, type Reason}
@@ -13,8 +15,12 @@ import dream_postgres/query.{affected, query, run_sql}
 import dream_postgres/raw.{StatementDescription}
 import dream_postgres/server_text.{start_connection, stop_connection}
 import dream_postgres/table.{table}
-import driver/fake_server.{Answer, ScramFinal, start_fake_server}
+import driver/fake_server.{
+  Answer, ScramFinal, free_port, start_closing_server, start_fake_server,
+  start_silent_server,
+}
 import driver/proxy.{Closing, CopyReply, Execute, Portal, Prepare, Simple}
+import driver/servers.{first_driver_server}
 import fixtures/column_description.{new}
 import fixtures/query_peer.{
   describe_statement, run_configured, run_script, run_with_cache,
@@ -269,6 +275,69 @@ pub fn read_notice() {
   Ok(#(event.message, count))
 }
 
+/// Close or reset a TLS request on an ephemeral port and keep that port in the expectation.
+pub fn tls_refusal(peer, expected) {
+  use #(port, _server) <- try(peer)
+  use reason <- try(observe_connection(secure_settings(port), ""))
+  Ok(#(reason, error.ConnectFailed(expected(port))))
+}
+
+/// Refuse a plain socket by connecting to a free loopback port.
+pub fn refused_connection() {
+  let port = free_port()
+  use reason <- try(observe_connection(config(port), ""))
+  Ok(#(reason, error.ConnectFailed(error.ConnectionRefused("localhost", port))))
+}
+
+/// Read a TLS answer or certificate before attempting authentication.
+pub fn tls_failure(behavior) {
+  use #(port, _server) <- try(start_fake_server(behavior))
+  observe_connection(secure_settings(port), "")
+}
+
+/// Test the setup timeout separately from a timeout during the TLS handshake.
+pub fn stalled_login() {
+  use port <- try(start_silent_server())
+  observe_connection(config(port) |> set_setup_timeout(100), "")
+}
+
+/// The server closes after receiving the first eight bytes of a StartupMessage.
+pub fn closed_login() {
+  use #(port, _server) <- try(start_closing_server())
+  observe_connection(config(port), "")
+}
+
+/// Check the authority file before completing a real TLS handshake.
+pub fn authority_failure(path) {
+  let verify = CheckAuthority(AuthorityFile(path))
+  observe_connection(
+    config(first_driver_server.port) |> tls(TlsRequired(verify, False)),
+    "",
+  )
+}
+
+/// The disposable server is signed by a local CA.
+pub fn untrusted_connection() {
+  let verify = CheckAuthorityAndHost(SystemAuthorities)
+  observe_connection(
+    config(first_driver_server.port) |> tls(TlsRequired(verify, False)),
+    "",
+  )
+}
+
+/// Its certificate names localhost but not the numeric loopback address.
+pub fn mismatched_host() {
+  observe_connection(
+    secure_settings(first_driver_server.port) |> host("127.0.0.1"),
+    "",
+  )
+}
+
+fn secure_settings(port) {
+  let verify = CheckAuthorityAndHost(AuthorityFile("test/fixtures/ssl/ca.crt"))
+  config(port) |> tls(TlsRequired(verify, False)) |> set_connect_timeout(1000)
+}
+
 fn fields(value) {
   [field(int, value)]
 }
@@ -291,7 +360,12 @@ fn read_failure(
 
 fn open_session(behavior, secret) {
   use #(port, _peer) <- try(start_fake_server(behavior))
-  case start_connection(config(port) |> password(secret), options: "") {
+  observe_connection(config(port) |> password(secret), "")
+}
+
+/// Keep the typed error from a failed public connection attempt.
+pub fn observe_connection(settings, options) {
+  case start_connection(settings, options: options) {
     Error(failure) -> Ok(get_cause(failure).reason)
     Ok(session) -> {
       stop_connection(session)
