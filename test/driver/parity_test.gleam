@@ -6,10 +6,17 @@
 //// through a proxy, a pool, a pool through a proxy, nothing, or a
 //// supervised connection. Each start is in a setup whose teardown stops it.
 
-import dream_postgres/internal/driver/connection.{start}
+import dream_postgres/config.{
+  AuthorityFile, CheckAuthorityAndHost, NoCertificateCheck, TlsOff, TlsRequired,
+  get_connection_settings, host, tls,
+}
+import dream_postgres/error.{
+  AuthorityFileUnreadable, ConnectClosed, ConnectFailed, FatalSeverity,
+  HostNotFound, InvalidConfig, InvalidPort, ServerHasNoTls, TlsFailed,
+}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/connection/event.{
-  ConnectionLost, Disconnected, SocketFailed, TransportRefused,
+  ConnectionLost, Disconnected, SocketFailed,
 }
 import dream_postgres/internal/driver/connection/extended_query.{run}
 import dream_postgres/internal/driver/connection/settings.{
@@ -21,16 +28,12 @@ import dream_postgres/internal/driver/connection/statement.{statement}
 import dream_postgres/internal/driver/connection/status.{get_server_parameter}
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
-import dream_postgres/internal/driver/transport.{
-  AuthorityFile, AuthorityFileUnreadable, CheckAuthorityAndHost, ConnectClosed,
-  ConnectionReset, DnsLookupFailed, InvalidPort, NoCertificateCheck,
-  PostgresNegotiation, RequireTls, ServerRefusedTls, SocketClosed, TlsFailed,
-  address, host, port,
-}
+import dream_postgres/internal/driver/transport.{ConnectionReset, SocketClosed}
+import dream_postgres/pool.{create_pool_child, create_pool_name}
 import dream_postgres/raw.{type Cell, Binary, Null, Text}
 import dream_test/context
 import dream_test/matchers.{
-  be_equal, be_error, be_ok, be_some, be_true, or_fail_with, should,
+  be_equal, be_error, be_ok, be_some, or_fail_with, should,
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit_context.{
@@ -41,28 +44,31 @@ import driver/fake_server.{
 }
 import driver/proxy.{close_client, reset_client}
 import driver/server_connection.{
-  type ProxiedConnection, backend_pid, caching_config, connection_config,
-  connection_setup, database_config, host_config, next_event,
-  on_proxied_connection, parameter_config, parameters_config, pid_of,
+  type ProxiedConnection, backend_pid, caching_config, connection_setup,
+  next_event, on_proxied_connection, parameter_config, parameters_config, pid_of,
   proxied_setup, run_failing_statement, run_failing_statement_with_parameters,
   run_setup_simple_query, run_setup_statement, start_test_configured,
   start_test_proxied, stop_connection, stop_proxied, supervised_connection_setup,
-  terminate_backend, tls_config, user_config, wait_for_proxied_reconnect,
-  wait_for_reconnect,
+  terminate_backend, user_config, wait_for_proxied_reconnect, wait_for_reconnect,
 }
 import driver/servers.{
   type Server, driver_servers, first_driver_server, password, server_without_tls,
 }
-import fixtures/driver_tls.{transport_config}
-import fixtures/transport_connect.{connect_with_minute_deadline}
+import fixtures/login_probe.{read_login_code}
+import fixtures/login_refusals.{
+  read_closed, read_database_code, read_database_message, read_login_severity,
+  read_refusal_code, read_refusal_severity,
+}
+import fixtures/protocol_peer.{observe_connection, tls_refusal}
+import fixtures/server_pools.{config}
 import gleam/bit_array.{from_string}
 import gleam/int.{to_string}
 import gleam/list.{append, map, try_map}
 import gleam/result.{map_error, try}
 import gleam/string.{inspect, join}
 import matchers/be_different_parts.{be_different_parts}
+import matchers/be_equal_parts.{be_equal_parts}
 import matchers/extract_changed_column_names.{extract_changed_column_names}
-import matchers/extract_client_closed.{extract_client_closed}
 import matchers/extract_column_names.{extract_column_names}
 import matchers/extract_command_result.{extract_command_result}
 import matchers/extract_command_rows.{extract_command_rows}
@@ -70,13 +76,9 @@ import matchers/extract_command_tag.{extract_command_tag}
 import matchers/extract_connection_end.{extract_connection_end}
 import matchers/extract_ending_report.{extract_ending_report}
 import matchers/extract_first.{extract_first}
-import matchers/extract_login_refusal_code.{extract_login_refusal_code}
-import matchers/extract_login_refusal_report.{extract_login_refusal_report}
 import matchers/extract_outcome_tags.{extract_outcome_tags}
 import matchers/extract_printed_status.{extract_printed_status}
 import matchers/extract_report_code.{extract_report_code}
-import matchers/extract_report_message.{extract_report_message}
-import matchers/extract_report_severity.{extract_report_severity}
 import matchers/extract_result_columns.{extract_result_columns}
 import matchers/extract_run_failure.{extract_run_failure}
 import matchers/extract_run_refusal_code.{extract_run_refusal_code}
@@ -184,12 +186,12 @@ const prepared_statements =
 const missing_authority_file = "test/fixtures/ssl/parity_missing_ca.crt"
 
 const missing_authority_tls =
-  RequireTls(
+  TlsRequired(
     CheckAuthorityAndHost(AuthorityFile(missing_authority_file)),
-    PostgresNegotiation,
+    False,
   )
 
-const closing_tls = RequireTls(NoCertificateCheck, PostgresNegotiation)
+const closing_tls = TlsRequired(NoCertificateCheck, False)
 
 /// The tests of the parity suite. The describes run one after the other;
 /// the tests of one describe run at the same time.
@@ -1340,159 +1342,122 @@ fn unstarted_tests() -> TestSuite {
 fn login_error_tests(server: Server) -> ContextNode(Nil) {
   group("PostgreSQL " <> to_string(server.version), [
     group("login errors", [
-      it(
-        "gives the FATAL 28P01 of the server for a wrong password",
-        fn(_nothing) {
-          // Act
-          let started =
-            user_config(server.port, "dream", "wrong") |> result.map(start)
-
-          // Assert
-          started
-          |> should
-          |> be_ok
-          |> be_error
-          |> extract_login_refusal_code
-          |> be_equal("28P01")
-          |> or_fail_with("Expected the 28P01 of the server")
-        },
-      ),
-      it(
-        "gives the severity FATAL of the server for a wrong password",
-        fn(_nothing) {
-          // Act
-          let started =
-            user_config(server.port, "dream", "wrong") |> result.map(start)
-
-          // Assert
-          started
-          |> should
-          |> be_ok
-          |> be_error
-          |> extract_login_refusal_report
-          |> extract_report_severity
-          |> be_equal("FATAL")
-          |> or_fail_with("Expected the severity FATAL")
-        },
-      ),
-      it(
-        "gives the 3D000 of the server for a database that does not exist",
-        fn(_nothing) {
-          // Act
-          let started =
-            database_config(server.port, "parity_no_such_database")
-            |> result.map(start)
-
-          // Assert
-          started
-          |> should
-          |> be_ok
-          |> be_error
-          |> extract_login_refusal_code
-          |> be_equal("3D000")
-          |> or_fail_with("Expected the 3D000 of the server")
-        },
-      ),
-      it(
-        "gives the message of the server for a database that does not exist",
-        fn(_nothing) {
-          // Act
-          let started =
-            database_config(server.port, "parity_no_such_database")
-            |> result.map(start)
-
-          // Assert
-          started
-          |> should
-          |> be_ok
-          |> be_error
-          |> extract_login_refusal_report
-          |> extract_report_message
-          |> be_equal("database \"parity_no_such_database\" does not exist")
-          |> or_fail_with("Expected the message of the server")
-        },
-      ),
+      it("reports 28P01 for a wrong password", fn(_context) {
+        // Act
+        let actual = read_login_code(server.port, "dream", "wrong")
+        // Assert
+        actual
+        |> should
+        |> be_equal(Ok("28P01"))
+        |> or_fail_with(
+          "Expected that the client reports 28P01 for a wrong password",
+        )
+      }),
+      it("reports FATAL for a wrong password", fn(_context) {
+        // Act
+        let actual = read_login_severity(server.port)
+        // Assert
+        actual
+        |> should
+        |> be_equal(Ok(FatalSeverity))
+        |> or_fail_with(
+          "Expected that the client reports FATAL for a wrong password",
+        )
+      }),
+      it("reports 3D000 for a nonexistent database", fn(_context) {
+        // Act
+        let actual = read_database_code(server.port)
+        // Assert
+        actual
+        |> should
+        |> be_equal(Ok("3D000"))
+        |> or_fail_with(
+          "Expected that the client reports 3D000 for a nonexistent database",
+        )
+      }),
+      it("includes the missing database name in the message", fn(_context) {
+        // Act
+        let actual = read_database_message(server.port)
+        // Assert
+        actual
+        |> should
+        |> be_equal(Ok("database \"parity_no_such_database\" does not exist"))
+        |> or_fail_with(
+          "Expected that the client includes the missing database name in the message",
+        )
+      }),
     ]),
   ])
 }
 
 fn address_tests() -> List(ContextNode(Nil)) {
   [
-    it("refuses a negative port", fn(_nothing) {
+    it("rejects a negative port", fn(_context) {
       // Act
-      let actual_value = address("localhost", -1)
-
+      let actual = observe_connection(config(-1), "")
       // Assert
-      actual_value
+      actual
       |> should
-      |> be_error
-      |> be_equal(InvalidPort(-1))
-      |> or_fail_with("Expected InvalidPort(-1)")
+      |> be_equal(Ok(InvalidConfig(InvalidPort(-1))))
+      |> or_fail_with("Expected that the client rejects a negative port")
     }),
-    it(
-      "takes the ports 1 and 65535 and an IP address as the host",
-      fn(_nothing) {
-        // Act
-        let actual_value =
-          address("127.0.0.1", 1)
-          |> result.map(port)
-
-        // Assert
-        actual_value
-        |> should
-        |> be_ok
-        |> be_equal(1)
-        |> or_fail_with("Expected the port 1")
-      },
-    ),
-    it(
-      "takes the IPv6 address ::1 as the host with the port 65535",
-      fn(_nothing) {
-        // Act
-        let actual_value =
-          address("::1", 65_535)
-          |> result.map(host)
-
-        // Assert
-        actual_value
-        |> should
-        |> be_ok
-        |> be_equal("::1")
-        |> or_fail_with("Expected the host ::1")
-      },
-    ),
-    it("gives DnsLookupFailed for a host with no address", fn(_nothing) {
+    it("accepts port one on an IPv4 loopback address", fn(_context) {
       // Act
-      let started =
-        host_config("no-such-host.invalid", 5432) |> result.map(start)
-
+      let actual = read_address("127.0.0.1", 1)
       // Assert
-      started
+      actual
       |> should
-      |> be_ok
-      |> be_error
-      |> be_equal(TransportRefused(DnsLookupFailed("no-such-host.invalid")))
-      |> or_fail_with("Expected DnsLookupFailed with the host")
+      |> be_equal(Ok(#("127.0.0.1", 1)))
+      |> or_fail_with(
+        "Expected that the client accepts port one on an IPv4 loopback address",
+      )
     }),
-    it("gives ServerRefusedTls for a server with no TLS", fn(_nothing) {
+    it("accepts port 65535 on an IPv6 loopback address", fn(_context) {
       // Act
-      let started =
-        connection_config(server_without_tls)
-        |> result.map(tls_config(
-          _,
-          RequireTls(NoCertificateCheck, PostgresNegotiation),
-        ))
-        |> result.map(start)
-
+      let actual = read_address("::1", 65_535)
       // Assert
-      started
+      actual
       |> should
-      |> be_ok
-      |> be_error
-      |> be_equal(TransportRefused(ServerRefusedTls))
-      |> or_fail_with("Expected ServerRefusedTls")
+      |> be_equal(Ok(#("::1", 65_535)))
+      |> or_fail_with(
+        "Expected that the client accepts port 65535 on an IPv6 loopback address",
+      )
+    }),
+    it("identifies a host with no address", fn(_context) {
+      // Act
+      let actual =
+        observe_connection(config(5432) |> host("no-such-host.invalid"), "")
+      // Assert
+      actual
+      |> should
+      |> be_equal(Ok(ConnectFailed(HostNotFound("no-such-host.invalid"))))
+      |> or_fail_with(
+        "Expected that the client identifies a host with no address",
+      )
+    }),
+    it("requires TLS from a server without TLS", fn(_context) {
+      // Act
+      let actual =
+        observe_connection(config(server_without_tls) |> tls(closing_tls), "")
+      // Assert
+      actual
+      |> should
+      |> be_equal(Ok(ConnectFailed(TlsFailed(ServerHasNoTls))))
+      |> or_fail_with(
+        "Expected that the client requires TLS from a server without TLS",
+      )
     }),
   ]
+}
+
+fn read_address(address, number) {
+  let settings = config(number) |> host(address)
+  use _child <- result.map(create_pool_child(
+    settings,
+    name: create_pool_name("parity_address"),
+  ))
+  let endpoint = get_connection_settings(settings)
+  #(endpoint.host, endpoint.port)
 }
 
 fn socket_tests() -> List(ContextNode(Nil)) {
@@ -1505,154 +1470,114 @@ fn socket_tests() -> List(ContextNode(Nil)) {
 
 fn login_refusal_tests() -> List(ContextNode(Nil)) {
   [
-    it("closes the socket when the server refuses the login", fn(_nothing) {
+    it("closes the socket after the login refusal", fn(_context) {
       // Act
-      let started = {
-        use #(refusing_port, refusing_server) <- try(
-          start_login_refusing_server(),
-        )
-        use config <- result.map(connection_config(refusing_port))
-        #(start(config), refusing_server)
-      }
-
+      let actual = read_closed(start_login_refusing_server(), TlsOff)
       // Assert
-      started
+      actual
       |> should
-      |> be_ok
-      |> extract_client_closed
-      |> be_true
-      |> or_fail_with("Expected a closed socket")
+      |> be_equal(Ok(True))
+      |> or_fail_with(
+        "Expected that the client closes the socket after the login refusal",
+      )
     }),
-    it("gives the 28P01 of a server that refuses the login", fn(_nothing) {
+    it("keeps SQLSTATE 28P01 after a login refusal", fn(_context) {
       // Act
-      let started = {
-        use #(refusing_port, _refusing_server) <- try(
-          start_login_refusing_server(),
-        )
-        connection_config(refusing_port) |> result.map(start)
-      }
-
+      let actual = read_refusal_code()
       // Assert
-      started
+      actual
       |> should
-      |> be_ok
-      |> be_error
-      |> extract_login_refusal_code
-      |> be_equal("28P01")
-      |> or_fail_with("Expected the 28P01 of the refusal")
+      |> be_equal(Ok("28P01"))
+      |> or_fail_with(
+        "Expected that the client keeps SQLSTATE 28P01 after a login refusal",
+      )
     }),
-    it(
-      "gives the severity FATAL of a server that refuses the login",
-      fn(_nothing) {
-        // Act
-        let started = {
-          use #(refusing_port, _refusing_server) <- try(
-            start_login_refusing_server(),
-          )
-          connection_config(refusing_port) |> result.map(start)
-        }
-
-        // Assert
-        started
-        |> should
-        |> be_ok
-        |> be_error
-        |> extract_login_refusal_report
-        |> extract_report_severity
-        |> be_equal("FATAL")
-        |> or_fail_with("Expected the severity FATAL of the refusal")
-      },
-    ),
+    it("keeps the FATAL severity after a login refusal", fn(_context) {
+      // Act
+      let actual = read_refusal_severity()
+      // Assert
+      actual
+      |> should
+      |> be_equal(Ok(FatalSeverity))
+      |> or_fail_with(
+        "Expected that the client keeps the FATAL severity after a login refusal",
+      )
+    }),
   ]
 }
 
 fn authority_tests() -> List(ContextNode(Nil)) {
   [
-    it("closes the socket when the CA file cannot be read", fn(_nothing) {
+    it("closes the socket after an authority file failure", fn(_context) {
       // Act
-      let connected = {
-        use #(fake_port, fake) <- result.map(start_fake_server(Answer(<<"S">>)))
-        let config =
-          transport_config("localhost", fake_port, missing_authority_tls)
-        #(try(config, connect_with_minute_deadline), fake)
-      }
-
+      let actual =
+        read_closed(start_fake_server(Answer(<<"S">>)), missing_authority_tls)
       // Assert
-      connected
+      actual
       |> should
-      |> be_ok
-      |> extract_client_closed
-      |> be_true
-      |> or_fail_with("Expected a closed socket")
+      |> be_equal(Ok(True))
+      |> or_fail_with(
+        "Expected that the client closes the socket after an authority file failure",
+      )
     }),
     it(
-      "gives AuthorityFileUnreadable when the CA file cannot be read",
-      fn(_nothing) {
+      "reports the missing authority file and operating system reason",
+      fn(_context) {
         // Act
-        let connected = {
-          use #(fake_port, _fake) <- result.map(
-            start_fake_server(Answer(<<"S">>)),
-          )
-          transport_config("localhost", fake_port, missing_authority_tls)
-          |> try(connect_with_minute_deadline)
-        }
-
+        let actual = read_missing_authority()
         // Assert
-        connected
+        actual
         |> should
-        |> be_ok
-        |> be_error
         |> be_equal(
-          TlsFailed(AuthorityFileUnreadable(missing_authority_file, "enoent")),
+          Ok(
+            ConnectFailed(
+              TlsFailed(AuthorityFileUnreadable(
+                missing_authority_file,
+                "enoent",
+              )),
+            ),
+          ),
         )
-        |> or_fail_with("Expected AuthorityFileUnreadable")
+        |> or_fail_with(
+          "Expected that the client reports the missing authority file and operating system reason",
+        )
       },
     ),
   ]
 }
 
+fn read_missing_authority() {
+  use #(number, _peer) <- try(start_fake_server(Answer(<<"S">>)))
+  observe_connection(config(number) |> tls(missing_authority_tls), "")
+}
+
 fn closing_tests() -> List(ContextNode(Nil)) {
   [
+    it("keeps the endpoint of a closed TLS connection", fn(_context) {
+      // Act
+      let actual =
+        tls_refusal(start_closing_server(), ConnectClosed("localhost", _))
+      // Assert
+      actual
+      |> should
+      |> be_ok
+      |> be_equal_parts
+      |> or_fail_with(
+        "Expected that the client keeps the endpoint of a closed TLS connection",
+      )
+    }),
     it(
-      "gives ConnectClosed and closes the socket when the server closes",
-      fn(_nothing) {
+      "closes the client socket after the server ends negotiation",
+      fn(_context) {
         // Act
-        let connected = {
-          use #(closing_port, _closing_server) <- result.map(
-            start_closing_server(),
-          )
-          transport_config("localhost", closing_port, closing_tls)
-          |> try(connect_with_minute_deadline)
-        }
-
+        let actual = read_closed(start_closing_server(), closing_tls)
         // Assert
-        connected
+        actual
         |> should
-        |> be_ok
-        |> be_error
-        |> be_equal(ConnectClosed)
-        |> or_fail_with("Expected ConnectClosed")
-      },
-    ),
-    it(
-      "closes the socket when the server closes after the SSLRequest",
-      fn(_nothing) {
-        // Act
-        let connected = {
-          use #(closing_port, closing_server) <- result.map(
-            start_closing_server(),
-          )
-          let config = transport_config("localhost", closing_port, closing_tls)
-          #(try(config, connect_with_minute_deadline), closing_server)
-        }
-
-        // Assert
-        connected
-        |> should
-        |> be_ok
-        |> extract_client_closed
-        |> be_true
-        |> or_fail_with("Expected a closed socket")
+        |> be_equal(Ok(True))
+        |> or_fail_with(
+          "Expected that the client closes the client socket after the server ends negotiation",
+        )
       },
     ),
   ]
