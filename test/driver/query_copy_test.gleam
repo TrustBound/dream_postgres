@@ -6,8 +6,8 @@
 import dream_postgres/internal/driver/message.{
   Bind, BindComplete, CommandComplete, CopyBothResponse, CopyDataFromServer,
   CopyDoneFromServer, CopyInResponse, DataRow, ErrorResponse, Execute, Idle,
-  InFailedTransaction, NoticeResponse, Parse, ParseComplete, ReadyForQuery, Sync,
-  TextFormat,
+  InFailedTransaction, NoticeResponse, Parse, ParseComplete, ReadyForQuery,
+  Reply, Sync, TextFormat,
 }
 import dream_postgres/internal/driver/query/copy_step.{
   copy_data, handle_copy_completion, is_copy_data_allowed, start_copy,
@@ -64,8 +64,8 @@ fn copy_in_tests() {
         let actual_value =
           after_copy_in_start([
             AppFinishes,
-            FromServer(CommandComplete("COPY 2")),
-            FromServer(ReadyForQuery(Idle)),
+            FromServer(Reply(CommandComplete("COPY 2"))),
+            FromServer(Reply(ReadyForQuery(Idle))),
           ])
           |> should
           |> fed_to_copy_step(CopyFrom)
@@ -87,9 +87,9 @@ fn copy_in_tests() {
       // Act
       let actual_value =
         after_copy_in_start([
-          FromServer(ErrorResponse(invalid_row())),
+          FromServer(Reply(ErrorResponse(invalid_row()))),
           AppFinishes,
-          FromServer(ReadyForQuery(InFailedTransaction)),
+          FromServer(Reply(ReadyForQuery(InFailedTransaction))),
         ])
         |> should
         |> fed_to_copy_step(CopyFrom)
@@ -111,7 +111,7 @@ fn copy_in_tests() {
       let actual_value =
         after_copy_in_start([
           AppFinishes,
-          FromServer(ErrorResponse(invalid_row())),
+          FromServer(Reply(ErrorResponse(invalid_row()))),
         ])
         |> should
         |> fed_to_copy_step(CopyFrom)
@@ -126,8 +126,8 @@ fn copy_in_tests() {
       let actual_value =
         after_copy_in_start([
           AppAbandons,
-          FromServer(ErrorResponse(abandoned_report())),
-          FromServer(ReadyForQuery(Idle)),
+          FromServer(Reply(ErrorResponse(abandoned_report()))),
+          FromServer(Reply(ReadyForQuery(Idle))),
         ])
         |> should
         |> fed_to_copy_step(CopyFrom)
@@ -261,7 +261,10 @@ fn copy_in_tests() {
     it("refuses a CommandComplete in the phase of the data", fn() {
       // Act
       let actual_value =
-        after_copy_in_start([AppFinishes, FromServer(CommandComplete("COPY x"))])
+        after_copy_in_start([
+          AppFinishes,
+          FromServer(Reply(CommandComplete("COPY x"))),
+        ])
         |> should
         |> fed_to_copy_step(CopyFrom)
 
@@ -281,7 +284,9 @@ fn copy_in_tests() {
       let actual_value =
         after_copy_in_start([
           FromServer(
-            ErrorResponse(report("FATAL", "57P01", "terminating connection")),
+            Reply(
+              ErrorResponse(report("FATAL", "57P01", "terminating connection")),
+            ),
           ),
         ])
         |> should
@@ -301,10 +306,10 @@ fn copy_in_tests() {
       // Act
       let actual_value =
         after_copy_out_start([
-          FromServer(CopyDataFromServer(<<"1\n":utf8>>)),
-          FromServer(CopyDoneFromServer),
-          FromServer(CommandComplete("COPY 1")),
-          FromServer(ReadyForQuery(Idle)),
+          FromServer(Reply(CopyDataFromServer(<<"1\n":utf8>>))),
+          FromServer(Reply(CopyDoneFromServer)),
+          FromServer(Reply(CommandComplete("COPY 1"))),
+          FromServer(Reply(ReadyForQuery(Idle))),
         ])
         |> should
         |> fed_to_copy_step(CopyFrom)
@@ -331,12 +336,12 @@ fn copy_out_tests() {
       // Act
       let actual_value =
         after_copy_out_start([
-          FromServer(CopyDataFromServer(<<"1\n":utf8>>)),
+          FromServer(Reply(CopyDataFromServer(<<"1\n":utf8>>))),
           FromServer(NoticeResponse(report("NOTICE", "00000", "hello"))),
-          FromServer(CopyDataFromServer(<<"2\n":utf8>>)),
-          FromServer(CopyDoneFromServer),
-          FromServer(CommandComplete("COPY 2")),
-          FromServer(ReadyForQuery(Idle)),
+          FromServer(Reply(CopyDataFromServer(<<"2\n":utf8>>))),
+          FromServer(Reply(CopyDoneFromServer)),
+          FromServer(Reply(CommandComplete("COPY 2"))),
+          FromServer(Reply(ReadyForQuery(Idle))),
         ])
         |> should
         |> fed_to_copy_step(CopyTo)
@@ -366,12 +371,12 @@ fn copy_out_tests() {
       // Act
       let actual_value =
         after_copy_out_start([
-          FromServer(CopyDataFromServer(<<"1\n":utf8>>)),
+          FromServer(Reply(CopyDataFromServer(<<"1\n":utf8>>))),
           AppFinishes,
-          FromServer(CopyDataFromServer(<<"2\n":utf8>>)),
-          FromServer(CopyDoneFromServer),
-          FromServer(CommandComplete("COPY 2")),
-          FromServer(ReadyForQuery(Idle)),
+          FromServer(Reply(CopyDataFromServer(<<"2\n":utf8>>))),
+          FromServer(Reply(CopyDoneFromServer)),
+          FromServer(Reply(CommandComplete("COPY 2"))),
+          FromServer(Reply(ReadyForQuery(Idle))),
         ])
         |> should
         |> fed_to_copy_step(CopyTo)
@@ -396,7 +401,7 @@ fn copy_out_tests() {
       let actual_value =
         after_copy_out_start([
           DeadlinePasses,
-          FromServer(CopyDataFromServer(<<"1\n":utf8>>)),
+          FromServer(Reply(CopyDataFromServer(<<"1\n":utf8>>))),
         ])
         |> should
         |> fed_to_copy_step(CopyTo)
@@ -412,7 +417,7 @@ fn copy_out_tests() {
         [
           AppAbandons,
           ..after_copy_out_start([
-            FromServer(CopyDataFromServer(<<"1\n":utf8>>)),
+            FromServer(Reply(CopyDataFromServer(<<"1\n":utf8>>))),
           ])
         ]
         |> should
@@ -439,8 +444,8 @@ fn copy_out_tests() {
       // Act
       let actual_value =
         after_copy_in_start([
-          FromServer(ErrorResponse(abandoned_report())),
-          FromServer(ReadyForQuery(Idle)),
+          FromServer(Reply(ErrorResponse(abandoned_report()))),
+          FromServer(Reply(ReadyForQuery(Idle))),
         ])
         |> should
         |> fed_to_copy_step(CopyTo)
@@ -465,11 +470,11 @@ fn other_statement_tests() {
       // Act
       let actual_value =
         [
-          FromServer(ParseComplete),
-          FromServer(BindComplete),
-          FromServer(DataRow([Some(<<"1":utf8>>)])),
-          FromServer(CommandComplete("SELECT 1")),
-          FromServer(ReadyForQuery(Idle)),
+          FromServer(Reply(ParseComplete)),
+          FromServer(Reply(BindComplete)),
+          FromServer(Reply(DataRow([Some(<<"1":utf8>>)]))),
+          FromServer(Reply(CommandComplete("SELECT 1"))),
+          FromServer(Reply(ReadyForQuery(Idle))),
         ]
         |> should
         |> fed_to_copy_step(CopyFrom)
@@ -494,9 +499,9 @@ fn other_statement_tests() {
       // Act
       let actual_value =
         [
-          FromServer(ParseComplete),
-          FromServer(BindComplete),
-          FromServer(CopyBothResponse(TextFormat, [])),
+          FromServer(Reply(ParseComplete)),
+          FromServer(Reply(BindComplete)),
+          FromServer(Reply(CopyBothResponse(TextFormat, []))),
         ]
         |> should
         |> fed_to_copy_step(CopyTo)
@@ -509,7 +514,7 @@ fn other_statement_tests() {
     it("refuses a CopyInResponse before the ParseComplete", fn() {
       // Act
       let actual_value =
-        [FromServer(CopyInResponse(TextFormat, [TextFormat]))]
+        [FromServer(Reply(CopyInResponse(TextFormat, [TextFormat])))]
         |> should
         |> fed_to_copy_step(CopyFrom)
 

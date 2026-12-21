@@ -1,7 +1,7 @@
 //// Extracts the columns of each RowDescription message.
 
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, type ResultColumn, RowDescription,
+  type BackendEvent, type ResultColumn, Reply, RowDescription,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/list.{filter_map}
@@ -17,7 +17,7 @@ import gleam/list.{filter_map}
 /// |> or_fail_with("Expected one RowDescription")
 /// ```
 pub fn extract_row_descriptions(
-  result: MatchResult(List(BackendMessage(String))),
+  result: MatchResult(List(BackendEvent(String))),
 ) -> MatchResult(List(List(ResultColumn(String)))) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -26,10 +26,10 @@ pub fn extract_row_descriptions(
 }
 
 fn columns_of(
-  message: BackendMessage(String),
+  message: BackendEvent(String),
 ) -> Result(List(ResultColumn(String)), Nil) {
   case message {
-    RowDescription(columns) -> Ok(columns)
+    Reply(RowDescription(columns)) -> Ok(columns)
     _other -> Error(Nil)
   }
 }

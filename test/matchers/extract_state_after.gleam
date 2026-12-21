@@ -3,7 +3,7 @@
 import dream_postgres/internal/driver/login.{
   type LoginError, type LoginState, type LoginStep, Continue, LoggedIn, step,
 }
-import dream_postgres/internal/driver/message.{type BackendMessage}
+import dream_postgres/internal/driver/message.{type BackendEvent}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
@@ -24,7 +24,7 @@ import gleam/string.{inspect}
 /// ```
 pub fn extract_state_after(
   result: MatchResult(LoginState(String)),
-  messages: List(BackendMessage(String)),
+  messages: List(BackendEvent(String)),
 ) -> MatchResult(LoginState(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -34,7 +34,7 @@ pub fn extract_state_after(
 
 fn state_after(
   state: LoginState(String),
-  messages: List(BackendMessage(String)),
+  messages: List(BackendEvent(String)),
 ) -> MatchResult(LoginState(String)) {
   case messages {
     [] -> MatchOk(state)
@@ -44,7 +44,7 @@ fn state_after(
 
 fn next_state(
   stepped: Result(LoginStep(String), LoginError(String)),
-  rest: List(BackendMessage(String)),
+  rest: List(BackendEvent(String)),
 ) -> MatchResult(LoginState(String)) {
   case stepped {
     Ok(Continue(state:, reply: _)) -> state_after(state, rest)

@@ -11,8 +11,8 @@ import dream_postgres/internal/driver/connection/outcome.{UnexpectedIdleMessage}
 import dream_postgres/internal/driver/connection/reconnection.{lose}
 import dream_postgres/internal/driver/connection/state.{type State, State}
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, ErrorResponse, NoticeResponse, NotificationResponse,
-  ParameterStatus,
+  type BackendEvent, ErrorResponse, NoticeResponse, NotificationResponse,
+  ParameterStatus, Reply,
 }
 import dream_postgres/internal/driver/query/step.{Notice, Notification}
 import dream_postgres/internal/driver/transport.{type Connection}
@@ -22,20 +22,21 @@ import gleam/dict.{insert}
 /// notification, or the error that ends the session.
 pub fn handle_idle_message(
   state: State(text),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
   socket: Connection,
 ) -> State(text) {
   case message {
-    ParameterStatus(name:, value:) ->
+    Reply(ParameterStatus(name:, value:)) ->
       State(..state, parameters: insert(state.parameters, name, value))
     NoticeResponse(report) -> add_asynchronous_messages(state, Notice(report))
-    NotificationResponse(process_id:, channel:, payload:) ->
+    Reply(NotificationResponse(process_id:, channel:, payload:)) ->
       add_asynchronous_messages(
         state,
         Notification(process_id, channel, payload),
       )
-    ErrorResponse(report) -> lose(state, ServerEndedConnection(report), socket)
-    _other ->
-      lose(state, ProtocolViolation(UnexpectedIdleMessage(message)), socket)
+    Reply(ErrorResponse(report)) ->
+      lose(state, ServerEndedConnection(report), socket)
+    Reply(response) ->
+      lose(state, ProtocolViolation(UnexpectedIdleMessage(response)), socket)
   }
 }

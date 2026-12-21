@@ -17,7 +17,7 @@ import dream_postgres/internal/driver/deadline.{create_deadline, get_time_left}
 import dream_postgres/internal/driver/encode.{encode}
 import dream_postgres/internal/driver/login.{type CancelKey}
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, CancelRequest, ErrorResponse,
+  type BackendEvent, CancelRequest, ErrorResponse, Reply,
 }
 import dream_postgres/internal/driver/session_text.{utf8_text}
 import dream_postgres/internal/driver/transport.{
@@ -79,10 +79,10 @@ pub fn start_cancel(
 /// The server confirms a cancel with the error 57014.
 pub fn handle_cancel_answer(
   state: State(text),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
 ) -> State(text) {
   case message, state.current {
-    ErrorResponse(report), Some(current) if current.deadline_passed ->
+    Reply(ErrorResponse(report)), Some(current) if current.deadline_passed ->
       State(
         ..state,
         current: Some(

@@ -5,7 +5,7 @@ import dream_postgres/internal/driver/fixed_statement.{
   type FixedStatement, format_query_message,
 }
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, type TransactionStatus, Query,
+  type BackendEvent, type TransactionStatus, Query,
 }
 import dream_postgres/internal/driver/query/extended_query.{to_step}
 import dream_postgres/internal/driver/query/machine.{
@@ -79,7 +79,7 @@ pub fn start_fixed_statement_simple_query(
 ///   here
 pub fn handle_simple_query(
   state: SimpleQueryState(text),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
 ) -> Result(
   Step(
     SimpleQueryState(text),

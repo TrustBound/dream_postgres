@@ -1,7 +1,7 @@
 //// Extracts the secret key length of each BackendKeyData message.
 
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, BackendKeyData,
+  type BackendEvent, BackendKeyData, Reply,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/bit_array.{byte_size}
@@ -18,7 +18,7 @@ import gleam/list.{filter_map}
 /// |> or_fail_with("Expected one 32-byte key")
 /// ```
 pub fn extract_secret_key_lengths(
-  result: MatchResult(List(BackendMessage(String))),
+  result: MatchResult(List(BackendEvent(String))),
 ) -> MatchResult(List(Int)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -26,9 +26,9 @@ pub fn extract_secret_key_lengths(
   }
 }
 
-fn secret_key_length(message: BackendMessage(String)) -> Result(Int, Nil) {
+fn secret_key_length(message: BackendEvent(String)) -> Result(Int, Nil) {
   case message {
-    BackendKeyData(secret_key:, ..) -> Ok(byte_size(secret_key))
+    Reply(BackendKeyData(secret_key:, ..)) -> Ok(byte_size(secret_key))
     _other -> Error(Nil)
   }
 }

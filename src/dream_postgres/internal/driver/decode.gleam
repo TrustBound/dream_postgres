@@ -19,8 +19,8 @@
 //// This module is internal to Dream Postgres.
 
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, type DecodeStep, type EncryptionAnswer, type Format,
-  type ProtocolError, type ResultColumn, type ServerReport,
+  type BackendEvent, type BackendMessage, type DecodeStep, type EncryptionAnswer,
+  type Format, type ProtocolError, type ResultColumn, type ServerReport,
   type TransactionStatus, AuthenticationCleartextPassword, AuthenticationGss,
   AuthenticationGssContinue, AuthenticationKerberosV5, AuthenticationMd5Password,
   AuthenticationOk, AuthenticationSasl, AuthenticationSaslContinue,
@@ -34,7 +34,7 @@ import dream_postgres/internal/driver/message.{
   InvalidSecretKeyLength, InvalidUtf8, MissingReportField, NeedMoreBytes,
   NegotiateProtocolVersion, NoData, NoticeResponse, NotificationResponse,
   ParameterDescriptions, ParameterStatus, ParseComplete, PortalSuspended,
-  ReadyForQuery, ResultColumn, RowDescription, ServerReport, TextFormat,
+  ReadyForQuery, Reply, ResultColumn, RowDescription, ServerReport, TextFormat,
   UnknownAnswer, UnknownAuthenticationRequest, UnknownFormatCode,
   UnknownMessageType, UnknownTransactionStatus,
 }
@@ -141,7 +141,7 @@ const named_report_fields = [
 pub fn deserialize_backend(
   bytes: BitArray,
   session_text: SessionText(text),
-) -> Result(DecodeStep(BackendMessage(text)), ProtocolError) {
+) -> Result(DecodeStep(BackendEvent(text)), ProtocolError) {
   case bytes {
     <<type_byte, length:32-signed, after_length:bytes>> ->
       split_message(type_byte, length, after_length, session_text)
@@ -174,12 +174,24 @@ fn split_message(
   length: Int,
   after_length: BitArray,
   session_text: SessionText(text),
-) -> Result(DecodeStep(BackendMessage(text)), ProtocolError) {
+) -> Result(DecodeStep(BackendEvent(text)), ProtocolError) {
   use <- guard(length < 4, Error(InvalidMessageLength(type_byte, length)))
   case after_length {
     <<body:bytes-size(length - 4), rest:bytes>> ->
-      deserialize_body(type_byte, body, session_text) |> map(Decoded(_, rest))
+      deserialize_event(type_byte, body, session_text) |> map(Decoded(_, rest))
     _ -> Ok(NeedMoreBytes)
+  }
+}
+
+fn deserialize_event(
+  type_byte: Int,
+  body: BitArray,
+  session_text: SessionText(text),
+) -> Result(BackendEvent(text), ProtocolError) {
+  case <<type_byte>> {
+    <<"N">> ->
+      parse_server_report(body, type_byte, session_text) |> map(NoticeResponse)
+    _ -> deserialize_body(type_byte, body, session_text) |> map(Reply)
   }
 }
 
@@ -206,8 +218,6 @@ fn deserialize_body(
     <<"V">> -> parse_function_call_response(body)
     <<"v">> -> parse_negotiate_protocol_version(body)
     <<"n">> -> parse_no_body(body, type_byte, NoData)
-    <<"N">> ->
-      parse_server_report(body, type_byte, session_text) |> map(NoticeResponse)
     <<"A">> -> parse_notification_response(body, session_text)
     <<"t">> -> parse_parameter_descriptions(body)
     <<"S">> -> parse_parameter_status(body, session_text)

@@ -1,8 +1,8 @@
 //// One message of the server in a step: the phase of the step picks the answer.
 
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, ErrorResponse, NoticeResponse, NotificationResponse,
-  ParameterStatus, ReadyForQuery,
+  type BackendEvent, type BackendMessage, ErrorResponse, NoticeResponse,
+  NotificationResponse, ParameterStatus, ReadyForQuery, Reply,
 }
 import dream_postgres/internal/driver/query/copy_answers.{
   copy_end_answer, copy_out_answer,
@@ -31,16 +31,16 @@ import dream_postgres/internal/driver/query/step.{
 /// the handler of the phase.
 pub fn receive(
   machine: Machine(text),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
 ) -> Result(Transition(text), UnexpectedMessage(text)) {
   case message {
-    ParameterStatus(name:, value:) ->
+    Reply(ParameterStatus(name:, value:)) ->
       Ok(keep(machine, ParameterChanged(name:, value:)))
     NoticeResponse(report:) -> Ok(keep(machine, Notice(report:)))
-    NotificationResponse(process_id:, channel:, payload:) ->
+    Reply(NotificationResponse(process_id:, channel:, payload:)) ->
       Ok(keep(machine, Notification(process_id:, channel:, payload:)))
-    ErrorResponse(report:) -> create_server_error(machine, report)
-    _ -> handle_phase_message(machine, message)
+    Reply(ErrorResponse(report:)) -> create_server_error(machine, report)
+    Reply(response) -> handle_phase_message(machine, response)
   }
 }
 

@@ -1,7 +1,7 @@
 //// Extracts the values that ParameterStatus messages give one parameter.
 
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, ParameterStatus,
+  type BackendEvent, ParameterStatus, Reply,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/list.{filter_map}
@@ -17,7 +17,7 @@ import gleam/list.{filter_map}
 /// |> or_fail_with("Expected the server_version 18.7")
 /// ```
 pub fn extract_parameter_values(
-  result: MatchResult(List(BackendMessage(String))),
+  result: MatchResult(List(BackendEvent(String))),
   named name: String,
 ) -> MatchResult(List(String)) {
   case result {
@@ -27,11 +27,11 @@ pub fn extract_parameter_values(
 }
 
 fn value_of(
-  message: BackendMessage(String),
+  message: BackendEvent(String),
   name: String,
 ) -> Result(String, Nil) {
   case message {
-    ParameterStatus(parameter, value) if parameter == name -> Ok(value)
+    Reply(ParameterStatus(parameter, value)) if parameter == name -> Ok(value)
     _other -> Error(Nil)
   }
 }

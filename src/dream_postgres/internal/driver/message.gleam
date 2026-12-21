@@ -2,7 +2,7 @@
 //// and 3.2, as Gleam values.
 ////
 //// `driver/encode` writes a `FrontendMessage` as bytes, and `driver/decode`
-//// reads bytes as a `BackendMessage`. Neither touches a socket. The names
+//// reads bytes as a `BackendEvent`. Neither touches a socket. The names
 //// of the messages are the names of the PostgreSQL documentation, chapter
 //// "Frontend/Backend Protocol", section "Message Formats", so each one can
 //// be found there.
@@ -163,6 +163,15 @@ pub type TransactionStatus {
   InFailedTransaction
 }
 
+/// Every phase accepts a notice. Only a reply can violate the protocol.
+/// Keep the distinction until delivery, including during login and COPY.
+pub type BackendEvent(text) {
+  /// A notice, with every field the server sent.
+  NoticeResponse(report: ServerReport(text))
+  /// A message whose validity depends on the current phase.
+  Reply(message: BackendMessage(text))
+}
+
 /// A message that the server sends to the client. The names, messages and
 /// payloads that PostgreSQL converts to the client's encoding are a `text`
 /// of the session: a `String` for `utf8_text`.
@@ -230,8 +239,6 @@ pub type BackendMessage(text) {
   )
   /// The statement or portal returns no rows.
   NoData
-  /// A notice, with every field the server sent.
-  NoticeResponse(report: ServerReport(text))
   /// A `NOTIFY` on a channel that this connection listens to.
   NotificationResponse(process_id: Int, channel: text, payload: text)
   /// The parameters of a prepared statement.

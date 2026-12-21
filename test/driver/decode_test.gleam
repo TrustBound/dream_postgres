@@ -9,7 +9,7 @@ import dream_postgres/error.{
 }
 import dream_postgres/internal/driver/decode.{deserialize_backend}
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, type ProtocolError, type ServerReport,
+  type BackendEvent, type ProtocolError, type ServerReport,
   AuthenticationCleartextPassword, AuthenticationGss, AuthenticationGssContinue,
   AuthenticationKerberosV5, AuthenticationMd5Password, AuthenticationOk,
   AuthenticationSasl, AuthenticationSaslContinue, AuthenticationSaslFinal,
@@ -21,8 +21,8 @@ import dream_postgres/internal/driver/message.{
   InvalidMessageLength, InvalidReportNumber, InvalidSecretKeyLength, InvalidUtf8,
   MissingReportField, NegotiateProtocolVersion, NoData, NoticeResponse,
   NotificationResponse, ParameterDescriptions, ParameterStatus, ParseComplete,
-  PortalSuspended, ReadyForQuery, ResultColumn, RowDescription, ServerReport,
-  TextFormat, UnknownAuthenticationRequest, UnknownFormatCode,
+  PortalSuspended, ReadyForQuery, Reply, ResultColumn, RowDescription,
+  ServerReport, TextFormat, UnknownAuthenticationRequest, UnknownFormatCode,
   UnknownMessageType, UnknownTransactionStatus,
 }
 import dream_postgres/internal/driver/session_text.{utf8_text}
@@ -39,7 +39,7 @@ import matchers/be_equal_parts.{be_equal_parts}
 import matchers/extract_wrong_cut_answers.{extract_wrong_cut_answers}
 
 type MessageCase {
-  MessageCase(name: String, bytes: BitArray, message: BackendMessage(String))
+  MessageCase(name: String, bytes: BitArray, message: BackendEvent(String))
 }
 
 type ErrorCase {
@@ -144,7 +144,7 @@ fn rest_test() {
     step
     |> should
     |> be_ok
-    |> be_equal(Decoded(ParseComplete, <<"2", 4:32, "Z">>))
+    |> be_equal(Decoded(Reply(ParseComplete), <<"2", 4:32, "Z">>))
     |> or_fail_with("Expected ParseComplete and the bytes after it")
   })
 }
@@ -175,46 +175,58 @@ fn message_cases() -> List(MessageCase) {
 
 fn authentication_cases() -> List(MessageCase) {
   [
-    MessageCase("AuthenticationOk", <<"R", 8:32, 0:32>>, AuthenticationOk),
+    MessageCase(
+      "AuthenticationOk",
+      <<"R", 8:32, 0:32>>,
+      Reply(AuthenticationOk),
+    ),
     MessageCase(
       "AuthenticationKerberosV5",
       <<"R", 8:32, 2:32>>,
-      AuthenticationKerberosV5,
+      Reply(AuthenticationKerberosV5),
     ),
     MessageCase(
       "AuthenticationCleartextPassword",
       <<"R", 8:32, 3:32>>,
-      AuthenticationCleartextPassword,
+      Reply(AuthenticationCleartextPassword),
     ),
     MessageCase(
       "AuthenticationMD5Password",
       <<"R", 12:32, 5:32, 1, 2, 3, 4>>,
-      AuthenticationMd5Password(<<1, 2, 3, 4>>),
+      Reply(AuthenticationMd5Password(<<1, 2, 3, 4>>)),
     ),
-    MessageCase("AuthenticationGSS", <<"R", 8:32, 7:32>>, AuthenticationGss),
+    MessageCase(
+      "AuthenticationGSS",
+      <<"R", 8:32, 7:32>>,
+      Reply(AuthenticationGss),
+    ),
     MessageCase(
       "AuthenticationGSSContinue",
       <<"R", 11:32, 8:32, 9, 8, 7>>,
-      AuthenticationGssContinue(<<9, 8, 7>>),
+      Reply(AuthenticationGssContinue(<<9, 8, 7>>)),
     ),
-    MessageCase("AuthenticationSSPI", <<"R", 8:32, 9:32>>, AuthenticationSspi),
+    MessageCase(
+      "AuthenticationSSPI",
+      <<"R", 8:32, 9:32>>,
+      Reply(AuthenticationSspi),
+    ),
     MessageCase(
       "AuthenticationSASL with two mechanisms",
       <<
         "R", 42:32, 10:32, "SCRAM-SHA-256-PLUS":utf8, 0, "SCRAM-SHA-256":utf8, 0,
         0,
       >>,
-      AuthenticationSasl(["SCRAM-SHA-256-PLUS", "SCRAM-SHA-256"]),
+      Reply(AuthenticationSasl(["SCRAM-SHA-256-PLUS", "SCRAM-SHA-256"])),
     ),
     MessageCase(
       "AuthenticationSASLContinue",
       <<"R", 14:32, 11:32, "r=abc,":utf8>>,
-      AuthenticationSaslContinue(<<"r=abc,":utf8>>),
+      Reply(AuthenticationSaslContinue(<<"r=abc,":utf8>>)),
     ),
     MessageCase(
       "AuthenticationSASLFinal",
       <<"R", 12:32, 12:32, "v=xy":utf8>>,
-      AuthenticationSaslFinal(<<"v=xy":utf8>>),
+      Reply(AuthenticationSaslFinal(<<"v=xy":utf8>>)),
     ),
   ]
 }
@@ -224,59 +236,68 @@ fn startup_cases() -> List(MessageCase) {
     MessageCase(
       "BackendKeyData with a 4-byte key",
       <<"K", 12:32, 4321:32, 1, 2, 3, 4>>,
-      BackendKeyData(4321, <<1, 2, 3, 4>>),
+      Reply(BackendKeyData(4321, <<1, 2, 3, 4>>)),
     ),
     MessageCase(
       "BackendKeyData with a 32-byte key of protocol 3.2",
       <<"K", 40:32, 4321:32, 5:256>>,
-      BackendKeyData(4321, <<5:256>>),
+      Reply(BackendKeyData(4321, <<5:256>>)),
     ),
     MessageCase(
       "NegotiateProtocolVersion",
       <<"v", 25:32, 3:16, 0:16, 1:32, "_pq_.unknown":utf8, 0>>,
-      NegotiateProtocolVersion(3, 0, ["_pq_.unknown"]),
+      Reply(NegotiateProtocolVersion(3, 0, ["_pq_.unknown"])),
     ),
     MessageCase(
       "ParameterStatus",
       <<"S", 25:32, "client_encoding":utf8, 0, "UTF8":utf8, 0>>,
-      ParameterStatus("client_encoding", "UTF8"),
+      Reply(ParameterStatus("client_encoding", "UTF8")),
     ),
-    MessageCase("ReadyForQuery idle", <<"Z", 5:32, "I">>, ReadyForQuery(Idle)),
+    MessageCase(
+      "ReadyForQuery idle",
+      <<"Z", 5:32, "I">>,
+      Reply(ReadyForQuery(Idle)),
+    ),
     MessageCase(
       "ReadyForQuery in a transaction",
       <<"Z", 5:32, "T">>,
-      ReadyForQuery(InTransaction),
+      Reply(ReadyForQuery(InTransaction)),
     ),
     MessageCase(
       "ReadyForQuery in a failed transaction",
       <<"Z", 5:32, "E">>,
-      ReadyForQuery(InFailedTransaction),
+      Reply(ReadyForQuery(InFailedTransaction)),
     ),
     MessageCase(
       "NotificationResponse",
       <<"A", 18:32, 4321:32, "jobs":utf8, 0, "done":utf8, 0>>,
-      NotificationResponse(4321, "jobs", "done"),
+      Reply(NotificationResponse(4321, "jobs", "done")),
     ),
   ]
 }
 
 fn query_cases() -> List(MessageCase) {
   [
-    MessageCase("ParseComplete", <<"1", 4:32>>, ParseComplete),
-    MessageCase("BindComplete", <<"2", 4:32>>, BindComplete),
-    MessageCase("CloseComplete", <<"3", 4:32>>, CloseComplete),
-    MessageCase("NoData", <<"n", 4:32>>, NoData),
-    MessageCase("PortalSuspended", <<"s", 4:32>>, PortalSuspended),
-    MessageCase("EmptyQueryResponse", <<"I", 4:32>>, EmptyQueryResponse),
+    MessageCase("ParseComplete", <<"1", 4:32>>, Reply(ParseComplete)),
+    MessageCase("BindComplete", <<"2", 4:32>>, Reply(BindComplete)),
+    MessageCase("CloseComplete", <<"3", 4:32>>, Reply(CloseComplete)),
+    MessageCase("NoData", <<"n", 4:32>>, Reply(NoData)),
+    MessageCase("PortalSuspended", <<"s", 4:32>>, Reply(PortalSuspended)),
+    MessageCase("EmptyQueryResponse", <<"I", 4:32>>, Reply(EmptyQueryResponse)),
     MessageCase(
       "CommandComplete",
       <<"C", 15:32, "INSERT 0 3":utf8, 0>>,
-      CommandComplete("INSERT 0 3"),
+      Reply(CommandComplete("INSERT 0 3")),
     ),
     MessageCase(
       "ParameterDescription",
       <<"t", 14:32, 2:16, 23:32, 25:32>>,
-      ParameterDescriptions([ParameterDescription(23), ParameterDescription(25)]),
+      Reply(
+        ParameterDescriptions([
+          ParameterDescription(23),
+          ParameterDescription(25),
+        ]),
+      ),
     ),
     MessageCase(
       "RowDescription with a table column and a computed column",
@@ -284,30 +305,32 @@ fn query_cases() -> List(MessageCase) {
         "T", 54:32, 2:16, "id":utf8, 0, 16_384:32, 1:16, 23:32, 4:16, -1:32,
         1:16, "?column?":utf8, 0, 0:32, 0:16, 1043:32, -1:16, 24:32, 0:16,
       >>,
-      RowDescription([
-        ResultColumn(
-          column: ColumnDescription(
-            name: "id",
-            type_id: 23,
-            type_modifier: -1,
-            table_id: 16_384,
-            column_number: 1,
+      Reply(
+        RowDescription([
+          ResultColumn(
+            column: ColumnDescription(
+              name: "id",
+              type_id: 23,
+              type_modifier: -1,
+              table_id: 16_384,
+              column_number: 1,
+            ),
+            type_size: 4,
+            format: BinaryFormat,
           ),
-          type_size: 4,
-          format: BinaryFormat,
-        ),
-        ResultColumn(
-          column: ColumnDescription(
-            name: "?column?",
-            type_id: 1043,
-            type_modifier: 24,
-            table_id: 0,
-            column_number: 0,
+          ResultColumn(
+            column: ColumnDescription(
+              name: "?column?",
+              type_id: 1043,
+              type_modifier: 24,
+              table_id: 0,
+              column_number: 0,
+            ),
+            type_size: -1,
+            format: TextFormat,
           ),
-          type_size: -1,
-          format: TextFormat,
-        ),
-      ]),
+        ]),
+      ),
     ),
     MessageCase(
       "RowDescription of a system column",
@@ -324,35 +347,41 @@ fn query_cases() -> List(MessageCase) {
         -1:32,
         0:16,
       >>,
-      RowDescription([
-        ResultColumn(
-          column: ColumnDescription(
-            name: "ctid",
-            type_id: 27,
-            type_modifier: -1,
-            table_id: 16_384,
-            column_number: -1,
+      Reply(
+        RowDescription([
+          ResultColumn(
+            column: ColumnDescription(
+              name: "ctid",
+              type_id: 27,
+              type_modifier: -1,
+              table_id: 16_384,
+              column_number: -1,
+            ),
+            type_size: 6,
+            format: TextFormat,
           ),
-          type_size: 6,
-          format: TextFormat,
-        ),
-      ]),
+        ]),
+      ),
     ),
     MessageCase(
       "DataRow with a value, a NULL and an empty value",
       <<"D", 20:32, 3:16, 2:32, "42":utf8, -1:32, 0:32>>,
-      DataRow([Some(<<"42":utf8>>), None, Some(<<>>)]),
+      Reply(DataRow([Some(<<"42":utf8>>), None, Some(<<>>)])),
     ),
-    MessageCase("DataRow with no columns", <<"D", 6:32, 0:16>>, DataRow([])),
+    MessageCase(
+      "DataRow with no columns",
+      <<"D", 6:32, 0:16>>,
+      Reply(DataRow([])),
+    ),
     MessageCase(
       "FunctionCallResponse with a value",
       <<"V", 10:32, 2:32, "ok":utf8>>,
-      FunctionCallResponse(Some(<<"ok":utf8>>)),
+      Reply(FunctionCallResponse(Some(<<"ok":utf8>>))),
     ),
     MessageCase(
       "FunctionCallResponse with NULL",
       <<"V", 8:32, -1:32>>,
-      FunctionCallResponse(None),
+      Reply(FunctionCallResponse(None)),
     ),
   ]
 }
@@ -362,24 +391,24 @@ fn copy_cases() -> List(MessageCase) {
     MessageCase(
       "CopyInResponse in text",
       <<"G", 11:32, 0, 2:16, 0:16, 0:16>>,
-      CopyInResponse(TextFormat, [TextFormat, TextFormat]),
+      Reply(CopyInResponse(TextFormat, [TextFormat, TextFormat])),
     ),
     MessageCase(
       "CopyOutResponse in binary",
       <<"H", 11:32, 1, 2:16, 1:16, 1:16>>,
-      CopyOutResponse(BinaryFormat, [BinaryFormat, BinaryFormat]),
+      Reply(CopyOutResponse(BinaryFormat, [BinaryFormat, BinaryFormat])),
     ),
     MessageCase(
       "CopyBothResponse",
       <<"W", 7:32, 0, 0:16>>,
-      CopyBothResponse(TextFormat, []),
+      Reply(CopyBothResponse(TextFormat, [])),
     ),
     MessageCase(
       "CopyData",
       <<"d", 10:32, "1\tada\n":utf8>>,
-      CopyDataFromServer(<<"1\tada\n":utf8>>),
+      Reply(CopyDataFromServer(<<"1\tada\n":utf8>>)),
     ),
-    MessageCase("CopyDone", <<"c", 4:32>>, CopyDoneFromServer),
+    MessageCase("CopyDone", <<"c", 4:32>>, Reply(CopyDoneFromServer)),
   ]
 }
 
@@ -420,27 +449,29 @@ fn report_cases() -> List(MessageCase) {
         #("R", "_bt_check_unique"),
         #("X", "a field of a later version"),
       ]),
-      ErrorResponse(
-        ServerReport(
-          severity: "ERROR",
-          localized_severity: "FEHLER",
-          code: "23505",
-          message: "duplicate key",
-          detail: Some("Key (id)=(1) already exists."),
-          hint: Some("Use another id."),
-          position: Some(15),
-          internal_position: Some(3),
-          internal_query: Some("SELECT 1"),
-          context: Some("SQL function f"),
-          schema: Some("public"),
-          table: Some("users"),
-          column: Some("id"),
-          data_type: Some("int4"),
-          constraint: Some("users_pkey"),
-          file: Some("nbtinsert.c"),
-          line: Some(666),
-          routine: Some("_bt_check_unique"),
-          other_fields: [#(88, "a field of a later version")],
+      Reply(
+        ErrorResponse(
+          ServerReport(
+            severity: "ERROR",
+            localized_severity: "FEHLER",
+            code: "23505",
+            message: "duplicate key",
+            detail: Some("Key (id)=(1) already exists."),
+            hint: Some("Use another id."),
+            position: Some(15),
+            internal_position: Some(3),
+            internal_query: Some("SELECT 1"),
+            context: Some("SQL function f"),
+            schema: Some("public"),
+            table: Some("users"),
+            column: Some("id"),
+            data_type: Some("int4"),
+            constraint: Some("users_pkey"),
+            file: Some("nbtinsert.c"),
+            line: Some(666),
+            routine: Some("_bt_check_unique"),
+            other_fields: [#(88, "a field of a later version")],
+          ),
         ),
       ),
     ),

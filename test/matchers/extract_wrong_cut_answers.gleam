@@ -2,7 +2,7 @@
 
 import dream_postgres/internal/driver/decode.{deserialize_backend}
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, type DecodeStep, type ProtocolError, NeedMoreBytes,
+  type BackendEvent, type DecodeStep, type ProtocolError, NeedMoreBytes,
 }
 import dream_postgres/internal/driver/session_text.{utf8_text}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
@@ -26,7 +26,7 @@ import gleam/result.{unwrap}
 pub fn extract_wrong_cut_answers(
   result: MatchResult(BitArray),
 ) -> MatchResult(
-  List(#(Int, Result(DecodeStep(BackendMessage(String)), ProtocolError))),
+  List(#(Int, Result(DecodeStep(BackendEvent(String)), ProtocolError))),
 ) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -36,7 +36,7 @@ pub fn extract_wrong_cut_answers(
 
 fn wrong_answers(
   bytes: BitArray,
-) -> List(#(Int, Result(DecodeStep(BackendMessage(String)), ProtocolError))) {
+) -> List(#(Int, Result(DecodeStep(BackendEvent(String)), ProtocolError))) {
   range(from: 0, to: byte_size(bytes), with: [], run: prepend)
   |> map(cut_answer(bytes, _))
   |> filter(is_not_need_more_bytes)
@@ -45,13 +45,13 @@ fn wrong_answers(
 fn cut_answer(
   bytes: BitArray,
   length: Int,
-) -> #(Int, Result(DecodeStep(BackendMessage(String)), ProtocolError)) {
+) -> #(Int, Result(DecodeStep(BackendEvent(String)), ProtocolError)) {
   let cut = slice(bytes, 0, length) |> unwrap(<<>>)
   #(length, deserialize_backend(cut, utf8_text()))
 }
 
 fn is_not_need_more_bytes(
-  answer: #(Int, Result(DecodeStep(BackendMessage(String)), ProtocolError)),
+  answer: #(Int, Result(DecodeStep(BackendEvent(String)), ProtocolError)),
 ) -> Bool {
   answer.1 != Ok(NeedMoreBytes)
 }

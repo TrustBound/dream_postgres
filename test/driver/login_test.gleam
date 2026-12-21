@@ -29,12 +29,12 @@ import dream_postgres/internal/driver/login/login_config.{
   get_password_function, new, no_password, password,
 }
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, type ProtocolVersion, AuthenticationCleartextPassword,
+  type BackendEvent, type ProtocolVersion, AuthenticationCleartextPassword,
   AuthenticationGss, AuthenticationKerberosV5, AuthenticationMd5Password,
   AuthenticationOk, AuthenticationSasl, AuthenticationSaslContinue,
   AuthenticationSaslFinal, AuthenticationSspi, BackendKeyData, ErrorResponse,
   Idle, NegotiateProtocolVersion, NoticeResponse, ParameterStatus, Protocol30,
-  Protocol32, ReadyForQuery, ServerReport,
+  Protocol32, ReadyForQuery, Reply, ServerReport,
 }
 import dream_postgres/internal/driver/scram.{
   InvalidServerFirstMessage, ServerNonceTooLong, ServerSignatureMismatch,
@@ -204,7 +204,7 @@ type LoginCase {
     name: String,
     settings: Settings,
     certificate_file: Option(String),
-    messages: List(BackendMessage(String)),
+    messages: List(BackendEvent(String)),
     expected: Result(LoginRun, LoginError(String)),
   )
 }
@@ -212,7 +212,7 @@ type LoginCase {
 // The password never prints ---------------------------------------------------
 
 type StateCase {
-  StateCase(name: String, messages: List(BackendMessage(String)))
+  StateCase(name: String, messages: List(BackendEvent(String)))
 }
 
 /// The tests of the login.
@@ -240,7 +240,7 @@ pub fn tests() -> TestSuite {
             certificate_file: Some("rsa_sha512.der"),
           )
           |> extract_login_run([
-            AuthenticationSasl(["SCRAM-SHA-256", "SCRAM-SHA-256-PLUS"]),
+            Reply(AuthenticationSasl(["SCRAM-SHA-256", "SCRAM-SHA-256-PLUS"])),
           ])
           |> be_ok
           |> be_equal(LoginRun(
@@ -326,13 +326,13 @@ fn sasl_final(binding: String, proof: String) -> BitArray {
   >>)
 }
 
-fn ready_messages() -> List(BackendMessage(String)) {
+fn ready_messages() -> List(BackendEvent(String)) {
   [
-    AuthenticationOk,
-    ParameterStatus("server_version", "17.0"),
-    ParameterStatus("client_encoding", "UTF8"),
-    BackendKeyData(42, <<1, 2, 3, 4>>),
-    ReadyForQuery(Idle),
+    Reply(AuthenticationOk),
+    Reply(ParameterStatus("server_version", "17.0")),
+    Reply(ParameterStatus("client_encoding", "UTF8")),
+    Reply(BackendKeyData(42, <<1, 2, 3, 4>>)),
+    Reply(ReadyForQuery(Idle)),
   ]
 }
 
@@ -350,10 +350,10 @@ fn ready_outcome() -> LoginOutcome(String) {
   )
 }
 
-fn scram_messages(signature: String) -> List(BackendMessage(String)) {
+fn scram_messages(signature: String) -> List(BackendEvent(String)) {
   [
-    AuthenticationSaslContinue(<<server_first:utf8>>),
-    AuthenticationSaslFinal(<<signature:utf8>>),
+    Reply(AuthenticationSaslContinue(<<server_first:utf8>>)),
+    Reply(AuthenticationSaslFinal(<<signature:utf8>>)),
     ..ready_messages()
   ]
 }
@@ -664,12 +664,12 @@ fn login_cases() -> List(LoginCase) {
       None,
       [
         NoticeResponse(first_notice),
-        AuthenticationOk,
-        ParameterStatus("server_version", "17.0"),
+        Reply(AuthenticationOk),
+        Reply(ParameterStatus("server_version", "17.0")),
         NoticeResponse(second_notice),
-        ParameterStatus("client_encoding", "UTF8"),
-        BackendKeyData(42, <<1, 2, 3, 4>>),
-        ReadyForQuery(Idle),
+        Reply(ParameterStatus("client_encoding", "UTF8")),
+        Reply(BackendKeyData(42, <<1, 2, 3, 4>>)),
+        Reply(ReadyForQuery(Idle)),
       ],
       Ok(LoginRun(
         [],
@@ -682,7 +682,7 @@ fn login_cases() -> List(LoginCase) {
       "a cleartext password",
       pencil(PreferChannelBinding),
       None,
-      [AuthenticationCleartextPassword, ..ready_messages()],
+      [Reply(AuthenticationCleartextPassword), ..ready_messages()],
       Ok(LoginRun([password_message_bytes("pencil")], Some(ready_outcome()))),
     ),
     LoginCase(
@@ -693,14 +693,14 @@ fn login_cases() -> List(LoginCase) {
         Protocol30,
       ),
       None,
-      [AuthenticationCleartextPassword],
+      [Reply(AuthenticationCleartextPassword)],
       Ok(LoginRun([password_message_bytes(repeat("a", 65_530))], None)),
     ),
     LoginCase(
       "an MD5 password",
       pencil(PreferChannelBinding),
       None,
-      [AuthenticationMd5Password(<<1, 2, 3, 4>>), ..ready_messages()],
+      [Reply(AuthenticationMd5Password(<<1, 2, 3, 4>>)), ..ready_messages()],
       Ok(LoginRun(
         [password_message_bytes("md5d1b13b8314d3b5545feef5ce8ab91e15")],
         Some(ready_outcome()),
@@ -711,7 +711,7 @@ fn login_cases() -> List(LoginCase) {
       pencil(PreferChannelBinding),
       None,
       [
-        AuthenticationSasl(["SCRAM-SHA-256"]),
+        Reply(AuthenticationSasl(["SCRAM-SHA-256"])),
         ..scram_messages(signature_without_binding)
       ],
       Ok(LoginRun(
@@ -723,7 +723,7 @@ fn login_cases() -> List(LoginCase) {
       "a login without a BackendKeyData",
       config_with(NoPasswordGiven, PreferChannelBinding, Protocol30),
       None,
-      [AuthenticationOk, ReadyForQuery(Idle)],
+      [Reply(AuthenticationOk), Reply(ReadyForQuery(Idle))],
       Ok(LoginRun(
         [],
         Some(
@@ -748,7 +748,7 @@ fn failure_cases() -> List(LoginCase) {
         Protocol30,
       ),
       None,
-      [AuthenticationCleartextPassword],
+      [Reply(AuthenticationCleartextPassword)],
       Error(PasswordTooLong(65_531)),
     ),
     LoginCase(
@@ -756,12 +756,14 @@ fn failure_cases() -> List(LoginCase) {
       pencil(PreferChannelBinding),
       None,
       [
-        AuthenticationSasl(["SCRAM-SHA-256"]),
-        AuthenticationSaslContinue(<<
-          "r=AAECAwQFBgcICQoLDA0ODxAR":utf8,
-          repeat("a", 825):utf8,
-          ",s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096",
-        >>),
+        Reply(AuthenticationSasl(["SCRAM-SHA-256"])),
+        Reply(
+          AuthenticationSaslContinue(<<
+            "r=AAECAwQFBgcICQoLDA0ODxAR":utf8,
+            repeat("a", 825):utf8,
+            ",s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096",
+          >>),
+        ),
       ],
       Error(ScramServerFirstFailed(ServerNonceTooLong(849))),
     ),
@@ -770,9 +772,9 @@ fn failure_cases() -> List(LoginCase) {
       pencil(PreferChannelBinding),
       None,
       [
-        AuthenticationSasl(["SCRAM-SHA-256"]),
-        AuthenticationSaslContinue(<<server_first:utf8>>),
-        ErrorResponse(wrong_password_report),
+        Reply(AuthenticationSasl(["SCRAM-SHA-256"])),
+        Reply(AuthenticationSaslContinue(<<server_first:utf8>>)),
+        Reply(ErrorResponse(wrong_password_report)),
       ],
       Error(ServerRejectedLogin(wrong_password_report)),
     ),
@@ -781,7 +783,7 @@ fn failure_cases() -> List(LoginCase) {
       pencil(PreferChannelBinding),
       None,
       [
-        AuthenticationSasl(["SCRAM-SHA-256"]),
+        Reply(AuthenticationSasl(["SCRAM-SHA-256"])),
         ..scram_messages(signature_with_flag_y)
       ],
       Error(ScramServerFinalFailed(ServerSignatureMismatch)),
@@ -791,8 +793,8 @@ fn failure_cases() -> List(LoginCase) {
       pencil(PreferChannelBinding),
       None,
       [
-        AuthenticationSasl(["SCRAM-SHA-256"]),
-        AuthenticationSaslContinue(<<"x">>),
+        Reply(AuthenticationSasl(["SCRAM-SHA-256"])),
+        Reply(AuthenticationSaslContinue(<<"x">>)),
       ],
       Error(ScramServerFirstFailed(InvalidServerFirstMessage(<<"x">>))),
     ),
@@ -800,14 +802,14 @@ fn failure_cases() -> List(LoginCase) {
       "no password for a cleartext request",
       config_with(NoPasswordGiven, PreferChannelBinding, Protocol30),
       None,
-      [AuthenticationCleartextPassword],
+      [Reply(AuthenticationCleartextPassword)],
       Error(PasswordRequired(CleartextLogin)),
     ),
     LoginCase(
       "an empty password for an MD5 request",
       config_with(TextPassword(""), PreferChannelBinding, Protocol30),
       None,
-      [AuthenticationMd5Password(<<1, 2, 3, 4>>)],
+      [Reply(AuthenticationMd5Password(<<1, 2, 3, 4>>))],
       Error(PasswordRequired(Md5Login)),
     ),
     LoginCase(
@@ -815,8 +817,8 @@ fn failure_cases() -> List(LoginCase) {
       config_with(NoPasswordGiven, PreferChannelBinding, Protocol30),
       None,
       [
-        AuthenticationSasl(["SCRAM-SHA-256"]),
-        AuthenticationSaslContinue(<<server_first:utf8>>),
+        Reply(AuthenticationSasl(["SCRAM-SHA-256"])),
+        Reply(AuthenticationSaslContinue(<<server_first:utf8>>)),
       ],
       Error(PasswordRequired(ScramLogin("SCRAM-SHA-256"))),
     ),
@@ -824,28 +826,28 @@ fn failure_cases() -> List(LoginCase) {
       "Kerberos V5",
       pencil(PreferChannelBinding),
       None,
-      [AuthenticationKerberosV5],
+      [Reply(AuthenticationKerberosV5)],
       Error(UnsupportedLoginMethod(KerberosV5Login)),
     ),
     LoginCase(
       "GSSAPI",
       pencil(PreferChannelBinding),
       None,
-      [AuthenticationGss],
+      [Reply(AuthenticationGss)],
       Error(UnsupportedLoginMethod(GssLogin)),
     ),
     LoginCase(
       "SSPI",
       pencil(PreferChannelBinding),
       None,
-      [AuthenticationSspi],
+      [Reply(AuthenticationSspi)],
       Error(UnsupportedLoginMethod(SspiLogin)),
     ),
     LoginCase(
       "a SASL mechanism list with no SCRAM",
       pencil(PreferChannelBinding),
       None,
-      [AuthenticationSasl(["OAUTHBEARER"])],
+      [Reply(AuthenticationSasl(["OAUTHBEARER"]))],
       Error(UnsupportedLoginMethod(SaslLogin(["OAUTHBEARER"]))),
     ),
   ]
@@ -858,7 +860,7 @@ fn channel_binding_cases() -> List(LoginCase) {
       pencil(PreferChannelBinding),
       Some("rsa_sha256.der"),
       [
-        AuthenticationSasl(["SCRAM-SHA-256-PLUS", "SCRAM-SHA-256"]),
+        Reply(AuthenticationSasl(["SCRAM-SHA-256-PLUS", "SCRAM-SHA-256"])),
         ..scram_messages(signature_with_end_point)
       ],
       Ok(LoginRun(
@@ -874,7 +876,7 @@ fn channel_binding_cases() -> List(LoginCase) {
       pencil(RequireChannelBinding),
       Some("rsa_sha256.der"),
       [
-        AuthenticationSasl(["SCRAM-SHA-256", "SCRAM-SHA-256-PLUS"]),
+        Reply(AuthenticationSasl(["SCRAM-SHA-256", "SCRAM-SHA-256-PLUS"])),
         ..scram_messages(signature_with_end_point)
       ],
       Ok(LoginRun(
@@ -890,7 +892,7 @@ fn channel_binding_cases() -> List(LoginCase) {
       pencil(PreferChannelBinding),
       Some("rsa_sha256.der"),
       [
-        AuthenticationSasl(["SCRAM-SHA-256"]),
+        Reply(AuthenticationSasl(["SCRAM-SHA-256"])),
         ..scram_messages(signature_with_flag_y)
       ],
       Ok(LoginRun(
@@ -903,7 +905,7 @@ fn channel_binding_cases() -> List(LoginCase) {
       pencil(DisableChannelBinding),
       Some("rsa_sha256.der"),
       [
-        AuthenticationSasl(["SCRAM-SHA-256-PLUS", "SCRAM-SHA-256"]),
+        Reply(AuthenticationSasl(["SCRAM-SHA-256-PLUS", "SCRAM-SHA-256"])),
         ..scram_messages(signature_without_binding)
       ],
       Ok(LoginRun(
@@ -915,49 +917,49 @@ fn channel_binding_cases() -> List(LoginCase) {
       "disable, when the server offers SCRAM-SHA-256-PLUS only",
       pencil(DisableChannelBinding),
       Some("rsa_sha256.der"),
-      [AuthenticationSasl(["SCRAM-SHA-256-PLUS"])],
+      [Reply(AuthenticationSasl(["SCRAM-SHA-256-PLUS"]))],
       Error(UnsupportedLoginMethod(SaslLogin(["SCRAM-SHA-256-PLUS"]))),
     ),
     LoginCase(
       "SCRAM-SHA-256-PLUS offered with no TLS",
       pencil(PreferChannelBinding),
       None,
-      [AuthenticationSasl(["SCRAM-SHA-256-PLUS", "SCRAM-SHA-256"])],
+      [Reply(AuthenticationSasl(["SCRAM-SHA-256-PLUS", "SCRAM-SHA-256"]))],
       Error(ChannelBindingOfferedWithoutTls),
     ),
     LoginCase(
       "require, when the server offers SCRAM-SHA-256 only",
       pencil(RequireChannelBinding),
       Some("rsa_sha256.der"),
-      [AuthenticationSasl(["SCRAM-SHA-256"])],
+      [Reply(AuthenticationSasl(["SCRAM-SHA-256"]))],
       Error(ChannelBindingNotOffered(SaslLogin(["SCRAM-SHA-256"]))),
     ),
     LoginCase(
       "require, when the server offers no SCRAM",
       pencil(RequireChannelBinding),
       Some("rsa_sha256.der"),
-      [AuthenticationSasl(["OAUTHBEARER"])],
+      [Reply(AuthenticationSasl(["OAUTHBEARER"]))],
       Error(UnsupportedLoginMethod(SaslLogin(["OAUTHBEARER"]))),
     ),
     LoginCase(
       "require refuses a cleartext request",
       pencil(RequireChannelBinding),
       Some("rsa_sha256.der"),
-      [AuthenticationCleartextPassword],
+      [Reply(AuthenticationCleartextPassword)],
       Error(ChannelBindingNotOffered(CleartextLogin)),
     ),
     LoginCase(
       "require refuses a login with no password",
       pencil(RequireChannelBinding),
       Some("rsa_sha256.der"),
-      [AuthenticationOk],
+      [Reply(AuthenticationOk)],
       Error(ChannelBindingNotOffered(TrustLogin)),
     ),
     LoginCase(
       "a certificate with no tls-server-end-point hash",
       pencil(PreferChannelBinding),
       Some("ed25519.der"),
-      [AuthenticationSasl(["SCRAM-SHA-256-PLUS", "SCRAM-SHA-256"])],
+      [Reply(AuthenticationSasl(["SCRAM-SHA-256-PLUS", "SCRAM-SHA-256"]))],
       Error(
         CertificateHashFailed(UnsupportedSignatureAlgorithm([1, 3, 101, 112])),
       ),
@@ -971,7 +973,10 @@ fn protocol_cases() -> List(LoginCase) {
       "a server that answers 3.0 to 3.2",
       config_with(NoPasswordGiven, PreferChannelBinding, Protocol32),
       None,
-      [NegotiateProtocolVersion(3, 0, ["_pq_.dream_test"]), ..ready_messages()],
+      [
+        Reply(NegotiateProtocolVersion(3, 0, ["_pq_.dream_test"])),
+        ..ready_messages()
+      ],
       Ok(LoginRun(
         [],
         Some(
@@ -985,7 +990,10 @@ fn protocol_cases() -> List(LoginCase) {
       "a server that keeps 3.2 and names an unknown option",
       config_with(NoPasswordGiven, PreferChannelBinding, Protocol32),
       None,
-      [NegotiateProtocolVersion(3, 2, ["_pq_.dream_test"]), ..ready_messages()],
+      [
+        Reply(NegotiateProtocolVersion(3, 2, ["_pq_.dream_test"])),
+        ..ready_messages()
+      ],
       Ok(LoginRun(
         [],
         Some(
@@ -1011,21 +1019,21 @@ fn protocol_cases() -> List(LoginCase) {
       "a server that answers 3.1",
       config_with(NoPasswordGiven, PreferChannelBinding, Protocol32),
       None,
-      [NegotiateProtocolVersion(3, 1, [])],
+      [Reply(NegotiateProtocolVersion(3, 1, []))],
       Error(UnsupportedProtocolVersion(3, 1)),
     ),
     LoginCase(
       "a server that answers 3.2 to 3.0",
       config_with(NoPasswordGiven, PreferChannelBinding, Protocol30),
       None,
-      [NegotiateProtocolVersion(3, 2, [])],
+      [Reply(NegotiateProtocolVersion(3, 2, []))],
       Error(UnsupportedProtocolVersion(3, 2)),
     ),
     LoginCase(
       "a server that answers major version 4",
       config_with(NoPasswordGiven, PreferChannelBinding, Protocol32),
       None,
-      [NegotiateProtocolVersion(4, 0, [])],
+      [Reply(NegotiateProtocolVersion(4, 0, []))],
       Error(UnsupportedProtocolVersion(4, 0)),
     ),
   ]
@@ -1038,8 +1046,8 @@ fn unexpected_cases() -> List(LoginCase) {
       config_with(NoPasswordGiven, PreferChannelBinding, Protocol32),
       None,
       [
-        NegotiateProtocolVersion(3, 0, []),
-        NegotiateProtocolVersion(3, 0, []),
+        Reply(NegotiateProtocolVersion(3, 0, [])),
+        Reply(NegotiateProtocolVersion(3, 0, [])),
       ],
       Error(UnexpectedMessage(NegotiateProtocolVersion(3, 0, []))),
     ),
@@ -1047,14 +1055,14 @@ fn unexpected_cases() -> List(LoginCase) {
       "a ReadyForQuery before the login request",
       pencil(PreferChannelBinding),
       None,
-      [ReadyForQuery(Idle)],
+      [Reply(ReadyForQuery(Idle))],
       Error(UnexpectedMessage(ReadyForQuery(Idle))),
     ),
     LoginCase(
       "an AuthenticationOk before the server-first-message",
       pencil(PreferChannelBinding),
       None,
-      [AuthenticationSasl(["SCRAM-SHA-256"]), AuthenticationOk],
+      [Reply(AuthenticationSasl(["SCRAM-SHA-256"])), Reply(AuthenticationOk)],
       Error(UnexpectedMessage(AuthenticationOk)),
     ),
     LoginCase(
@@ -1062,9 +1070,9 @@ fn unexpected_cases() -> List(LoginCase) {
       pencil(PreferChannelBinding),
       None,
       [
-        AuthenticationSasl(["SCRAM-SHA-256"]),
-        AuthenticationSaslContinue(<<server_first:utf8>>),
-        AuthenticationOk,
+        Reply(AuthenticationSasl(["SCRAM-SHA-256"])),
+        Reply(AuthenticationSaslContinue(<<server_first:utf8>>)),
+        Reply(AuthenticationOk),
       ],
       Error(UnexpectedMessage(AuthenticationOk)),
     ),
@@ -1072,14 +1080,14 @@ fn unexpected_cases() -> List(LoginCase) {
       "a ParameterStatus before the AuthenticationOk",
       pencil(PreferChannelBinding),
       None,
-      [AuthenticationCleartextPassword, ParameterStatus("a", "b")],
+      [Reply(AuthenticationCleartextPassword), Reply(ParameterStatus("a", "b"))],
       Error(UnexpectedMessage(ParameterStatus("a", "b"))),
     ),
     LoginCase(
       "a second AuthenticationOk",
       pencil(PreferChannelBinding),
       None,
-      [AuthenticationOk, AuthenticationOk],
+      [Reply(AuthenticationOk), Reply(AuthenticationOk)],
       Error(UnexpectedMessage(AuthenticationOk)),
     ),
   ]
@@ -1107,7 +1115,7 @@ fn password_read_again_test() {
     |> should
     |> be_ok
     |> extract_login_start(nonce:, certificate_file: None)
-    |> extract_login_run([AuthenticationCleartextPassword])
+    |> extract_login_run([Reply(AuthenticationCleartextPassword)])
     |> be_error
     |> be_equal(PasswordHasZeroByte)
     |> or_fail_with("Expected the zero byte of the second read to fail")
@@ -1155,24 +1163,24 @@ fn state_cases() -> List(StateCase) {
   [
     StateCase("the state after start", [NoticeResponse(first_notice)]),
     StateCase("the state after a cleartext request", [
-      AuthenticationCleartextPassword,
+      Reply(AuthenticationCleartextPassword),
     ]),
     StateCase("the state after the SASL request", [
-      AuthenticationSasl(["SCRAM-SHA-256"]),
+      Reply(AuthenticationSasl(["SCRAM-SHA-256"])),
     ]),
     StateCase("the state after the server-first-message", [
-      AuthenticationSasl(["SCRAM-SHA-256"]),
-      AuthenticationSaslContinue(<<server_first:utf8>>),
+      Reply(AuthenticationSasl(["SCRAM-SHA-256"])),
+      Reply(AuthenticationSaslContinue(<<server_first:utf8>>)),
     ]),
     StateCase("the state after the server-final-message", [
-      AuthenticationSasl(["SCRAM-SHA-256"]),
-      AuthenticationSaslContinue(<<server_first:utf8>>),
-      AuthenticationSaslFinal(<<signature_without_binding:utf8>>),
+      Reply(AuthenticationSasl(["SCRAM-SHA-256"])),
+      Reply(AuthenticationSaslContinue(<<server_first:utf8>>)),
+      Reply(AuthenticationSaslFinal(<<signature_without_binding:utf8>>)),
     ]),
     StateCase("the state after AuthenticationOk", [
-      AuthenticationCleartextPassword,
-      AuthenticationOk,
-      ParameterStatus("server_version", "17.0"),
+      Reply(AuthenticationCleartextPassword),
+      Reply(AuthenticationOk),
+      Reply(ParameterStatus("server_version", "17.0")),
     ]),
   ]
 }

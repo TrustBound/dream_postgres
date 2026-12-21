@@ -5,7 +5,7 @@ import dream_postgres/internal/driver/encode.{
   copy_abandonment, copy_data_messages, copy_done, sync,
 }
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, type ServerReport, type TransactionStatus, Bind, Execute,
+  type BackendEvent, type ServerReport, type TransactionStatus, Bind, Execute,
   Parse, Sync,
 }
 import dream_postgres/internal/driver/query/machine.{
@@ -110,7 +110,7 @@ pub fn start_copy(
 ///   here
 pub fn handle_copy_step(
   state: CopyState(text),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
 ) -> Result(CopyStep(text), UnexpectedMessage(text)) {
   receive(state.machine, message)
   |> map(to_copy_step)

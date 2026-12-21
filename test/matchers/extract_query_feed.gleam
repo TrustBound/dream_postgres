@@ -1,6 +1,6 @@
 //// Gives backend messages to a query step, one at a time.
 
-import dream_postgres/internal/driver/message.{type BackendMessage}
+import dream_postgres/internal/driver/message.{type BackendEvent}
 import dream_postgres/internal/driver/query/step.{
   type Step, type UnexpectedMessage, Send, Wait,
 }
@@ -29,9 +29,9 @@ pub type QueryFeed(state, outcome) {
 /// |> or_fail_with("Expected the statement description")
 /// ```
 pub fn extract_query_feed(
-  result: MatchResult(List(BackendMessage(String))),
+  result: MatchResult(List(BackendEvent(String))),
   state: state,
-  step: fn(state, BackendMessage(String)) ->
+  step: fn(state, BackendEvent(String)) ->
     Result(Step(state, outcome, String), UnexpectedMessage(String)),
 ) -> MatchResult(QueryFeed(state, outcome)) {
   case result {
@@ -47,8 +47,8 @@ pub fn extract_query_feed(
 
 fn feed_from(
   fed: QueryFeed(state, outcome),
-  messages: List(BackendMessage(String)),
-  step: fn(state, BackendMessage(String)) ->
+  messages: List(BackendEvent(String)),
+  step: fn(state, BackendEvent(String)) ->
     Result(Step(state, outcome, String), UnexpectedMessage(String)),
 ) -> QueryFeed(state, outcome) {
   case fed.last, messages {

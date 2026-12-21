@@ -20,8 +20,8 @@ import dream_postgres/error.{
   InvalidReportNumber, InvalidSecretKeyLength, InvalidUtf8, ListenerInitFailed,
   ListenerProcessExited, ListenerStartFailed, ListenerStartTimedOut,
   ListenerStopped, MessageTooLong, MissingReportField, NegotiateProtocolVersion,
-  NoConnection, NoData, NoticeResponse, NotificationResponse, NumberOutOfRange,
-  OsError, OsRefused, ParameterDescription, ParameterStatus, ParseComplete,
+  NoConnection, NoData, NotificationResponse, NumberOutOfRange, OsError,
+  OsRefused, ParameterDescription, ParameterStatus, ParseComplete,
   PoolHasNoDatabase, PoolInitFailed, PoolProcessExited, PoolStartFailed,
   PoolStartTimedOut, PortalSuspended, QueryTimeout, ReadingSqlRows,
   ReadyForQuery, RequestNotWritable, Reset, RowDescription, ScramFailed,
@@ -652,7 +652,6 @@ fn server_message_kind(
     message.FunctionCallResponse(..) -> FunctionCallResponse
     message.NegotiateProtocolVersion(..) -> NegotiateProtocolVersion
     message.NoData -> NoData
-    message.NoticeResponse(..) -> NoticeResponse
     message.NotificationResponse(..) -> NotificationResponse
     message.ParameterDescriptions(..) -> ParameterDescription
     message.ParameterStatus(..) -> ParameterStatus

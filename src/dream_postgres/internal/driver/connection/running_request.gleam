@@ -66,8 +66,8 @@ import dream_postgres/internal/driver/decode.{deserialize_backend}
 import dream_postgres/internal/driver/fixed_statement.{type FixedStatement}
 import dream_postgres/internal/driver/login/login_config.{session_text}
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, type EncodeError, type ServerReport,
-  type TransactionStatus, Decoded, Idle, NeedMoreBytes,
+  type BackendEvent, type EncodeError, type ServerReport, type TransactionStatus,
+  Decoded, Idle, NeedMoreBytes,
 }
 import dream_postgres/internal/driver/query/copy_step.{
   type CopyState, type CopyStep, CopyConnectionEnded, CopyFinished, CopyRow,
@@ -201,7 +201,7 @@ fn copy_finished(
 fn advance(
   state: State(text),
   running: Running(text),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
   socket: Connection,
 ) -> State(text) {
   case running {
@@ -260,7 +260,7 @@ fn run_prepare(
   running: Running(text),
   step_state: PrepareState(text),
   reply_to: ReplyTo(Result(Prepared(text), PrepareError(text))),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
   socket: Connection,
 ) -> State(text) {
   follow(
@@ -278,7 +278,7 @@ fn run_run(
   running: Running(text),
   step_state: PrepareAndRunState(text),
   reply_to: ReplyTo(Result(Outcome(text), RunError(text))),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
   socket: Connection,
 ) -> State(text) {
   follow(
@@ -296,7 +296,7 @@ fn run_query(
   running: Running(text),
   step_state: SimpleQueryState(text),
   reply_to: ReplyTo(Result(List(Outcome(text)), SimpleQueryError(text))),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
   socket: Connection,
 ) -> State(text) {
   follow(
@@ -314,7 +314,7 @@ fn run_fixed_statement_run(
   running: Running(text),
   step_state: PrepareAndRunState(text),
   reply_to: ReplyTo(Result(Outcome(text), FixedStatementError(text))),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
   socket: Connection,
 ) -> State(text) {
   follow(
@@ -332,7 +332,7 @@ fn run_fixed_statement_query(
   running: Running(text),
   step_state: SimpleQueryState(text),
   reply_to: ReplyTo(Result(List(Outcome(text)), FixedStatementError(text))),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
   socket: Connection,
 ) -> State(text) {
   follow(
@@ -351,7 +351,7 @@ fn handle_named_prepare(
   step_state: PrepareState(text),
   request: StatementRequest(text),
   name: String,
-  message: BackendMessage(text),
+  message: BackendEvent(text),
   socket: Connection,
 ) -> State(text) {
   follow(
@@ -370,7 +370,7 @@ fn run_cached_run(
   step_state: RunState(text),
   details: RunDetails(text),
   statement: CachedStatement(text),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
   socket: Connection,
 ) -> State(text) {
   follow(
@@ -682,7 +682,7 @@ fn handle_copy_result(
 
 fn handle_server_message(
   state: State(text),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
   socket: Connection,
 ) -> State(text) {
   case state.running {

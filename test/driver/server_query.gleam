@@ -7,8 +7,8 @@ import dream_postgres/internal/driver/decode.{deserialize_backend}
 import dream_postgres/internal/driver/encode.{encode}
 import dream_postgres/internal/driver/login/login_config.{PreferChannelBinding}
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, type EncodeError, type FrontendMessage,
-  type ProtocolError, type ServerReport, Decoded, NeedMoreBytes, Protocol30,
+  type BackendEvent, type EncodeError, type FrontendMessage, type ProtocolError,
+  type ServerReport, Decoded, NeedMoreBytes, Protocol30,
 }
 import dream_postgres/internal/driver/query/step.{
   type Start, type Step, type UnexpectedMessage, ConnectionEnded, Finished, Send,
@@ -42,7 +42,7 @@ pub type Session {
 
 /// A step function of a module of `dream_postgres/internal/driver/query`.
 pub type StepFunction(state, outcome) =
-  fn(state, BackendMessage(String)) ->
+  fn(state, BackendEvent(String)) ->
     Result(Step(state, outcome, String), UnexpectedMessage(String))
 
 /// Logs in as `dream` with SCRAM over plain TCP, and gives the session.

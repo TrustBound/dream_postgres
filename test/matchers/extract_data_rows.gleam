@@ -1,6 +1,6 @@
 //// Extracts the first values of each DataRow message.
 
-import dream_postgres/internal/driver/message.{type BackendMessage, DataRow}
+import dream_postgres/internal/driver/message.{type BackendEvent, DataRow, Reply}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/list.{filter_map, take}
 import gleam/option.{type Option}
@@ -16,7 +16,7 @@ import gleam/option.{type Option}
 /// |> or_fail_with("Expected ada and NULL")
 /// ```
 pub fn extract_data_rows(
-  result: MatchResult(List(BackendMessage(String))),
+  result: MatchResult(List(BackendEvent(String))),
   columns count: Int,
 ) -> MatchResult(List(List(Option(BitArray)))) {
   case result {
@@ -26,11 +26,11 @@ pub fn extract_data_rows(
 }
 
 fn values_of(
-  message: BackendMessage(String),
+  message: BackendEvent(String),
   count: Int,
 ) -> Result(List(Option(BitArray)), Nil) {
   case message {
-    DataRow(values) -> Ok(take(values, count))
+    Reply(DataRow(values)) -> Ok(take(values, count))
     _other -> Error(Nil)
   }
 }

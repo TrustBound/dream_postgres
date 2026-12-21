@@ -4,8 +4,9 @@
 //// the step gives back for each.
 
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, type ServerReport, type TransactionStatus, BindComplete,
-  CopyInResponse, CopyOutResponse, ParseComplete, ServerReport, TextFormat,
+  type BackendEvent, type ServerReport, type TransactionStatus, BindComplete,
+  CopyInResponse, CopyOutResponse, ParseComplete, Reply, ServerReport,
+  TextFormat,
 }
 import dream_postgres/internal/driver/query/copy_step.{
   type CopyState, type CopyStep, CopyStarted, CopyWait, handle_copy_step,
@@ -21,7 +22,7 @@ import gleam/option.{None}
 
 /// What happens next: a message of the server, or a call of the app.
 pub type Input {
-  FromServer(message: BackendMessage(String))
+  FromServer(message: BackendEvent(String))
   AppFinishes
   AppAbandons
   DeadlinePasses
@@ -84,18 +85,18 @@ pub fn abandoned_report() -> ServerReport(String) {
 /// The start of a `COPY ... FROM STDIN`, up to its CopyInResponse.
 pub fn copy_in_start() -> List(Input) {
   [
-    FromServer(ParseComplete),
-    FromServer(BindComplete),
-    FromServer(CopyInResponse(TextFormat, [TextFormat])),
+    FromServer(Reply(ParseComplete)),
+    FromServer(Reply(BindComplete)),
+    FromServer(Reply(CopyInResponse(TextFormat, [TextFormat]))),
   ]
 }
 
 /// The start of a `COPY ... TO STDOUT`, up to its CopyOutResponse.
 pub fn copy_out_start() -> List(Input) {
   [
-    FromServer(ParseComplete),
-    FromServer(BindComplete),
-    FromServer(CopyOutResponse(TextFormat, [TextFormat])),
+    FromServer(Reply(ParseComplete)),
+    FromServer(Reply(BindComplete)),
+    FromServer(Reply(CopyOutResponse(TextFormat, [TextFormat]))),
   ]
 }
 

@@ -5,7 +5,7 @@ import dream_postgres/internal/driver/fixed_statement.{
   type FixedStatement, get_prepare_and_run_messages,
 }
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, type Format, type FrontendMessage, type ServerReport,
+  type BackendEvent, type Format, type FrontendMessage, type ServerReport,
   type TransactionStatus, Bind, Close, Describe, Execute, Parse, Portal,
   Statement, Sync,
 }
@@ -130,7 +130,7 @@ pub fn start_prepare_closing(
 ///   here
 pub fn handle_prepare_step(
   state: PrepareState(text),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
 ) -> Result(
   Step(
     PrepareState(text),
@@ -195,7 +195,7 @@ pub fn start_run(
 ///   here
 pub fn handle_run(
   state: RunState(text),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
 ) -> Result(
   Step(RunState(text), Outcome(CommandResult, Failure(text), text), text),
   UnexpectedMessage(text),
@@ -276,7 +276,7 @@ pub fn start_fixed_statement_run(
 ///   here
 pub fn handle_prepare_and_run(
   state: PrepareAndRunState(text),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
 ) -> Result(
   Step(
     PrepareAndRunState(text),

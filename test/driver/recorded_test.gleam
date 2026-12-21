@@ -13,7 +13,7 @@
 ////   `SELECT c.relname, NULL::int4, ''::text, ctid FROM pg_class c WHERE relname = 'pg_class'`.
 
 import dream_postgres/internal/driver/message.{
-  type ResultColumn, NegotiateProtocolVersion, ResultColumn, TextFormat,
+  type ResultColumn, NegotiateProtocolVersion, Reply, ResultColumn, TextFormat,
 }
 import dream_postgres/raw.{ColumnDescription}
 import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
@@ -68,9 +68,11 @@ fn version_tests(recording: Recording) {
       |> extract_backend_messages
       |> extract_first
       |> be_equal(
-        NegotiateProtocolVersion(3, recording.minor_version, [
-          "_pq_.dream_test",
-        ]),
+        Reply(
+          NegotiateProtocolVersion(3, recording.minor_version, [
+            "_pq_.dream_test",
+          ]),
+        ),
       )
       |> or_fail_with("Expected NegotiateProtocolVersion first")
     }),

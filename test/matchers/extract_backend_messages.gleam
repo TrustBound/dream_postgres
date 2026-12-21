@@ -2,7 +2,7 @@
 
 import dream_postgres/internal/driver/decode.{deserialize_backend}
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, type ProtocolError, Decoded, NeedMoreBytes,
+  type BackendEvent, type ProtocolError, Decoded, NeedMoreBytes,
 }
 import dream_postgres/internal/driver/session_text.{utf8_text}
 import dream_test/types.{
@@ -24,7 +24,7 @@ import gleam/string.{inspect}
 /// ```
 pub fn extract_backend_messages(
   result: MatchResult(BitArray),
-) -> MatchResult(List(BackendMessage(String))) {
+) -> MatchResult(List(BackendEvent(String))) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(bytes) -> decode_all(bytes, [])
@@ -33,8 +33,8 @@ pub fn extract_backend_messages(
 
 fn decode_all(
   bytes: BitArray,
-  collected: List(BackendMessage(String)),
-) -> MatchResult(List(BackendMessage(String))) {
+  collected: List(BackendEvent(String)),
+) -> MatchResult(List(BackendEvent(String))) {
   case deserialize_backend(bytes, utf8_text()) {
     Ok(Decoded(message, rest)) -> decode_all(rest, [message, ..collected])
     Ok(NeedMoreBytes) -> end_of(bytes, collected)
@@ -44,8 +44,8 @@ fn decode_all(
 
 fn end_of(
   bytes: BitArray,
-  collected: List(BackendMessage(String)),
-) -> MatchResult(List(BackendMessage(String))) {
+  collected: List(BackendEvent(String)),
+) -> MatchResult(List(BackendEvent(String))) {
   case bytes {
     <<>> -> MatchOk(reverse(collected))
     _left -> failure(inspect(bytes), "Expected no bytes after the last message")
@@ -54,14 +54,14 @@ fn end_of(
 
 fn protocol_error(
   error: ProtocolError,
-) -> MatchResult(List(BackendMessage(String))) {
+) -> MatchResult(List(BackendEvent(String))) {
   failure(inspect(error), "Expected bytes with no protocol error")
 }
 
 fn failure(
   actual: String,
   description: String,
-) -> MatchResult(List(BackendMessage(String))) {
+) -> MatchResult(List(BackendEvent(String))) {
   MatchFailed(AssertionFailure(
     operator: "extract_backend_messages",
     message: "",

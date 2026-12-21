@@ -32,12 +32,13 @@ import dream_postgres/internal/driver/login/login_config.{
   validate_password_text,
 }
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, type ProtocolVersion, type ServerReport,
-  type TransactionStatus, AuthenticationCleartextPassword, AuthenticationGss,
-  AuthenticationKerberosV5, AuthenticationMd5Password, AuthenticationOk,
-  AuthenticationSasl, AuthenticationSaslContinue, AuthenticationSaslFinal,
-  AuthenticationSspi, BackendKeyData, ErrorResponse, NegotiateProtocolVersion,
-  NoticeResponse, ParameterStatus, Protocol30, Protocol32, ReadyForQuery,
+  type BackendEvent, type BackendMessage, type ProtocolVersion,
+  type ServerReport, type TransactionStatus, AuthenticationCleartextPassword,
+  AuthenticationGss, AuthenticationKerberosV5, AuthenticationMd5Password,
+  AuthenticationOk, AuthenticationSasl, AuthenticationSaslContinue,
+  AuthenticationSaslFinal, AuthenticationSspi, BackendKeyData, ErrorResponse,
+  NegotiateProtocolVersion, NoticeResponse, ParameterStatus, Protocol30,
+  Protocol32, ReadyForQuery, Reply,
 }
 import dream_postgres/internal/driver/scram.{
   type ChannelBinding, type ClientFinal, type ClientFirst, type ServerFinalError,
@@ -392,12 +393,12 @@ pub fn get_session_text(state: LoginState(text)) -> SessionText(text) {
 /// - `Error(LoginError)`: the login failed
 pub fn step(
   state: LoginState(text),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
 ) -> Result(LoginStep(text), LoginError(text)) {
   case message {
-    ErrorResponse(report:) -> Error(ServerRejectedLogin(report))
+    Reply(ErrorResponse(report:)) -> Error(ServerRejectedLogin(report))
     NoticeResponse(report:) -> Ok(Continue(add_notice(state, report), None))
-    _ -> handle_stage_step(state, message)
+    Reply(response) -> handle_stage_step(state, response)
   }
 }
 

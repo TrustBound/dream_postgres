@@ -1,7 +1,7 @@
 //// Extracts the SQLSTATE code of each ErrorResponse message.
 
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, ErrorResponse,
+  type BackendEvent, ErrorResponse, Reply,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import gleam/list.{filter_map}
@@ -17,7 +17,7 @@ import gleam/list.{filter_map}
 /// |> or_fail_with("Expected the SQLSTATE 22012")
 /// ```
 pub fn extract_error_codes(
-  result: MatchResult(List(BackendMessage(String))),
+  result: MatchResult(List(BackendEvent(String))),
 ) -> MatchResult(List(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -25,9 +25,9 @@ pub fn extract_error_codes(
   }
 }
 
-fn code_of(message: BackendMessage(String)) -> Result(String, Nil) {
+fn code_of(message: BackendEvent(String)) -> Result(String, Nil) {
   case message {
-    ErrorResponse(report) -> Ok(report.code)
+    Reply(ErrorResponse(report)) -> Ok(report.code)
     _other -> Error(Nil)
   }
 }

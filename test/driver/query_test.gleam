@@ -5,14 +5,14 @@
 //// `decode_backend`.
 
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, type Format, type ResultColumn, type ServerReport,
+  type BackendEvent, type Format, type ResultColumn, type ServerReport,
   BinaryFormat, Bind, BindComplete, Close, CloseComplete, CommandComplete,
   CopyBothResponse, CopyDataFromServer, CopyDoneFromServer, CopyInResponse,
   CopyOutResponse, DataRow, Describe, EmptyQueryResponse, ErrorResponse, Execute,
   Idle, InFailedTransaction, InTransaction, NoData, NoticeResponse,
   NotificationResponse, ParameterDescriptions, ParameterStatus, Parse,
-  ParseComplete, Portal, PortalSuspended, Query, ReadyForQuery, ResultColumn,
-  RowDescription, Statement, Sync, TextFormat,
+  ParseComplete, Portal, PortalSuspended, Query, ReadyForQuery, Reply,
+  ResultColumn, RowDescription, Statement, Sync, TextFormat,
 }
 import dream_postgres/internal/driver/query/extended_query.{
   handle_prepare_and_run, handle_prepare_step, handle_run, start_prepare,
@@ -139,12 +139,12 @@ fn prepare_tests() {
       // Arrange
       let start = start_prepare_closing(["s1", "s2"], "s3", "SELECT 1", [])
       let messages = [
-        CloseComplete,
-        CloseComplete,
-        ParseComplete,
-        ParameterDescriptions([]),
-        NoData,
-        ReadyForQuery(Idle),
+        Reply(CloseComplete),
+        Reply(CloseComplete),
+        Reply(ParseComplete),
+        Reply(ParameterDescriptions([])),
+        Reply(NoData),
+        Reply(ReadyForQuery(Idle)),
       ]
 
       // Act
@@ -173,7 +173,7 @@ fn prepare_tests() {
       let start = start_prepare_closing(["s1"], "s2", "SELECT 1", [])
 
       // Act
-      let step = handle_prepare_step(start.state, ParseComplete)
+      let step = handle_prepare_step(start.state, Reply(ParseComplete))
 
       // Assert
       step
@@ -203,7 +203,7 @@ fn prepare_tests() {
       let start = start_prepare("s1", "SELECT 1", [])
 
       // Act
-      let step = handle_prepare_step(start.state, ParseComplete)
+      let step = handle_prepare_step(start.state, Reply(ParseComplete))
 
       // Assert
       step
@@ -216,16 +216,20 @@ fn prepare_tests() {
       // Arrange
       let start = start_prepare("s1", "SELECT id, name FROM users", [])
       let messages = [
-        ParseComplete,
-        ParameterDescriptions([
-          ParameterDescription(23),
-          ParameterDescription(25),
-        ]),
-        RowDescription([
-          result_column("id", 23, 1, TextFormat),
-          result_column("name", 25, 2, TextFormat),
-        ]),
-        ReadyForQuery(Idle),
+        Reply(ParseComplete),
+        Reply(
+          ParameterDescriptions([
+            ParameterDescription(23),
+            ParameterDescription(25),
+          ]),
+        ),
+        Reply(
+          RowDescription([
+            result_column("id", 23, 1, TextFormat),
+            result_column("name", 25, 2, TextFormat),
+          ]),
+        ),
+        Reply(ReadyForQuery(Idle)),
       ]
 
       // Act
@@ -261,10 +265,10 @@ fn prepare_tests() {
       // Arrange
       let start = start_prepare("", "INSERT INTO t VALUES ($1)", [])
       let messages = [
-        ParseComplete,
-        ParameterDescriptions([ParameterDescription(23)]),
-        NoData,
-        ReadyForQuery(InTransaction),
+        Reply(ParseComplete),
+        Reply(ParameterDescriptions([ParameterDescription(23)])),
+        Reply(NoData),
+        Reply(ReadyForQuery(InTransaction)),
       ]
 
       // Act
@@ -297,10 +301,10 @@ fn prepare_tests() {
       // Arrange
       let start = start_prepare("s1", "SELECT 1", [])
       let messages = [
-        ParseComplete,
-        ParameterDescriptions([]),
-        NoData,
-        ReadyForQuery(Idle),
+        Reply(ParseComplete),
+        Reply(ParameterDescriptions([])),
+        Reply(NoData),
+        Reply(ReadyForQuery(Idle)),
       ]
 
       // Act
@@ -348,11 +352,11 @@ fn run_tests() {
       // Arrange
       let start = start_run("s1", [], [BinaryFormat, TextFormat])
       let messages = [
-        BindComplete,
-        DataRow([Some(<<0, 0, 0, 1>>), Some(<<"ada">>)]),
-        DataRow([Some(<<0, 0, 0, 2>>), None]),
-        CommandComplete("SELECT 2"),
-        ReadyForQuery(Idle),
+        Reply(BindComplete),
+        Reply(DataRow([Some(<<0, 0, 0, 1>>), Some(<<"ada">>)])),
+        Reply(DataRow([Some(<<0, 0, 0, 2>>), None])),
+        Reply(CommandComplete("SELECT 2")),
+        Reply(ReadyForQuery(Idle)),
       ]
 
       // Act
@@ -387,10 +391,10 @@ fn run_tests() {
       // Arrange
       let start = start_run("s1", [], [])
       let messages = [
-        BindComplete,
-        DataRow([Some(<<"1">>), Some(<<"ada">>)]),
-        CommandComplete("SELECT 1"),
-        ReadyForQuery(Idle),
+        Reply(BindComplete),
+        Reply(DataRow([Some(<<"1">>), Some(<<"ada">>)])),
+        Reply(CommandComplete("SELECT 1")),
+        Reply(ReadyForQuery(Idle)),
       ]
 
       // Act
@@ -422,10 +426,10 @@ fn run_tests() {
       // Arrange
       let start = start_run("s1", [], [BinaryFormat])
       let messages = [
-        BindComplete,
-        DataRow([Some(<<1>>), Some(<<2>>)]),
-        CommandComplete("SELECT 1"),
-        ReadyForQuery(Idle),
+        Reply(BindComplete),
+        Reply(DataRow([Some(<<1>>), Some(<<2>>)])),
+        Reply(CommandComplete("SELECT 1")),
+        Reply(ReadyForQuery(Idle)),
       ]
 
       // Act
@@ -456,7 +460,11 @@ fn run_tests() {
     it("gives no rows, the empty tag and 0 for an empty query", fn() {
       // Arrange
       let start = start_run("", [], [])
-      let messages = [BindComplete, EmptyQueryResponse, ReadyForQuery(Idle)]
+      let messages = [
+        Reply(BindComplete),
+        Reply(EmptyQueryResponse),
+        Reply(ReadyForQuery(Idle)),
+      ]
 
       // Act
       let actual_value =
@@ -515,15 +523,17 @@ fn prepare_and_run_tests() {
       let start =
         start_prepare_and_run("SELECT id, name FROM users", [], [], [])
       let messages = [
-        ParseComplete,
-        BindComplete,
-        RowDescription([
-          result_column("id", 23, 1, BinaryFormat),
-          result_column("name", 25, 2, TextFormat),
-        ]),
-        DataRow([Some(<<0, 0, 0, 1>>), Some(<<"ada">>)]),
-        CommandComplete("SELECT 1"),
-        ReadyForQuery(Idle),
+        Reply(ParseComplete),
+        Reply(BindComplete),
+        Reply(
+          RowDescription([
+            result_column("id", 23, 1, BinaryFormat),
+            result_column("name", 25, 2, TextFormat),
+          ]),
+        ),
+        Reply(DataRow([Some(<<0, 0, 0, 1>>), Some(<<"ada">>)])),
+        Reply(CommandComplete("SELECT 1")),
+        Reply(ReadyForQuery(Idle)),
       ]
 
       // Act
@@ -558,11 +568,11 @@ fn prepare_and_run_tests() {
       // Arrange
       let start = start_prepare_and_run("INSERT INTO t VALUES (1)", [], [], [])
       let messages = [
-        ParseComplete,
-        BindComplete,
-        NoData,
-        CommandComplete("INSERT 0 1"),
-        ReadyForQuery(Idle),
+        Reply(ParseComplete),
+        Reply(BindComplete),
+        Reply(NoData),
+        Reply(CommandComplete("INSERT 0 1")),
+        Reply(ReadyForQuery(Idle)),
       ]
 
       // Act
@@ -613,13 +623,13 @@ fn simple_query_tests() {
           "CREATE TABLE t (id int); INSERT INTO t VALUES (1), (2); SELECT id FROM t",
         )
       let messages = [
-        CommandComplete("CREATE TABLE"),
-        CommandComplete("INSERT 0 2"),
-        RowDescription([result_column("id", 23, 1, TextFormat)]),
-        DataRow([Some(<<"1">>)]),
-        DataRow([Some(<<"2">>)]),
-        CommandComplete("SELECT 2"),
-        ReadyForQuery(Idle),
+        Reply(CommandComplete("CREATE TABLE")),
+        Reply(CommandComplete("INSERT 0 2")),
+        Reply(RowDescription([result_column("id", 23, 1, TextFormat)])),
+        Reply(DataRow([Some(<<"1">>)])),
+        Reply(DataRow([Some(<<"2">>)])),
+        Reply(CommandComplete("SELECT 2")),
+        Reply(ReadyForQuery(Idle)),
       ]
 
       // Act
@@ -663,7 +673,7 @@ fn simple_query_tests() {
     it("gives no results for an empty simple query", fn() {
       // Arrange
       let start = start_simple_query("  ")
-      let messages = [EmptyQueryResponse, ReadyForQuery(Idle)]
+      let messages = [Reply(EmptyQueryResponse), Reply(ReadyForQuery(Idle))]
 
       // Act
       let actual_value =
@@ -686,10 +696,10 @@ fn simple_query_tests() {
       // Arrange
       let start = start_simple_query("FETCH 1 FROM c")
       let messages = [
-        RowDescription([result_column("id", 23, 1, BinaryFormat)]),
-        DataRow([Some(<<0, 0, 0, 1>>)]),
-        CommandComplete("FETCH 1"),
-        ReadyForQuery(InTransaction),
+        Reply(RowDescription([result_column("id", 23, 1, BinaryFormat)])),
+        Reply(DataRow([Some(<<0, 0, 0, 1>>)])),
+        Reply(CommandComplete("FETCH 1")),
+        Reply(ReadyForQuery(InTransaction)),
       ]
 
       // Act
@@ -792,8 +802,8 @@ fn server_error_tests() {
       let syntax_error =
         server_report("ERROR", "42601", "syntax error at or near")
       let messages = [
-        ErrorResponse(syntax_error),
-        ReadyForQuery(InFailedTransaction),
+        Reply(ErrorResponse(syntax_error)),
+        Reply(ReadyForQuery(InFailedTransaction)),
       ]
 
       // Act
@@ -821,11 +831,11 @@ fn server_error_tests() {
       // Arrange
       let start = start_prepare("s1", "SELECT 1", [])
       let messages = [
-        ParseComplete,
-        ParameterDescriptions([]),
-        NoData,
-        ErrorResponse(unique_violation()),
-        ReadyForQuery(Idle),
+        Reply(ParseComplete),
+        Reply(ParameterDescriptions([])),
+        Reply(NoData),
+        Reply(ErrorResponse(unique_violation())),
+        Reply(ReadyForQuery(Idle)),
       ]
 
       // Act
@@ -853,9 +863,9 @@ fn server_error_tests() {
       // Arrange
       let start = start_run("s1", [], [])
       let messages = [
-        BindComplete,
-        ErrorResponse(unique_violation()),
-        ReadyForQuery(Idle),
+        Reply(BindComplete),
+        Reply(ErrorResponse(unique_violation())),
+        Reply(ReadyForQuery(Idle)),
       ]
 
       // Act
@@ -885,11 +895,11 @@ fn server_error_tests() {
         start_simple_query("BEGIN; INSERT INTO t VALUES (1); SELECT 1/0")
       let division = server_report("ERROR", "22012", "division by zero")
       let messages = [
-        CommandComplete("BEGIN"),
-        CommandComplete("INSERT 0 1"),
-        RowDescription([result_column("?column?", 23, 0, TextFormat)]),
-        ErrorResponse(division),
-        ReadyForQuery(InFailedTransaction),
+        Reply(CommandComplete("BEGIN")),
+        Reply(CommandComplete("INSERT 0 1")),
+        Reply(RowDescription([result_column("?column?", 23, 0, TextFormat)])),
+        Reply(ErrorResponse(division)),
+        Reply(ReadyForQuery(InFailedTransaction)),
       ]
 
       // Act
@@ -935,9 +945,9 @@ fn server_error_tests() {
           "terminating connection due to administrator",
         )
       let messages = [
-        BindComplete,
+        Reply(BindComplete),
         NoticeResponse(notice()),
-        ErrorResponse(shutdown),
+        Reply(ErrorResponse(shutdown)),
       ]
 
       // Act
@@ -958,8 +968,8 @@ fn server_error_tests() {
       let start = start_simple_query("SELECT 1")
       let panic_report = server_report("PANIC", "XX000", "could not write")
       let messages = [
-        ErrorResponse(unique_violation()),
-        ErrorResponse(panic_report),
+        Reply(ErrorResponse(unique_violation())),
+        Reply(ErrorResponse(panic_report)),
       ]
 
       // Act
@@ -1007,10 +1017,10 @@ fn copy_tests() {
       // Arrange
       let start = start_run("s1", [], [])
       let messages = [
-        BindComplete,
-        CopyInResponse(TextFormat, [TextFormat]),
-        ErrorResponse(copy_failed()),
-        ReadyForQuery(Idle),
+        Reply(BindComplete),
+        Reply(CopyInResponse(TextFormat, [TextFormat])),
+        Reply(ErrorResponse(copy_failed())),
+        Reply(ReadyForQuery(Idle)),
       ]
 
       // Act
@@ -1031,10 +1041,10 @@ fn copy_tests() {
       // Arrange
       let start = start_run("s1", [], [])
       let messages = [
-        BindComplete,
-        CopyInResponse(TextFormat, [TextFormat]),
-        ErrorResponse(copy_failed()),
-        ReadyForQuery(Idle),
+        Reply(BindComplete),
+        Reply(CopyInResponse(TextFormat, [TextFormat])),
+        Reply(ErrorResponse(copy_failed())),
+        Reply(ReadyForQuery(Idle)),
       ]
 
       // Act
@@ -1062,16 +1072,16 @@ fn copy_tests() {
       // Arrange
       let start = start_prepare_and_run("COPY t TO STDOUT", [], [], [])
       let messages = [
-        ParseComplete,
-        BindComplete,
-        NoData,
-        CopyOutResponse(TextFormat, [TextFormat]),
-        CopyDataFromServer(<<"1\n">>),
+        Reply(ParseComplete),
+        Reply(BindComplete),
+        Reply(NoData),
+        Reply(CopyOutResponse(TextFormat, [TextFormat])),
+        Reply(CopyDataFromServer(<<"1\n">>)),
         NoticeResponse(notice()),
-        CopyDataFromServer(<<"2\n">>),
-        CopyDoneFromServer,
-        CommandComplete("COPY 2"),
-        ReadyForQuery(Idle),
+        Reply(CopyDataFromServer(<<"2\n">>)),
+        Reply(CopyDoneFromServer),
+        Reply(CommandComplete("COPY 2")),
+        Reply(ReadyForQuery(Idle)),
       ]
 
       // Act
@@ -1099,10 +1109,10 @@ fn copy_tests() {
       // Arrange
       let start = start_run("s1", [], [])
       let messages = [
-        BindComplete,
-        CopyOutResponse(TextFormat, []),
-        ErrorResponse(unique_violation()),
-        ReadyForQuery(Idle),
+        Reply(BindComplete),
+        Reply(CopyOutResponse(TextFormat, [])),
+        Reply(ErrorResponse(unique_violation())),
+        Reply(ReadyForQuery(Idle)),
       ]
 
       // Act
@@ -1129,7 +1139,10 @@ fn copy_tests() {
     it("answers CopyBothResponse with CopyDone and Sync in a run", fn() {
       // Arrange
       let start = start_run("s1", [], [])
-      let messages = [BindComplete, CopyBothResponse(BinaryFormat, [])]
+      let messages = [
+        Reply(BindComplete),
+        Reply(CopyBothResponse(BinaryFormat, [])),
+      ]
 
       // Act
       let actual_value =
@@ -1147,9 +1160,9 @@ fn copy_tests() {
       // Arrange
       let start = start_simple_query("COPY t FROM STDIN")
       let messages = [
-        CopyInResponse(TextFormat, [TextFormat]),
-        ErrorResponse(copy_failed()),
-        ReadyForQuery(Idle),
+        Reply(CopyInResponse(TextFormat, [TextFormat])),
+        Reply(ErrorResponse(copy_failed())),
+        Reply(ReadyForQuery(Idle)),
       ]
 
       // Act
@@ -1167,7 +1180,7 @@ fn copy_tests() {
     it("answers CopyBothResponse with CopyDone only in a simple query", fn() {
       // Arrange
       let start = start_simple_query("START_REPLICATION 0/0")
-      let messages = [CopyBothResponse(BinaryFormat, [])]
+      let messages = [Reply(CopyBothResponse(BinaryFormat, []))]
 
       // Act
       let actual_value =
@@ -1185,14 +1198,14 @@ fn copy_tests() {
       // Arrange
       let start = start_simple_query("COPY t TO STDOUT; SELECT 1")
       let messages = [
-        CopyOutResponse(TextFormat, [TextFormat]),
-        CopyDataFromServer(<<"1\n">>),
-        CopyDoneFromServer,
-        CommandComplete("COPY 1"),
-        RowDescription([result_column("?column?", 23, 0, TextFormat)]),
-        DataRow([Some(<<"1">>)]),
-        CommandComplete("SELECT 1"),
-        ReadyForQuery(Idle),
+        Reply(CopyOutResponse(TextFormat, [TextFormat])),
+        Reply(CopyDataFromServer(<<"1\n">>)),
+        Reply(CopyDoneFromServer),
+        Reply(CommandComplete("COPY 1")),
+        Reply(RowDescription([result_column("?column?", 23, 0, TextFormat)])),
+        Reply(DataRow([Some(<<"1">>)])),
+        Reply(CommandComplete("SELECT 1")),
+        Reply(ReadyForQuery(Idle)),
       ]
 
       // Act
@@ -1239,14 +1252,14 @@ fn asynchronous_tests() {
       // Arrange
       let start = start_prepare("s1", "SELECT 1", [])
       let messages = [
-        ParameterStatus("TimeZone", "UTC"),
-        ParseComplete,
+        Reply(ParameterStatus("TimeZone", "UTC")),
+        Reply(ParseComplete),
         NoticeResponse(notice()),
-        ParameterDescriptions([]),
-        NotificationResponse(42, "jobs", "start"),
-        NoData,
-        ParameterStatus("is_superuser", "off"),
-        ReadyForQuery(Idle),
+        Reply(ParameterDescriptions([])),
+        Reply(NotificationResponse(42, "jobs", "start")),
+        Reply(NoData),
+        Reply(ParameterStatus("is_superuser", "off")),
+        Reply(ReadyForQuery(Idle)),
       ]
 
       // Act
@@ -1279,9 +1292,9 @@ fn asynchronous_tests() {
       // Arrange
       let start = start_run("s1", [], [])
       let messages = [
-        ErrorResponse(unique_violation()),
-        ParameterStatus("TimeZone", "UTC"),
-        ReadyForQuery(Idle),
+        Reply(ErrorResponse(unique_violation())),
+        Reply(ParameterStatus("TimeZone", "UTC")),
+        Reply(ReadyForQuery(Idle)),
       ]
 
       // Act
@@ -1329,9 +1342,9 @@ fn count_test(test_case: CountCase) {
     // Arrange
     let start = start_run("s1", [], [])
     let messages = [
-      BindComplete,
-      CommandComplete(test_case.tag),
-      ReadyForQuery(Idle),
+      Reply(BindComplete),
+      Reply(CommandComplete(test_case.tag)),
+      Reply(ReadyForQuery(Idle)),
     ]
 
     // Act
@@ -1365,7 +1378,7 @@ fn count_test(test_case: CountCase) {
 
 fn prepare_unexpected_test(
   name: String,
-  messages: List(BackendMessage(String)),
+  messages: List(BackendEvent(String)),
   error: UnexpectedMessage(String),
 ) {
   it(name, fn() {
@@ -1390,7 +1403,7 @@ fn prepare_unexpected_test(
 fn run_unexpected_test(
   name: String,
   result_formats: List(Format),
-  messages: List(BackendMessage(String)),
+  messages: List(BackendEvent(String)),
   error: UnexpectedMessage(String),
 ) {
   it(name, fn() {
@@ -1414,7 +1427,7 @@ fn run_unexpected_test(
 
 fn prepare_and_run_unexpected_test(
   name: String,
-  messages: List(BackendMessage(String)),
+  messages: List(BackendEvent(String)),
   error: UnexpectedMessage(String),
 ) {
   it(name, fn() {
@@ -1438,7 +1451,7 @@ fn prepare_and_run_unexpected_test(
 
 fn simple_query_unexpected_test(
   name: String,
-  messages: List(BackendMessage(String)),
+  messages: List(BackendEvent(String)),
   error: UnexpectedMessage(String),
 ) {
   it(name, fn() {
@@ -1464,27 +1477,31 @@ fn unexpected_tests() {
   [
     prepare_unexpected_test(
       "BindComplete before ParseComplete",
-      [BindComplete],
+      [Reply(BindComplete)],
       UnexpectedMessage(BindComplete, AwaitingParseComplete, []),
     ),
     prepare_unexpected_test(
       "RowDescription before ParameterDescription",
-      [ParseComplete, RowDescription([])],
+      [Reply(ParseComplete), Reply(RowDescription([]))],
       UnexpectedMessage(RowDescription([]), AwaitingParameterDescription, []),
     ),
     prepare_unexpected_test(
       "DataRow in the description of a statement",
-      [ParseComplete, ParameterDescriptions([]), DataRow([])],
+      [
+        Reply(ParseComplete),
+        Reply(ParameterDescriptions([])),
+        Reply(DataRow([])),
+      ],
       UnexpectedMessage(DataRow([]), AwaitingStatementColumns, []),
     ),
     prepare_unexpected_test(
       "ParseComplete after the last answer, with the asynchronous messages",
       [
-        ParseComplete,
-        ParameterDescriptions([]),
-        NoData,
-        ParameterStatus("TimeZone", "UTC"),
-        ParseComplete,
+        Reply(ParseComplete),
+        Reply(ParameterDescriptions([])),
+        Reply(NoData),
+        Reply(ParameterStatus("TimeZone", "UTC")),
+        Reply(ParseComplete),
       ],
       UnexpectedMessage(ParseComplete, AwaitingReadyForQuery, [
         ParameterChanged("TimeZone", "UTC"),
@@ -1493,48 +1510,48 @@ fn unexpected_tests() {
     run_unexpected_test(
       "ParseComplete before BindComplete",
       [],
-      [ParseComplete],
+      [Reply(ParseComplete)],
       UnexpectedMessage(ParseComplete, AwaitingBindComplete, []),
     ),
     run_unexpected_test(
       "PortalSuspended with no row limit",
       [],
-      [BindComplete, PortalSuspended],
+      [Reply(BindComplete), Reply(PortalSuspended)],
       UnexpectedMessage(PortalSuspended, ReadingExecuteRows, []),
     ),
     run_unexpected_test(
       "a DataRow with more values than the formats of Bind",
       [BinaryFormat, TextFormat],
       [
-        BindComplete,
-        DataRow([None, None, None]),
+        Reply(BindComplete),
+        Reply(DataRow([None, None, None])),
       ],
       UnexpectedMessage(DataRow([None, None, None]), ReadingExecuteRows, []),
     ),
     run_unexpected_test(
       "a tag whose count is not a number",
       [],
-      [BindComplete, CommandComplete("SELECT x")],
+      [Reply(BindComplete), Reply(CommandComplete("SELECT x"))],
       UnexpectedMessage(CommandComplete("SELECT x"), ReadingExecuteRows, []),
     ),
     run_unexpected_test(
       "a counted tag with no count",
       [],
-      [BindComplete, CommandComplete("SELECT")],
+      [Reply(BindComplete), Reply(CommandComplete("SELECT"))],
       UnexpectedMessage(CommandComplete("SELECT"), ReadingExecuteRows, []),
     ),
     run_unexpected_test(
       "CloseComplete after an error",
       [],
-      [ErrorResponse(unique_violation()), CloseComplete],
+      [Reply(ErrorResponse(unique_violation())), Reply(CloseComplete)],
       UnexpectedMessage(CloseComplete, AwaitingReadyForQueryAfterError, []),
     ),
     run_unexpected_test(
       "a second ErrorResponse",
       [],
       [
-        ErrorResponse(unique_violation()),
-        ErrorResponse(unique_violation()),
+        Reply(ErrorResponse(unique_violation())),
+        Reply(ErrorResponse(unique_violation())),
       ],
       UnexpectedMessage(
         ErrorResponse(unique_violation()),
@@ -1545,56 +1562,60 @@ fn unexpected_tests() {
     run_unexpected_test(
       "DataRow in a COPY TO STDOUT",
       [],
-      [BindComplete, CopyOutResponse(TextFormat, []), DataRow([])],
+      [
+        Reply(BindComplete),
+        Reply(CopyOutResponse(TextFormat, [])),
+        Reply(DataRow([])),
+      ],
       UnexpectedMessage(DataRow([]), ReadingCopyOut, []),
     ),
     run_unexpected_test(
       "DataRow at the end of a COPY",
       [],
       [
-        BindComplete,
-        CopyOutResponse(TextFormat, []),
-        CopyDoneFromServer,
-        DataRow([]),
+        Reply(BindComplete),
+        Reply(CopyOutResponse(TextFormat, [])),
+        Reply(CopyDoneFromServer),
+        Reply(DataRow([])),
       ],
       UnexpectedMessage(DataRow([]), AwaitingCopyComplete, []),
     ),
     prepare_and_run_unexpected_test(
       "BindComplete in the description of a portal",
-      [ParseComplete, BindComplete, BindComplete],
+      [Reply(ParseComplete), Reply(BindComplete), Reply(BindComplete)],
       UnexpectedMessage(BindComplete, AwaitingPortalColumns, []),
     ),
     prepare_and_run_unexpected_test(
       "a DataRow with other values than the columns of the portal",
       [
-        ParseComplete,
-        BindComplete,
-        NoData,
-        DataRow([Some(<<"1">>)]),
+        Reply(ParseComplete),
+        Reply(BindComplete),
+        Reply(NoData),
+        Reply(DataRow([Some(<<"1">>)])),
       ],
       UnexpectedMessage(DataRow([Some(<<"1">>)]), ReadingExecuteRows, []),
     ),
     simple_query_unexpected_test(
       "DataRow before RowDescription in a simple query",
-      [DataRow([])],
+      [Reply(DataRow([]))],
       UnexpectedMessage(DataRow([]), AwaitingStatementResult, []),
     ),
     simple_query_unexpected_test(
       "ReadyForQuery inside the rows of a simple query",
-      [RowDescription([]), ReadyForQuery(Idle)],
+      [Reply(RowDescription([])), Reply(ReadyForQuery(Idle))],
       UnexpectedMessage(ReadyForQuery(Idle), ReadingSimpleQueryRows, []),
     ),
     simple_query_unexpected_test(
       "a DataRow with more values than the columns of a simple query",
       [
-        RowDescription([result_column("n", 23, 1, TextFormat)]),
-        DataRow([None, None]),
+        Reply(RowDescription([result_column("n", 23, 1, TextFormat)])),
+        Reply(DataRow([None, None])),
       ],
       UnexpectedMessage(DataRow([None, None]), ReadingSimpleQueryRows, []),
     ),
     simple_query_unexpected_test(
       "a tag whose count is not a number in a simple query",
-      [CommandComplete("INSERT 0 many")],
+      [Reply(CommandComplete("INSERT 0 many"))],
       UnexpectedMessage(
         CommandComplete("INSERT 0 many"),
         AwaitingStatementResult,

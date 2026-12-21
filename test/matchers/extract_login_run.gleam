@@ -5,7 +5,7 @@ import dream_postgres/internal/driver/login.{
   type LoginState, type LoginStep, Continue, LoggedIn, serialize_login_message,
   step,
 }
-import dream_postgres/internal/driver/message.{type BackendMessage}
+import dream_postgres/internal/driver/message.{type BackendEvent}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
@@ -37,7 +37,7 @@ pub fn extract_login_run(
   result: MatchResult(
     Result(#(LoginState(String), LoginMessage(String)), LoginStartError),
   ),
-  messages: List(BackendMessage(String)),
+  messages: List(BackendEvent(String)),
 ) -> MatchResult(Result(LoginRun, LoginError(String))) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
@@ -47,7 +47,7 @@ pub fn extract_login_run(
 
 fn run_started(
   started: Result(#(LoginState(String), LoginMessage(String)), LoginStartError),
-  messages: List(BackendMessage(String)),
+  messages: List(BackendEvent(String)),
 ) -> MatchResult(Result(LoginRun, LoginError(String))) {
   case started {
     Ok(started) -> MatchOk(run(started, messages))
@@ -65,14 +65,14 @@ fn run_started(
 
 fn run(
   started: #(LoginState(String), LoginMessage(String)),
-  messages: List(BackendMessage(String)),
+  messages: List(BackendEvent(String)),
 ) -> Result(LoginRun, LoginError(String)) {
   run_messages(started.0, messages, [])
 }
 
 fn run_messages(
   state: LoginState(String),
-  messages: List(BackendMessage(String)),
+  messages: List(BackendEvent(String)),
   replies: List(BitArray),
 ) -> Result(LoginRun, LoginError(String)) {
   case messages {
@@ -84,7 +84,7 @@ fn run_messages(
 
 fn next_step(
   login_step: LoginStep(String),
-  rest: List(BackendMessage(String)),
+  rest: List(BackendEvent(String)),
   replies: List(BitArray),
 ) -> Result(LoginRun, LoginError(String)) {
   case login_step {
