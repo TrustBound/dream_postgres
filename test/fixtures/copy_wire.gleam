@@ -177,10 +177,7 @@ pub fn read_input_cancel(late, confirmed) {
   let steps = [
     description(23),
     CopyCancel(before, after),
-    CheckFrames(failed, case confirmed {
-      True -> abandoned()
-      False -> <<{ invalid_row() }:bits, ready:bits>>
-    }),
+    CheckFrames(failed, cancel_reply(confirmed)),
   ]
   use result <- try(
     run_configured(short_wait, steps, store(_, [1, 2], write_slowly)),
@@ -293,10 +290,7 @@ pub fn read_output_cancel(late) {
 pub fn read_refusal(both, server_error) {
   let #(initial, ending, reply) = case both {
     True -> #(<<"W", 7:32, 0, 0:16>>, done, <<"c", 4:32, two:bits>>)
-    False -> #(reading, refused, case server_error {
-      True -> abandoned()
-      False -> two
-    })
+    False -> #(reading, refused, refusal_reply(server_error))
   }
   let steps = [
     description(23),
@@ -305,6 +299,20 @@ pub fn read_refusal(both, server_error) {
   ]
   use result <- try(run_script(steps, export(_, [], collect)))
   Ok(map_error(result, reason))
+}
+
+fn cancel_reply(confirmed) {
+  case confirmed {
+    True -> abandoned()
+    False -> <<{ invalid_row() }:bits, ready:bits>>
+  }
+}
+
+fn refusal_reply(server_error) {
+  case server_error {
+    True -> abandoned()
+    False -> two
+  }
 }
 
 fn begin_import() {
