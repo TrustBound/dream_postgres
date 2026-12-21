@@ -17,9 +17,7 @@ import dream_postgres/sql_state.{sql_state_to_string}
 import driver/cancel_gate.{
   gate_events, record_gate, release_gate, start_cancel_gate, stop_cancel_gate,
 }
-import driver/proxy.{
-  client_end, close_client, start_proxy, stop_proxy, watch_client_end,
-}
+import driver/proxy.{client_end, start_proxy, stop_proxy, watch_client_end}
 import driver/server_connection.{
   caller_answer, start_announced_caller, start_in_ended_owner,
 }
@@ -104,15 +102,6 @@ pub fn read_batch(port, sql) {
   Ok(#(failure, next))
 }
 
-/// A lost session reports the loss to the checkout that owned it.
-pub fn read_closed(port, cached) {
-  use #(local, proxy) <- try(start_proxy(port))
-  let settings = config(local) |> set_statement_cache(cache(cached))
-  let result = with_settings(settings, close_and_run(proxy, _))
-  stop_proxy(proxy)
-  result
-}
-
 /// Run both requests on one backend. The second must stay behind
 /// the pending cancel socket even though the server finished the first.
 pub fn read_gated(port) {
@@ -128,10 +117,9 @@ pub fn read_gated(port) {
 
 /// Verify a real cancellation, then the same session and a later request.
 pub fn read_cancel(port) {
-  let settings =
-    config(port)
-    |> set_query_timeout(TimeoutAfter(300))
-    |> set_cancel_timeout(200)
+  // Keep the query deadline short, but let the separate CancelRequest
+  // use the client's normal connect and acknowledgement budget.
+  let settings = config(port) |> set_query_timeout(TimeoutAfter(300))
   use held <- with_settings(settings, _)
   use before <- try(backend(held))
   use fault <- try(read_fault(run_sql("SELECT pg_sleep(30)", held)))
@@ -279,12 +267,6 @@ fn with_settings(settings, run) {
   let result = run_with_connection(pool, run:)
   stop_pool(pool)
   result |> map_error(inspect) |> flatten
-}
-
-fn close_and_run(proxy, held) {
-  use _id <- try(backend(held))
-  close_client(proxy)
-  read_fault(one(query("SELECT 42"), single(int), held))
 }
 
 fn observe_gate(gate, held) {

@@ -1,6 +1,7 @@
 //// Public session tests. All observations come from application calls,
 //// PostgreSQL or a loopback peer. The tests use no driver records.
 
+import dream_postgres/config.{CacheStatements, NoStatementCache}
 import dream_postgres/error.{
   ClosedAfterDeadline, ClosedByServer, ConnectionLost, ConnectionProcessDown,
   CopyStatementRefused, QueryTimeout, RequestNotWritable, ZeroByteInString,
@@ -13,9 +14,9 @@ import driver/cancel_gate.{CancelPassed, MainBytes}
 import driver/server_prepare.{describe_on_stopped_connection}
 import driver/servers.{type Server, driver_servers, first_driver_server}
 import fixtures/connection_behavior.{
-  read_abort, read_batch, read_cache, read_cancel, read_closed, read_end,
-  read_gated, read_interleaved, read_invalid, read_invalid_description,
-  read_secure, read_stray, read_suspended, read_tree, read_version,
+  read_abort, read_batch, read_cache, read_cancel, read_end, read_gated,
+  read_interleaved, read_invalid, read_invalid_description, read_secure,
+  read_stray, read_suspended, read_tree, read_version,
 }
 import fixtures/live_query.{
   after_input, after_rollback, bind_null, change_parameter, missing_table,
@@ -28,8 +29,8 @@ import fixtures/member_health.{
 import fixtures/pool_faults.{read_lost_command, read_lost_statement}
 import fixtures/reconnect.{read_prepared, read_restart}
 import fixtures/session_faults.{
-  read_bind_loss, read_catalog_exit, read_idle_setting, read_keyless,
-  read_start_loss, read_unnamed_error,
+  read_bind_loss, read_catalog_exit, read_closed, read_idle_setting,
+  read_keyless, read_start_loss, read_unnamed_error,
 }
 import gleam/int.{to_string}
 import gleam/list.{map}
@@ -279,12 +280,12 @@ fn cache_tests() {
     ),
     observation(
       "a closed connection loses a named prepare",
-      fn() { read_closed(port, True) },
+      fn() { read_closed(port, CacheStatements(1)) },
       ConnectionLost(ClosedByServer),
     ),
     observation(
       "a closed connection loses an unnamed prepare",
-      fn() { read_closed(port, False) },
+      fn() { read_closed(port, NoStatementCache) },
       ConnectionLost(ClosedByServer),
     ),
   ]

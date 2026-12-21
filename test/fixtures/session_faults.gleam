@@ -31,6 +31,22 @@ import gleam/int.{parse, to_string}
 import gleam/result.{map_error, replace_error, try}
 import gleam/string.{inspect}
 
+/// Observe the socket close before sending a query. Racing the peer's
+/// FIN with a new write can turn this into a reset instead of a close.
+pub fn read_closed(port, mode) {
+  use #(local, proxy) <- try(start_proxy(port))
+  let options =
+    config(local)
+    |> set_statement_cache(mode)
+    |> set_reconnect_delays(5000, 5000)
+  let result =
+    run_observed_session(options, fn(held, session) {
+      query_after_close(held, session, proxy)
+    })
+  stop_proxy(proxy)
+  result
+}
+
 /// A server can omit BackendKeyData. No other session may be cancelled.
 pub fn read_keyless() {
   let welcome = <<"R", 8:32, 0:32, "Z", 5:32, "I">>
@@ -130,6 +146,15 @@ pub fn read_start_loss(stopped) {
   )
 }
 
+fn query_after_close(held, session, proxy) {
+  let _paused = suspend_session(session)
+  close_client(proxy)
+  let closed = wait_for_close(session, ["tcp_closed"], 1_000_000)
+  let _running = resume_session(session)
+  use Nil <- try(closed)
+  read_fault(one(query("SELECT 42"), single(int), held))
+}
+
 fn read_fault(result: Result(a, Error(PostgresError))) {
   case result {
     Error(error) -> Ok(get_cause(error).reason)
@@ -173,6 +198,13 @@ fn interrupt(session, proxy, stopped) {
     }
   }
 }
+
+@external(erlang, "driver_copy_test_ffi", "wait_for_message")
+fn wait_for_close(
+  pid: Pid,
+  tags: List(String),
+  attempts: Int,
+) -> Result(Nil, String)
 
 @external(erlang, "erlang", "suspend_process")
 fn suspend_session(pid: Pid) -> Bool
