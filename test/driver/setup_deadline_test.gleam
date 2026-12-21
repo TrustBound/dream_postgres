@@ -8,11 +8,8 @@ import dream_postgres/config.{
 import dream_postgres/error.{
   ClosedByServer, ConnectFailed, ConnectTimedOut, ConnectionLost, InvalidConfig,
   InvalidConnectTimeout, InvalidQueryTimeout, InvalidSetupTimeout,
-  SetupProcessExited,
-}
-import dream_postgres/internal/driver/connection.{start_failure}
-import dream_postgres/internal/driver/connection/event.{
-  SetupExited, SetupTimedOut,
+  ListenerInitFailed, ListenerStartFailed, ListenerStartTimedOut,
+  SetupProcessExited, SetupTimedOut,
 }
 import dream_postgres/listener.{
   create_listener_child, create_listener_name, start_listener,
@@ -31,12 +28,14 @@ import driver/reconnect_server.{
 import driver/servers.{first_driver_server}
 import fixtures/protocol_peer.{observe_connection, stalled_login}
 import fixtures/server_pools.{config}
-import gleam/erlang/process.{
-  Normal, kill, monitor, new_selector, new_subject, receive,
-  select_specific_monitor, selector_receive, self, send, spawn_unlinked,
-  trap_exits,
+import fixtures/start_gate.{
+  read_exit_monitors, read_listener_init_failure, read_listener_timeout,
+  read_start_loss, read_start_timeout,
 }
-import gleam/otp/actor.{InitExited, InitFailed, InitTimeout}
+import gleam/erlang/process.{
+  kill, monitor, new_selector, new_subject, receive, select_specific_monitor,
+  selector_receive, self, send, spawn_unlinked, trap_exits,
+}
 import gleam/result.{flatten, map_error, replace_error, try}
 import gleam/string.{inspect}
 import matchers/have_cause.{have_cause}
@@ -113,7 +112,7 @@ fn deadline_tests() -> TestSuite {
       // Assert
       actual
       |> should
-      |> be_equal(Ok(ConnectFailed(error.SetupTimedOut)))
+      |> be_equal(Ok(ConnectFailed(SetupTimedOut)))
       |> or_fail_with("Expected an expired setup")
     }),
   ])
@@ -181,33 +180,52 @@ fn start_failure_tests() -> TestSuite {
   unit.describe("a process that did not start", [
     unit.it("gives SetupTimedOut when the VM did not run it in time", fn() {
       // Act
-      let error = start_failure(InitTimeout)
+      let error = read_start_timeout()
 
       // Assert
       error
       |> should
-      |> be_equal(SetupTimedOut)
+      |> be_equal(Ok(ConnectFailed(SetupTimedOut)))
       |> or_fail_with("Expected SetupTimedOut")
     }),
-    unit.it("gives SetupExited when its start failed", fn() {
+    unit.it("cleans up the startup monitor even on an early exit", fn() {
       // Act
-      let error = start_failure(InitFailed("no start"))
-
+      let actual = read_exit_monitors()
       // Assert
-      error
+      actual
       |> should
-      |> be_equal(SetupExited)
-      |> or_fail_with("Expected SetupExited")
+      |> be_equal(Ok(#(ConnectFailed(SetupProcessExited), 0)))
+      |> or_fail_with("Expected an exit with no leftover monitors")
     }),
     unit.it("gives SetupExited when it exited while it started", fn() {
       // Act
-      let error = start_failure(InitExited(Normal))
+      let error = read_start_loss()
 
       // Assert
       error
       |> should
-      |> be_equal(SetupExited)
+      |> be_equal(Ok(ConnectFailed(SetupProcessExited)))
       |> or_fail_with("Expected SetupExited")
+    }),
+    unit.it("retains the session failure from the listener initializer", fn() {
+      // Act
+      let actual = read_listener_init_failure()
+      // Assert
+      actual
+      |> should
+      |> be_equal(
+        Ok(ListenerStartFailed(ListenerInitFailed("the session did not start"))),
+      )
+      |> or_fail_with("Expected failed listener initialization")
+    }),
+    unit.it("reports the listener initialization deadline", fn() {
+      // Act
+      let actual = read_listener_timeout()
+      // Assert
+      actual
+      |> should
+      |> be_equal(Ok(ListenerStartFailed(ListenerStartTimedOut)))
+      |> or_fail_with("Expected a stalled listener before login")
     }),
   ])
 }
@@ -322,7 +340,7 @@ fn start_monitor_tests() -> TestSuite {
 
 fn count_after_timeout(settings) {
   case observe_connection(settings, "") {
-    Ok(ConnectFailed(error.SetupTimedOut)) -> monitor_count(self())
+    Ok(ConnectFailed(SetupTimedOut)) -> monitor_count(self())
     other ->
       Error(
         "Expected a setup timeout before checking monitors: " <> inspect(other),
@@ -341,7 +359,7 @@ fn tls_deadline(timeouts) {
   use reason <- try(observe_connection(settings, ""))
   case connect < setup {
     True -> Ok(reason == ConnectFailed(ConnectTimedOut("localhost", port)))
-    False -> Ok(reason == ConnectFailed(error.SetupTimedOut))
+    False -> Ok(reason == ConnectFailed(SetupTimedOut))
   }
 }
 
@@ -381,7 +399,7 @@ fn reconnect_tests(name: String, second: SecondConnection) {
         |> should
         |> be_equal([
           ConnectionLost(ClosedByServer),
-          ConnectFailed(error.SetupTimedOut),
+          ConnectFailed(SetupTimedOut),
         ])
         |> or_fail_with("Expected the loss, then SetupTimedOut")
       },
@@ -396,7 +414,7 @@ fn reconnect_tests(name: String, second: SecondConnection) {
         actual_value
         |> should
         |> be_error
-        |> be_equal(ConnectFailed(error.SetupTimedOut))
+        |> be_equal(ConnectFailed(SetupTimedOut))
         |> or_fail_with(
           "Expected the failed checkout to retain the setup reason",
         )

@@ -95,6 +95,7 @@ import fixtures/catalog_peer.{
 }
 import fixtures/catalog_race.{BuiltIns, expire_lookup}
 import fixtures/catalog_restart.{restart_catalog}
+import fixtures/pool_deadline.{set_pool_deadline}
 import fixtures/pool_faults.{
   read_lost_commit, read_lost_statement, read_stalled_commit,
 }
@@ -117,16 +118,18 @@ import fixtures/refused_endpoint.{
 import fixtures/reported_errors.{duplicate_error, shutdown_error}
 import fixtures/server_pools.{choose_version, config, start, stop}
 import fixtures/server_versions.{group_name}
+import fixtures/start_gate.{
+  read_abnormal_exit, read_pool_exit, read_pool_failure, read_pool_timeout,
+}
 import fixtures/statement_outcomes.{
   read_cancellation, read_new_binding, read_oversized_binding,
   read_repeated_change, read_slow_parameter, read_stalled_query,
 }
 import fixtures/switch_pools.{read_switch}
-import gleam/dynamic.{string}
-import gleam/erlang/process.{Abnormal, Killed, Normal}
+import gleam/erlang/process.{Normal}
 import gleam/list.{map}
 import gleam/option.{None, Some}
-import gleam/otp/actor.{InitExited, InitFailed, InitTimeout}
+import gleam/otp/actor.{InitExited}
 import gleam/result.{try}
 import gleam/string.{repeat}
 import matchers/be_equal_parts.{be_equal_parts}
@@ -2466,28 +2469,25 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("an init timeout", fn() {
         // Act
-        let actual_value =
-          PoolProcessStartFailed(InitTimeout)
-          |> should
-          |> map_pool_start_error()
+        let actual_value = read_pool_timeout() |> should |> be_ok
 
         // Assert
         actual_value
         |> be_equal(PoolStartFailed(PoolStartTimedOut))
         |> or_fail_with("Expected PoolStartFailed(PoolStartTimedOut)")
-      }),
+      })
+        |> set_pool_deadline,
       unit.it("a failed init", fn() {
         // Act
-        let actual_value =
-          PoolProcessStartFailed(InitFailed("no supervisor"))
-          |> should
-          |> map_pool_start_error()
+        let actual_value = read_pool_failure() |> should |> be_ok
 
         // Assert
         actual_value
-        |> be_equal(PoolStartFailed(PoolInitFailed("no supervisor")))
+        |> be_equal(
+          PoolStartFailed(PoolInitFailed("the catalog did not start")),
+        )
         |> or_fail_with(
-          "Expected PoolStartFailed(PoolInitFailed(\"no supervisor\"))",
+          "Expected PoolStartFailed(PoolInitFailed(\"the catalog did not start\"))",
         )
       }),
       unit.it("a normal exit", fn() {
@@ -2506,10 +2506,7 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("a kill", fn() {
         // Act
-        let actual_value =
-          PoolProcessStartFailed(InitExited(Killed))
-          |> should
-          |> map_pool_start_error()
+        let actual_value = read_pool_exit() |> should |> be_ok
 
         // Assert
         actual_value
@@ -2520,10 +2517,7 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("an abnormal exit", fn() {
         // Act
-        let actual_value =
-          PoolProcessStartFailed(InitExited(Abnormal(string("boom"))))
-          |> should
-          |> map_pool_start_error()
+        let actual_value = read_abnormal_exit() |> should |> be_ok
 
         // Assert
         actual_value

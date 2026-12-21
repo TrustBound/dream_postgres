@@ -15,13 +15,11 @@ import dream_postgres/error.{
 }
 import fixtures/reported_errors.{shutdown_error}
 
-import dream_postgres/internal/driver/listener
-
 import dream_postgres/listener.{
   ListenFailed, Listening, NotListening, NotificationArrived,
   create_listener_child, create_listener_name, listen, named_listener,
   start_listener, start_listener_monitor, stop_listener, unlisten,
-} as _
+}
 import dream_postgres/query.{run_sql}
 import dream_test/context.{setup}
 import dream_test/matchers.{
@@ -42,16 +40,15 @@ import fixtures/listen_messages.{receive_messages, wait_for_down}
 import fixtures/postgres_failure.{without_query}
 import fixtures/server_pools.{choose_version, config, start, stop}
 import fixtures/server_versions.{all, group_name}
+import fixtures/start_gate.{read_listener_init_failure, read_listener_timeout}
 import gleam/bit_array.{byte_size}
 import gleam/erlang/process.{named_subject, new_name, new_subject}
 import gleam/list.{append, flatten}
-import gleam/otp/actor.{InitFailed, InitTimeout}
 import gleam/result.{map_error, try}
 import matchers/collect_with_listener.{collect_with_listener}
 import matchers/extract_listen_payloads.{extract_listen_payloads}
 import matchers/have_cause.{have_cause}
 import matchers/have_reason.{have_reason}
-import matchers/map_listener_start_error.{map_listener_start_error}
 import matchers/read_subscription_channel.{read_subscription_channel}
 import matchers/run_with_listener.{run_with_listener}
 import matchers/run_with_supervised_listener.{run_with_supervised_listener}
@@ -719,26 +716,24 @@ fn listener_start_error_tests() {
     }),
     unit.it("a start that timed out is ListenerStartTimedOut", fn() {
       // Act
-      let actual_value =
-        listener.ListenerNotStarted(InitTimeout)
-        |> should
-        |> map_listener_start_error("db", 5432)
-
+      let actual_value = read_listener_timeout()
       // Assert
       actual_value
+      |> should
+      |> be_ok
       |> be_equal(ListenerStartFailed(ListenerStartTimedOut))
       |> or_fail_with("Expected ListenerStartTimedOut")
     }),
     unit.it("a refused start is ListenerInitFailed", fn() {
       // Act
-      let actual_value =
-        listener.ListenerNotStarted(InitFailed("no connection"))
-        |> should
-        |> map_listener_start_error("db", 5432)
-
+      let actual_value = read_listener_init_failure()
       // Assert
       actual_value
-      |> be_equal(ListenerStartFailed(ListenerInitFailed("no connection")))
+      |> should
+      |> be_ok
+      |> be_equal(
+        ListenerStartFailed(ListenerInitFailed("the session did not start")),
+      )
       |> or_fail_with("Expected ListenerInitFailed")
     }),
     unit.it("an exit during the start is ListenerProcessExited", fn() {

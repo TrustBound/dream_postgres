@@ -88,29 +88,6 @@ pub fn start(
   start_process(config) |> map(started_connection)
 }
 
-/// The error of a process that did not start, before it did any I/O.
-///
-/// ## Parameters
-///
-/// - `error`: the start error of gleam_otp
-///
-/// ## Returns
-///
-/// `SetupTimedOut` when the VM did not run the new process within the
-/// setup timeout, and `SetupExited` when it exited while it started.
-///
-/// It is public so that its tests can give it each start error directly.
-/// No portable real path gives any of them: the initialiser does no I/O
-/// and always returns `Ok`, so `InitFailed` and `InitExited` cannot come
-/// from it, and `InitTimeout` needs a VM too busy to run a new process
-/// within the setup timeout.
-pub fn start_failure(error: StartError) -> ConnectError(text) {
-  case error {
-    InitTimeout -> SetupTimedOut
-    InitFailed(_) | InitExited(_) -> SetupExited
-  }
-}
-
 /// The process as a child of a gleam_otp supervisor.
 ///
 /// ## Parameters
@@ -148,6 +125,16 @@ pub fn supervised(
 /// `Nil`, also when the process is gone already.
 pub fn stop(connection: Connection(text)) -> Nil {
   call(StopRequest, Within(5000), connection) |> unwrap(Nil)
+}
+
+/// This initializer does no I/O and always returns Ok. A process
+/// killed before its acknowledgement can still exit. Keep the OTP
+/// initialization failure mapped to the same typed outcome.
+fn start_failure(error: StartError) -> ConnectError(text) {
+  case error {
+    InitTimeout -> SetupTimedOut
+    InitFailed(_) | InitExited(_) -> SetupExited
+  }
 }
 
 fn started_connection(started: Started(Connection(text))) -> Connection(text) {
