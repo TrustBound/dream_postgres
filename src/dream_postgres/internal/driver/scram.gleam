@@ -193,20 +193,6 @@ pub fn get_base64_length(bytes: Int) -> Int {
   { bytes + 2 } / 3 * 4
 }
 
-/// The most bytes whose padded base64 has `characters` characters or
-/// fewer: 3 bytes for each 4 characters.
-///
-/// ## Parameters
-///
-/// - `characters`: the number of base64 characters, 0 or more
-///
-/// ## Returns
-///
-/// The number of bytes.
-pub fn get_longest_base64_input(characters: Int) -> Int {
-  characters / 4 * 3
-}
-
 /// The client-first-message-bare before the nonce: `n=`, the user name as
 /// a saslname, and `,r=` (RFC 5802 section 7).
 ///
@@ -230,7 +216,7 @@ pub fn get_bare_message_before_nonce(user_name: String) -> String {
 ///   uses the user of the StartupMessage, so libpq sends the empty name.
 /// - `client_nonce`: random bytes from `crypto:strong_rand_bytes/1`, 18 or
 ///   more, new for each exchange. The message holds them as base64.
-///   `login.client_nonce` keeps them to `login.longest_client_nonce()`.
+///   A public session always supplies 18 random bytes.
 /// - `channel_binding`: the channel binding of the exchange
 ///
 /// ## Returns

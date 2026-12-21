@@ -23,14 +23,6 @@ import dream_postgres/raw.{
 import gleam/list
 import gleam/option.{type Option}
 
-/// The protocol version that a StartupMessage asks for.
-pub type ProtocolVersion {
-  /// Version 3.0, which every supported PostgreSQL speaks.
-  Protocol30
-  /// Version 3.2, from PostgreSQL 18: cancel keys of up to 256 bytes.
-  Protocol32
-}
-
 /// A prepared statement or a portal, by name. The empty name is the unnamed
 /// one.
 pub type Target {

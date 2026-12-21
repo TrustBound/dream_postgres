@@ -11,10 +11,10 @@ import dream_postgres/error.{
   AuthenticationKerberosV5, AuthenticationMd5Password, AuthenticationOk,
   AuthenticationSasl, AuthenticationSaslContinue, AuthenticationSaslFinal,
   AuthenticationSspi, BackendKeyData, BindComplete, BytesBeforeTlsHandshake,
-  CatalogProcessDown, CertificateHostMismatch, ChannelBindingRequiresTls,
-  ClientEncodingChanged, CloseComplete, ClosedByServer, CommandComplete,
-  ConnectionBroke, ConnectionRefused, CopyBothResponse, CopyData, CopyDone,
-  CopyInResponse, CopyNotRunning, CopyOutResponse, CopyStatementRefused, DataRow,
+  CatalogProcessDown, CertificateHostMismatch, ClientEncodingChanged,
+  CloseComplete, ClosedByServer, CommandComplete, ConnectionBroke,
+  ConnectionRefused, CopyBothResponse, CopyData, CopyDone, CopyInResponse,
+  CopyNotRunning, CopyOutResponse, CopyStatementRefused, DataRow,
   EmptyQueryResponse, ErrorResponse, FunctionCallResponse, HostNotFound,
   InvalidConfig, InvalidMessageBody, InvalidMessageLength, InvalidPoolSize,
   InvalidReportNumber, InvalidSecretKeyLength, InvalidUtf8, ListenerInitFailed,
@@ -36,8 +36,8 @@ import dream_postgres/internal/driver/catalog_table.{type RowError}
 import dream_postgres/internal/driver/channel_binding.{type CertificateError}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/connection/event.{
-  type ConnectError, type ConnectionEnd, type LossReason, LoginRequiresTls,
-  LoginSocketFailed, LoginUndecodable, ProtocolViolation, ServerEndedConnection,
+  type ConnectError, type ConnectionEnd, type LossReason, LoginSocketFailed,
+  LoginUndecodable, ProtocolViolation, ServerEndedConnection,
   ServerStoppedReading, SetupExited, SocketFailed, TransportRefused,
 } as connection_event
 import dream_postgres/internal/driver/connection/extended_query.{
@@ -72,8 +72,7 @@ import dream_postgres/internal/driver/listener/process_message.{
 import dream_postgres/internal/driver/login.{
   type LoginError, type LoginMethod, CleartextLogin, GssLogin, KerberosV5Login,
   Md5Login, SaslLogin, ScramLogin, ScramServerFinalFailed,
-  ScramServerFirstFailed, ServerRejectedLogin, SspiLogin, TrustLogin,
-  UnexpectedMessage,
+  ScramServerFirstFailed, ServerRejectedLogin, SspiLogin, UnexpectedMessage,
 }
 import dream_postgres/internal/driver/login/login_config.{type ConfigError}
 import dream_postgres/internal/driver/message.{
@@ -435,7 +434,6 @@ pub fn get_connect_failure_of(
       ConnectionBroke(socket_lost_reason(socket_error))
     connection_event.LoginSendFailed(error: send_error) ->
       error.LoginSendFailed(send_lost_reason(send_error))
-    LoginRequiresTls -> ChannelBindingRequiresTls
     connection_event.LoginRefused(error: login_error) ->
       create_login_failure(login_error, read_text)
     LoginUndecodable(error: protocol_error) ->
@@ -672,8 +670,6 @@ fn create_login_failure(
     login.PasswordRequired(method:) ->
       error.PasswordRequired(method: format_login_method_name(method))
     login.PasswordTooLong(length:) -> error.PasswordTooLong(length:)
-    login.ChannelBindingNotOffered(method:) ->
-      error.ChannelBindingNotOffered(method: format_login_method_name(method))
     login.ChannelBindingOfferedWithoutTls ->
       error.ChannelBindingOfferedWithoutTls
     login.CertificateHashFailed(error: certificate_error) ->
@@ -689,7 +685,6 @@ fn create_login_failure(
 
 fn format_login_method_name(method: LoginMethod) -> String {
   case method {
-    TrustLogin -> "trust"
     CleartextLogin -> "cleartext password"
     Md5Login -> "MD5"
     ScramLogin(mechanism:) -> mechanism

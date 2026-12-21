@@ -37,10 +37,8 @@ import dream_postgres/internal/driver/connection/status.{
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/login.{ServerRejectedLogin}
 import dream_postgres/internal/driver/login/login_config.{
-  type ChannelBindingSetting, type LoginConfig, type Password,
-  PreferChannelBinding, RequireChannelBinding,
+  type LoginConfig, type Password,
 }
-import dream_postgres/internal/driver/message.{type ProtocolVersion, Protocol30}
 import dream_postgres/internal/driver/session_text.{utf8_text}
 import dream_postgres/internal/driver/statement_cache.{default_limit}
 import dream_postgres/internal/driver/transport.{
@@ -118,7 +116,7 @@ pub fn user_config(
   password: String,
 ) -> Result(ConnectionConfig(String), String) {
   use server_address <- try(server_address(port))
-  use login <- try(login_config(user, password, [], Protocol30))
+  use login <- try(login_config(user, password, []))
   Ok(ConnectionConfig(
     transport: TransportConfig(server_address, NoTls, 5000, 500),
     login:,
@@ -204,17 +202,6 @@ pub fn host_config(
   )
 }
 
-/// The config of a connection as `dream` that asks for the protocol
-/// version `protocol_version`.
-pub fn protocol_config(
-  port: Int,
-  protocol_version: ProtocolVersion,
-) -> Result(ConnectionConfig(String), String) {
-  use config <- try(connection_config(port))
-  use login <- try(login_config("dream", servers.password, [], protocol_version))
-  Ok(ConnectionConfig(..config, login:))
-}
-
 /// The config with its events sent to `events`, and a first reconnect
 /// delay of `first_delay` milliseconds.
 pub fn watched_config(
@@ -262,23 +249,6 @@ pub fn cancel_timeout_config(
   milliseconds: Int,
 ) -> ConnectionConfig(String) {
   ConnectionConfig(..config, cancel_timeout_milliseconds: milliseconds)
-}
-
-/// The config of a connection to localhost on `port` as `dream`, over plain
-/// TCP, whose login requires channel binding.
-pub fn required_binding_config(
-  port: Int,
-) -> Result(ConnectionConfig(String), String) {
-  use config <- try(connection_config(port))
-  use login <- try(login_settings_with(
-    "dream",
-    servers.database,
-    login_config.password(servers.password),
-    [],
-    Protocol30,
-    RequireChannelBinding,
-  ))
-  Ok(ConnectionConfig(..config, login:))
 }
 
 // Started connections ---------------------------------------------------------
@@ -1120,13 +1090,7 @@ fn login_settings_config(
   parameters: List(#(String, String)),
 ) -> Result(ConnectionConfig(String), String) {
   use config <- try(connection_config(port))
-  use login <- try(login_settings(
-    "dream",
-    database,
-    password,
-    parameters,
-    Protocol30,
-  ))
+  use login <- try(login_settings("dream", database, password, parameters))
   Ok(ConnectionConfig(..config, login:))
 }
 
@@ -1139,14 +1103,12 @@ fn login_config(
   user: String,
   password: String,
   parameters: List(#(String, String)),
-  protocol_version: ProtocolVersion,
 ) -> Result(LoginConfig(String), String) {
   login_settings(
     user,
     servers.database,
     login_config.password(password),
     parameters,
-    protocol_version,
   )
 }
 
@@ -1155,35 +1117,8 @@ fn login_settings(
   database: String,
   password: Password,
   parameters: List(#(String, String)),
-  protocol_version: ProtocolVersion,
 ) -> Result(LoginConfig(String), String) {
-  login_settings_with(
-    user,
-    database,
-    password,
-    parameters,
-    protocol_version,
-    PreferChannelBinding,
-  )
-}
-
-fn login_settings_with(
-  user: String,
-  database: String,
-  password: Password,
-  parameters: List(#(String, String)),
-  protocol_version: ProtocolVersion,
-  channel_binding: ChannelBindingSetting,
-) -> Result(LoginConfig(String), String) {
-  login_config.new(
-    user:,
-    database:,
-    password:,
-    parameters:,
-    channel_binding:,
-    protocol_version:,
-    text: utf8_text(),
-  )
+  login_config.new(user:, database:, password:, parameters:, text: utf8_text())
   |> map_error(fn(error) {
     "could not build the login config: " <> inspect(error)
   })

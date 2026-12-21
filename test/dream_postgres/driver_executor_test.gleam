@@ -17,15 +17,15 @@ import dream_postgres/error.{
   AwaitingReadyForQuery, AwaitingReadyForQueryAfterError,
   AwaitingStatementColumns, AwaitingStatementResult, BackendKeyData,
   BindComplete, BytesBeforeTlsHandshake, CatalogProcessDown, CertificateExpired,
-  CertificateHostMismatch, ChannelBindingOfferedWithoutTls,
-  ChannelBindingRequiresTls, CircularDomain, CloseComplete, ClosedAfterDeadline,
-  ClosedByServer, ColumnCountMismatch, ColumnTypeMismatch, CommandComplete,
-  ConnectClosed, ConnectFailed, ConnectReset, ConnectTimedOut, ConnectionBroke,
-  ConnectionProcessDown, CopyBothResponse, CopyData, CopyDone, CopyInResponse,
-  CopyNotRunning, CopyNotStarted, CopyOutResponse, CopyQueryHasParameters,
-  CopyStatementRefused, CopyingIn, DataRow, EmptyQueryResponse, EmptyUser,
-  EncodeFailed, ErrorResponse, ErrorSeverity, FunctionCallResponse, HostNotFound,
-  InvalidConfig, InvalidHealthCheckInterval, InvalidHost, InvalidIterationCount,
+  CertificateHostMismatch, ChannelBindingOfferedWithoutTls, CircularDomain,
+  CloseComplete, ClosedAfterDeadline, ClosedByServer, ColumnCountMismatch,
+  ColumnTypeMismatch, CommandComplete, ConnectClosed, ConnectFailed,
+  ConnectReset, ConnectTimedOut, ConnectionBroke, ConnectionProcessDown,
+  CopyBothResponse, CopyData, CopyDone, CopyInResponse, CopyNotRunning,
+  CopyNotStarted, CopyOutResponse, CopyQueryHasParameters, CopyStatementRefused,
+  CopyingIn, DataRow, EmptyQueryResponse, EmptyUser, EncodeFailed, ErrorResponse,
+  ErrorSeverity, FunctionCallResponse, HostNotFound, InvalidConfig,
+  InvalidHealthCheckInterval, InvalidHost, InvalidIterationCount,
   InvalidMessageBody, InvalidMessageLength, InvalidPoolSize, InvalidPort,
   InvalidReportNumber, InvalidSalt, InvalidSecretKeyLength,
   InvalidServerFinalMessage, InvalidServerFirstMessage, InvalidUtf8,
@@ -52,15 +52,13 @@ import dream_postgres/error.{
 }
 import dream_postgres/internal/driver/channel_binding
 import dream_postgres/internal/driver/connection/event.{
-  LoginRequiresTls, SocketFailed, TransportRefused,
+  SocketFailed, TransportRefused,
 } as connection_event
 import dream_postgres/internal/driver/connection/request_failure.{
   ConnectionEnded,
 }
 
-import dream_postgres/internal/driver/login.{
-  CleartextLogin, Md5Login, ScramLogin, TrustLogin,
-}
+import dream_postgres/internal/driver/login
 
 import dream_postgres/internal/driver/login/login_config
 import dream_postgres/internal/driver/pool/pool_failure.{PoolProcessStartFailed}
@@ -86,6 +84,7 @@ import driver/fake_server.{
 import driver/proxy.{Portal}
 import driver/server_prepare.{describe_on_stopped_connection}
 import driver/servers.{first_driver_server}
+import fixtures/auth_peer.{read_unsupported_certificate}
 import fixtures/catalog_peer.{
   circular_domain, interrupt_lookup, invalid_kind, missing_part, rejected_lookup,
 }
@@ -2755,18 +2754,6 @@ pub fn mapping_tests() -> TestSuite {
         |> be_equal(ConnectFailed(LoginSendFailed(Reset)))
         |> or_fail_with("Expected LoginSendFailed(Reset)")
       }),
-      unit.it("channel binding with no TLS", fn() {
-        // Act
-        let actual_value =
-          LoginRequiresTls
-          |> should
-          |> map_connect_failure("db", 5432)
-
-        // Assert
-        actual_value
-        |> be_equal(ChannelBindingRequiresTls)
-        |> or_fail_with("Expected ChannelBindingRequiresTls")
-      }),
       unit.it("a host name mismatch", fn() {
         // Act
         let observed = mismatched_host()
@@ -2905,47 +2892,16 @@ pub fn mapping_tests() -> TestSuite {
         |> be_equal(ConnectFailed(UnexpectedLoginMessage(NoData)))
         |> or_fail_with("Expected UnexpectedLoginMessage(NoData)")
       }),
-      unit.it("an unsupported trust login", fn() {
-        // Act
-        let actual_value =
-          connection_event.LoginRefused(login.UnsupportedLoginMethod(TrustLogin))
-          |> should
-          |> map_connect_failure("db", 5432)
-
-        // Assert
-        actual_value
-        |> be_equal(error.UnsupportedLoginMethod("trust"))
-        |> or_fail_with("Expected UnsupportedLoginMethod(\"trust\")")
-      }),
-      unit.it("an unsupported cleartext login", fn() {
-        // Act
-        let actual_value =
-          connection_event.LoginRefused(login.UnsupportedLoginMethod(
-            CleartextLogin,
-          ))
-          |> should
-          |> map_connect_failure("db", 5432)
-
-        // Assert
-        actual_value
-        |> be_equal(error.UnsupportedLoginMethod("cleartext password"))
-        |> or_fail_with(
-          "Expected UnsupportedLoginMethod(\"cleartext password\")",
-        )
-      }),
       unit.it("an unsupported SCRAM mechanism", fn() {
         // Act
-        let actual_value =
-          connection_event.LoginRefused(
-            login.UnsupportedLoginMethod(ScramLogin("SCRAM-SHA-1")),
-          )
-          |> should
-          |> map_connect_failure("db", 5432)
-
+        let result = login_failure(frame(82, <<10:32, "SCRAM-SHA-1", 0, 0>>))
         // Assert
-        actual_value
-        |> be_equal(error.UnsupportedLoginMethod("SCRAM-SHA-1"))
-        |> or_fail_with("Expected UnsupportedLoginMethod(\"SCRAM-SHA-1\")")
+        result
+        |> should
+        |> be_equal(
+          Ok(ConnectFailed(error.UnsupportedLoginMethod("SASL (SCRAM-SHA-1)"))),
+        )
+        |> or_fail_with("Expected the rejected mechanism list")
       }),
       unit.it("an unsupported SASL login", fn() {
         // Act
@@ -2998,18 +2954,6 @@ pub fn mapping_tests() -> TestSuite {
         |> be_equal(ConnectFailed(PasswordRequired("MD5")))
         |> or_fail_with("Expected PasswordRequired(\"MD5\")")
       }),
-      unit.it("channel binding not offered", fn() {
-        // Act
-        let actual_value =
-          connection_event.LoginRefused(login.ChannelBindingNotOffered(Md5Login))
-          |> should
-          |> map_connect_failure("db", 5432)
-
-        // Assert
-        actual_value
-        |> be_equal(error.ChannelBindingNotOffered("MD5"))
-        |> or_fail_with("Expected ChannelBindingNotOffered(\"MD5\")")
-      }),
       unit.it("channel binding offered with no TLS", fn() {
         // Act
         let actual_value =
@@ -3038,25 +2982,21 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("an unsupported signature algorithm", fn() {
         // Act
-        let actual_value =
-          connection_event.LoginRefused(
-            login.CertificateHashFailed(
-              channel_binding.UnsupportedSignatureAlgorithm([1, 3, 101, 112]),
-            ),
-          )
-          |> should
-          |> map_connect_failure("db", 5432)
+        let actual_value = read_unsupported_certificate()
 
         // Assert
         actual_value
+        |> should
         |> be_equal(
-          error.CertificateHashFailed(
-            error.UnsupportedSignatureAlgorithm([1, 3, 101, 112]),
+          Ok(
+            ConnectFailed(
+              error.CertificateHashFailed(
+                error.UnsupportedSignatureAlgorithm([1, 3, 101, 112]),
+              ),
+            ),
           ),
         )
-        |> or_fail_with(
-          "Expected CertificateHashFailed(UnsupportedSignatureAlgorithm([1, 3, 101, 112]))",
-        )
+        |> or_fail_with("Expected the unsupported Ed25519 signature identifier")
       }),
       unit.it("an unsupported protocol version", fn() {
         // Act

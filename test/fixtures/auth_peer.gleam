@@ -2,11 +2,15 @@
 //// A successful server uses its known test string, independent of the
 //// application input. Only a length or a typed failure leaves the peer.
 
+import dream_errors.{get_cause}
 import dream_postgres/config.{
   NoCertificateCheck, TlsRequired, host, password, tls, user,
 }
-import dream_postgres/error.{ConnectFailed, ScramFailed, ServerNonceMismatch}
+import dream_postgres/error.{
+  ConnectFailed, ScramFailed, ServerNonceMismatch, TlsAlert, TlsFailed,
+}
 import dream_postgres/listener.{start_listener, stop_listener}
+import dream_postgres/server_text.{start_connection, stop_connection}
 import fixtures/protocol_peer.{observe_connection}
 import fixtures/server_pools.{config}
 import gleam/erlang/reference.{type Reference}
@@ -15,6 +19,10 @@ import gleam/string.{inspect}
 
 /// Server choices for a real authentication exchange.
 pub type Profile {
+  /// Compare each byte of a protocol 3.0 login on a TCP peer.
+  Startup(BitArray, BitArray, BitArray, BitArray)
+  /// Send AuthenticationOk in place of the server signature.
+  EarlySuccess
   /// SCRAM with no TLS.
   Plain
   /// TLS with a server which only offers the non-PLUS mechanism.
@@ -27,8 +35,48 @@ pub type Profile {
   ExtendFinal
   /// Send the longest accepted server nonce.
   LongNonce
+  /// Verify the longest nonce with the plaintext GS2 header.
+  LongPlain
   /// Return the client's own nonce without adding bytes.
   EchoNonce
+  /// The certificate signature uses SHA-1. Binding must use SHA-256.
+  RsaLegacy
+  /// Use SHA-384 from the PSS parameters.
+  RsaPss
+  /// An RSA issuer signs with SHA-224.
+  RsaShort
+  /// An ECDSA issuer signs with SHA-224.
+  EcShort
+  /// An ECDSA issuer signs with SHA-384.
+  EcLong
+  /// Ed25519 has no separate digest for channel binding.
+  EdIssuer
+}
+
+/// Read the public failure when the server omits its signature.
+pub fn read_early_success() {
+  use #(port, _) <- try(start_fixture(EarlySuccess, "fixture"))
+  observe_connection(connection(port, EarlySuccess, "fixture"), "")
+}
+
+/// Open a UTF-8 listener against a peer checking the startup frames.
+pub fn check_startup(profile, secret) {
+  use #(port, reference) <- try(start_fixture(profile, ""))
+  use listener <- try(
+    start_listener(startup_settings(port, secret)) |> map_error(inspect),
+  )
+  stop_listener(listener)
+  read_exchange(reference)
+}
+
+/// Open a server-text session with the caller's options.
+pub fn check_options(profile, options) {
+  use #(port, reference) <- try(start_fixture(profile, ""))
+  use session <- try(
+    start_connection(startup_settings(port, ""), options:) |> map_error(inspect),
+  )
+  stop_connection(session)
+  read_exchange(reference)
 }
 
 /// Authenticate and require that the application sends Terminate on close.
@@ -38,6 +86,24 @@ pub fn verify_login(profile, input, expected) {
   use listener <- try(start_listener(settings) |> map_error(inspect))
   stop_listener(listener)
   read_exchange(reference)
+}
+
+/// OTP can reject this issuer signature before it exposes a certificate.
+/// If the handshake succeeds, the peer requires the complete SHA-224 binding.
+pub fn check_short_signature() {
+  use #(port, reference) <- try(start_fixture(EcShort, "fixture"))
+  case start_listener(connection(port, EcShort, "fixture")) {
+    Ok(listener) -> {
+      stop_listener(listener)
+      use size <- try(read_exchange(reference))
+      Ok(size == 178)
+    }
+    Error(failure) ->
+      case get_cause(failure).reason {
+        ConnectFailed(TlsFailed(TlsAlert("illegal_parameter"))) -> Ok(True)
+        reason -> Error(inspect(reason))
+      }
+  }
 }
 
 /// Check the nonce in the public error against the one the peer received.
@@ -61,6 +127,16 @@ pub fn read_missing() {
   observe_connection(connection(port, Plain, ""), "")
 }
 
+/// Reject a real TLS peer with an unsupported certificate signature.
+pub fn read_unsupported_certificate() {
+  use #(port, _reference) <- try(start_fixture(EdIssuer, "fixture"))
+  observe_connection(connection(port, EdIssuer, "fixture"), "")
+}
+
+fn startup_settings(port, secret) {
+  config(port) |> user("ada") |> config.database("shop") |> password(secret)
+}
+
 fn connection(port, profile, secret) {
   let base =
     config(port)
@@ -68,8 +144,15 @@ fn connection(port, profile, secret) {
     |> user("fixture,=user")
     |> password(secret)
   case profile {
-    Bound | Unbound | LongNonce ->
-      base |> tls(TlsRequired(NoCertificateCheck, False))
+    Bound
+    | Unbound
+    | LongNonce
+    | RsaLegacy
+    | RsaPss
+    | RsaShort
+    | EcShort
+    | EcLong
+    | EdIssuer -> base |> tls(TlsRequired(NoCertificateCheck, False))
     _ -> base
   }
 }

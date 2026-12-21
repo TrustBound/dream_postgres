@@ -1302,8 +1302,6 @@ fn create_login_config(
     database: config.database,
     password: config.password,
     parameters:,
-    channel_binding: login_config.PreferChannelBinding,
-    protocol_version: message.Protocol30,
     text:,
   )
   |> map_error(create_login_failure)

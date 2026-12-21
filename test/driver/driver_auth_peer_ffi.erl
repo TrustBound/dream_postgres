@@ -16,7 +16,19 @@ serve(Listen, Mode, Expected) ->
         end
     end.
 
-connect(Socket, Mode, Expected) when Mode =:= bound; Mode =:= unbound; Mode =:= long_nonce ->
+connect(Socket, {startup, Request, Challenge, Response, Ready}, _) ->
+    maybe
+        {ok, Request} ?= gen_tcp:recv(Socket, byte_size(Request), ?WAIT),
+        ok ?= exchange(Socket, Challenge, Response),
+        ok ?= gen_tcp:send(Socket, Ready),
+        {ok, <<$X,4:32>>} ?= gen_tcp:recv(Socket, 5, ?WAIT),
+        {ok, byte_size(Response)}
+    else
+        _ -> {error, invalid_login}
+    end;
+connect(Socket, Mode, Expected) when Mode =:= bound; Mode =:= unbound; Mode =:= long_nonce;
+    Mode =:= rsa_legacy; Mode =:= rsa_pss; Mode =:= rsa_short; Mode =:= ec_short;
+    Mode =:= ec_long; Mode =:= ed_issuer ->
     {Certificate, _} = certificate(Mode),
     Options = [{certfile, Certificate},
                {keyfile, "test/fixtures/ssl/server.key"}, {log_level, none}],
@@ -30,6 +42,14 @@ connect(Socket, Mode, Expected) when Mode =:= bound; Mode =:= unbound; Mode =:= 
     end;
 connect(Socket, Mode, Expected) ->
     login(gen_tcp, Socket, Mode, Expected).
+
+exchange(_Socket, <<>>, <<>>) -> ok;
+exchange(Socket, Challenge, Response) ->
+    maybe
+        ok ?= gen_tcp:send(Socket, Challenge),
+        {ok, Response} ?= gen_tcp:recv(Socket, byte_size(Response), ?WAIT),
+        ok
+    end.
 
 login(Module, Socket, Mode, Expected) ->
     {Methods, Header, Binding} = profile(Mode),
@@ -51,10 +71,21 @@ login(Module, Socket, Mode, Expected) ->
         _ -> {error, invalid_opening}
     end.
 
+certificate(rsa_legacy) -> {"test/fixtures/ssl/endpoint_rsa_sha1.crt", sha256};
+certificate(rsa_pss) -> {"test/fixtures/ssl/endpoint_rsa_pss_sha384.crt", sha384};
+certificate(ec_short) -> {"test/fixtures/ssl/endpoint_ecdsa_sha224.crt", sha224};
+certificate(rsa_short) -> {"test/fixtures/ssl/endpoint_rsa_sha224.crt", sha224};
+certificate(ec_long) -> {"test/fixtures/ssl/endpoint_ecdsa_sha384.crt", sha384};
+certificate(ed_issuer) -> {"test/fixtures/ssl/endpoint_ed25519.crt", unsupported};
 certificate(long_nonce) -> {"test/fixtures/ssl/endpoint_sha512.crt", sha512};
 certificate(_) -> {"test/fixtures/ssl/server.crt", sha256}.
 
-profile(Mode) when Mode =:= bound; Mode =:= long_nonce ->
+profile(ed_issuer) ->
+    {<<"SCRAM-SHA-256-PLUS", 0, "SCRAM-SHA-256", 0, 0>>,
+     <<"p=tls-server-end-point,,">>, <<>>};
+profile(Mode) when Mode =:= bound; Mode =:= long_nonce;
+    Mode =:= rsa_legacy; Mode =:= rsa_pss; Mode =:= rsa_short; Mode =:= ec_short;
+    Mode =:= ec_long ->
     Header = <<"p=tls-server-end-point,,">>,
     {Certificate, Algorithm} = certificate(Mode),
     {ok, Pem} = file:read_file(Certificate),
@@ -65,6 +96,10 @@ profile(Mode) when Mode =:= bound; Mode =:= long_nonce ->
 profile(unbound) -> {<<"SCRAM-SHA-256",0,0>>, <<"y,,">>, <<"y,,">>};
 profile(_) -> {<<"SCRAM-SHA-256",0,0>>, <<"n,,">>, <<"n,,">>}.
 
+challenge(Module, Socket, early_success, _, {_, Nonce, _}) ->
+    ok = auth(Module, Socket, 11, first(extend(plain, Nonce), <<>>)),
+    {ok, _} = receive_message(Module, Socket),
+    auth(Module, Socket, 0, <<>>);
 challenge(Module, Socket, echo_nonce, _, {_, Nonce, _}) ->
     ok = auth(Module, Socket, 11, first(Nonce, <<>>)),
     {echo, Nonce};
@@ -86,7 +121,7 @@ challenge(Module, Socket, Mode, Expected, {Bare, Nonce, Binding}) ->
         _ -> {error, invalid_exchange}
     end.
 
-extend(long_nonce, Nonce) ->
+extend(Mode, Nonce) when Mode =:= long_nonce; Mode =:= long_plain ->
     <<Nonce/binary, (binary:copy(<<"a">>, 848 - byte_size(Nonce)))/binary>>;
 extend(_, Nonce) -> <<Nonce/binary, "%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0">>.
 

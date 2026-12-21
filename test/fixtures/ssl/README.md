@@ -60,3 +60,23 @@ openssl req -new -x509 -key server.key -days 36500 -sha512 -subj /CN=localhost \
   -addext "basicConstraints=critical,CA:FALSE" -addext "extendedKeyUsage=serverAuth" \
   -addext "subjectAltName=DNS:localhost" -out endpoint_sha512.crt
 ```
+
+## Other channel binding certificates
+
+All endpoint certificates use the same existing test server key and a
+localhost subject. The issuer determines the signature algorithm. The
+loopback peer requires a full authenticated exchange with the independently
+computed certificate digest. No new signing key is stored.
+
+| Fixture | Issuer signature | Expected result |
+| --- | --- | --- |
+| endpoint_rsa_sha1.crt | RSA with SHA-1 | SHA-256 per RFC 5929 |
+| endpoint_rsa_pss_sha384.crt | RSA-PSS with SHA-384 | SHA-384 |
+| endpoint_rsa_sha224.crt | Self-signed RSA with SHA-224 | SHA-224 |
+| endpoint_ecdsa_sha224.crt | ECDSA with SHA-224 | SHA-224 if accepted, TLS illegal_parameter on OTP 29 |
+| endpoint_ecdsa_sha384.crt | ECDSA with SHA-384 | SHA-384 |
+| endpoint_ed25519.crt | Ed25519 | Reject the signature identifier |
+
+OpenSSL 4.1.0 signed a request for the test server key with the test RSA CA
+or an ephemeral P-256 or Ed25519 issuer. The RSA-PSS fixture uses the digest
+length for the salt length. These peers serve only on an IPv4 loopback port.

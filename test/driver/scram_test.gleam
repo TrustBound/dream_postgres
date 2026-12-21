@@ -13,8 +13,8 @@ import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import fixtures/auth_peer.{
-  Bound, ExtendFinal, ExtendFirst, LongNonce, Plain, Unbound, check_echo,
-  verify_login,
+  Bound, ExtendFinal, ExtendFirst, LongNonce, LongPlain, Plain, Unbound,
+  check_echo, verify_login,
 }
 import fixtures/protocol_peer.{final_failure, frame, login_failure}
 import gleam/list.{map}
@@ -116,6 +116,13 @@ pub fn tests() -> TestSuite {
       "pencil",
       "pencil",
       1020,
+    ),
+    login_test(
+      "accepts an 848 byte nonce without TLS",
+      LongPlain,
+      "pencil",
+      "pencil",
+      904,
     ),
     it("rejects a server nonce identical to the client's nonce", fn() {
       // Act

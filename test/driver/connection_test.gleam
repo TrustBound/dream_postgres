@@ -15,8 +15,8 @@ import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/connection/copy_caller.{copy_from}
 import dream_postgres/internal/driver/connection/event.{
   type ConnectionEnd, type ConnectionEvent, ClosedAfterDeadline, ConnectionLost,
-  LoginRequiresTls, LoginSocketFailed, LoginUndecodable, ProtocolViolation,
-  Reconnected, SetupTimedOut, SocketFailed, TransportRefused,
+  LoginSocketFailed, LoginUndecodable, ProtocolViolation, Reconnected,
+  SetupTimedOut, SocketFailed, TransportRefused,
 }
 import dream_postgres/internal/driver/connection/extended_query.{
   load_built_in_types, prepare, run,
@@ -45,7 +45,7 @@ import dream_postgres/internal/driver/connection/status.{
 import dream_postgres/internal/driver/deadline.{Unbounded, Within}
 import dream_postgres/internal/driver/message.{
   type TransactionStatus, BinaryFormat, BindComplete, Idle, InFailedTransaction,
-  InTransaction, Protocol32, UnknownMessageType,
+  InTransaction, UnknownMessageType,
 }
 import dream_postgres/internal/driver/transport.{
   ConnectRefused, ConnectionReset, SocketClosed,
@@ -81,13 +81,12 @@ import driver/server_connection.{
   caller_outcomes, cancel_timeout_config, connection_config, connection_setup,
   hold_advisory_lock, inject_and_wait_for_parameter, lock_request,
   lock_waiter_pid, next_event, next_event_after_refused_reconnects,
-  parameter_config, pid_of, protocol_config, proxied_act_setup, proxied_setup,
-  release_advisory_lock, required_binding_config, resume_connection,
-  run_control_setup_simple_query, run_control_simple_query,
-  run_failing_simple_query, run_failing_statement, run_failing_statement_within,
-  run_setup_simple_query, run_setup_statement, send_stray_message,
-  setup_timeout_config, start_announced_caller, start_caller, start_configured,
-  start_connection, start_in_ended_owner, start_test_caching,
+  parameter_config, pid_of, proxied_act_setup, proxied_setup,
+  release_advisory_lock, resume_connection, run_control_setup_simple_query,
+  run_control_simple_query, run_failing_simple_query, run_failing_statement,
+  run_failing_statement_within, run_setup_simple_query, run_setup_statement,
+  send_stray_message, setup_timeout_config, start_announced_caller, start_caller,
+  start_configured, start_connection, start_in_ended_owner, start_test_caching,
   start_test_configured, start_test_connection, start_test_proxied,
   start_test_proxied_with_caching, start_watched, stop_after_error,
   stop_connection, stop_proxied, suspend_connection, terminate_backend,
@@ -173,7 +172,6 @@ type StartInputs {
     undecodable_login: ConnectionConfig(String),
     first_server: ConnectionConfig(String),
     through_proxy: ConnectionConfig(String),
-    required_binding: ConnectionConfig(String),
     proxy: Proxy,
   )
 }
@@ -1014,7 +1012,6 @@ fn build_start_inputs() -> Result(StartInputs, String) {
     use undecodable_login <- try(connection_config(fake_port))
     use first_server <- try(connection_config(first_port))
     use through_proxy <- try(connection_config(proxy_port))
-    use required_binding <- try(required_binding_config(first_port))
     let silent_server =
       ConnectionConfig(..silent, setup_timeout_milliseconds: 100)
     Ok(StartInputs(
@@ -1024,7 +1021,6 @@ fn build_start_inputs() -> Result(StartInputs, String) {
       undecodable_login:,
       first_server:,
       through_proxy:,
-      required_binding:,
       proxy:,
     ))
   }
@@ -1056,20 +1052,6 @@ fn start_tests() -> TestSuite {
           |> extract_login_refusal_code
           |> be_equal("28P01")
           |> or_fail_with("Expected the login refusal 28P01")
-        },
-      ),
-      it(
-        "gives LoginRequiresTls when the login requires channel binding",
-        fn(inputs: StartInputs) {
-          // Act
-          let started = start(inputs.required_binding)
-
-          // Assert
-          started
-          |> should
-          |> be_error
-          |> be_equal(LoginRequiresTls)
-          |> or_fail_with("Expected LoginRequiresTls")
         },
       ),
       it(
@@ -2067,7 +2049,7 @@ fn gated_deadline_tests(server: Server) -> TestSuite {
 fn start_cancel_at_deadline(
   server: Server,
 ) -> Result(CancelAtDeadline, String) {
-  use config <- try(protocol_config(server.port, Protocol32))
+  use config <- try(connection_config(server.port))
   use connection <- try(start_configured(cancel_timeout_config(config, 200)))
   use control <- try(
     start_connection(server.port) |> map_error(stop_after_error(_, connection)),

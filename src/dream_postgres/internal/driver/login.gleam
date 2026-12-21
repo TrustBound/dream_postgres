@@ -25,34 +25,27 @@ import dream_postgres/internal/driver/channel_binding.{
 }
 import dream_postgres/internal/driver/crypto.{Md5, create_random_bytes, hash}
 import dream_postgres/internal/driver/login/login_config.{
-  type ChannelBindingSetting, type LoginConfig, type Password,
-  DisableChannelBinding, PreferChannelBinding, RequireChannelBinding,
-  create_login_password, format_password_text, get_channel_binding,
-  longest_password, parameters, protocol_version, session_text, user,
+  type LoginConfig, type Password, create_login_password, format_password_text,
+  longest_password, parameters, session_text, user,
 }
 import dream_postgres/internal/driver/message.{
-  type BackendEvent, type BackendMessage, type ProtocolVersion,
-  type ServerReport, type TransactionStatus, AuthenticationCleartextPassword,
-  AuthenticationGss, AuthenticationKerberosV5, AuthenticationMd5Password,
-  AuthenticationOk, AuthenticationSasl, AuthenticationSaslContinue,
-  AuthenticationSaslFinal, AuthenticationSspi, BackendKeyData, ErrorResponse,
-  NegotiateProtocolVersion, NoticeResponse, ParameterStatus, Protocol30,
-  Protocol32, ReadyForQuery, Reply,
+  type BackendEvent, type BackendMessage, type ServerReport,
+  type TransactionStatus, AuthenticationCleartextPassword, AuthenticationGss,
+  AuthenticationKerberosV5, AuthenticationMd5Password, AuthenticationOk,
+  AuthenticationSasl, AuthenticationSaslContinue, AuthenticationSaslFinal,
+  AuthenticationSspi, BackendKeyData, ErrorResponse, NegotiateProtocolVersion,
+  NoticeResponse, ParameterStatus, ReadyForQuery, Reply,
 }
 import dream_postgres/internal/driver/scram.{
   type ChannelBinding, type ClientFinal, type ClientFirst, type ServerFinalError,
   type ServerFirstError, ClientWithoutChannelBinding, ServerEndPoint,
   ServerWithoutChannelBinding, client_first, format_client_final_message,
-  format_client_first_message, get_bare_message_before_nonce, get_base64_length,
-  get_client_final, get_longest_base64_input, length_field_bytes,
-  longest_sasl_message, longest_server_nonce, server_end_point_header,
-  validate_server_final,
+  format_client_first_message, get_client_final, validate_server_final,
 }
 import dream_postgres/internal/driver/session_text.{type SessionText}
 import gleam/bit_array.{base16_encode, byte_size, concat}
 import gleam/bool.{guard}
 import gleam/dict.{type Dict, insert, new}
-import gleam/int.{min}
 import gleam/list.{contains, map as map_list, reverse}
 import gleam/option.{type Option, None, Some}
 import gleam/result.{map, map_error, try}
@@ -67,26 +60,12 @@ pub const shortest_client_nonce = 18
 /// as libpq does.
 const scram_user_name = ""
 
-/// The zero byte after the mechanism name of a SASLInitialResponse.
-const mechanism_end_bytes = 1
-
-/// The Int32 length of the client-first-message in a SASLInitialResponse.
-const client_first_length_bytes = 4
-
-/// The random bytes that a PostgreSQL server adds to the client nonce to
-/// make the server nonce: `SCRAM_RAW_NONCE_LEN`, 18
-/// (`src/include/common/scram-common.h`, used in
-/// `src/backend/libpq/auth-scram.c`).
-const postgres_server_nonce_bytes = 18
-
 const scram_mechanism = "SCRAM-SHA-256"
 
 const scram_plus_mechanism = "SCRAM-SHA-256-PLUS"
 
 /// A login method of the server.
 pub type LoginMethod {
-  /// The server lets the user in with no password.
-  TrustLogin
   /// A cleartext password.
   CleartextLogin
   /// An MD5 hash of the password.
@@ -103,26 +82,9 @@ pub type LoginMethod {
   SspiLogin
 }
 
-/// The random bytes of a SCRAM client nonce: from `shortest_client_nonce`
-/// to `longest_client_nonce()`. Only `client_nonce` and `random_client_nonce`
-/// make one.
+/// The 18 fresh bytes of a SCRAM client nonce.
 pub opaque type ClientNonce {
   ClientNonce(bytes: BitArray)
-}
-
-/// Why `client_nonce` refuses the bytes.
-pub type ClientNonceError {
-  /// The bytes are fewer than `shortest_client_nonce`.
-  ClientNonceTooShort(length: Int)
-  /// The bytes are more than `longest_client_nonce()`.
-  ClientNonceTooLong(length: Int)
-}
-
-/// Why `start` refuses a login.
-pub type LoginStartError {
-  /// The setting is `RequireChannelBinding`, and the connection has no
-  /// TLS.
-  ChannelBindingRequiresTls
 }
 
 /// Why `step` ends a login.
@@ -141,9 +103,6 @@ pub type LoginError(text) {
   /// `length` bytes, more than `longest_password`. No password went to the
   /// server.
   PasswordTooLong(length: Int)
-  /// The setting is `RequireChannelBinding`, and the server asks for a
-  /// login method that does not bind to the channel.
-  ChannelBindingNotOffered(method: LoginMethod)
   /// The server offers SCRAM-SHA-256-PLUS on a connection with no TLS.
   /// libpq stops here too: something between the client and the server
   /// may have removed the TLS.
@@ -173,9 +132,6 @@ pub type LoginOutcome(text) {
     parameters: Dict(String, text),
     /// The BackendKeyData, if the server sent one.
     cancel_key: Option(CancelKey),
-    /// The protocol version of the connection: the one the login asked, or
-    /// 3.0 when the server answered NegotiateProtocolVersion with 3.0.
-    protocol_version: ProtocolVersion,
     /// The `_pq_.` startup parameters that the server did not know, from
     /// its NegotiateProtocolVersion.
     unrecognized_options: List(String),
@@ -197,7 +153,7 @@ pub opaque type LoginMessage(text) {
   /// zero byte, or the 35 characters of an MD5 hash.
   PasswordMessage(password: String)
   /// One of the two SCRAM mechanism names, and the client-first-message of
-  /// a client nonce of `longest_client_nonce()` bytes or fewer.
+  /// an 18-byte client nonce.
   SaslInitialResponse(mechanism: String, first: ClientFirst)
   /// The client-final-message of a server nonce of
   /// `scram.longest_server_nonce()` bytes or fewer.
@@ -242,61 +198,12 @@ type Stage {
 type Progress(text) {
   Progress(
     negotiated: Bool,
-    protocol_version: ProtocolVersion,
     unrecognized_options: List(String),
     parameters: Dict(String, text),
     cancel_key: Option(CancelKey),
     /// The newest notice first.
     notices: List(ServerReport(text)),
   )
-}
-
-/// The most random bytes of a SCRAM client nonce: 618. The message holds
-/// the nonce as padded base64, 4 characters for each 3 bytes, so 618 bytes
-/// are 824 characters.
-///
-/// libpq makes a nonce of 18 random bytes (`SCRAM_RAW_NONCE_LEN` in
-/// PostgreSQL's `src/include/common/scram-common.h`, master e347dae2d4),
-/// which base64 makes 24 characters. Npgsql makes 18 bytes too (`GetNonce`
-/// in `NpgsqlConnector.Auth.cs`). RFC 5802 sets no length.
-///
-/// The limit comes from `scram.longest_sasl_message`, the 1024 bytes of
-/// length field and body that a PostgreSQL server reads in each SASL
-/// message. The nonce goes into two of them, and each must fit:
-///
-/// 1. The SASLInitialResponse: the type byte `p`, then the length field
-///    and `SCRAM-SHA-256-PLUS`, a zero byte, the length of the
-///    client-first-message, and the client-first-message
-///    `p=tls-server-end-point,,n=,r=<nonce>`. The longest one, with
-///    channel binding, leaves 1024 - 4 - 19 - 4 - 24 - 5 = 968 characters
-///    for the nonce.
-/// 2. The SASLResponse: its client-final-message holds the server nonce,
-///    which is the client nonce and the server's part. That part comes
-///    from the server, not from the driver: a PostgreSQL server adds the
-///    base64 of `SCRAM_RAW_NONCE_LEN` (18, `src/include/common/scram-common.h`
-///    line 37) random bytes, 24 characters (`src/backend/libpq/auth-scram.c`,
-///    `build_server_first_message`, lines 1228-1236 on REL_16_STABLE and
-///    1232-1240 on master). So this limit depends on the server: a server
-///    that adds a longer part leaves less room for the client nonce. The client nonce
-///    has the `scram.longest_server_nonce()` (848) characters less 24: 824
-///    characters.
-///
-/// The smaller of the two is 824 characters, which are the base64 of 618
-/// bytes. With a longer nonce, the server refuses the SASLResponse, so
-/// `client_nonce` refuses the nonce before the login.
-pub fn longest_client_nonce() -> Int {
-  let initial_response_characters =
-    longest_sasl_message
-    - length_field_bytes
-    - string.byte_size(scram_plus_mechanism)
-    - mechanism_end_bytes
-    - client_first_length_bytes
-    - string.byte_size(server_end_point_header)
-    - string.byte_size(get_bare_message_before_nonce(scram_user_name))
-  let response_characters =
-    longest_server_nonce() - get_base64_length(postgres_server_nonce_bytes)
-  min(initial_response_characters, response_characters)
-  |> get_longest_base64_input
 }
 
 // The state machine -----------------------------------------------------------
@@ -311,32 +218,6 @@ pub fn random_client_nonce() -> ClientNonce {
   ClientNonce(create_random_bytes(shortest_client_nonce))
 }
 
-/// A client nonce of the given bytes, for a login that must be the same
-/// each time, as a test of the SCRAM exchange is.
-///
-/// ## Parameters
-///
-/// - `bytes`: from `shortest_client_nonce` to `longest_client_nonce()`
-///   random bytes
-///
-/// ## Returns
-///
-/// - `Ok(ClientNonce)`: the client nonce
-/// - `Error(ClientNonceTooShort(length))`: the bytes are too few
-/// - `Error(ClientNonceTooLong(length))`: the bytes are too many
-pub fn get_client_nonce(
-  bytes: BitArray,
-) -> Result(ClientNonce, ClientNonceError) {
-  let length = byte_size(bytes)
-  use <- guard(length < shortest_client_nonce, {
-    Error(ClientNonceTooShort(length))
-  })
-  use <- guard(length > longest_client_nonce(), {
-    Error(ClientNonceTooLong(length))
-  })
-  Ok(ClientNonce(bytes))
-}
-
 /// Starts a login on a connection that is up.
 ///
 /// ## Parameters
@@ -349,21 +230,14 @@ pub fn get_client_nonce(
 ///
 /// ## Returns
 ///
-/// - `Ok(#(LoginState, LoginMessage))`: the state, and the StartupMessage
-///   to send
-/// - `Error(ChannelBindingRequiresTls)`: the settings require channel
-///   binding, and the connection has no TLS
+/// The state and the StartupMessage to send.
 pub fn start(
   config: LoginConfig(text),
   client_nonce: ClientNonce,
   server_certificate: Option(BitArray),
-) -> Result(#(LoginState(text), LoginMessage(text)), LoginStartError) {
-  let requires_tls = get_channel_binding(config) == RequireChannelBinding
-  use <- guard(requires_tls && server_certificate == None, {
-    Error(ChannelBindingRequiresTls)
-  })
+) -> #(LoginState(text), LoginMessage(text)) {
   let state = initial_state(config, client_nonce, server_certificate)
-  Ok(#(state, StartupMessage(config)))
+  #(state, StartupMessage(config))
 }
 
 /// How the session of the login reads and writes its texts: the bytes of
@@ -411,11 +285,8 @@ pub fn step(
 ///   and a length above 2147483647 (`StartupMessageTooLong`).
 /// - PasswordMessage: at most `longest_password` bytes and no zero byte,
 ///   or an MD5 hash of 35 characters.
-/// - SASLInitialResponse: a client nonce of at most `longest_client_nonce()`
-///   bytes, so a length field of at most 880: 4 for itself, 19 for
-///   `SCRAM-SHA-256-PLUS` and its zero byte, 4 for the data length, 24 for
-///   the gs2-header `p=tls-server-end-point,,`, 5 for `n=,r=`, and 824
-///   for the nonce in base64.
+/// - SASLInitialResponse: at most 76 bytes, including the mechanism,
+///   both length fields, the GS2 header and a 24-character base64 nonce.
 /// - SASLResponse: a channel binding hash of at most 64 bytes (SHA-512)
 ///   and a server nonce of at most `scram.longest_server_nonce()` bytes,
 ///   so a length field of at most `scram.longest_sasl_message` (1024): 4
@@ -447,7 +318,7 @@ fn initial_state(
   client_nonce: ClientNonce,
   server_certificate: Option(BitArray),
 ) -> LoginState(text) {
-  let progress = Progress(False, protocol_version(config), [], new(), None, [])
+  let progress = Progress(False, [], new(), None, [])
   LoginState(
     AwaitingLoginRequest,
     config,
@@ -511,38 +382,18 @@ fn negotiate(
 ) -> Result(LoginStep(text), LoginError(text)) {
   let progress = state.progress
   use <- guard(progress.negotiated, Error(UnexpectedMessage(message)))
-  use version <- try(get_negotiated_version(
-    progress.protocol_version,
-    major,
-    minor,
-  ))
+  use <- guard(
+    major != 3 || minor != 0,
+    Error(UnsupportedProtocolVersion(major, minor)),
+  )
   let progress =
-    Progress(
-      ..progress,
-      negotiated: True,
-      protocol_version: version,
-      unrecognized_options: options,
-    )
+    Progress(..progress, negotiated: True, unrecognized_options: options)
   Ok(Continue(LoginState(..state, progress:), None))
-}
-
-fn get_negotiated_version(
-  asked: ProtocolVersion,
-  major: Int,
-  minor: Int,
-) -> Result(ProtocolVersion, LoginError(text)) {
-  case major, minor, asked {
-    3, 0, _ -> Ok(Protocol30)
-    3, 2, Protocol32 -> Ok(Protocol32)
-    _, _, _ -> Error(UnsupportedProtocolVersion(major, minor))
-  }
 }
 
 fn authenticate_trust(
   state: LoginState(text),
 ) -> Result(LoginStep(text), LoginError(text)) {
-  let required = get_channel_binding(state.config) == RequireChannelBinding
-  use <- guard(required, Error(ChannelBindingNotOffered(TrustLogin)))
   continue(state, AwaitingReadyForQuery, None)
 }
 
@@ -587,8 +438,6 @@ fn get_unbound_password(
   state: LoginState(text),
   method: LoginMethod,
 ) -> Result(String, LoginError(text)) {
-  let required = get_channel_binding(state.config) == RequireChannelBinding
-  use <- guard(required, Error(ChannelBindingNotOffered(method)))
   load_password(create_login_password(state.config), method)
 }
 
@@ -638,17 +487,10 @@ fn find_channel_binding(
 ) -> Result(ChannelBinding, LoginError(text)) {
   case state.server_certificate {
     None -> get_binding_without_tls(mechanisms)
-    Some(certificate) ->
-      get_binding_with_tls(
-        get_channel_binding(state.config),
-        certificate,
-        mechanisms,
-      )
+    Some(certificate) -> get_binding_with_tls(certificate, mechanisms)
   }
 }
 
-/// `start` refuses `RequireChannelBinding` with no TLS, so it cannot reach
-/// this function.
 fn get_binding_without_tls(
   mechanisms: List(String),
 ) -> Result(ChannelBinding, LoginError(text)) {
@@ -659,12 +501,13 @@ fn get_binding_without_tls(
 }
 
 fn get_binding_with_tls(
-  setting: ChannelBindingSetting,
   certificate: BitArray,
   mechanisms: List(String),
 ) -> Result(ChannelBinding, LoginError(text)) {
-  let offers_plus = contains(mechanisms, scram_plus_mechanism)
-  get_tls_binding(setting, offers_plus, mechanisms, certificate)
+  case contains(mechanisms, scram_plus_mechanism) {
+    True -> get_end_point_binding(certificate)
+    False -> get_scram_without_plus(mechanisms, ServerWithoutChannelBinding)
+  }
 }
 
 fn get_scram_without_plus(
@@ -763,7 +606,6 @@ fn outcome(
   LoginOutcome(
     parameters: progress.parameters,
     cancel_key: progress.cancel_key,
-    protocol_version: progress.protocol_version,
     unrecognized_options: progress.unrecognized_options,
     notices: reverse(progress.notices),
     transaction_status: status,
@@ -783,7 +625,8 @@ fn continue(
 fn serialize_startup_message_bytes(config: LoginConfig(text)) -> BitArray {
   let fields = [#("user", user(config)), ..parameters(config)]
   let body = <<
-    get_version_code(protocol_version(config)):32,
+    3:16,
+    0:16,
     concat(map_list(fields, serialize_parameter_bytes)):bits,
     0,
   >>
@@ -793,13 +636,6 @@ fn serialize_startup_message_bytes(config: LoginConfig(text)) -> BitArray {
 
 fn serialize_parameter_bytes(parameter: #(String, String)) -> BitArray {
   <<parameter.0:utf8, 0, parameter.1:utf8, 0>>
-}
-
-fn get_version_code(version: ProtocolVersion) -> Int {
-  case version {
-    Protocol30 -> 196_608
-    Protocol32 -> 196_610
-  }
 }
 
 /// A message with a type byte: the byte, the length, the body. The length
@@ -813,28 +649,6 @@ fn serialize_client_first(first: ClientFirst, mechanism: String) {
   let data = format_client_first_message(first)
   let data_length = byte_size(data)
   format_typed_message("p", <<mechanism:utf8, 0, data_length:32, data:bits>>)
-}
-
-fn validate_non_plus(mechanisms: List(String)) {
-  use _ <- try(get_scram_without_plus(mechanisms, ClientWithoutChannelBinding))
-  Error(ChannelBindingNotOffered(SaslLogin(mechanisms)))
-}
-
-fn get_tls_binding(
-  setting: ChannelBindingSetting,
-  offers_plus: Bool,
-  mechanisms: List(String),
-  certificate: BitArray,
-) {
-  case setting, offers_plus {
-    DisableChannelBinding, _ ->
-      get_scram_without_plus(mechanisms, ClientWithoutChannelBinding)
-    PreferChannelBinding, True | RequireChannelBinding, True ->
-      get_end_point_binding(certificate)
-    PreferChannelBinding, False ->
-      get_scram_without_plus(mechanisms, ServerWithoutChannelBinding)
-    RequireChannelBinding, False -> validate_non_plus(mechanisms)
-  }
 }
 
 fn handle_status(

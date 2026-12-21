@@ -1,8 +1,8 @@
 //// Startup and login: connecting the socket, and the messages of the login.
 
 import dream_postgres/internal/driver/connection/event.{
-  type ConnectError, LoginRefused, LoginRequiresTls, LoginSendFailed,
-  LoginSocketFailed, LoginUndecodable, SetupTimedOut, TransportRefused,
+  type ConnectError, LoginRefused, LoginSendFailed, LoginSocketFailed,
+  LoginUndecodable, SetupTimedOut, TransportRefused,
 }
 import dream_postgres/internal/driver/connection/settings.{type ConnectionConfig}
 import dream_postgres/internal/driver/deadline.{
@@ -10,9 +10,9 @@ import dream_postgres/internal/driver/deadline.{
 }
 import dream_postgres/internal/driver/decode.{deserialize_backend}
 import dream_postgres/internal/driver/login.{
-  type LoginMessage, type LoginOutcome, type LoginStartError, type LoginState,
-  type LoginStep, ChannelBindingRequiresTls, Continue, LoggedIn,
-  get_session_text, random_client_nonce, serialize_login_message, start,
+  type LoginMessage, type LoginOutcome, type LoginState, type LoginStep,
+  Continue, LoggedIn, get_session_text, random_client_nonce,
+  serialize_login_message, start,
 }
 import dream_postgres/internal/driver/message.{Decoded, NeedMoreBytes}
 import dream_postgres/internal/driver/transport.{
@@ -66,21 +66,13 @@ fn authenticate_session(
   setup_deadline: Deadline,
   socket: Connection,
 ) -> Result(Session(text), ConnectError(text)) {
-  use #(state, first) <- try(
+  let #(state, first) =
     start(config.login, random_client_nonce(), get_server_certificate(socket))
-    |> map_error(login_start_error),
-  )
   use Nil <- try(run_login_write(first, socket))
   use session <- try(get_login_messages(state, <<>>, setup_deadline, socket))
   load_next_message(socket)
   |> map_error(LoginSocketFailed)
   |> replace(session)
-}
-
-fn login_start_error(error: LoginStartError) -> ConnectError(text) {
-  case error {
-    ChannelBindingRequiresTls -> LoginRequiresTls
-  }
 }
 
 fn get_login_messages(

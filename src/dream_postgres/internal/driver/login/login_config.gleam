@@ -1,6 +1,5 @@
 //// The settings of a login, checked before any connection is made: the
-//// user, the database, the password, the startup parameters, channel binding
-//// and the protocol version. `driver/login` runs the login with them.
+//// user, database, password and startup parameters. `driver/login` runs the login with them.
 ////
 //// No value of this module holds the password as a string: `Password` holds
 //// a function that gives it, and a function prints without its value. So
@@ -10,7 +9,6 @@
 //// This module is internal to Dream Postgres.
 
 import dream_postgres/internal/driver/encode.{serialize_length_field}
-import dream_postgres/internal/driver/message.{type ProtocolVersion}
 import dream_postgres/internal/driver/session_text.{
   type SessionText, get_client_encoding,
 }
@@ -47,20 +45,6 @@ pub opaque type Password {
   NoPassword
 }
 
-/// When the login binds SCRAM to the TLS connection. The settings are the
-/// ones of libpq's `channel_binding` connection parameter.
-pub type ChannelBindingSetting {
-  /// Never use channel binding.
-  DisableChannelBinding
-  /// Use channel binding when the connection has TLS and the server offers
-  /// SCRAM-SHA-256-PLUS. This is libpq's default.
-  PreferChannelBinding
-  /// Log in only with channel binding: the connection must have TLS, and
-  /// the server must offer SCRAM-SHA-256-PLUS. Any other login request of
-  /// the server is an error, and no password is sent for it.
-  RequireChannelBinding
-}
-
 /// The checked settings of a login. Only `new` makes one.
 pub opaque type LoginConfig(text) {
   LoginConfig(
@@ -68,8 +52,6 @@ pub opaque type LoginConfig(text) {
     database: String,
     password: Password,
     parameters: List(#(String, String)),
-    channel_binding: ChannelBindingSetting,
-    protocol_version: ProtocolVersion,
     session_text: SessionText(text),
   )
 }
@@ -154,16 +136,6 @@ pub fn parameters(config: LoginConfig(text)) -> List(#(String, String)) {
   config.parameters
 }
 
-/// When the login binds SCRAM to the TLS connection.
-pub fn get_channel_binding(config: LoginConfig(text)) -> ChannelBindingSetting {
-  config.channel_binding
-}
-
-/// The protocol version that the login asks for.
-pub fn protocol_version(config: LoginConfig(text)) -> ProtocolVersion {
-  config.protocol_version
-}
-
 /// How the session of the login reads and writes its texts.
 pub fn session_text(config: LoginConfig(text)) -> SessionText(text) {
   config.session_text
@@ -197,8 +169,6 @@ pub fn format_password_text(given_password: Password) -> Option(String) {
 /// - `parameters`: the other startup parameters, in order. A
 ///   `client_encoding` must name UTF-8, as PostgreSQL spells it (for
 ///   example `UTF8`, `utf-8` or `unicode`).
-/// - `channel_binding`: when to bind SCRAM to the TLS connection
-/// - `protocol_version`: the protocol version to ask for
 /// - `text`: how the session reads and writes its texts. The
 ///   StartupMessage gives the server its `client_encoding`.
 ///
@@ -214,8 +184,6 @@ pub fn new(
   database database_name: String,
   password given_password: Password,
   parameters caller_parameters: List(#(String, String)),
-  channel_binding binding_setting: ChannelBindingSetting,
-  protocol_version requested_version: ProtocolVersion,
   text session_text: SessionText(text),
 ) -> Result(LoginConfig(text), ConfigError) {
   use <- guard(user_name == "", Error(EmptyUser))
@@ -236,8 +204,6 @@ pub fn new(
     database: database_name,
     password: given_password,
     parameters: startup,
-    channel_binding: binding_setting,
-    protocol_version: requested_version,
     session_text:,
   ))
 }

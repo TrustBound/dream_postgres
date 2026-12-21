@@ -72,10 +72,6 @@ pub type ConnectError(text) {
   /// A login message could not be sent, for example because the server
   /// read nothing of it for the send timeout.
   LoginSendFailed(error: SendError)
-  /// The login settings require channel binding, and the connection has
-  /// no TLS: its transport has `NoTls`, or `PreferTls` and a server that
-  /// refused TLS. No login message went to the server.
-  LoginRequiresTls
   /// The login failed, for example with the server's 28P01.
   LoginRefused(error: LoginError(text))
   /// The server sent bytes during the login that are not a valid message.
