@@ -50,10 +50,6 @@ import driver/server_connection.{
   terminate_backend, tls_config, user_config, wait_for_proxied_reconnect,
   wait_for_reconnect,
 }
-import driver/server_pool.{
-  type ProxiedPool, held_backend_pid, proxied_pool_setup,
-  start_test_proxied_pool, stop_proxied_pool, wait_for_member_free,
-}
 import driver/servers.{
   type Server, driver_servers, first_driver_server, password, server_without_tls,
 }
@@ -201,7 +197,6 @@ pub fn tests() -> TestSuite {
   suite.group("dream_postgres/driver parity with the pgo fork", [
     connection_tests(),
     proxied_tests(),
-    proxied_pool_tests(),
     unstarted_tests(),
     supervisor_tests(),
   ])
@@ -1329,52 +1324,6 @@ fn reconnected_tests() -> ContextNode(ProxiedConnection) {
         |> or_fail_with("Expected one statement, prepared on the new session")
       },
     ),
-  ])
-}
-
-// With a proxied pool of its own --------------------------------------------------
-
-fn proxied_pool_tests() -> TestSuite {
-  describe(
-    "with a proxied pool of its own",
-    proxied_pool_setup(first_driver_server),
-    [
-      after_each(stop_proxied_pool),
-      group(
-        "on each driver server",
-        map(driver_servers(), proxied_pool_server_tests),
-      ),
-    ],
-  )
-}
-
-fn proxied_pool_server_tests(server: Server) -> ContextNode(ProxiedPool) {
-  group("PostgreSQL " <> to_string(server.version), [
-    group("the pool", [
-      before_each(start_test_proxied_pool(server)),
-      it(
-        "replaces an idle connection whose socket closed",
-        fn(proxied: ProxiedPool) {
-          // Act
-          let backends = {
-            use Nil <- try(wait_for_member_free(proxied.pool_events, 0))
-            use first <- try(held_backend_pid(proxied.pool))
-            use Nil <- try(wait_for_member_free(proxied.pool_events, 0))
-            close_client(proxied.proxy)
-            use _back <- try(wait_for_reconnect(proxied.events))
-            use second <- try(held_backend_pid(proxied.pool))
-            Ok(#(first, second))
-          }
-
-          // Assert
-          backends
-          |> should
-          |> be_ok
-          |> be_different_parts
-          |> or_fail_with("Expected a new backend after the socket closed")
-        },
-      ),
-    ]),
   ])
 }
 

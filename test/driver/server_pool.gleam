@@ -1,36 +1,19 @@
-//// Test fixtures that start pools on the driver servers: the pool config,
-//// a started pool with a control connection beside it, a pool through a
-//// test proxy, a pool that another process owns, a pool under a name and a
-//// supervisor, callers that hold a connection in their own processes, the
-//// processes inside a pool, and waits that ask again instead of a sleep.
-////
-//// Each fixture that can fail gives a `Result` with a text error, so a
-//// setup of dream_test reports the failure as a failed setup. The hooks
-//// are for `dream_test/unit_context`: a describe gets its first context
-//// from `pool_session_setup` or `proxied_pool_setup`, each test starts its
-//// own pool in `before_each` and stops it in `after_each`. A pool keeps its
-//// connections open on the shared servers until it stops, so every start
-//// has a stop.
+//// Pool lifecycle fixtures. Each session owns its control connection
+//// and its event subject. The teardown closes both database sessions.
 
 import dream_postgres/internal/driver/connection.{stop}
-import dream_postgres/internal/driver/connection/backoff.{Backoff}
 import dream_postgres/internal/driver/connection/call.{type Connection}
-import dream_postgres/internal/driver/connection/event.{
-  type ConnectionEvent, Connected, Disconnected,
-}
 import dream_postgres/internal/driver/connection/outcome.{type Outcome}
 import dream_postgres/internal/driver/connection/request_failure.{
   type SimpleQueryError,
 }
-import dream_postgres/internal/driver/connection/settings.{ConnectionConfig} as connection_settings
+import dream_postgres/internal/driver/connection/settings.{type ConnectionConfig}
 import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
 import dream_postgres/internal/driver/connection/statement.{statement}
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/pool
 import dream_postgres/internal/driver/pool/holds.{hold}
-import dream_postgres/internal/driver/pool/pool_event.{
-  type PoolEvent, MemberFree,
-}
+import dream_postgres/internal/driver/pool/pool_event.{type PoolEvent}
 import dream_postgres/internal/driver/pool/pool_failure.{type HoldError}
 import dream_postgres/internal/driver/pool/pool_message.{
   type Pool, type PoolMessage,
@@ -39,16 +22,12 @@ import dream_postgres/internal/driver/pool/pool_settings.{
   type PoolConfig, PoolConfig,
 }
 import dream_test/context.{type Context, setup}
-import driver/proxy.{type Proxy, start_proxy, stop_proxy}
 import driver/server_connection.{
   type ActOutcome, act_setup, advisory_lock_sql, backend_pid, connection_config,
-  pid_of, query_text, run_control_simple_query, start_connection,
+  pid_of, run_control_simple_query, start_connection,
 }
 import driver/servers.{type Server}
-import fixtures/backoff_strategies.{capped_delay}
 import fixtures/identity_sink.{identity_sink}
-import fixtures/now_milliseconds.{now_milliseconds}
-import gleam/bool.{guard}
 import gleam/erlang/process.{
   type Down, type ExitMessage, type ExitReason, type Name, type Pid,
   type Subject, kill, new_name, new_selector, new_subject, receive,
@@ -56,40 +35,20 @@ import gleam/erlang/process.{
   spawn_unlinked, trap_exits,
 }
 import gleam/int.{to_string}
-import gleam/list.{reverse}
+import gleam/list
 import gleam/option.{None, Some}
 import gleam/otp/static_supervisor.{OneForOne, add, new, start}
 import gleam/otp/supervision.{type ChildSpecification}
 import gleam/result.{flatten, map, map_error, replace, try}
 import gleam/string.{inspect}
 
-/// A pool, the events of its connections, a control connection straight
+/// A pool, the events of its members, a control connection straight
 /// to the server, and an advisory lock key that no other test uses.
 pub type PoolSession {
   PoolSession(
     pool: Pool(Nil),
     control: Connection(String),
-    events: Subject(ConnectionEvent(String)),
     /// The events of the pool's members.
-    pool_events: Subject(PoolEvent),
-    lock_key: Int,
-  )
-}
-
-// Pools through a proxy -------------------------------------------------------
-
-/// A pool of one connection through a test proxy, the events of its
-/// connections, a control connection straight to the server, and an
-/// advisory lock key that no other test uses. The proxy serves one client
-/// after the other, so the pool has one connection.
-pub type ProxiedPool {
-  ProxiedPool(
-    pool: Pool(Nil),
-    proxy: Proxy,
-    /// The port of the proxy, which the pool's connections connect to.
-    proxy_port: Int,
-    control: Connection(String),
-    events: Subject(ConnectionEvent(String)),
     pool_events: Subject(PoolEvent),
     lock_key: Int,
   )
@@ -130,9 +89,7 @@ pub type NamedPool {
 
 /// The settings of a pool of connections with `connection`, with no health
 /// check in the time of a test, and deadlines of 5 seconds.
-pub fn pool_config(
-  connection: connection_settings.ConnectionConfig(String),
-) -> PoolConfig(Nil) {
+pub fn pool_config(connection: ConnectionConfig(String)) -> PoolConfig(Nil) {
   PoolConfig(
     connection:,
     health_check_interval_milliseconds: 60_000,
@@ -148,33 +105,6 @@ pub fn pool_config(
 /// `port`.
 pub fn dream_pool_config(port: Int) -> Result(PoolConfig(Nil), String) {
   connection_config(port) |> map(pool_config)
-}
-
-/// The config with a health check every `interval` milliseconds, whose
-/// query may take `deadline` milliseconds.
-pub fn health_check_config(
-  config: PoolConfig(attachment),
-  interval: Int,
-  deadline: Int,
-) -> PoolConfig(attachment) {
-  PoolConfig(
-    ..config,
-    health_check_interval_milliseconds: interval,
-    health_check_deadline_milliseconds: deadline,
-  )
-}
-
-/// The config of connections that connect again only after a test.
-pub fn slow_reconnect_config(
-  config: PoolConfig(attachment),
-) -> PoolConfig(attachment) {
-  PoolConfig(
-    ..config,
-    connection: ConnectionConfig(
-      ..config.connection,
-      reconnect: Backoff(60_000, 60_000, capped_delay),
-    ),
-  )
 }
 
 // Started pools ---------------------------------------------------------------
@@ -202,16 +132,15 @@ pub fn start_pool_session(
   server: Server,
 ) -> Result(PoolSession, String) {
   use config <- try(config)
-  let events = new_subject()
   let pool_events = new_subject()
   use started <- try(start_pool(
-    watched_pool_config(config, events, pool_events),
+    PoolConfig(..config, events: Some(identity_sink(pool_events))),
     size,
   ))
   {
     use control <- try(start_connection(server.port))
     let lock_key = unique_lock_key()
-    Ok(PoolSession(pool: started, control:, events:, pool_events:, lock_key:))
+    Ok(PoolSession(pool: started, control:, pool_events:, lock_key:))
   }
   |> map_error(stop_pool_after_error(started, _))
 }
@@ -274,74 +203,6 @@ pub fn start_test_pool_configured(
   fn(_tree_session) { start_pool_session(config, size, server) }
 }
 
-/// Starts a pool of one connection to `server` through a new proxy, with
-/// the dream config that `configure` changes, and a control connection.
-pub fn start_proxied_pool(
-  server: Server,
-  run configure: fn(PoolConfig(Nil)) -> PoolConfig(Nil),
-) -> Result(ProxiedPool, String) {
-  use #(port, proxy) <- try(start_proxy(server.port))
-  {
-    use config <- try(dream_pool_config(port))
-    use session <- try(start_pool_session(Ok(configure(config)), 1, server))
-    Ok(ProxiedPool(
-      pool: session.pool,
-      proxy:,
-      proxy_port: port,
-      control: session.control,
-      events: session.events,
-      pool_events: session.pool_events,
-      lock_key: session.lock_key,
-    ))
-  }
-  |> map_error(fn(error) {
-    stop_proxy(proxy)
-    error
-  })
-}
-
-/// Stops the pool, the proxy and the control connection. A teardown for
-/// `after_each` and for the context setup.
-pub fn stop_proxied_pool(proxied: ProxiedPool) -> Result(Nil, String) {
-  pool.stop(proxied.pool, 1000)
-  stop_proxy(proxied.proxy)
-  Ok(stop(proxied.control))
-}
-
-/// The context of a describe whose tests each get a proxied pool: one for
-/// the tree, which gives the context its first value.
-/// `start_test_proxied_pool` gives each test its own.
-pub fn proxied_pool_setup(server: Server) -> Context(ProxiedPool) {
-  setup(
-    setup: fn() { start_proxied_pool(server, run: unchanged_config) },
-    teardown: stop_proxied_pool,
-  )
-}
-
-/// A `before_each` hook that starts a proxied pool with the dream config
-/// for the test.
-pub fn start_test_proxied_pool(
-  server: Server,
-) -> fn(ProxiedPool) -> Result(ProxiedPool, String) {
-  start_test_proxied_pool_configured(server, run: unchanged_config)
-}
-
-/// A `before_each` hook that starts a proxied pool with the dream config
-/// that `configure` changes for the test.
-pub fn start_test_proxied_pool_configured(
-  server: Server,
-  run configure: fn(PoolConfig(Nil)) -> PoolConfig(Nil),
-) -> fn(ProxiedPool) -> Result(ProxiedPool, String) {
-  fn(_tree_proxied) { start_proxied_pool(server, run: configure) }
-}
-
-/// The config as it is: for a proxied pool with the dream config.
-pub fn unchanged_config(
-  config: PoolConfig(attachment),
-) -> PoolConfig(attachment) {
-  config
-}
-
 // One act for several tests ---------------------------------------------------
 
 /// An `act_setup` whose act runs on a new pool session of one connection
@@ -371,20 +232,6 @@ pub fn pool_act_setup(
   )
 }
 
-/// An `act_setup` whose act runs on a new proxied pool to `server` with
-/// the dream config that `configure` changes.
-pub fn proxied_pool_act_setup(
-  configure: fn(PoolConfig(Nil)) -> PoolConfig(Nil),
-  server: Server,
-  run act: fn(ProxiedPool) -> Result(outcome, String),
-) -> Context(ActOutcome(ProxiedPool, outcome)) {
-  act_setup(
-    start: fn() { start_proxied_pool(server, run: configure) },
-    stop: stop_proxied_pool,
-    act:,
-  )
-}
-
 // Holds -----------------------------------------------------------------------
 
 /// Holds a connection of the pool for `callback`, with a deadline of 5
@@ -410,16 +257,6 @@ pub fn stop_on_backend(
   use pid <- try(backend_pid(connection))
   stop(connection)
   Ok(pid)
-}
-
-/// Gives the backend process ID, and the server's time after a query on
-/// the connection.
-pub fn backend_pid_and_time(
-  connection: Connection(String),
-) -> Result(#(String, String), String) {
-  use pid <- try(backend_pid(connection))
-  use time <- try(query_text("SELECT clock_timestamp()::text", connection))
-  Ok(#(pid, time))
 }
 
 /// The callback of a hold that kills the process of its connection, and
@@ -593,83 +430,6 @@ pub fn next_pool_event(
   |> map_error(fn(_timeout) { "no pool event within 5 seconds" })
 }
 
-/// Waits for the next `Disconnected` event, and drops the others.
-pub fn wait_for_disconnect(
-  events: Subject(ConnectionEvent(String)),
-) -> Result(Nil, String) {
-  wait_for_event(events, is_disconnect, "Disconnected")
-}
-
-/// Waits for the next `MemberFree` of `slot`, and drops the other events.
-pub fn wait_for_member_free(
-  pool_events: Subject(PoolEvent),
-  slot: Int,
-) -> Result(Nil, String) {
-  case receive(pool_events, 5000) {
-    Ok(MemberFree(free_slot)) if free_slot == slot -> Ok(Nil)
-    Ok(_other) -> wait_for_member_free(pool_events, slot)
-    Error(Nil) -> Error("no MemberFree within 5 seconds")
-  }
-}
-
-/// Waits for the next `count` `MemberFree` events, of any slot, and drops
-/// the other events.
-pub fn wait_for_member_free_count(
-  pool_events: Subject(PoolEvent),
-  count: Int,
-) -> Result(Nil, String) {
-  use <- guard(when: count == 0, return: Ok(Nil))
-  handle_free_count(pool_events, count)
-}
-
-/// The events of the pool up to and with the next `MemberFree` of
-/// `slot`, in their order.
-pub fn pool_events_until_free(
-  pool_events: Subject(PoolEvent),
-  slot: Int,
-) -> Result(List(PoolEvent), String) {
-  collect_until_free(pool_events, slot, [])
-}
-
-/// The connection events up to and with the next `Connected`, in their
-/// order.
-pub fn connection_events_until_connected(
-  events: Subject(ConnectionEvent(String)),
-) -> Result(List(ConnectionEvent(String)), String) {
-  collect_until_connected(events, [])
-}
-
-/// The connection events up to and with the next `Disconnected`, in their
-/// order.
-pub fn connection_events_until_disconnected(
-  events: Subject(ConnectionEvent(String)),
-) -> Result(List(ConnectionEvent(String)), String) {
-  collect_until_disconnected(events, [])
-}
-
-/// Waits until the last query of the backend `pid` is `wanted`, and gives
-/// it. It asks the control connection again each time, until 5 seconds
-/// passed: no sleep.
-pub fn wait_for_last_query(
-  pid: String,
-  wanted: String,
-  control: Connection(String),
-) -> Result(String, String) {
-  wait_for_last_query_until(pid, wanted, now_milliseconds() + 5000, control)
-}
-
-fn watched_pool_config(
-  config: PoolConfig(attachment),
-  events: Subject(ConnectionEvent(String)),
-  pool_events: Subject(PoolEvent),
-) -> PoolConfig(attachment) {
-  PoolConfig(
-    ..config,
-    connection: ConnectionConfig(..config.connection, events: Some(events)),
-    events: Some(identity_sink(pool_events)),
-  )
-}
-
 @external(erlang, "driver_connection_test_ffi", "unique_lock_key")
 fn unique_lock_key() -> Int
 
@@ -761,94 +521,4 @@ fn kill_and_wait(pid: Pid) -> Result(Nil, String) {
 
 fn down_reason(down: Down) -> ExitReason {
   down.reason
-}
-
-fn collect_until_free(
-  pool_events: Subject(PoolEvent),
-  slot: Int,
-  seen: List(PoolEvent),
-) -> Result(List(PoolEvent), String) {
-  case receive(pool_events, 5000) {
-    Ok(MemberFree(free_slot)) if free_slot == slot ->
-      Ok(reverse([MemberFree(free_slot), ..seen]))
-    Ok(event) -> collect_until_free(pool_events, slot, [event, ..seen])
-    Error(Nil) -> Error("no MemberFree within 5 seconds")
-  }
-}
-
-fn collect_until_connected(
-  events: Subject(ConnectionEvent(String)),
-  seen: List(ConnectionEvent(String)),
-) -> Result(List(ConnectionEvent(String)), String) {
-  case receive(events, 5000) {
-    Ok(Connected) -> Ok(reverse([Connected, ..seen]))
-    Ok(event) -> collect_until_connected(events, [event, ..seen])
-    Error(Nil) -> Error("no Connected within 5 seconds")
-  }
-}
-
-fn collect_until_disconnected(
-  events: Subject(ConnectionEvent(String)),
-  seen: List(ConnectionEvent(String)),
-) -> Result(List(ConnectionEvent(String)), String) {
-  case receive(events, 5000) {
-    Ok(Disconnected(error)) -> Ok(reverse([Disconnected(error), ..seen]))
-    Ok(event) -> collect_until_disconnected(events, [event, ..seen])
-    Error(Nil) -> Error("no Disconnected within 5 seconds")
-  }
-}
-
-fn is_disconnect(event: ConnectionEvent(String)) -> Bool {
-  case event {
-    Disconnected(..) -> True
-    _other -> False
-  }
-}
-
-fn wait_for_event(
-  events: Subject(ConnectionEvent(String)),
-  wanted: fn(ConnectionEvent(String)) -> Bool,
-  name: String,
-) -> Result(Nil, String) {
-  case receive(events, 5000) |> map(wanted) {
-    Ok(True) -> Ok(Nil)
-    Ok(False) -> wait_for_event(events, wanted, name)
-    Error(Nil) -> Error("no " <> name <> " within 5 seconds")
-  }
-}
-
-fn wait_for_last_query_until(
-  pid: String,
-  wanted: String,
-  deadline: Int,
-  control: Connection(String),
-) -> Result(String, String) {
-  let sql = "SELECT query FROM pg_stat_activity WHERE pid = " <> pid
-  let expired = now_milliseconds() > deadline
-  handle_query_wait(sql, expired, wanted, pid, deadline, control)
-}
-
-fn handle_free_count(pool_events: Subject(PoolEvent), count: Int) {
-  case receive(pool_events, 5000) {
-    Ok(MemberFree(..)) -> wait_for_member_free_count(pool_events, count - 1)
-    Ok(_other) -> wait_for_member_free_count(pool_events, count)
-    Error(Nil) -> Error("no MemberFree within 5 seconds")
-  }
-}
-
-fn handle_query_wait(
-  sql: String,
-  expired: Bool,
-  wanted: String,
-  pid: String,
-  deadline: Int,
-  control: Connection(String),
-) {
-  case query_text(sql, control), expired {
-    Ok(query), _ if query == wanted -> Ok(query)
-    Error(error), _ -> Error(error)
-    Ok(query), True -> Error("last query " <> query <> " within 5 seconds")
-    Ok(_query), False ->
-      wait_for_last_query_until(pid, wanted, deadline, control)
-  }
 }

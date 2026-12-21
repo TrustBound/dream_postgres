@@ -211,6 +211,10 @@ fn check_lock(statement, control, deadline) {
   use blocked <- try(
     one(statement, single(bool), control) |> map_error(inspect),
   )
+  retry_lock(blocked, statement, control, deadline)
+}
+
+fn retry_lock(blocked, statement, control, deadline) {
   case blocked, now_milliseconds() > deadline {
     True, _ -> Ok(Nil)
     False, True -> Error("The server never reported the blocked checkout")
