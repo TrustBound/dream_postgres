@@ -43,15 +43,11 @@ import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/message.{
   Idle, InFailedTransaction, InTransaction,
 }
-import dream_postgres/internal/driver/sink.{
-  type Delivery, Delivered, DeliveryFailed, deliver, to,
-}
 import gleam/erlang/process.{
   type ExitMessage, type ExitReason, type Pid, type Subject, ExitMessage, Normal,
   new_selector, new_subject, receive, select, select_map, select_trapped_exits,
   self, send, send_after, trap_exits,
 }
-import gleam/function.{identity}
 import gleam/option.{type Option, None, Some, map}
 import gleam/otp/actor.{
   type Initialised, type Next, type StartError, type Started, continue,
@@ -66,10 +62,7 @@ import gleam/otp/supervision.{
 /// What a member needs, the same for each member of a pool.
 pub type MemberConfig {
   MemberConfig(
-    /// The settings of the connection process. Its `events` sink gets
-    /// every event of each connection process of the member: a replacement
-    /// starts with its own `Connected`. The member sends each event to it,
-    /// and drops it when a delivery fails.
+    /// Connection settings shared by each replacement of this member.
     connection: ConnectionConfig(String),
     /// The longest time that the query of a health check may take.
     health_check_deadline_milliseconds: Int,
@@ -262,10 +255,7 @@ fn connect(
   previous_wait_milliseconds: Int,
 ) -> State {
   let settings =
-    ConnectionConfig(
-      ..state.config.connection,
-      events: Some(to(state.events, identity)),
-    )
+    ConnectionConfig(..state.config.connection, events: Some(state.events))
   case connection.start(settings) {
     Ok(started) -> {
       report(state, MemberConnected(state.slot, started))
@@ -375,25 +365,10 @@ fn report(state: State, member_report: MemberReport) -> Nil {
   send(state.reports, member_report)
 }
 
-/// Sends the event of the connection through the events sink of the
-/// connection settings, if they have one.
+/// Forward a connection event to a configured internal mailbox.
 fn tell(state: State, event: ConnectionEvent(String)) -> State {
-  case state.config.connection.events {
-    Some(events) -> deliver(events, event) |> add_events(state, _)
-    None -> state
-  }
-}
-
-/// An events sink whose delivery failed is dropped: the member sends nothing
-/// to it again.
-fn add_events(state: State, delivery: Delivery) -> State {
-  case delivery {
-    Delivered -> state
-    DeliveryFailed -> {
-      let connection = ConnectionConfig(..state.config.connection, events: None)
-      State(..state, config: MemberConfig(..state.config, connection:))
-    }
-  }
+  map(state.config.connection.events, send(_, event))
+  state
 }
 
 fn relay_event(state: State, event: ConnectionEvent(String)) {

@@ -14,20 +14,16 @@ import dream_postgres/internal/driver/connection/request_deadline.{stop_current}
 import dream_postgres/internal/driver/connection/request_failure.{
   type RequestFailure, ConnectionEnded,
 }
-import dream_postgres/internal/driver/connection/settings.{ConnectionConfig}
 import dream_postgres/internal/driver/connection/state.{
   type State, Lost, Open, State,
-}
-import dream_postgres/internal/driver/sink.{
-  type Delivery, Delivered, DeliveryFailed, deliver,
 }
 import dream_postgres/internal/driver/transaction.{new_tracker}
 import dream_postgres/internal/driver/transport.{
   type Connection, type SendError, SendFailed, SendTimedOut, close,
 }
-import gleam/erlang/process.{send_after}
+import gleam/erlang/process.{send, send_after}
 import gleam/list.{each, reverse}
-import gleam/option.{None, Some, map}
+import gleam/option.{None, map}
 
 /// The connection is lost: the socket closes, the running request and
 /// every waiting one fail with the error, the subscriber hears of it, and
@@ -66,12 +62,10 @@ pub fn stop_link(
   )
 }
 
-/// Sends the event through the events sink, if the process has one.
+/// Notify the owning pool member or listener session.
 pub fn tell(state: State(text), event: ConnectionEvent(text)) -> State(text) {
-  case state.config.events {
-    Some(events) -> deliver(events, event) |> add_events(state, _)
-    None -> state
-  }
+  map(state.config.events, send(_, event))
+  state
 }
 
 pub fn start_reconnect_timer(
@@ -104,14 +98,5 @@ pub fn run_loss_delivery(error: SendError) -> LossReason {
   case error {
     SendTimedOut -> ServerStoppedReading
     SendFailed(error) -> SocketFailed(error)
-  }
-}
-
-/// An events sink whose delivery failed is dropped.
-fn add_events(state: State(text), delivery: Delivery) -> State(text) {
-  case delivery {
-    Delivered -> state
-    DeliveryFailed ->
-      State(..state, config: ConnectionConfig(..state.config, events: None))
   }
 }

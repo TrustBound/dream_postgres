@@ -63,6 +63,18 @@ pub fn read_without_events() {
   read_with_events(named_subject(name))
 }
 
+/// Pool event delivery stays disabled when the name reappears.
+pub fn read_later_events() {
+  let name = new_name("lost_pool_subscriber")
+  let events = named_subject(name)
+  let settings = settings(1) |> set_pool_events(events)
+  use pool <- try(start_pool(settings) |> map_error(inspect))
+  let outcome = check_again(pool, name)
+  stop_pool(pool)
+  use Nil <- try(outcome)
+  Ok(drain(events, []))
+}
+
 /// Register a previously unavailable destination and check a second member.
 pub fn read_after_failure() {
   let name = new_name("missing_notice_subscriber")
@@ -81,6 +93,19 @@ pub fn read_after_reconnect() {
 /// Stall the rollback on check-in so the pool must replace the session.
 pub fn read_after_replacement() {
   with_proxy(delay_rollback)
+}
+
+fn check_again(pool, name) {
+  use _first <- try(backend(pool))
+  use Nil <- try(
+    register(self(), name) |> replace_error("Cannot restore event receiver"),
+  )
+  let second = backend(pool)
+  use Nil <- try(
+    unregister(name) |> replace_error("Cannot unregister event receiver"),
+  )
+  use _second <- try(second)
+  Ok(Nil)
 }
 
 fn close_session(proxy, _pool) {

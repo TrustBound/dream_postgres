@@ -17,6 +17,7 @@ import dream_postgres/internal/driver/sink.{
 }
 import dream_postgres/internal/driver/trace.{get_later_warning_code}
 import gleam/dict.{insert}
+import gleam/erlang/process.{send}
 import gleam/list.{filter_map, fold, map, reverse}
 import gleam/option.{None, Some}
 
@@ -32,9 +33,10 @@ pub fn add_asynchronous_messages(
 ) -> State(text) {
   case message, state.config.notifications {
     query_step.Notification(process_id:, channel:, payload:), Some(subscriber)
-    ->
-      deliver(subscriber, Notification(process_id:, channel:, payload:))
-      |> add_notifications(state, _)
+    -> {
+      send(subscriber, Notification(process_id:, channel:, payload:))
+      state
+    }
     Notice(report:), _subscriber -> handle_notice(state, report, message)
     query_step.Notification(..), None | ParameterChanged(..), _subscriber ->
       State(..state, pending: [message, ..state.pending])
@@ -114,18 +116,6 @@ fn add_notices(state: State(text), delivery: Delivery) -> State(text) {
     Delivered -> state
     DeliveryFailed ->
       State(..state, config: ConnectionConfig(..state.config, notices: None))
-  }
-}
-
-/// A notifications sink whose delivery failed is dropped.
-fn add_notifications(state: State(text), delivery: Delivery) -> State(text) {
-  case delivery {
-    Delivered -> state
-    DeliveryFailed ->
-      State(
-        ..state,
-        config: ConnectionConfig(..state.config, notifications: None),
-      )
   }
 }
 

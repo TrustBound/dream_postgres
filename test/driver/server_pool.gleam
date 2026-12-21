@@ -898,10 +898,7 @@ fn watched_pool_config(
 ) -> PoolConfig(attachment) {
   PoolConfig(
     ..config,
-    connection: ConnectionConfig(
-      ..config.connection,
-      events: Some(identity_sink(events)),
-    ),
+    connection: ConnectionConfig(..config.connection, events: Some(events)),
     events: Some(identity_sink(pool_events)),
   )
 }

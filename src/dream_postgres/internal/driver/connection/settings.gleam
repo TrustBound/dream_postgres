@@ -7,6 +7,7 @@ import dream_postgres/internal/driver/login/login_config.{type LoginConfig}
 import dream_postgres/internal/driver/message.{type ServerReport}
 import dream_postgres/internal/driver/sink.{type Sink}
 import dream_postgres/internal/driver/transport.{type TransportConfig}
+import gleam/erlang/process.{type Subject}
 import gleam/option.{type Option}
 
 /// Everything a connection process needs.
@@ -30,11 +31,11 @@ pub type ConnectionConfig(text) {
     reconnect: Backoff,
     /// Where the process tells of each loss and each reconnect, for
     /// example to its pool.
-    events: Option(Sink(ConnectionEvent(text))),
+    events: Option(Subject(ConnectionEvent(text))),
     /// Where the process sends each notification at once, as it arrives,
     /// also while the connection is idle, for example to the listener.
     /// With `None`, each notification goes with the next outcome.
-    notifications: Option(Sink(Notification(text))),
+    notifications: Option(Subject(Notification(text))),
     /// Where the process sends each notice at once, as it arrives: during
     /// the login, during any request, and while the connection is idle.
     /// An outcome holds only the notices of its own request, so a notice
@@ -42,11 +43,9 @@ pub type ConnectionConfig(text) {
     /// or of idle time reaches the app only here. With `None`, those go
     /// to no one.
     ///
-    /// The map of each of these three sinks runs in the connection
-    /// process. If delivery fails, the process drops that sink: it sets the
-    /// field to `None` in its own settings, and sends nothing to it again
-    /// (see `driver/sink`). A notification after a dropped
-    /// `notifications` sink goes with the next outcome.
+    /// Events and notifications above are private mailboxes created by
+    /// the pool or listener. Only notices go to an application subject.
+    /// A failed notice delivery drops that sink for all pool members.
     notices: Option(Sink(ServerReport(text))),
     statements: StatementCaching,
   )

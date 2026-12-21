@@ -30,11 +30,9 @@ import dream_postgres/internal/driver/listener/process_message.{
   NotificationReceived, SessionConnectFailed, SessionLost, SessionStarted,
   SessionUp, UnlistenRequest, reply, send_to_registry,
 }
-import dream_postgres/internal/driver/sink.{to}
 import gleam/erlang/process.{
   type Pid, type Subject, new_selector, new_subject, select, select_map, self,
 }
-import gleam/function.{identity}
 import gleam/option.{None, Some}
 import gleam/otp/actor.{
   type Initialised, type Next, type StartError, type Started, continue,
@@ -78,8 +76,8 @@ fn init_session(
   let connection_config =
     ConnectionConfig(
       ..config.connection,
-      events: Some(to(events, identity)),
-      notifications: Some(to(notifications, identity)),
+      events: Some(events),
+      notifications: Some(notifications),
       notices: None,
     )
   supervised(connection_config).start()
