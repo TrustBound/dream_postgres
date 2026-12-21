@@ -11,24 +11,24 @@
 
 import dream_postgres/internal/driver/catalog.{
   type CatalogError, type CatalogEvent, CatalogProcessDown, LoadStarted,
-  UnknownType, load_underlying_type, supervised,
+  UnknownType, supervised,
 }
 import dream_postgres/internal/driver/connection.{stop}
 import dream_postgres/internal/driver/connection/extended_query.{run}
 import dream_postgres/internal/driver/connection/statement.{statement}
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/raw.{
-  type TypeDescription, Array, Base, Composite, Domain, Enum, Multirange, Pseudo,
-  Range, TypeDescription,
+  type TypeDescription, Base, Composite, Enum, TypeDescription,
 }
 import dream_test/context.{value}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit_context.{after_each, before_each, describe, group, it}
+import driver/live_catalog_test
 import driver/server_catalog.{
   type CatalogSession, type LoadRace, type RaceOutcome, begin_in_schema,
   begin_with_types, block_connection, catalog_session_setup,
-  describe_in_new_catalog, find_part_type, find_type, load_found_type, load_type,
+  describe_in_new_catalog, find_type, load_found_type, load_type,
   load_unknown_type, next_catalog_event, on_session_connection, race_act_setup,
   received_catalog_events, start_test_catalog, start_test_watched_catalog,
   stop_catalog_session, type_oid, unblock_connection,
@@ -37,9 +37,7 @@ import driver/server_connection.{
   caller_answer, run_failing_statement, run_setup_simple_query, start_caller,
   start_in_ended_owner,
 }
-import driver/servers.{type Server, driver_servers, first_driver_server}
-import gleam/int.{to_string}
-import gleam/list.{flatten, map}
+import driver/servers.{first_driver_server}
 import gleam/option.{None}
 import gleam/otp/static_supervisor.{OneForOne, add, new, start}
 import gleam/result.{map_error, try}
@@ -57,22 +55,6 @@ const unknown_type_id = 4_294_967_000
 const int4 = TypeDescription(23, "pg_catalog", "int4", Base)
 
 const text_type = TypeDescription(25, "pg_catalog", "text", Base)
-
-const int4range = TypeDescription(3904, "pg_catalog", "int4range", Range(23))
-
-/// A built-in type and its description.
-type BuiltInTypeCase {
-  BuiltInTypeCase(name: String, type_id: Int, expected: TypeDescription)
-}
-
-/// An extension type of the schema `public`, by its name.
-type ExtensionTypeCase {
-  ExtensionTypeCase(name: String, type_name: String)
-}
-
-const domain_chain_setup =
-  "CREATE DOMAIN {schema}.inner_range AS int4range; "
-  <> "CREATE DOMAIN {schema}.outer_range AS {schema}.inner_range"
 
 // An older load of the built-in types that ends last ----------------------
 //
@@ -138,6 +120,7 @@ type KnownDuringLoad {
 /// the tests of one group run at the same time.
 pub fn tests() -> TestSuite {
   suite.group("dream_postgres/internal/driver/catalog", [
+    live_catalog_test.tests(),
     session_tests(),
     lookup_during_load_tests(),
     own_type_during_other_load_tests(),
@@ -156,7 +139,6 @@ fn session_tests() -> TestSuite {
     catalog_session_setup(first_driver_server),
     [
       after_each(stop_catalog_session),
-      group("on each driver server", map(driver_servers(), server_tests)),
       group("loads", load_tests()),
       group("the loads it tells of", watched_load_tests()),
       group("failed loads", failed_load_tests()),
@@ -164,267 +146,6 @@ fn session_tests() -> TestSuite {
     ],
   )
 }
-
-fn server_tests(server: Server) {
-  group(
-    "PostgreSQL " <> to_string(server.version),
-    flatten([
-      [before_each(start_test_catalog(server))],
-      map(built_in_type_cases(), built_in_type_test),
-      map(extension_type_cases(), extension_type_test),
-      new_type_tests(),
-      domain_tests(),
-    ]),
-  )
-}
-
-fn built_in_type_cases() -> List(BuiltInTypeCase) {
-  [
-    BuiltInTypeCase(
-      "describes a base type, an array, a range, a multirange and a pseudo-type",
-      23,
-      int4,
-    ),
-    BuiltInTypeCase(
-      "describes an array",
-      1007,
-      TypeDescription(1007, "pg_catalog", "_int4", Array(23)),
-    ),
-    BuiltInTypeCase("describes a range", 3904, int4range),
-    BuiltInTypeCase(
-      "describes a multirange",
-      4451,
-      TypeDescription(4451, "pg_catalog", "int4multirange", Multirange(3904)),
-    ),
-    BuiltInTypeCase(
-      "describes a pseudo-type",
-      2278,
-      TypeDescription(2278, "pg_catalog", "void", Pseudo),
-    ),
-  ]
-}
-
-fn built_in_type_test(test_case: BuiltInTypeCase) {
-  it(test_case.name, fn(session: CatalogSession) {
-    // Act
-    let description =
-      catalog.describe(
-        session.catalog,
-        test_case.type_id,
-        Within(5000),
-        session.connection,
-      )
-
-    // Assert
-    description
-    |> should
-    |> be_ok
-    |> be_equal(test_case.expected)
-    |> or_fail_with("Expected the description of the built-in type")
-  })
-}
-
-fn extension_type_cases() -> List(ExtensionTypeCase) {
-  [
-    ExtensionTypeCase(
-      "describes the extension types hstore, ltree and vector",
-      "hstore",
-    ),
-    ExtensionTypeCase("describes the extension type ltree", "ltree"),
-    ExtensionTypeCase("describes the extension type vector", "vector"),
-  ]
-}
-
-fn extension_type_test(test_case: ExtensionTypeCase) {
-  group("the extension type " <> test_case.type_name, [
-    before_each(find_type(test_case.type_name)),
-    it(test_case.name, fn(session: CatalogSession) {
-      // Act
-      let description =
-        catalog.describe(
-          session.catalog,
-          session.type_id,
-          Within(5000),
-          session.connection,
-        )
-
-      // Assert
-      description
-      |> should
-      |> be_ok
-      |> be_equal(TypeDescription(
-        session.type_id,
-        "public",
-        test_case.type_name,
-        Base,
-      ))
-      |> or_fail_with(
-        "Expected " <> test_case.type_name <> " as a base type of public",
-      )
-    }),
-  ])
-}
-
-fn new_type_tests() {
-  [
-    group("an enum", [
-      before_each(begin_with_types(
-        "CREATE TYPE {schema}.mood AS ENUM ('sad', 'happy'); "
-        <> "ALTER TYPE {schema}.mood ADD VALUE 'calm' BEFORE 'happy'",
-      )),
-      before_each(find_type("{schema}.mood")),
-      it(
-        "describes an enum outside the search_path with its labels in order",
-        fn(session: CatalogSession) {
-          // Act
-          let description =
-            catalog.describe(
-              session.catalog,
-              session.type_id,
-              Within(5000),
-              session.connection,
-            )
-
-          // Assert
-          description
-          |> should
-          |> be_ok
-          |> be_equal(TypeDescription(
-            session.type_id,
-            session.schema,
-            "mood",
-            Enum(["sad", "calm", "happy"]),
-          ))
-          |> or_fail_with(
-            "Expected the enum of its schema with sad, calm, happy",
-          )
-        },
-      ),
-    ]),
-    group("a composite", [
-      before_each(begin_with_types(
-        "CREATE TYPE {schema}.trio AS (a int4, b text, c bool); "
-        <> "ALTER TYPE {schema}.trio DROP ATTRIBUTE b",
-      )),
-      before_each(find_type("{schema}.trio")),
-      it(
-        "describes a composite with its fields, without a dropped one",
-        fn(session: CatalogSession) {
-          // Act
-          let description =
-            catalog.describe(
-              session.catalog,
-              session.type_id,
-              Within(5000),
-              session.connection,
-            )
-
-          // Assert
-          description
-          |> should
-          |> be_ok
-          |> be_equal(TypeDescription(
-            session.type_id,
-            session.schema,
-            "trio",
-            Composite([#("a", 23), #("c", 16)]),
-          ))
-          |> or_fail_with("Expected the composite with the fields a and c")
-        },
-      ),
-    ]),
-  ]
-}
-
-fn domain_tests() {
-  [
-    group("a domain over a domain", [
-      before_each(begin_with_types(domain_chain_setup)),
-      before_each(find_type("{schema}.outer_range")),
-      before_each(find_part_type("{schema}.inner_range")),
-      it(
-        "describes a domain over a domain as a domain over the inner one",
-        fn(session: CatalogSession) {
-          // Act
-          let description =
-            catalog.describe(
-              session.catalog,
-              session.type_id,
-              Within(5000),
-              session.connection,
-            )
-
-          // Assert
-          description
-          |> should
-          |> be_ok
-          |> be_equal(TypeDescription(
-            session.type_id,
-            session.schema,
-            "outer_range",
-            Domain(session.part_type_id),
-          ))
-          |> or_fail_with("Expected the outer domain over the inner one")
-        },
-      ),
-      it(
-        "follows a domain over a domain over a range to the range",
-        fn(session: CatalogSession) {
-          // Act
-          let description =
-            load_underlying_type(
-              session.catalog,
-              session.type_id,
-              Within(5000),
-              session.connection,
-            )
-
-          // Assert
-          description
-          |> should
-          |> be_ok
-          |> be_equal(int4range)
-          |> or_fail_with("Expected int4range under the outer domain")
-        },
-      ),
-    ]),
-    group("a domain over a composite", [
-      before_each(begin_with_types(
-        "CREATE TYPE {schema}.pair AS (left_side int4, right_side text); "
-        <> "CREATE DOMAIN {schema}.checked_pair AS {schema}.pair",
-      )),
-      before_each(find_type("{schema}.checked_pair")),
-      before_each(find_part_type("{schema}.pair")),
-      it(
-        "follows a domain over a composite to the composite",
-        fn(session: CatalogSession) {
-          // Act
-          let description =
-            load_underlying_type(
-              session.catalog,
-              session.type_id,
-              Within(5000),
-              session.connection,
-            )
-
-          // Assert
-          description
-          |> should
-          |> be_ok
-          |> be_equal(TypeDescription(
-            session.part_type_id,
-            session.schema,
-            "pair",
-            Composite([#("left_side", 23), #("right_side", 25)]),
-          ))
-          |> or_fail_with("Expected the composite under the domain")
-        },
-      ),
-    ]),
-  ]
-}
-
-// Loads -----------------------------------------------------------------------
 
 fn load_tests() {
   [

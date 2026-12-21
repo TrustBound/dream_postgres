@@ -39,8 +39,7 @@ import gleam/string.{inspect, replace as replace_text}
 // Catalog sessions ------------------------------------------------------------
 
 /// A connection, a catalog and the subject of its events, a schema name
-/// that no other test uses, and the OIDs that the setup found: `type_id`
-/// and `part_type_id` are 0 until a hook finds them.
+/// that no other test uses, and the OID of the type selected by a setup hook.
 pub type CatalogSession {
   CatalogSession(
     connection: Connection(String),
@@ -48,7 +47,6 @@ pub type CatalogSession {
     events: Subject(CatalogEvent),
     schema: String,
     type_id: Int,
-    part_type_id: Int,
   )
 }
 
@@ -251,17 +249,6 @@ pub fn find_type(
   }
 }
 
-/// A hook that keeps the OID of the type `type_name` as `part_type_id`.
-/// Each `{schema}` in `type_name` is the session's schema.
-pub fn find_part_type(
-  type_name: String,
-) -> fn(CatalogSession) -> Result(CatalogSession, String) {
-  fn(session: CatalogSession) {
-    use part_type_id <- try(session_type_oid(session, type_name))
-    Ok(CatalogSession(..session, part_type_id:))
-  }
-}
-
 /// A hook that describes `type_id` with the session's catalog, which must
 /// work.
 pub fn load_type(
@@ -410,7 +397,6 @@ fn session_with(
     events:,
     schema: unique_schema(),
     type_id: 0,
-    part_type_id: 0,
   ))
 }
 

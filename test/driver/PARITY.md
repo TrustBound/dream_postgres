@@ -291,7 +291,7 @@ No case fails on the driver, so `test/driver/parity_failing_test.gleam` does not
 | types_SUITE (group types) | `anyarray_parameter` | anyarray parameter values decode. | client codec issue: anyarray parameter |
 | types_SUITE (group user_modules) | `user_module_kept` | A type module that the user sets stays after the carried modules. | does not apply: the pg_types module environment. The client session builds its codecs. |
 | types_SUITE (group user_modules) | `restart_keeps_one_copy` | A restart keeps one copy of each module. | does not apply: the pg_types module environment. The client session builds its codecs. |
-| types_SUITE (group user_modules) | `start_drops_types_of_earlier_pool` | A new pool of the same name does not use the types of an earlier pool. | does not apply: the driver has no global type table. Each catalog keeps its own table and starts empty (catalog.start), as each test of catalog_test.gleam: with a catalog of its own › on each driver server shows. |
+| types_SUITE (group user_modules) | `start_drops_types_of_earlier_pool` | A new pool of the same name does not use the types of an earlier pool. | does not apply: the driver has no global type table. Each pool starts with its own empty catalog. See the per-server cases in `live_catalog_test.gleam` and the transaction isolation cases in `catalog_test.gleam`. |
 
 ## The changes of the fork and their tests
 

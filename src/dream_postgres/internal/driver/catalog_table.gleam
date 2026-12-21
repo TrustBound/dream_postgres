@@ -33,12 +33,7 @@ import gleam/result.{replace, replace_error, try, unwrap}
 
 /// The description of each type of one snapshot of the server's catalog.
 pub opaque type CatalogTable {
-  CatalogTable(
-    types: Dict(Int, TypeDescription),
-    /// For each domain, the first type of its chain of base types that is
-    /// not a domain.
-    underlying: Dict(Int, Int),
-  )
+  CatalogTable(types: Dict(Int, TypeDescription))
 }
 
 /// Why rows of the catalog query do not make a table.
@@ -96,7 +91,7 @@ type SortedRows {
 ///
 /// A table in which no type OID is found.
 pub fn empty() -> CatalogTable {
-  CatalogTable(types: new(), underlying: new())
+  CatalogTable(types: new())
 }
 
 /// Makes a table from the rows of the catalog query, in the order of the
@@ -121,10 +116,10 @@ pub fn create_catalog(
   )
   let types = descriptions |> map(get_keyed_description) |> from_list
   use Nil <- try(try_each(descriptions, validate_parts(_, types)))
-  use underlying <- try(
-    try_map(get_domain_ids(descriptions), get_underlying_pair(_, types)),
+  use Nil <- try(
+    try_each(get_domain_ids(descriptions), validate_domain(_, types)),
   )
-  Ok(CatalogTable(types:, underlying: from_list(underlying)))
+  Ok(CatalogTable(types:))
 }
 
 /// The description of a type, as the server's catalog has it. A domain is
@@ -143,26 +138,6 @@ pub fn find(table: CatalogTable, type_id: Int) -> Option(TypeDescription) {
   get(table.types, type_id) |> from_result
 }
 
-/// The description of the type that holds the values of a type: for a
-/// domain, the first type of its chain of base types that is not a domain,
-/// and for any other type, the type itself.
-///
-/// ## Parameters
-///
-/// - `table`: the table
-/// - `type_id`: the type OID
-///
-/// ## Returns
-///
-/// - `Some(TypeDescription)`: the description of the underlying type
-/// - `None`: the table has no type with this OID
-pub fn find_underlying(
-  table: CatalogTable,
-  type_id: Int,
-) -> Option(TypeDescription) {
-  find(table, get(table.underlying, type_id) |> unwrap(type_id))
-}
-
 /// One table with the types of both tables. Each table is complete, so the
 /// merged table is complete too. A type of `more` replaces the same type of
 /// `table`.
@@ -176,10 +151,7 @@ pub fn find_underlying(
 ///
 /// The table with every type of both.
 pub fn merge(table: CatalogTable, more: CatalogTable) -> CatalogTable {
-  CatalogTable(
-    types: dict.merge(table.types, more.types),
-    underlying: dict.merge(table.underlying, more.underlying),
-  )
+  CatalogTable(types: dict.merge(table.types, more.types))
 }
 
 // Reading the rows ------------------------------------------------------------
@@ -408,28 +380,27 @@ fn get_domain_id(description: TypeDescription) -> Result(Int, Nil) {
   }
 }
 
-/// A domain with the first type of its chain that is not a domain. A
-/// chain longer than the number of types comes back to itself.
-fn get_underlying_pair(
+/// The part check has already rejected missing base types. A chain
+/// longer than the table can only revisit one of its domains.
+fn validate_domain(
   domain_id: Int,
   types: Dict(Int, TypeDescription),
-) -> Result(#(Int, Int), RowError) {
-  use underlying <- try(find_base_type(types, domain_id, domain_id, size(types)))
-  Ok(#(domain_id, underlying))
+) -> Result(Nil, RowError) {
+  validate_chain(types, domain_id, domain_id, size(types))
 }
 
-fn find_base_type(
+fn validate_chain(
   types: Dict(Int, TypeDescription),
   type_id: Int,
   domain_id: Int,
   steps_left: Int,
-) -> Result(Int, RowError) {
+) -> Result(Nil, RowError) {
   case get(types, type_id), steps_left {
     Ok(TypeDescription(kind: Domain(..), ..)), 0 ->
       Error(CircularDomain(domain_id))
     Ok(TypeDescription(kind: Domain(base_type_id:), ..)), _steps_left ->
-      find_base_type(types, base_type_id, domain_id, steps_left - 1)
-    _not_a_domain, _steps_left -> Ok(type_id)
+      validate_chain(types, base_type_id, domain_id, steps_left - 1)
+    _not_a_domain, _steps_left -> Ok(Nil)
   }
 }
 

@@ -29,16 +29,15 @@ import driver/reconnect_server.{
   start_watched_silent_server, wait_for_connection,
 }
 import driver/servers.{first_driver_server}
-import fixtures/protocol_peer.{observe_connection}
+import fixtures/protocol_peer.{observe_connection, stalled_login}
 import fixtures/server_pools.{config}
-import gleam/bool.{guard}
 import gleam/erlang/process.{
   Normal, kill, monitor, new_selector, new_subject, receive,
   select_specific_monitor, selector_receive, self, send, spawn_unlinked,
   trap_exits,
 }
 import gleam/otp/actor.{InitExited, InitFailed, InitTimeout}
-import gleam/result.{flatten, is_ok, map_error, replace_error, try}
+import gleam/result.{flatten, map_error, replace_error, try}
 import gleam/string.{inspect}
 import matchers/have_cause.{have_cause}
 import matchers/have_reason.{have_reason}
@@ -110,7 +109,7 @@ fn deadline_tests() -> TestSuite {
     }),
     unit.it("bounds a slow login by the shorter setup deadline", fn() {
       // Act
-      let actual = protocol_peer.stalled_login()
+      let actual = stalled_login()
       // Assert
       actual
       |> should
@@ -279,17 +278,7 @@ fn start_monitor_tests() -> TestSuite {
         let settings = config(port)
         let settings = set_setup_timeout(settings, 100)
         let answers = new_subject()
-        spawn_unlinked(fn() {
-          let worked = start_connection(settings, options: "") |> is_ok
-          send(
-            answers,
-            guard(
-              when: worked,
-              return: Error("the start worked"),
-              otherwise: fn() { monitor_count(self()) },
-            ),
-          )
-        })
+        spawn_unlinked(fn() { send(answers, count_after_timeout(settings)) })
         receive(answers, 5000)
         |> replace_error("no count")
         |> flatten
@@ -329,6 +318,16 @@ fn start_monitor_tests() -> TestSuite {
       |> or_fail_with("Expected no monitor left on the connection process")
     }),
   ])
+}
+
+fn count_after_timeout(settings) {
+  case observe_connection(settings, "") {
+    Ok(ConnectFailed(error.SetupTimedOut)) -> monitor_count(self())
+    other ->
+      Error(
+        "Expected a setup timeout before checking monitors: " <> inspect(other),
+      )
+  }
 }
 
 fn tls_deadline(timeouts) {

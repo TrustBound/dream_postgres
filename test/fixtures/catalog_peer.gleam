@@ -24,6 +24,11 @@ import gleam/erlang/process.{new_subject, receive, send}
 import gleam/result.{map_error, try}
 import gleam/string.{inspect}
 
+/// Read the result types and their parts for an actual query on this connection.
+pub fn read_statement_types(sql, connection) {
+  read_answer(connection, affected(query(sql), _))
+}
+
 /// Inspect every type the public statement interceptor received.
 pub fn read_types(
   type_id: Int,
@@ -114,7 +119,7 @@ fn after_login(pool, proxy, replies, run) {
 }
 
 fn read_command(pool) {
-  read_answer(pool, affected(query("SELECT value"), _))
+  read_statement_types("SELECT value", pool)
 }
 
 fn read_column(codec, pool) {
