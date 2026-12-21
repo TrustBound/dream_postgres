@@ -1,7 +1,7 @@
 -module(driver_fake_server_ffi).
 %% Process entry points for this test server.
 -export([listen/3]).
--export([start_challenge/2, check_exchange/1, start_recording/2, start_prefixes/1, start/1, client_closed/1, start_silent/0, start_deaf/1,
+-export([start_challenge/2, check_exchange/1, start_recording/2, start_default_recording/2, start_prefixes/1, start/1, client_closed/1, start_silent/0, start_deaf/1,
          start_deaf_then_reset/1, start_fault/1]).
 
 %% A fake PostgreSQL server for the transport tests: it does one thing a
@@ -45,6 +45,11 @@ check_exchange(Ref) ->
     receive {Ref, Result} -> Result
     after ?WAIT -> {error, <<"No mechanism selected">>}
     end.
+
+%% The default-port telemetry test must own the listener before the
+%% client starts. Refuse to run if another server already owns the port.
+start_default_recording(Bytes, Steps) ->
+    open_port_only({default_recording, Bytes, Steps}).
 
 start_recording(Bytes, Steps) -> open_port_only({recording, Bytes, Steps}).
 start_prefixes(Bytes) -> open_port_only({prefixes, Bytes}).
@@ -229,9 +234,14 @@ client_closed(Reference) ->
         {Reference, {failed, Reason}} -> {error, Reason}
     end.
 
+listen(Caller, Reference, {default_recording, Bytes, Steps}) ->
+    listen_on(Caller, Reference, {recording, Bytes, Steps}, 5432);
 listen(Caller, Reference, Serve) ->
+    listen_on(Caller, Reference, Serve, 0).
+
+listen_on(Caller, Reference, Serve, Port) ->
     Options = [binary, {ip, {127,0,0,1}}, {active, false}, {reuseaddr, true}],
-    case gen_tcp:listen(0, Options) of
+    case gen_tcp:listen(Port, Options) of
         {ok, Listen} ->
             listening(Caller, Reference, Serve, Listen, inet:port(Listen));
         {error, Reason} ->
