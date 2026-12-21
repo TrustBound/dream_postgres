@@ -2,12 +2,11 @@
 //// with its readers and the cells of one row.
 
 import dream_postgres/codec.{int}
-import dream_postgres/internal/row/reader.{type DescribedColumn}
 import dream_postgres/raw.{type Cell, Binary}
 import dream_postgres/row.{
   type Row, column, get_column_at, get_column_named, row,
 }
-import fixtures/described_column.{new}
+import fixtures/described_column.{type DescribedColumn, new}
 import fixtures/type_catalog.{int4}
 
 /// The columns `id int4, name text, score numeric`.

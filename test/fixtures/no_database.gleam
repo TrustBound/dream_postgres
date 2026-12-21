@@ -2,10 +2,13 @@
 //// playback mode on an empty recording.
 
 import dream_postgres/config.{default_config, record}
+import dream_postgres/interceptor.{type Request}
 import dream_postgres/pool.{
   type Connection, create_named_connection, create_pool_name, start_pool,
 }
-import dream_postgres/recorder.{start_recorder}
+import dream_postgres/recorder.{
+  create_sql_and_parameters_key, match_on, start_recorder,
+}
 import dream_postgres/recording.{type Recording, Recording, format_recording}
 import fixtures/recording_paths.{unique}
 import gleam/result.{lazy_unwrap, map_error, try}
@@ -36,6 +39,14 @@ pub fn connection() -> Connection {
 
 /// Start a playback connection with the supplied sequence of requests.
 pub fn start_playback(recording: Recording) -> Result(Connection, String) {
+  start_matched_playback(recording, create_sql_and_parameters_key)
+}
+
+/// Play a recording with the matching policy supplied by the test.
+pub fn start_matched_playback(
+  recording: Recording,
+  key: fn(Request) -> String,
+) -> Result(Connection, String) {
   let path = unique(in: directory, name: "recording")
   {
     use Nil <- try(
@@ -48,6 +59,7 @@ pub fn start_playback(recording: Recording) -> Result(Connection, String) {
     )
     use test_recorder <- try(
       recorder.recorder(file: path)
+      |> match_on(key)
       |> start_recorder
       |> map_error(inspect),
     )

@@ -1,9 +1,17 @@
 //// Result columns with the description of their type, the way a row
 //// reader checks them.
 
-import dream_postgres/internal/row/reader.{type DescribedColumn, DescribedColumn}
-import dream_postgres/raw.{type TypeDescription}
+import dream_postgres/raw.{type ColumnDescription, type TypeDescription}
 import fixtures/column_description
+
+/// A result column and its public PostgreSQL type metadata.
+pub type DescribedColumn {
+  /// A column returned by a statement interceptor.
+  DescribedColumn(
+    column: ColumnDescription(String),
+    type_description: TypeDescription,
+  )
+}
 
 /// The result column `name` of the type `type_description`.
 ///

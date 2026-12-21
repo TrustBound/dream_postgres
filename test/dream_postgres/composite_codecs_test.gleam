@@ -1,7 +1,9 @@
 //// The composite codec against the exact bytes of PostgreSQL's binary
 //// record format.
 
-import dream_postgres/internal/codec/value_reading.{Malformed, NullValue}
+import dream_postgres/error.{
+  ColumnTypeMismatch, DecodeFailed, ParameterTypeMismatch, UnexpectedNull,
+}
 import dream_postgres/raw.{Base, Binary, Null, TypeDescription}
 import dream_test/matchers.{
   be_equal, be_error, be_false, be_ok, be_true, or_fail_with, should,
@@ -9,10 +11,11 @@ import dream_test/matchers.{
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
 import fixtures/address_codec.{
-  Address, address_codec, main_street_in_lyon_bytes,
+  Address, address_codec, create_extra_writer, main_street_in_lyon_bytes,
   main_street_with_no_city_bytes,
 }
-import fixtures/label_codec.{label_codec}
+import fixtures/codec_parameters.{check_parameter}
+import fixtures/label_codec.{create_text_writer, label_codec}
 import fixtures/type_catalog.{composite}
 import gleam/option.{None, Some}
 import matchers/accept_type.{accept_type}
@@ -172,7 +175,7 @@ pub fn tests() -> TestSuite {
       let actual_value =
         Address("1 Main St", None)
         |> should
-        |> encode_as(address_codec(), one_field)
+        |> encode_as(create_extra_writer(), one_field)
 
       // Assert
       actual_value
@@ -188,7 +191,10 @@ pub fn tests() -> TestSuite {
       let actual_value =
         label
         |> should
-        |> encode_as(label_codec(), type_catalog.label())
+        |> encode_as(
+          create_text_writer(),
+          composite(90_203, "label", [#("name", 25), #("path", 25)]),
+        )
 
       // Assert
       actual_value
@@ -211,13 +217,14 @@ pub fn tests() -> TestSuite {
       // Act
       let actual_value =
         Address("1 Main St", None)
-        |> should
-        |> encode_as(address_codec(), base_address)
+        |> check_parameter(address_codec(), base_address)
 
       // Assert
       actual_value
+      |> should
+      |> be_ok()
       |> be_error()
-      |> be_equal("address: address is not a composite type")
+      |> be_equal(ParameterTypeMismatch(1, "address", "address"))
       |> or_fail_with("Expected a base address to be refused")
     }),
     it("reads a composite value", fn() {
@@ -265,7 +272,7 @@ pub fn tests() -> TestSuite {
       // Assert
       actual_value
       |> be_error()
-      |> be_equal(NullValue)
+      |> be_equal(UnexpectedNull(1, "value"))
       |> or_fail_with("Expected NullValue for NULL")
     }),
     it("refuses a NULL in a field the codec does not take NULL for", fn() {
@@ -289,7 +296,9 @@ pub fn tests() -> TestSuite {
       // Assert
       actual_value
       |> be_error()
-      |> be_equal(Malformed(
+      |> be_equal(DecodeFailed(
+        1,
+        "value",
         "address: column 1 (street) is NULL, and the query reads it as not NULL",
       ))
       |> or_fail_with("Expected a NULL street to be refused")
@@ -307,7 +316,9 @@ pub fn tests() -> TestSuite {
       // Assert
       actual_value
       |> be_error()
-      |> be_equal(Malformed(
+      |> be_equal(DecodeFailed(
+        1,
+        "value",
         "address: the server broke the protocol: a row has 1 values, and the result has 2 columns",
       ))
       |> or_fail_with("Expected one field of two to be refused")
@@ -325,7 +336,11 @@ pub fn tests() -> TestSuite {
       // Assert
       actual_value
       |> be_error()
-      |> be_equal(Malformed("address: the composite value is cut short"))
+      |> be_equal(DecodeFailed(
+        1,
+        "value",
+        "address: the composite value is cut short",
+      ))
       |> or_fail_with("Expected one byte to be cut short")
     }),
     it("refuses bytes after the last field", fn() {
@@ -341,7 +356,9 @@ pub fn tests() -> TestSuite {
       // Assert
       actual_value
       |> be_error()
-      |> be_equal(Malformed(
+      |> be_equal(DecodeFailed(
+        1,
+        "value",
         "address: the composite value has bytes after its last field",
       ))
       |> or_fail_with("Expected a byte after the last field to be refused")
@@ -359,7 +376,9 @@ pub fn tests() -> TestSuite {
       // Assert
       actual_value
       |> be_error()
-      |> be_equal(Malformed(
+      |> be_equal(DecodeFailed(
+        1,
+        "value",
         "address: the fields of the composite value are cut short",
       ))
       |> or_fail_with("Expected a field of 9 bytes with 1 byte to be cut short")
@@ -381,9 +400,7 @@ pub fn tests() -> TestSuite {
       // Assert
       actual_value
       |> be_error()
-      |> be_equal(Malformed(
-        "address: the type 999 of the field city is not known",
-      ))
+      |> be_equal(ColumnTypeMismatch(1, "value", "address", "address"))
       |> or_fail_with("Expected the field type 999 to be refused")
     }),
   ])

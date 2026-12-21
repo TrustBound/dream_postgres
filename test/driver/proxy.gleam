@@ -4,6 +4,9 @@
 //// place of the server, stops listening, sends the client bytes as if
 //// the server sent them, or keeps the client's bytes from the server.
 
+/// A pending observation of the next Bind message.
+pub type BindWatch
+
 /// A running proxy.
 pub type Proxy
 
@@ -64,3 +67,11 @@ pub fn client_end(watch: ClientEndWatch) -> BitArray
 /// also after `stop_reading`. A test stops each proxy that it starts.
 @external(erlang, "driver_proxy_ffi", "stop")
 pub fn stop_proxy(proxy: Proxy) -> Nil
+
+/// Observe the next Bind after authentication on a plain connection.
+@external(erlang, "driver_proxy_ffi", "watch_bind")
+pub fn watch_bind(proxy: Proxy) -> BindWatch
+
+/// Read the formats and parameters following the two names in Bind.
+@external(erlang, "driver_proxy_ffi", "read_bind")
+pub fn read_bind(watch: BindWatch) -> Result(BitArray, String)

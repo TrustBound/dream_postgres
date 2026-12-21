@@ -3,14 +3,14 @@
 //// the driver.
 
 import dream_postgres/codec.{
-  array, bool, bytea, codec_to_hidden, float, get_codec_name,
-  get_codec_placeholder, jsonb, nullable, uuid,
+  array, bool, bytea, field, float, get_codec_name, get_codec_placeholder, jsonb,
+  nullable, uuid,
 }
-import dream_postgres/internal/codec/codec_type.{get_gleam_type}
-import dream_postgres/internal/codec/value_reading.{
-  Malformed, NullValue, OutOfRange,
+import dream_postgres/error.{
+  ColumnTypeMismatch, DecodeFailed, ParameterTypeMismatch, UnexpectedNull,
+  ValueOutOfRange,
 }
-import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
+import dream_postgres/interceptor.{deserialize_parameter}
 import dream_postgres/json.{gleam_json_to_json, null}
 import dream_postgres/raw.{
   Array, Base, Binary, Composite, Domain, Enum, Multirange, Null, Pseudo, Range,
@@ -23,6 +23,7 @@ import dream_test/matchers.{
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import dream_uuid.{max, nil, to_bit_array}
+import fixtures/codec_parameters.{check_parameter}
 import fixtures/int4_array_bytes.{empty, one_and_null, one_and_two}
 import fixtures/ltree_codec.{ltree_codec}
 import fixtures/mood_codec.{Angry, Happy, Sad, mood_codec}
@@ -31,7 +32,7 @@ import fixtures/type_catalog.{
   lost_array, lost_domain, ltree, ltree_array, mood, oid, positive_int,
 }
 import gleam/json.{object} as gleam_json
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import matchers/accept_type.{accept_type}
 import matchers/decode_as.{decode_as}
 import matchers/encode_as.{encode_as}
@@ -76,17 +77,19 @@ pub fn tests() -> TestSuite {
         |> be_equal("nullable text")
         |> or_fail_with("Expected the name nullable text")
       }),
-      it("gives the Gleam type", fn() {
+      it("preserves the nullable text type on a bound parameter", fn() {
         // Arrange
         let subject = nullable(codec.text)
 
         // Act
-        let gleam_type = get_gleam_type(codec_to_hidden(subject))
+        let value: Option(String) = Some("tea")
+        let gleam_type = deserialize_parameter(field(subject, value), subject)
 
         // Assert
         gleam_type
         |> should
-        |> be_equal("Option(String)")
+        |> be_ok()
+        |> be_equal(value)
         |> or_fail_with("Expected the Gleam type Option(String)")
       }),
       it("gives the format of a binary codec", fn() {
@@ -94,12 +97,12 @@ pub fn tests() -> TestSuite {
         let subject = codec.int
 
         // Act
-        let format = codec_type.format(codec_to_hidden(subject))
+        let format = 7 |> should |> encode_as(subject, int4())
 
         // Assert
         format
-        |> should
-        |> be_equal(BinaryFormat)
+        |> be_ok()
+        |> be_equal(Binary(<<7:32>>))
         |> or_fail_with("Expected int to use the binary format")
       }),
       it("gives the format of a text codec", fn() {
@@ -107,12 +110,12 @@ pub fn tests() -> TestSuite {
         let subject = ltree_codec()
 
         // Act
-        let format = codec_type.format(codec_to_hidden(subject))
+        let format = "a.b" |> should |> encode_as(subject, ltree())
 
         // Assert
         format
-        |> should
-        |> be_equal(TextFormat)
+        |> be_ok()
+        |> be_equal(Text(<<"a.b":utf8>>))
         |> or_fail_with("Expected a custom codec to use the text format")
       }),
       it("gives the placeholder", fn() {
@@ -444,7 +447,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("3 bytes are not a int4 value"))
+        |> be_equal(DecodeFailed(1, "value", "3 bytes are not a int4 value"))
         |> or_fail_with("Expected three bytes to be no int4 value")
       }),
       it("refuses NULL", fn() {
@@ -460,7 +463,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(NullValue)
+        |> be_equal(UnexpectedNull(1, "value"))
         |> or_fail_with("Expected int to give NullValue for NULL")
       }),
     ]),
@@ -589,7 +592,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(OutOfRange("NaN"))
+        |> be_equal(ValueOutOfRange(1, "value", "NaN"))
         |> or_fail_with("Expected OutOfRange for the float4 NaN")
       }),
       it("gives OutOfRange for float8 Infinity", fn() {
@@ -605,7 +608,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(OutOfRange("Infinity"))
+        |> be_equal(ValueOutOfRange(1, "value", "Infinity"))
         |> or_fail_with("Expected OutOfRange for the float8 Infinity")
       }),
       it("gives OutOfRange for float8 -Infinity", fn() {
@@ -621,7 +624,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(OutOfRange("-Infinity"))
+        |> be_equal(ValueOutOfRange(1, "value", "-Infinity"))
         |> or_fail_with("Expected OutOfRange for the float8 -Infinity")
       }),
       it("refuses two bytes", fn() {
@@ -637,7 +640,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("2 bytes are not a float8 value"))
+        |> be_equal(DecodeFailed(1, "value", "2 bytes are not a float8 value"))
         |> or_fail_with("Expected two bytes to be no float8 value")
       }),
     ]),
@@ -719,7 +722,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("1 bytes are not a bool value"))
+        |> be_equal(DecodeFailed(1, "value", "1 bytes are not a bool value"))
         |> or_fail_with("Expected the byte 2 to be no bool value")
       }),
       it("takes bool", fn() {
@@ -815,7 +818,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the text is not UTF-8"))
+        |> be_equal(DecodeFailed(1, "value", "the text is not UTF-8"))
         |> or_fail_with("Expected the byte 255 to be no UTF-8 text")
       }),
     ]),
@@ -929,7 +932,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("15 bytes are not a uuid value"))
+        |> be_equal(DecodeFailed(1, "value", "15 bytes are not a uuid value"))
         |> or_fail_with("Expected 15 bytes to be no uuid value")
       }),
       it("has the nil placeholder", fn() {
@@ -1022,7 +1025,9 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed(
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
           "the server sent text that is not JSON (UnexpectedEndOfInput)",
         ))
         |> or_fail_with("Expected the text { to be no JSON")
@@ -1074,7 +1079,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("3 bytes are not a jsonb value"))
+        |> be_equal(DecodeFailed(1, "value", "3 bytes are not a jsonb value"))
         |> or_fail_with("Expected the version byte 2 to be refused")
       }),
       it("refuses jsonb text that is not UTF-8", fn() {
@@ -1090,7 +1095,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the text is not UTF-8"))
+        |> be_equal(DecodeFailed(1, "value", "the text is not UTF-8"))
         |> or_fail_with("Expected the byte 255 to be no UTF-8 text")
       }),
       it("has the null placeholder", fn() {
@@ -1379,13 +1384,14 @@ pub fn tests() -> TestSuite {
         // Act
         let actual_value =
           value
-          |> should
-          |> encode_as(array(codec.int), int4())
+          |> check_parameter(array(codec.int), int4())
 
         // Assert
         actual_value
+        |> should
+        |> be_ok()
         |> be_error()
-        |> be_equal("int4 is not an array type")
+        |> be_equal(ParameterTypeMismatch(1, "int4", "array of int"))
         |> or_fail_with("Expected int4 to be refused as an array type")
       }),
       it("refuses an unknown element type", fn() {
@@ -1395,13 +1401,14 @@ pub fn tests() -> TestSuite {
         // Act
         let actual_value =
           value
-          |> should
-          |> encode_as(array(codec.int), lost_array())
+          |> check_parameter(array(codec.int), lost_array())
 
         // Assert
         actual_value
+        |> should
+        |> be_ok()
         |> be_error()
-        |> be_equal("the element type 99999 is unknown")
+        |> be_equal(ParameterTypeMismatch(1, "_lost", "array of int"))
         |> or_fail_with("Expected the element type 99999 to be unknown")
       }),
       it("reads two elements", fn() {
@@ -1465,7 +1472,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(NullValue)
+        |> be_equal(UnexpectedNull(1, "value"))
         |> or_fail_with("Expected NullValue for the NULL element")
       }),
       it("refuses a NULL array", fn() {
@@ -1481,7 +1488,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(NullValue)
+        |> be_equal(UnexpectedNull(1, "value"))
         |> or_fail_with("Expected NullValue for a NULL array")
       }),
       it("refuses two dimensions", fn() {
@@ -1497,7 +1504,9 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed(
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
           "the array has 2 dimensions, and a List holds one",
         ))
         |> or_fail_with("Expected an array of two dimensions to be refused")
@@ -1515,7 +1524,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the array's header is cut short"))
+        |> be_equal(DecodeFailed(1, "value", "the array's header is cut short"))
         |> or_fail_with("Expected a header of one byte to be cut short")
       }),
       it("refuses bytes after the last element", fn() {
@@ -1531,7 +1540,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the array has bytes after its last element"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the array has bytes after its last element",
+        ))
         |> or_fail_with("Expected a byte after the last element to be refused")
       }),
       it("refuses elements that are cut short", fn() {
@@ -1551,7 +1564,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the array's elements are cut short"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the array's elements are cut short",
+        ))
         |> or_fail_with("Expected one element of two to be cut short")
       }),
       it("refuses an unknown element type when reading", fn() {
@@ -1567,7 +1584,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the element type 99999 is unknown"))
+        |> be_equal(ColumnTypeMismatch(1, "value", "_lost", "array of int"))
         |> or_fail_with("Expected the element type 99999 to be unknown")
       }),
       it("has the placeholder []", fn() {
@@ -1709,7 +1726,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("not an ltree"))
+        |> be_equal(DecodeFailed(1, "value", "not an ltree"))
         |> or_fail_with("Expected the ltree parser's error for bad")
       }),
       it("refuses two dimensions", fn() {
@@ -1725,7 +1742,9 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed(
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
           "the array has more than one dimension, and a List holds one",
         ))
         |> or_fail_with("Expected the text {{a},{b}} to be refused")
@@ -1743,7 +1762,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the array text has no closing brace"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the array text has no closing brace",
+        ))
         |> or_fail_with("Expected the text {a to be refused")
       }),
       it("refuses text with no opening brace", fn() {
@@ -1759,7 +1782,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the array text does not start with a brace"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the array text does not start with a brace",
+        ))
         |> or_fail_with("Expected the text a} to be refused")
       }),
       it("refuses a character after a quoted element", fn() {
@@ -1775,7 +1802,9 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed(
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
           "the array text has a character after a quoted element",
         ))
         |> or_fail_with("Expected the text {\"a\"b} to be refused")
@@ -1793,7 +1822,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the array text has a quote that does not close"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the array text has a quote that does not close",
+        ))
         |> or_fail_with("Expected the text {\"a} to be refused")
       }),
       it("refuses text that is not UTF-8", fn() {
@@ -1809,7 +1842,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the text is not UTF-8"))
+        |> be_equal(DecodeFailed(1, "value", "the text is not UTF-8"))
         |> or_fail_with("Expected the byte 255 to be no UTF-8 text")
       }),
     ]),
@@ -1936,7 +1969,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the label ok is not a label of the codec"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the label ok is not a label of the codec",
+        ))
         |> or_fail_with("Expected the label ok to be refused")
       }),
       it("has the first value as its placeholder", fn() {
@@ -1957,7 +1994,7 @@ pub fn tests() -> TestSuite {
         let subject = mood_codec()
 
         // Act
-        let name = codec_type.name(codec_to_hidden(subject))
+        let name = get_codec_name(subject)
 
         // Assert
         name
@@ -2042,7 +2079,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("not an ltree"))
+        |> be_equal(DecodeFailed(1, "value", "not an ltree"))
         |> or_fail_with("Expected the ltree parser's error for bad")
       }),
       it("refuses NULL", fn() {
@@ -2058,7 +2095,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(NullValue)
+        |> be_equal(UnexpectedNull(1, "value"))
         |> or_fail_with("Expected the ltree codec to give NullValue for NULL")
       }),
     ]),

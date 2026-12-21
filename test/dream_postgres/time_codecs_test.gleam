@@ -5,9 +5,7 @@ import dream_postgres/codec.{
   timestamp_or_infinite, timestamp_with_time_zone,
   timestamp_with_time_zone_or_infinite,
 }
-import dream_postgres/internal/codec/value_reading.{
-  Malformed, NullValue, OutOfRange,
-}
+import dream_postgres/error.{DecodeFailed, UnexpectedNull, ValueOutOfRange}
 import dream_postgres/raw.{Binary, Null}
 import dream_postgres/time.{
   Finite, Interval, NegativeInfinity, PositiveInfinity, TimeWithOffset,
@@ -172,7 +170,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(OutOfRange("infinity"))
+        |> be_equal(ValueOutOfRange(1, "value", "infinity"))
         |> or_fail_with("Expected the date infinity to be out of range")
       }),
       it("gives OutOfRange for -infinity", fn() {
@@ -188,7 +186,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(OutOfRange("-infinity"))
+        |> be_equal(ValueOutOfRange(1, "value", "-infinity"))
         |> or_fail_with("Expected the date -infinity to be out of range")
       }),
       it("refuses two bytes", fn() {
@@ -204,7 +202,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("2 bytes are not a date value"))
+        |> be_equal(DecodeFailed(1, "value", "2 bytes are not a date value"))
         |> or_fail_with("Expected two bytes to be a malformed date")
       }),
       it("refuses NULL", fn() {
@@ -220,7 +218,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(NullValue)
+        |> be_equal(UnexpectedNull(1, "value"))
         |> or_fail_with("Expected NULL to be refused as a date")
       }),
     ]),
@@ -334,7 +332,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(NullValue)
+        |> be_equal(UnexpectedNull(1, "value"))
         |> or_fail_with("Expected NULL to be refused as a date or infinite")
       }),
     ]),
@@ -463,7 +461,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("4 bytes are not a time value"))
+        |> be_equal(DecodeFailed(1, "value", "4 bytes are not a time value"))
         |> or_fail_with("Expected four bytes to be a malformed time")
       }),
     ]),
@@ -560,7 +558,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("8 bytes are not a timetz value"))
+        |> be_equal(DecodeFailed(1, "value", "8 bytes are not a timetz value"))
         |> or_fail_with("Expected eight bytes to be a malformed timetz")
       }),
       it("refuses NULL", fn() {
@@ -576,7 +574,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(NullValue)
+        |> be_equal(UnexpectedNull(1, "value"))
         |> or_fail_with("Expected NULL to be refused as a timetz")
       }),
     ]),
@@ -727,7 +725,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(OutOfRange("infinity"))
+        |> be_equal(ValueOutOfRange(1, "value", "infinity"))
         |> or_fail_with("Expected the timestamp infinity to be out of range")
       }),
       it("gives OutOfRange for -infinity", fn() {
@@ -743,7 +741,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(OutOfRange("-infinity"))
+        |> be_equal(ValueOutOfRange(1, "value", "-infinity"))
         |> or_fail_with("Expected the timestamp -infinity to be out of range")
       }),
     ]),
@@ -886,7 +884,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(NullValue)
+        |> be_equal(UnexpectedNull(1, "value"))
         |> or_fail_with(
           "Expected NULL to be refused as a timestamp or infinite",
         )
@@ -973,7 +971,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("8 bytes are not a interval value"))
+        |> be_equal(DecodeFailed(1, "value", "8 bytes are not a interval value"))
         |> or_fail_with("Expected eight bytes to be a malformed interval")
       }),
       it(
@@ -1037,7 +1035,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(OutOfRange("infinity"))
+        |> be_equal(ValueOutOfRange(1, "value", "infinity"))
         |> or_fail_with("Expected the interval infinity to be out of range")
       }),
       it("gives OutOfRange for a -infinite interval", fn() {
@@ -1053,7 +1051,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(OutOfRange("-infinity"))
+        |> be_equal(ValueOutOfRange(1, "value", "-infinity"))
         |> or_fail_with("Expected the interval -infinity to be out of range")
       }),
       it("writes infinity", fn() {
@@ -1175,7 +1173,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("8 bytes are not a interval value"))
+        |> be_equal(DecodeFailed(1, "value", "8 bytes are not a interval value"))
         |> or_fail_with(
           "Expected eight bytes to be a malformed interval or infinite",
         )

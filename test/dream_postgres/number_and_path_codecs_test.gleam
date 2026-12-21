@@ -7,7 +7,7 @@ import dream_postgres/codec.{
   json_path, label_path, label_path_query, label_path_text_query,
   log_sequence_number, money, transaction_id, xml,
 }
-import dream_postgres/internal/codec/value_reading.{Malformed}
+import dream_postgres/error.{DecodeFailed}
 import dream_postgres/raw.{Binary}
 import dream_test/matchers.{
   be_equal, be_error, be_ok, be_true, or_fail_with, should,
@@ -114,7 +114,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("4 bytes are not a money value"))
+        |> be_equal(DecodeFailed(1, "value", "4 bytes are not a money value"))
         |> or_fail_with("Expected four bytes to be malformed")
       }),
     ]),
@@ -211,7 +211,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("2 bytes are not a pg_lsn value"))
+        |> be_equal(DecodeFailed(1, "value", "2 bytes are not a pg_lsn value"))
         |> or_fail_with("Expected two bytes to be malformed")
       }),
     ]),
@@ -390,7 +390,9 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed(
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
           "the jsonpath value does not start with version 1",
         ))
         |> or_fail_with("Expected the version 2 to be malformed")
@@ -457,7 +459,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the ltree value does not start with version 1"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the ltree value does not start with version 1",
+        ))
         |> or_fail_with("Expected no bytes to be malformed")
       }),
       it("takes lquery", fn() {

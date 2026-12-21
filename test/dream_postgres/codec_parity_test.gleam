@@ -6,8 +6,8 @@ import dream_postgres/codec.{
   type Codec, array, box, circle, custom, field, int, line, line_segment, path,
   polygon,
 }
+import dream_postgres/error.{ValueOutOfRange}
 import dream_postgres/geometry.{type Point}
-import dream_postgres/internal/codec/value_reading.{OutOfRange}
 import dream_postgres/range.{Inclusive, Range, Unbounded}
 import dream_postgres/raw.{Binary}
 import dream_postgres/row.{column, composite, row}
@@ -40,7 +40,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(OutOfRange("Infinity"))
+        |> be_equal(ValueOutOfRange(1, "value", "Infinity"))
         |> or_fail_with("Expected a point with y at Infinity to be refused")
       }),
       it("gives OutOfRange for a point at -Infinity", fn() {
@@ -56,7 +56,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(OutOfRange("-Infinity"))
+        |> be_equal(ValueOutOfRange(1, "value", "-Infinity"))
         |> or_fail_with("Expected a point with x at -Infinity to be refused")
       }),
       it("gives OutOfRange for a line with a NaN part", fn() {
@@ -73,7 +73,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(OutOfRange("NaN"))
+        |> be_equal(ValueOutOfRange(1, "value", "NaN"))
         |> or_fail_with("Expected a line with a NaN constant to be refused")
       }),
       it("gives OutOfRange for a line segment with a NaN coordinate", fn() {
@@ -90,7 +90,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(OutOfRange("NaN"))
+        |> be_equal(ValueOutOfRange(1, "value", "NaN"))
         |> or_fail_with("Expected a line segment with a NaN y to be refused")
       }),
       it("gives OutOfRange for a box with a NaN coordinate", fn() {
@@ -107,7 +107,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(OutOfRange("NaN"))
+        |> be_equal(ValueOutOfRange(1, "value", "NaN"))
         |> or_fail_with("Expected a box with a NaN x to be refused")
       }),
       it("gives OutOfRange for a path with a NaN coordinate", fn() {
@@ -129,7 +129,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(OutOfRange("NaN"))
+        |> be_equal(ValueOutOfRange(1, "value", "NaN"))
         |> or_fail_with("Expected a path with a NaN y to be refused")
       }),
       it("gives OutOfRange for a polygon with a vertex at Infinity", fn() {
@@ -151,7 +151,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(OutOfRange("Infinity"))
+        |> be_equal(ValueOutOfRange(1, "value", "Infinity"))
         |> or_fail_with("Expected a polygon with x at Infinity to be refused")
       }),
       it("gives OutOfRange for a circle of radius Infinity", fn() {
@@ -168,7 +168,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(OutOfRange("Infinity"))
+        |> be_equal(ValueOutOfRange(1, "value", "Infinity"))
         |> or_fail_with("Expected a circle of radius Infinity to be refused")
       }),
       it("gives OutOfRange for a point array with a NaN coordinate", fn() {
@@ -195,7 +195,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(OutOfRange("NaN"))
+        |> be_equal(ValueOutOfRange(1, "value", "NaN"))
         |> or_fail_with("Expected a point array with a NaN x to be refused")
       }),
     ]),

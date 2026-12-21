@@ -4,7 +4,7 @@
 import dream_postgres/codec.{
   half_vector, sparse_vector, text_search_query, text_search_vector,
 }
-import dream_postgres/internal/codec/value_reading.{Malformed, NullValue}
+import dream_postgres/error.{DecodeFailed, UnexpectedNull}
 import dream_postgres/raw.{Binary, Null}
 import dream_postgres/text_search.{
   And, EmptyQuery, Lexeme, Not, Phrase, Term, WeightA, WeightB, WeightC, WeightD,
@@ -469,7 +469,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the vector's dimensions do not match its floats"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the vector's dimensions do not match its floats",
+        ))
         |> or_fail_with("Expected a vector of 0 dimensions to be malformed")
       }),
       it("refuses a vector whose floats do not match its dimensions", fn() {
@@ -485,7 +489,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the vector's dimensions do not match its floats"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the vector's dimensions do not match its floats",
+        ))
         |> or_fail_with("Expected 2 dimensions with one float to be malformed")
       }),
       it("refuses a vector that holds NaN", fn() {
@@ -501,7 +509,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the vector holds a float that is not finite"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the vector holds a float that is not finite",
+        ))
         |> or_fail_with("Expected a vector that holds NaN to be malformed")
       }),
       it("gives NullValue for a NULL vector", fn() {
@@ -517,7 +529,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(NullValue)
+        |> be_equal(UnexpectedNull(1, "value"))
         |> or_fail_with("Expected NULL to be refused as a vector")
       }),
       it("writes a half vector", fn() {
@@ -568,7 +580,9 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed(
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
           "the half vector's dimensions do not match its floats",
         ))
         |> or_fail_with(
@@ -588,7 +602,9 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed(
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
           "the half vector holds a float that is not finite",
         ))
         |> or_fail_with(
@@ -660,7 +676,9 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed(
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
           "the sparse vector's sizes do not match its elements",
         ))
         |> or_fail_with(
@@ -689,7 +707,9 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed(
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
           "the sparse vector holds an index out of order or out of range, or a float that is not finite",
         ))
         |> or_fail_with("Expected the indices 3 then 0 to be out of order")
@@ -714,7 +734,9 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed(
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
           "the sparse vector holds an index out of order or out of range, or a float that is not finite",
         ))
         |> or_fail_with("Expected the index 5 to be past 5 dimensions")
@@ -739,7 +761,9 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed(
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
           "the sparse vector holds an index out of order or out of range, or a float that is not finite",
         ))
         |> or_fail_with(
@@ -1009,7 +1033,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("1 bytes are not a tsvector value"))
+        |> be_equal(DecodeFailed(1, "value", "1 bytes are not a tsvector value"))
         |> or_fail_with("Expected a count of one byte to be malformed")
       }),
       it("refuses bytes after the last lexeme", fn() {
@@ -1025,7 +1049,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the vector has bytes after its last lexeme"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the vector has bytes after its last lexeme",
+        ))
         |> or_fail_with("Expected a byte after the last lexeme to be malformed")
       }),
       it("refuses a lexeme with no number of positions", fn() {
@@ -1041,7 +1069,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the lexeme cat is cut short"))
+        |> be_equal(DecodeFailed(1, "value", "the lexeme cat is cut short"))
         |> or_fail_with(
           "Expected the lexeme cat with no number of positions to be malformed",
         )
@@ -1060,7 +1088,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the positions are cut short"))
+        |> be_equal(DecodeFailed(1, "value", "the positions are cut short"))
         |> or_fail_with("Expected one of two positions to be malformed")
       }),
       it("refuses a lexeme with no 0 byte at its end", fn() {
@@ -1076,7 +1104,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("a word has no 0 byte at its end"))
+        |> be_equal(DecodeFailed(1, "value", "a word has no 0 byte at its end"))
         |> or_fail_with(
           "Expected the lexeme cat with no 0 byte to be malformed",
         )
@@ -1094,7 +1122,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the text is not UTF-8"))
+        |> be_equal(DecodeFailed(1, "value", "the text is not UTF-8"))
         |> or_fail_with(
           "Expected the lexeme byte 255 to be refused as not UTF-8",
         )
@@ -1313,7 +1341,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("1 bytes are not a tsquery value"))
+        |> be_equal(DecodeFailed(1, "value", "1 bytes are not a tsquery value"))
         |> or_fail_with("Expected a count of one byte to be malformed")
       }),
       it("refuses bytes after the last item", fn() {
@@ -1329,7 +1357,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the query has bytes after its last item"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the query has bytes after its last item",
+        ))
         |> or_fail_with("Expected a byte after the last item to be malformed")
       }),
       it("refuses an item of an unknown kind", fn() {
@@ -1345,7 +1377,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the query has an item of an unknown kind"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the query has an item of an unknown kind",
+        ))
         |> or_fail_with("Expected the item kind 7 to be malformed")
       }),
       it("refuses a word with no 0 byte at its end", fn() {
@@ -1361,7 +1397,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("a word has no 0 byte at its end"))
+        |> be_equal(DecodeFailed(1, "value", "a word has no 0 byte at its end"))
         |> or_fail_with(
           "Expected the query word a with no 0 byte to be malformed",
         )

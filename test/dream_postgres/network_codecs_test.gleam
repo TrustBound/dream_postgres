@@ -4,7 +4,7 @@
 import dream_postgres/codec.{
   bit_string, get_codec_placeholder, hstore, ip_network, mac_address,
 }
-import dream_postgres/internal/codec/value_reading.{Malformed}
+import dream_postgres/error.{DecodeFailed}
 import dream_postgres/network.{
   IpNetwork, Ipv4, Ipv6, NotAMacAddress, NotAnIpNetwork,
   bit_array_to_mac_address, get_full_prefix_length, is_valid, parse_ip_network,
@@ -208,7 +208,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("7 bytes are not a inet value"))
+        |> be_equal(DecodeFailed(1, "value", "7 bytes are not a inet value"))
         |> or_fail_with("Expected an IPv4 address of 3 bytes to be malformed")
       }),
     ]),
@@ -732,7 +732,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the bit string is shorter than its length"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the bit string is shorter than its length",
+        ))
         |> or_fail_with("Expected 8 bits for a length of 9 to be malformed")
       }),
       it("refuses a cut length", fn() {
@@ -748,7 +752,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("2 bytes are not a varbit value"))
+        |> be_equal(DecodeFailed(1, "value", "2 bytes are not a varbit value"))
         |> or_fail_with("Expected a length of two bytes to be malformed")
       }),
     ]),
@@ -831,7 +835,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("5 bytes are not a tid value"))
+        |> be_equal(DecodeFailed(1, "value", "5 bytes are not a tid value"))
         |> or_fail_with("Expected five bytes to be a malformed tid")
       }),
     ]),
@@ -928,7 +932,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the hstore has bytes after its last pair"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the hstore has bytes after its last pair",
+        ))
         |> or_fail_with("Expected a byte after the last pair to be malformed")
       }),
       it("refuses pairs that are cut short", fn() {
@@ -944,7 +952,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the hstore's pairs are cut short"))
+        |> be_equal(DecodeFailed(1, "value", "the hstore's pairs are cut short"))
         |> or_fail_with("Expected two pairs with no bytes to be malformed")
       }),
       it("refuses a key that is not UTF-8", fn() {
@@ -960,7 +968,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the text is not UTF-8"))
+        |> be_equal(DecodeFailed(1, "value", "the text is not UTF-8"))
         |> or_fail_with("Expected the key byte 255 to be refused as not UTF-8")
       }),
       it("refuses a cut count", fn() {
@@ -976,7 +984,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("1 bytes are not a hstore value"))
+        |> be_equal(DecodeFailed(1, "value", "1 bytes are not a hstore value"))
         |> or_fail_with("Expected a count of one byte to be malformed")
       }),
       it("refuses NULL", fn() {

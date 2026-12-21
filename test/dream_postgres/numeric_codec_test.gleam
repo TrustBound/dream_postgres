@@ -2,10 +2,8 @@
 //// format: the bytes that numeric_in and numeric_send give for a text, and
 //// the text that numeric_recv and numeric_out give for the bytes.
 
-import dream_postgres/codec.{codec_to_hidden, get_codec_placeholder}
-import dream_postgres/internal/codec/codec_type
-import dream_postgres/internal/codec/value_reading.{Malformed, NullValue}
-import dream_postgres/internal/driver/message.{BinaryFormat}
+import dream_postgres/codec.{get_codec_placeholder}
+import dream_postgres/error.{DecodeFailed, UnexpectedNull}
 import dream_postgres/raw.{Binary, Null}
 import dream_test/matchers.{
   be_equal, be_error, be_false, be_ok, be_true, or_fail_with, should,
@@ -58,12 +56,13 @@ pub fn tests() -> TestSuite {
         let subject = codec.numeric
 
         // Act
-        let format = codec_type.format(codec_to_hidden(subject))
+        let format =
+          "9.5" |> should |> encode_as(subject, type_catalog.numeric())
 
         // Assert
         format
-        |> should
-        |> be_equal(BinaryFormat)
+        |> be_ok()
+        |> be_equal(Binary(<<2:16, 0:16, 0:16, 1:16, 9:16, 5000:16>>))
         |> or_fail_with("Expected the numeric codec to use the binary format")
       }),
       it("has the placeholder 0", fn() {
@@ -1829,7 +1828,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(NullValue)
+        |> be_equal(UnexpectedNull(1, "value"))
         |> or_fail_with("Expected NullValue for NULL")
       }),
       it("refuses a header cut short", fn() {
@@ -1845,7 +1844,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("a numeric value is cut short"))
+        |> be_equal(DecodeFailed(1, "value", "a numeric value is cut short"))
         |> or_fail_with("Expected a header of six bytes to be cut short")
       }),
       it("refuses digits cut short", fn() {
@@ -1861,7 +1860,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("a numeric value is cut short"))
+        |> be_equal(DecodeFailed(1, "value", "a numeric value is cut short"))
         |> or_fail_with("Expected one digit of two to be cut short")
       }),
       it("refuses bytes after the digits", fn() {
@@ -1877,7 +1876,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("a numeric value has bytes after its digits"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "a numeric value has bytes after its digits",
+        ))
         |> or_fail_with("Expected a byte after the digits to be refused")
       }),
       it("refuses an unknown sign", fn() {
@@ -1893,7 +1896,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("0x1234 is not a numeric sign"))
+        |> be_equal(DecodeFailed(1, "value", "0x1234 is not a numeric sign"))
         |> or_fail_with("Expected the sign 0x1234 to be refused")
       }),
       it("refuses a display scale above 16383", fn() {
@@ -1909,7 +1912,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the display scale 16384 is too large"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the display scale 16384 is too large",
+        ))
         |> or_fail_with("Expected the display scale 16384 to be refused")
       }),
       it("refuses a digit of 10000", fn() {
@@ -1925,7 +1932,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the numeric digit 10000 is not below 10000"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the numeric digit 10000 is not below 10000",
+        ))
         |> or_fail_with("Expected the digit 10000 to be refused")
       }),
       it("refuses a negative digit", fn() {
@@ -1941,7 +1952,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the numeric digit 65535 is not below 10000"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the numeric digit 65535 is not below 10000",
+        ))
         |> or_fail_with("Expected the digit 65535 to be refused")
       }),
     ]),

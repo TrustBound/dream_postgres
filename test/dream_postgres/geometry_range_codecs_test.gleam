@@ -4,11 +4,12 @@
 import dream_postgres/codec.{
   box, circle, int, line, line_segment, multirange, nullable, polygon,
 }
+import dream_postgres/error.{
+  ColumnTypeMismatch, DecodeFailed, ParameterTypeMismatch, UnexpectedNull,
+  ValueOutOfRange,
+}
 import dream_postgres/geometry.{
   Box, Circle, Line, LineSegment, Path, Point, Polygon,
-}
-import dream_postgres/internal/codec/value_reading.{
-  Malformed, NullValue, OutOfRange,
 }
 import dream_postgres/range.{EmptyRange, Exclusive, Inclusive, Range, Unbounded}
 import dream_postgres/raw.{Binary, Null, Text}
@@ -17,6 +18,7 @@ import dream_test/matchers.{
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
+import fixtures/codec_parameters.{check_parameter}
 import fixtures/float_bytes.{float8_values}
 import fixtures/path_codec
 import fixtures/range_bytes.{int4_bound, two_int4_ranges}
@@ -182,7 +184,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(OutOfRange("NaN"))
+        |> be_equal(ValueOutOfRange(1, "value", "NaN"))
         |> or_fail_with("Expected a NaN coordinate to be out of range")
       }),
       it("refuses a point that is cut short", fn() {
@@ -198,7 +200,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("a float8 is cut short"))
+        |> be_equal(DecodeFailed(1, "value", "a float8 is cut short"))
         |> or_fail_with("Expected a point of one float8 to be malformed")
       }),
       it("refuses bytes after a point", fn() {
@@ -214,7 +216,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the value has bytes after its end"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the value has bytes after its end",
+        ))
         |> or_fail_with(
           "Expected a point of three float8 values to be malformed",
         )
@@ -400,7 +406,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the path's header is cut short"))
+        |> be_equal(DecodeFailed(1, "value", "the path's header is cut short"))
         |> or_fail_with("Expected a path of one byte to be malformed")
       }),
       it("refuses a path whose points are cut short", fn() {
@@ -416,7 +422,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("a float8 is cut short"))
+        |> be_equal(DecodeFailed(1, "value", "a float8 is cut short"))
         |> or_fail_with(
           "Expected a path of two points with one point of bytes to be malformed",
         )
@@ -482,7 +488,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the polygon's header is cut short"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the polygon's header is cut short",
+        ))
         |> or_fail_with("Expected a polygon of two bytes to be malformed")
       }),
       it("writes a circle", fn() {
@@ -546,7 +556,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(NullValue)
+        |> be_equal(UnexpectedNull(1, "value"))
         |> or_fail_with("Expected NULL to be refused as a circle")
       }),
     ]),
@@ -731,13 +741,14 @@ pub fn tests() -> TestSuite {
         // Act
         let actual_value =
           value
-          |> should
-          |> encode_as(codec.range(int), int4())
+          |> check_parameter(codec.range(int), int4())
 
         // Assert
         actual_value
+        |> should
+        |> be_ok()
         |> be_error()
-        |> be_equal("int4 is not a range type")
+        |> be_equal(ParameterTypeMismatch(1, "int4", "range of int"))
         |> or_fail_with("Expected a range of int to refuse to write int4")
       }),
       it("reads [1,5)", fn() {
@@ -806,7 +817,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the range is empty bytes"))
+        |> be_equal(DecodeFailed(1, "value", "the range is empty bytes"))
         |> or_fail_with("Expected a range of no bytes to be malformed")
       }),
       it("refuses a bound that is cut short", fn() {
@@ -822,7 +833,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("a range bound is cut short"))
+        |> be_equal(DecodeFailed(1, "value", "a range bound is cut short"))
         |> or_fail_with("Expected a bound with no value bytes to be malformed")
       }),
       it("refuses bytes after the bounds", fn() {
@@ -838,7 +849,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the range has bytes after its bounds"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the range has bytes after its bounds",
+        ))
         |> or_fail_with(
           "Expected a byte after a range of no bounds to be malformed",
         )
@@ -856,7 +871,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(NullValue)
+        |> be_equal(UnexpectedNull(1, "value"))
         |> or_fail_with("Expected NULL to be refused as a range")
       }),
       it("refuses a column type that is not a range", fn() {
@@ -872,7 +887,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("int4 is not a range type"))
+        |> be_equal(ColumnTypeMismatch(1, "value", "int4", "range of int"))
         |> or_fail_with("Expected a range of int to refuse to read int4")
       }),
     ]),
@@ -970,13 +985,14 @@ pub fn tests() -> TestSuite {
         // Act
         let actual_value =
           value
-          |> should
-          |> encode_as(multirange(int), int4_range())
+          |> check_parameter(multirange(int), int4_range())
 
         // Assert
         actual_value
+        |> should
+        |> be_ok()
         |> be_error()
-        |> be_equal("int4range is not a multirange type")
+        |> be_equal(ParameterTypeMismatch(1, "int4range", "multirange of int"))
         |> or_fail_with(
           "Expected a multirange of int to refuse to write int4range",
         )
@@ -1029,7 +1045,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the range is empty bytes"))
+        |> be_equal(DecodeFailed(1, "value", "the range is empty bytes"))
         |> or_fail_with("Expected a range of no bytes to be malformed")
       }),
       it("refuses bytes after the last range", fn() {
@@ -1045,7 +1061,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the multirange has bytes after its last range"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the multirange has bytes after its last range",
+        ))
         |> or_fail_with("Expected a byte after the last range to be malformed")
       }),
       it("refuses ranges that are cut short", fn() {
@@ -1061,7 +1081,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the multirange's ranges are cut short"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the multirange's ranges are cut short",
+        ))
         |> or_fail_with(
           "Expected a range of length 9 with no bytes to be malformed",
         )
@@ -1079,7 +1103,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the multirange's header is cut short"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the multirange's header is cut short",
+        ))
         |> or_fail_with("Expected a count of one byte to be malformed")
       }),
       it("refuses NULL", fn() {
@@ -1095,7 +1123,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(NullValue)
+        |> be_equal(UnexpectedNull(1, "value"))
         |> or_fail_with("Expected NULL to be refused as a multirange")
       }),
       it("refuses a column type that is not a multirange", fn() {
@@ -1111,7 +1139,12 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("int4range is not a multirange type"))
+        |> be_equal(ColumnTypeMismatch(
+          1,
+          "value",
+          "int4range",
+          "multirange of int",
+        ))
         |> or_fail_with(
           "Expected a multirange of int to refuse to read int4range",
         )
@@ -1123,13 +1156,14 @@ pub fn tests() -> TestSuite {
         // Act
         let actual_value =
           value
-          |> should
-          |> encode_as(multirange(int), multirange_of_int4())
+          |> check_parameter(multirange(int), multirange_of_int4())
 
         // Assert
         actual_value
+        |> should
+        |> be_ok()
         |> be_error()
-        |> be_equal("int4 is not a range type")
+        |> be_equal(ParameterTypeMismatch(1, "odd", "multirange of int"))
         |> or_fail_with(
           "Expected a multirange whose range type is int4 to be refused",
         )
@@ -1346,7 +1380,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("not an ltree"))
+        |> be_equal(DecodeFailed(1, "value", "not an ltree"))
         |> or_fail_with(
           "Expected the lower bound bad to give the error of the path codec",
         )
@@ -1364,7 +1398,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("not an ltree"))
+        |> be_equal(DecodeFailed(1, "value", "not an ltree"))
         |> or_fail_with(
           "Expected the upper bound bad to give the error of the path codec",
         )
@@ -1382,7 +1416,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the range text does not start with [ or ("))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the range text does not start with [ or (",
+        ))
         |> or_fail_with(
           "Expected a range text with no opening bracket to be malformed",
         )
@@ -1400,7 +1438,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the range text has no comma between its bounds"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the range text has no comma between its bounds",
+        ))
         |> or_fail_with("Expected a range text with no comma to be malformed")
       }),
       it("refuses a text with no closing mark", fn() {
@@ -1416,7 +1458,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the range text does not end with ] or )"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the range text does not end with ] or )",
+        ))
         |> or_fail_with(
           "Expected a range text with no closing bracket to be malformed",
         )
@@ -1434,7 +1480,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the range text has characters after its end"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the range text has characters after its end",
+        ))
         |> or_fail_with("Expected a character after the range to be malformed")
       }),
       it("refuses a quote that does not close", fn() {
@@ -1450,7 +1500,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the range text has a quote that does not close"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the range text has a quote that does not close",
+        ))
         |> or_fail_with("Expected a quote that does not close to be malformed")
       }),
       it("refuses text that is not UTF-8", fn() {
@@ -1466,7 +1520,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the text is not UTF-8"))
+        |> be_equal(DecodeFailed(1, "value", "the text is not UTF-8"))
         |> or_fail_with("Expected the byte 255 to be refused as not UTF-8")
       }),
     ]),
@@ -1589,7 +1643,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("not an ltree"))
+        |> be_equal(DecodeFailed(1, "value", "not an ltree"))
         |> or_fail_with(
           "Expected the bound bad to give the error of the path codec",
         )
@@ -1607,7 +1661,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the multirange text does not start with a brace"))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the multirange text does not start with a brace",
+        ))
         |> or_fail_with(
           "Expected a multirange text with no opening brace to be malformed",
         )
@@ -1625,7 +1683,9 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed(
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
           "the multirange text has a character after a range",
         ))
         |> or_fail_with("Expected a character after a range to be malformed")
@@ -1643,7 +1703,11 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the range text does not start with [ or ("))
+        |> be_equal(DecodeFailed(
+          1,
+          "value",
+          "the range text does not start with [ or (",
+        ))
         |> or_fail_with(
           "Expected a range with no opening bracket to be malformed",
         )
@@ -1661,7 +1725,7 @@ pub fn tests() -> TestSuite {
         // Assert
         actual_value
         |> be_error()
-        |> be_equal(Malformed("the text is not UTF-8"))
+        |> be_equal(DecodeFailed(1, "value", "the text is not UTF-8"))
         |> or_fail_with("Expected the byte 255 to be refused as not UTF-8")
       }),
       it("refuses an array type", fn() {

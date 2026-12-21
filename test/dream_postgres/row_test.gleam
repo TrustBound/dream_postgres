@@ -7,7 +7,7 @@ import dream_postgres/error.{
   DecodeFailed, MixedColumnReaders, NoColumnAtPosition, NoColumnNamed,
   ProtocolViolation, ReaderDependsOnValue, UnexpectedNull, ValueOutOfRange,
 }
-import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
+import dream_postgres/query.{query}
 import dream_postgres/raw.{Binary, Null}
 import dream_postgres/row.{column, get_column_at, get_column_named, row, single}
 import dream_test/matchers.{
@@ -16,6 +16,7 @@ import dream_test/matchers.{
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import fixtures/described_column.{new}
+import fixtures/query_capture.{read_parameters}
 import fixtures/type_catalog.{float8, int4, int8}
 import fixtures/user_rows.{cells, columns, score_and_id_reader}
 import fixtures/value_dependent_readers.{branching, switching}
@@ -32,14 +33,20 @@ pub fn tests() -> TestSuite {
 
         // Act
         let actual_value =
-          reader
-          |> should
-          |> check_row(columns())
+          read_parameters(
+            query(
+              "SELECT 7::int4 AS id, 'Ada'::text AS name, 9.5::numeric AS score",
+            ),
+            reader,
+          )
 
         // Assert
         actual_value
+        |> should
         |> be_ok()
-        |> be_equal([BinaryFormat, BinaryFormat, BinaryFormat])
+        |> be_equal(
+          #(#(7, "Ada", "9.5"), <<0:16, 0:16, 3:16, 1:16, 1:16, 1:16>>),
+        )
         |> or_fail_with(
           "Expected the binary format for each of the three columns",
         )
@@ -50,14 +57,18 @@ pub fn tests() -> TestSuite {
 
         // Act
         let actual_value =
-          reader
-          |> should
-          |> check_row(columns())
+          read_parameters(
+            query(
+              "SELECT 7::int4 AS id, 'Ada'::text AS name, 9.5::numeric AS score",
+            ),
+            reader,
+          )
 
         // Assert
         actual_value
+        |> should
         |> be_ok()
-        |> be_equal([BinaryFormat, TextFormat, BinaryFormat])
+        |> be_equal(#(#("9.5", 7), <<0:16, 0:16, 3:16, 1:16, 0:16, 1:16>>))
         |> or_fail_with("Expected the text format for the unread name column")
       }),
       it("refuses a reader of fewer columns than the result", fn() {

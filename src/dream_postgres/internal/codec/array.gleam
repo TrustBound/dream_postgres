@@ -22,7 +22,7 @@ import gleam/dynamic.{type Dynamic}
 import gleam/int.{to_string}
 import gleam/list.{contains, fold, intersperse, map, reverse, try_map}
 import gleam/option.{type Option, None, Some}
-import gleam/result.{map_error, replace_error, try}
+import gleam/result.{map_error, replace_error, try, unwrap}
 import gleam/string.{drop_end, ends_with, to_graphemes, trim}
 
 /// The codec of an array whose elements have the codec `element`.
@@ -65,28 +65,9 @@ fn is_array_compatible(
   description: TypeDescription,
   lookup: TypeLookup,
 ) -> Bool {
-  case description.kind {
-    Array(element_type_id:) ->
-      is_element_type_accepted(element, element_type_id, lookup)
-    Base
-    | Enum(..)
-    | Composite(..)
-    | Domain(..)
-    | Range(..)
-    | Multirange(..)
-    | Pseudo -> False
-  }
-}
-
-fn is_element_type_accepted(
-  element: Codec(a),
-  element_type_id: Int,
-  lookup: TypeLookup,
-) -> Bool {
-  case lookup(element_type_id) {
-    Ok(element_type) -> accepts(element, element_type, lookup)
-    Error(Nil) -> False
-  }
+  get_array_element_type(description, lookup)
+  |> result.map(accepts(element, _, lookup))
+  |> unwrap(False)
 }
 
 fn get_array_element_type(

@@ -10,14 +10,11 @@ import dream_postgres/internal/codec/codec_type.{
   type Codec, type Origin, type ReadIssue, SecretValue, coerce,
 }
 import dream_postgres/internal/codec/value_reading.{type TypeLookup}
-import dream_postgres/internal/driver/message.{
-  type Format, BinaryFormat, TextFormat,
-}
-import dream_postgres/raw.{type Cell, type TypeDescription, Binary, Null, Text}
+import dream_postgres/raw.{type Cell, type TypeDescription}
 import gleam/dynamic.{type Dynamic}
 import gleam/list.{index_map, length, reverse, try_each, try_map, zip}
 import gleam/option.{type Option, None, Some}
-import gleam/result.{map_error, try}
+import gleam/result.{map, map_error, try}
 
 /// A query: the SQL, the parameters, and an optional name for errors and
 /// logs.
@@ -37,7 +34,6 @@ pub opaque type Value {
     content: fn() -> Dynamic,
     /// What the value is, as its codec tells a reader.
     origin: Origin,
-    format: Format,
     sensitivity: Sensitivity,
     accepts: fn(TypeDescription, TypeLookup) -> Bool,
     encode: fn(TypeDescription, TypeLookup) -> Result(Cell, String),
@@ -80,7 +76,7 @@ pub type WriteEvent {
 
 /// The parameters of a query, written for the Bind message.
 pub type WrittenParameters {
-  WrittenParameters(formats: List(Format), values: List(Cell))
+  WrittenParameters(values: List(Cell))
 }
 
 /// A query of the SQL, with no parameters yet.
@@ -134,7 +130,6 @@ pub fn get_value_of(codec: Codec(a), value: a) -> Value {
     codec_name: codec_type.name(codec),
     content: fn() { coerce(value) },
     origin: codec_type.origin(codec),
-    format: codec_type.format(codec),
     sensitivity: NotSecret,
     accepts: fn(description, lookup) {
       codec_type.accepts(codec, description, lookup)
@@ -222,16 +217,6 @@ pub fn read(value: Value, codec: Codec(a)) -> Result(a, ReadIssue) {
   }
 }
 
-/// Checks each parameter's codec against the type the server gave it, in
-/// order, then writes each value.
-pub fn serialize_parameters(
-  query: Query,
-  types: List(TypeDescription),
-  lookup: TypeLookup,
-) -> Result(WrittenParameters, Reason) {
-  serialize_values(values(query), types, lookup)
-}
-
 /// Checks values against their types, in order: the count, and that each
 /// codec takes the type of its parameter. Nothing is written, so the
 /// values themselves do not matter, only their codecs.
@@ -260,10 +245,7 @@ pub fn serialize_values(
   use cells <- try(
     try_map(get_numbered_values(values, types), serialize_value(_, lookup)),
   )
-  let formats =
-    zip(values, cells)
-    |> list.map(get_value_format)
-  Ok(WrittenParameters(formats:, values: cells))
+  Ok(WrittenParameters(values: cells))
 }
 
 fn write_event(value: Value, cell: Cell) -> WriteEvent {
@@ -280,16 +262,6 @@ fn get_numbered_values(
 ) -> List(#(Int, Value, TypeDescription)) {
   zip(values, types)
   |> index_map(get_numbered_parameter)
-}
-
-// The format of a written value is the format of its bytes. A NULL has no
-// bytes, and takes the codec's format.
-fn cell_format(value: Cell, codec_format: Format) -> Format {
-  case value {
-    Binary(..) -> BinaryFormat
-    Text(..) -> TextFormat
-    Null -> codec_format
-  }
 }
 
 fn validate_type(
@@ -324,7 +296,7 @@ fn record_lookup(type_description, watcher) {
 
 fn get_watched_type(type_id, lookup, watcher) {
   lookup(type_id)
-  |> result.map(record_lookup(_, watcher))
+  |> map(record_lookup(_, watcher))
 }
 
 fn validate_watched_value(description, lookup, watcher, value: Value) {
@@ -339,11 +311,7 @@ fn record_write(cell, watcher, value) {
 
 fn serialize_watched_value(description, lookup, value: Value, watcher) {
   value.encode(description, get_watched_type(_, lookup, watcher))
-  |> result.map(record_write(_, watcher, value))
-}
-
-fn get_value_format(pair: #(Value, Cell)) {
-  cell_format(pair.1, { pair.0 }.format)
+  |> map(record_write(_, watcher, value))
 }
 
 fn get_numbered_parameter(pair: #(Value, TypeDescription), index) {

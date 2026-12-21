@@ -57,6 +57,20 @@ pub fn main_street_with_no_city_bytes() -> BitArray {
   >>
 }
 
+/// Read the one field the database describes and supply a second field
+/// on write. This reaches writer validation after the reader has passed.
+pub fn create_extra_writer() -> Codec(Address) {
+  composite(
+    "address",
+    read: {
+      use street <- column(text)
+      row(Address(street: street, city: None))
+    },
+    write: address_fields,
+    placeholder: Address("", None),
+  )
+}
+
 fn address_fields(address: Address) -> List(Field) {
   [
     field(text, address.street),

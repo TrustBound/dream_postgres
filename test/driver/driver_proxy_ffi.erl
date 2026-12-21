@@ -1,6 +1,6 @@
 -module(driver_proxy_ffi).
 %% Process entry points for this test server.
--export([listen/3]).
+-export([listen/3, watch_bind/1, read_bind/1]).
 -export([start/1, inject/2, close_client/1, reset_client/1, stop_reading/1,
          stop_listening/1, answer_next_request/2, freeze/1, next_kept/1,
          watch_client_end/1, client_end/1, stop/1]).
@@ -90,7 +90,7 @@ command(Proxy, Command) ->
     end.
 
 listen(Caller, Ready, ServerPort) ->
-    Options = [binary, {active, false}, {reuseaddr, true}],
+    Options = [binary, {ip, {127,0,0,1}}, {active, false}, {reuseaddr, true}],
     case gen_tcp:listen(0, Options) of
         {ok, Listen} ->
             listening(Caller, Ready, ServerPort, Listen, inet:port(Listen));
@@ -133,6 +133,7 @@ connect_server(Listen, ServerPort, Watch, Client) ->
 loop(Client, Server, Last, Watch) ->
     receive
         {tcp, Client, Bytes} ->
+            record_bind(get(bind_watch), Bytes),
             client_bytes(get(answer_next_request), Client, Server, Bytes, Watch);
         {tcp, Server, Bytes} ->
             gen_tcp:send(Client, Bytes),
@@ -208,6 +209,9 @@ pass_or_keep({Keeper, Reference}, _Server, Bytes) ->
 report_end({From, Reference}, Last) -> From ! {Reference, Last};
 report_end(none, _Last) -> ok.
 
+run({bind_watch, Observer, Reference}, _Client) ->
+    put(bind_watch, {Observer, Reference, <<>>}),
+    continue;
 run({inject, Bytes}, Client) ->
     gen_tcp:send(Client, Bytes),
     continue;
@@ -230,3 +234,33 @@ run(stop_listening, _Client) ->
 run(stop_reading, Client) ->
     inet:setopts(Client, [{active, false}, {recbuf, 1024}]),
     continue.
+
+%% Begin between queries on an established plain connection. Accumulate
+%% complete frames across TCP reads. Ignore statement and portal names.
+watch_bind(Proxy) ->
+    Reference = make_ref(),
+    command(Proxy, {bind_watch, self(), Reference}),
+    Reference.
+
+read_bind(Reference) ->
+    receive
+        {Reference, Payload} -> {ok, Payload}
+    after 2000 -> {error, <<"No Bind arrived from the client">>}
+    end.
+
+record_bind(undefined, _Bytes) -> ok;
+record_bind({Observer, Reference, Prefix}, Bytes) ->
+    read_frame(Observer, Reference, <<Prefix/binary, Bytes/binary>>).
+
+read_frame(Observer, Reference, <<Tag, Size:32, Payload:(Size - 4)/binary, More/binary>>) ->
+    check_frame(Tag, Observer, Reference, Payload, More);
+read_frame(Observer, Reference, Partial) ->
+    put(bind_watch, {Observer, Reference, Partial}).
+
+check_frame($B, Observer, Reference, Payload, _More) ->
+    erase(bind_watch),
+    [_Portal, Statement] = binary:split(Payload, <<0>>),
+    [_Name, Parameters] = binary:split(Statement, <<0>>),
+    Observer ! {Reference, Parameters};
+check_frame(_Tag, Observer, Reference, _Payload, More) ->
+    read_frame(Observer, Reference, More).
