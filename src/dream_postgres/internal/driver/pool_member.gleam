@@ -20,37 +20,49 @@
 //// This module is internal to Dream Postgres.
 
 import dream_postgres/internal/driver/connection
-import dream_postgres/internal/driver/connection/backoff as connection_backoff
+import dream_postgres/internal/driver/connection/backoff.{create_backoff_wait}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/connection/event.{
   type ConnectError, type ConnectionEnd, type ConnectionEvent, ConnectFailed,
   Connected, Disconnected, ReconnectFailed, Reconnected,
 }
+import dream_postgres/internal/driver/connection/request_failure.{
+  FixedStatementAnswerUnexpected, FixedStatementFailed, FixedStatementRefused,
+  SettleFailed,
+}
 import dream_postgres/internal/driver/connection/settings.{
   type ConnectionConfig, ConnectionConfig,
 }
-import dream_postgres/internal/driver/connection/simple_query as connection_simple_query
-import dream_postgres/internal/driver/connection/status as connection_status
-import dream_postgres/internal/driver/deadline.{Within}
-import dream_postgres/internal/driver/message.{Idle}
-import dream_postgres/internal/driver/sink.{type Delivery, Delivered, MapFailed}
-import gleam/erlang/process.{
-  type ExitMessage, type Pid, type Subject, ExitMessage, Normal,
+import dream_postgres/internal/driver/connection/simple_query.{
+  run_transaction_rollback, validate_connection_health,
 }
-import gleam/function.{identity}
-import gleam/option.{type Option, None, Some}
-import gleam/otp/actor
-import gleam/otp/supervision.{type ChildSpecification, Transient}
+import dream_postgres/internal/driver/connection/status.{
+  get_settled_transaction_status,
+}
+import dream_postgres/internal/driver/deadline.{Within}
+import dream_postgres/internal/driver/message.{
+  Idle, InFailedTransaction, InTransaction,
+}
+import gleam/erlang/process.{
+  type ExitMessage, type ExitReason, type Pid, type Subject, ExitMessage, Normal,
+  new_selector, new_subject, receive, select, select_map, select_trapped_exits,
+  self, send, send_after, trap_exits,
+}
+import gleam/option.{type Option, None, Some, map}
+import gleam/otp/actor.{
+  type Initialised, type Next, type StartError, type Started, continue,
+  initialised, new_with_initialiser, on_message, returning, selecting, stop,
+}
+import gleam/otp/supervision.{
+  type ChildSpecification, Transient, restart, worker,
+}
 
 // Types -----------------------------------------------------------------------
 
 /// What a member needs, the same for each member of a pool.
 pub type MemberConfig {
   MemberConfig(
-    /// The settings of the connection process. Its `events` sink gets
-    /// every event of each connection process of the member: a replacement
-    /// starts with its own `Connected`. The member sends each event to it,
-    /// and drops it when its map crashes.
+    /// Connection settings shared by each replacement of this member.
     connection: ConnectionConfig(String),
     /// The longest time that the query of a health check may take.
     health_check_deadline_milliseconds: Int,
@@ -132,47 +144,8 @@ pub fn supervised(
   config: MemberConfig,
   reports: Subject(MemberReport),
 ) -> ChildSpecification(Member) {
-  supervision.worker(fn() { start(slot, config, reports) })
-  |> supervision.restart(Transient)
-}
-
-/// Starts the member. The supervisor calls it in its own process, so the
-/// caller is the member's parent.
-fn start(
-  slot: Int,
-  config: MemberConfig,
-  reports: Subject(MemberReport),
-) -> Result(actor.Started(Member), actor.StartError) {
-  let parent = process.self()
-  actor.new_with_initialiser(1000, initialise(_, slot, config, reports, parent))
-  |> actor.on_message(handle_message)
-  |> actor.start
-}
-
-/// Sets the member up without waiting for the server: the first connect
-/// is the member's first message.
-fn initialise(
-  subject: Subject(Message),
-  slot: Int,
-  config: MemberConfig,
-  reports: Subject(MemberReport),
-  parent: Pid,
-) -> Result(actor.Initialised(State, Message, Member), String) {
-  process.trap_exits(True)
-  let events = process.new_subject()
-  let member = Member(subject:, pid: process.self())
-  process.send(reports, MemberStarted(slot, member))
-  process.send(subject, Connect(0, 0))
-  let selector =
-    process.new_selector()
-    |> process.select(subject)
-    |> process.select_map(events, EventReceived)
-    |> process.select_trapped_exits(ExitReceived)
-  State(slot:, config:, reports:, subject:, events:, parent:, connection: None)
-  |> actor.initialised
-  |> actor.selecting(selector)
-  |> actor.returning(member)
-  |> Ok
+  worker(fn() { start(slot, config, reports) })
+  |> restart(Transient)
 }
 
 // Requests of the pool ----------------------------------------------------------
@@ -186,7 +159,7 @@ fn initialise(
 /// ## Returns
 ///
 /// The member's process ID.
-pub fn member_pid(member: Member) -> Pid {
+pub fn get_pid(member: Member) -> Pid {
   member.pid
 }
 
@@ -203,7 +176,7 @@ pub fn member_pid(member: Member) -> Pid {
 ///
 /// `Nil` at once. The member does the work in its own process.
 pub fn reset(member: Member, connection: Connection(String)) -> Nil {
-  process.send(member.subject, Reset(connection))
+  send(member.subject, Reset(connection))
 }
 
 /// Asks the member to run the health check query on an idle connection.
@@ -218,26 +191,58 @@ pub fn reset(member: Member, connection: Connection(String)) -> Nil {
 /// ## Returns
 ///
 /// `Nil` at once. The member does the work in its own process.
-pub fn check_health(member: Member, connection: Connection(String)) -> Nil {
-  process.send(member.subject, CheckHealth(connection))
+pub fn validate_health(member: Member, connection: Connection(String)) -> Nil {
+  send(member.subject, CheckHealth(connection))
+}
+
+/// Starts the member. The supervisor calls it in its own process, so the
+/// caller is the member's parent.
+fn start(
+  slot: Int,
+  config: MemberConfig,
+  reports: Subject(MemberReport),
+) -> Result(Started(Member), StartError) {
+  let parent = self()
+  new_with_initialiser(1000, initialise(_, slot, config, reports, parent))
+  |> on_message(handle_message)
+  |> actor.start
+}
+
+/// Sets the member up without waiting for the server: the first connect
+/// is the member's first message.
+fn initialise(
+  subject: Subject(Message),
+  slot: Int,
+  config: MemberConfig,
+  reports: Subject(MemberReport),
+  parent: Pid,
+) -> Result(Initialised(State, Message, Member), String) {
+  trap_exits(True)
+  let events = new_subject()
+  let member = Member(subject:, pid: self())
+  send(reports, MemberStarted(slot, member))
+  send(subject, Connect(0, 0))
+  let selector =
+    new_selector()
+    |> select(subject)
+    |> select_map(events, EventReceived)
+    |> select_trapped_exits(ExitReceived)
+  State(slot:, config:, reports:, subject:, events:, parent:, connection: None)
+  |> initialised
+  |> selecting(selector)
+  |> returning(member)
+  |> Ok
 }
 
 // The process -----------------------------------------------------------------
 
-fn handle_message(
-  state: State,
-  message: Message,
-) -> actor.Next(State, Message) {
+fn handle_message(state: State, message: Message) -> Next(State, Message) {
   case message {
     Connect(attempt:, previous_wait_milliseconds:) ->
-      actor.continue(connect(state, attempt, previous_wait_milliseconds))
-    Reset(connection:) -> actor.continue(reset_connection(state, connection))
-    CheckHealth(connection:) ->
-      actor.continue(check_connection(state, connection))
-    EventReceived(event:) -> {
-      option.map(report_of_event(state.slot, event), report(state, _))
-      actor.continue(tell(state, event))
-    }
+      continue(connect(state, attempt, previous_wait_milliseconds))
+    Reset(connection:) -> continue(restore_connection(state, connection))
+    CheckHealth(connection:) -> continue(validate_connection(state, connection))
+    EventReceived(event:) -> relay_event(state, event)
     ExitReceived(exit:) -> exit_received(state, exit)
   }
 }
@@ -250,10 +255,7 @@ fn connect(
   previous_wait_milliseconds: Int,
 ) -> State {
   let settings =
-    ConnectionConfig(
-      ..state.config.connection,
-      events: Some(sink.to(state.events, identity)),
-    )
+    ConnectionConfig(..state.config.connection, events: Some(state.events))
   case connection.start(settings) {
     Ok(started) -> {
       report(state, MemberConnected(state.slot, started))
@@ -262,12 +264,12 @@ fn connect(
     Error(error) -> {
       report(state, MemberConnectFailed(state.slot, error))
       let wait =
-        connection_backoff.backoff_wait(
+        create_backoff_wait(
           state.config.connection.reconnect,
           attempt,
           previous_wait_milliseconds,
         )
-      process.send_after(state.subject, wait, Connect(attempt + 1, wait))
+      send_after(state.subject, wait, Connect(attempt + 1, wait))
       State(..state, connection: None)
     }
   }
@@ -277,27 +279,34 @@ fn connect(
 /// one whose process is gone, gets a ROLLBACK. The status is the one after
 /// every request that the connection has: a request of a caller that
 /// stopped waiting still runs, and may begin a transaction.
-fn reset_connection(state: State, held: Connection(String)) -> State {
+fn restore_connection(state: State, held: Connection(String)) -> State {
   let deadline = Within(state.config.rollback_deadline_milliseconds)
-  case connection_status.settled_transaction_status(held, deadline) {
+  case get_settled_transaction_status(deadline, held) {
     Ok(Idle) -> ready(state)
-    _in_transaction_or_down -> roll_back(state, held)
+    Ok(InTransaction) | Ok(InFailedTransaction) | Error(SettleFailed(..)) ->
+      run_rollback(state, held)
   }
 }
 
-fn roll_back(state: State, held: Connection(String)) -> State {
+fn run_rollback(state: State, held: Connection(String)) -> State {
   let deadline = Within(state.config.rollback_deadline_milliseconds)
-  case connection_simple_query.roll_back_transaction(held, deadline) {
+  case run_transaction_rollback(deadline, held) {
     Ok(_outcomes) -> ready(state)
-    Error(_error) -> replace(state, held)
+    // A failed check or rollback makes the session unsafe to reuse.
+    Error(FixedStatementFailed(..))
+    | Error(FixedStatementRefused(..))
+    | Error(FixedStatementAnswerUnexpected) -> replace(state, held)
   }
 }
 
-fn check_connection(state: State, idle: Connection(String)) -> State {
+fn validate_connection(state: State, idle: Connection(String)) -> State {
   let deadline = Within(state.config.health_check_deadline_milliseconds)
-  case connection_simple_query.check_connection_works(idle, deadline) {
+  case validate_connection_health(deadline, idle) {
     Ok(_outcomes) -> ready(state)
-    Error(_error) -> replace(state, idle)
+    // A failed check or rollback makes the session unsafe to reuse.
+    Error(FixedStatementFailed(..))
+    | Error(FixedStatementRefused(..))
+    | Error(FixedStatementAnswerUnexpected) -> replace(state, idle)
   }
 }
 
@@ -312,7 +321,7 @@ fn ready(state: State) -> State {
 /// pool hears `MemberReplacing`.
 fn replace(state: State, broken: Connection(String)) -> State {
   connection.stop(broken)
-  let state = drop_stale_events(state)
+  let state = omit_stale_events(state)
   report(state, MemberReplacing(state.slot))
   connect(state, 0, 0)
 }
@@ -322,9 +331,9 @@ fn replace(state: State, broken: Connection(String)) -> State {
 /// connection. The stop waits for the process's answer, and the process
 /// sent each of its events before that answer, so they are all here. The
 /// subscriber still gets each of them.
-fn drop_stale_events(state: State) -> State {
-  case process.receive(state.events, 0) {
-    Ok(event) -> tell(state, event) |> drop_stale_events
+fn omit_stale_events(state: State) -> State {
+  case receive(state.events, 0) {
+    Ok(event) -> tell(state, event) |> omit_stale_events
     Error(Nil) -> state
   }
 }
@@ -332,7 +341,7 @@ fn drop_stale_events(state: State) -> State {
 /// The report of a connection event. The member reports a new connection
 /// itself, as `MemberConnected`, once its start worked, and a member's
 /// connection starts with `start`, which never sends `ConnectFailed`.
-fn report_of_event(
+fn get_report_of_event(
   slot: Int,
   event: ConnectionEvent(String),
 ) -> Option(MemberReport) {
@@ -347,46 +356,41 @@ fn report_of_event(
 /// The exit of the supervisor stops the connection with a Terminate, then
 /// the member. Any other exit that is not normal is the one of the
 /// connection process, the only other process that the member links to.
-fn exit_received(
-  state: State,
-  exit: ExitMessage,
-) -> actor.Next(State, Message) {
+fn exit_received(state: State, exit: ExitMessage) -> Next(State, Message) {
   let ExitMessage(pid:, reason:) = exit
-  case pid == state.parent, reason {
-    True, _ -> {
-      option.map(state.connection, connection.stop)
-      actor.stop()
-    }
-    False, Normal -> actor.continue(state)
-    False, _crashed -> {
-      let state = drop_stale_events(state)
-      report(state, MemberReplacing(state.slot))
-      actor.continue(connect(state, 0, 0))
-    }
-  }
+  handle_member_exit(pid, state, reason)
 }
 
 fn report(state: State, member_report: MemberReport) -> Nil {
-  process.send(state.reports, member_report)
+  send(state.reports, member_report)
 }
 
-/// Sends the event of the connection through the events sink of the
-/// connection settings, if they have one.
+/// Forward a connection event to a configured internal mailbox.
 fn tell(state: State, event: ConnectionEvent(String)) -> State {
-  case state.config.connection.events {
-    Some(events) -> sink.deliver(events, event) |> keep_events(state, _)
-    None -> state
-  }
+  map(state.config.connection.events, send(_, event))
+  state
 }
 
-/// An events sink whose map crashed is dropped: the member sends nothing
-/// to it again.
-fn keep_events(state: State, delivery: Delivery) -> State {
-  case delivery {
-    Delivered -> state
-    MapFailed -> {
-      let connection = ConnectionConfig(..state.config.connection, events: None)
-      State(..state, config: MemberConfig(..state.config, connection:))
-    }
+fn relay_event(state: State, event: ConnectionEvent(String)) {
+  map(get_report_of_event(state.slot, event), report(state, _))
+  continue(tell(state, event))
+}
+
+fn stop_member(state: State) {
+  map(state.connection, connection.stop)
+  stop()
+}
+
+fn replace_member(state: State) {
+  let state = omit_stale_events(state)
+  report(state, MemberReplacing(state.slot))
+  continue(connect(state, 0, 0))
+}
+
+fn handle_member_exit(pid: Pid, state: State, reason: ExitReason) {
+  case pid == state.parent, reason {
+    True, _ -> stop_member(state)
+    False, Normal -> continue(state)
+    False, _crashed -> replace_member(state)
   }
 }

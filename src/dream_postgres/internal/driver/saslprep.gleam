@@ -56,28 +56,28 @@ pub type SaslprepError {
 pub fn saslprep(text: String) -> Result(String, SaslprepError) {
   let mapped =
     to_utf_codepoints(text)
-    |> map(mapped_code_point)
+    |> map(get_mapped_code_point)
     |> concat
   let code_points = to_utf_codepoints(mapped) |> map(utf_codepoint_to_int)
   use <- guard(code_points == [], Error(EmptyAfterMapping))
-  use _ <- try(try_each(code_points, check_allowed))
-  use _ <- try(check_bidirectional(code_points))
-  Ok(normalize_kc(mapped))
+  use _ <- try(try_each(code_points, validate_allowed))
+  use _ <- try(validate_bidirectional(code_points))
+  Ok(apply_kc_normalization(mapped))
 }
 
 @external(erlang, "unicode", "characters_to_nfkc_binary")
-fn normalize_kc(text: String) -> String
+fn apply_kc_normalization(text: String) -> String
 
-fn mapped_code_point(code_point: UtfCodepoint) -> String {
+fn get_mapped_code_point(code_point: UtfCodepoint) -> String {
   let number = utf_codepoint_to_int(code_point)
-  use <- guard(in_ranges(number, non_ascii_spaces), " ")
-  use <- guard(in_ranges(number, mapped_to_nothing), "")
+  use <- guard(is_in_ranges(number, non_ascii_spaces), " ")
+  use <- guard(is_in_ranges(number, mapped_to_nothing), "")
   from_utf_codepoints([code_point])
 }
 
-fn check_allowed(code_point: Int) -> Result(Nil, SaslprepError) {
+fn validate_allowed(code_point: Int) -> Result(Nil, SaslprepError) {
   let refused =
-    in_ranges(code_point, prohibited) || in_ranges(code_point, unassigned)
+    is_in_ranges(code_point, prohibited) || is_in_ranges(code_point, unassigned)
   use <- guard(refused, Error(ProhibitedCodePoint(code_point)))
   Ok(Nil)
 }
@@ -85,31 +85,37 @@ fn check_allowed(code_point: Int) -> Result(Nil, SaslprepError) {
 /// RFC 3454 section 6: a text with a right-to-left character has no
 /// left-to-right character, and starts and ends with a right-to-left
 /// character.
-fn check_bidirectional(code_points: List(Int)) -> Result(Nil, SaslprepError) {
+fn validate_bidirectional(
+  code_points: List(Int),
+) -> Result(Nil, SaslprepError) {
   use <- guard(!any(code_points, is_right_to_left), Ok(Nil))
   let mixed = any(code_points, is_left_to_right)
   let starts_right_to_left =
     result.map(first(code_points), is_right_to_left) == Ok(True)
   let ends_right_to_left =
     result.map(last(code_points), is_right_to_left) == Ok(True)
-  let valid = !mixed && starts_right_to_left && ends_right_to_left
+  let valid = has_valid_start(mixed, starts_right_to_left) && ends_right_to_left
   use <- guard(!valid, Error(InvalidBidirectionalText))
   Ok(Nil)
 }
 
 fn is_right_to_left(code_point: Int) -> Bool {
-  in_ranges(code_point, right_to_left)
+  is_in_ranges(code_point, right_to_left)
 }
 
 fn is_left_to_right(code_point: Int) -> Bool {
-  in_ranges(code_point, left_to_right)
+  is_in_ranges(code_point, left_to_right)
 }
 
-fn in_ranges(code_point: Int, ranges: List(#(Int, Int))) -> Bool {
+fn is_in_ranges(code_point: Int, ranges: List(#(Int, Int))) -> Bool {
   case ranges {
     [] -> False
     [#(first, final), ..rest] ->
       { code_point >= first && code_point <= final }
-      || in_ranges(code_point, rest)
+      || is_in_ranges(code_point, rest)
   }
+}
+
+fn has_valid_start(mixed: Bool, starts_right_to_left: Bool) -> Bool {
+  !mixed && starts_right_to_left
 }

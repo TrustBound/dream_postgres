@@ -1,45 +1,54 @@
 //// The listener of the client: LISTEN and NOTIFY on PostgreSQL 16 to 19,
 //// and the mapping of each message and error of the driver's listener.
 
-import dream_postgres/error
-import dream_postgres/internal/driver/connection/event as connection_event
-import dream_postgres/internal/driver/connection/outcome as connection_outcome
-import dream_postgres/internal/driver/listener
-import dream_postgres/internal/driver/listener/process_message
-import dream_postgres/internal/driver/message.{Idle}
+import dream_postgres/config.{
+  TimeoutAfter, set_cancel_timeout, set_query_timeout, set_reconnect_delays,
+  set_setup_timeout,
+}
+import dream_postgres/error.{
+  ChannelTooLong, ConnectFailed, ConnectionProcessDown, ConnectionRefused,
+  ErrorSeverity, InvalidConfig, InvalidPort, ListenerInitFailed,
+  ListenerProcessExited, ListenerStartFailed, ListenerStartTimedOut,
+  ListenerStopped, QueryTimeout, RequestNotWritable, Server, ServerError,
+  SetupTimedOut, SubscriberHasNoProcess, UnexpectedListenAnswer,
+  ZeroByteInString, format_error,
+}
+import fixtures/reported_errors.{shutdown_error}
+
 import dream_postgres/listener.{
   ListenFailed, Listening, NotListening, NotificationArrived,
-  create_listener_name, listen, listener_name_to_hidden, monitor_listener,
-  named_listener, stop_listener, unlisten,
-} as postgres_listener
+  create_listener_child, create_listener_name, listen, named_listener,
+  start_listener, start_listener_monitor, stop_listener, unlisten,
+}
 import dream_postgres/query.{run_sql}
-import dream_test/context
+import dream_test/context.{setup}
 import dream_test/matchers.{
   be_empty, be_equal, be_error, be_ok, or_fail_with, should,
 }
 import dream_test/suite.{type TestSuite}
 import dream_test/unit
 import dream_test/unit_context.{before_all, describe, group, it}
-import driver/listener_gate
-import driver/server_named_listener
-import fixtures/listen_messages
-import fixtures/postgres_failure
-import fixtures/server_pools
-import fixtures/server_reports
-import fixtures/server_versions
-import gleam/erlang/process
-import gleam/list
-import gleam/otp/actor
-import gleam/result
+import driver/fake_server.{start_silent_server}
+import driver/listener_gate.{
+  break_gate, delay_first_query, hold_first_query, open_gate, start_gate,
+  stop_gate, wait_refused,
+}
+import driver/proxy.{answer_next_request, inject, start_proxy, stop_proxy}
+import driver/server_listener.{read_start_exit, read_worker_loss}
+import driver/servers.{first_driver_server}
+import fixtures/listen_messages.{receive_messages, wait_for_down}
+import fixtures/postgres_failure.{without_query}
+import fixtures/server_pools.{choose_version, config, start, stop}
+import fixtures/server_versions.{all, group_name}
+import fixtures/start_gate.{read_listener_init_failure, read_listener_timeout}
+import gleam/bit_array.{byte_size}
+import gleam/erlang/process.{named_subject, new_name, new_subject}
+import gleam/list.{append, flatten}
+import gleam/result.{map_error, try}
 import matchers/collect_with_listener.{collect_with_listener}
 import matchers/extract_listen_payloads.{extract_listen_payloads}
 import matchers/have_cause.{have_cause}
 import matchers/have_reason.{have_reason}
-import matchers/map_listen_failure.{map_listen_failure}
-import matchers/map_listen_message.{map_listen_message}
-import matchers/map_listener_error.{map_listener_error}
-import matchers/map_listener_start_error.{map_listener_start_error}
-import matchers/map_unsubscribe_error.{map_unsubscribe_error}
 import matchers/read_subscription_channel.{read_subscription_channel}
 import matchers/run_with_listener.{run_with_listener}
 import matchers/run_with_supervised_listener.{run_with_supervised_listener}
@@ -54,84 +63,147 @@ const too_long_channel =
 pub fn tests() -> TestSuite {
   describe(
     "the listener on PostgreSQL 16 to 19",
-    context.setup(server_pools.start, teardown: server_pools.stop),
-    list.map(server_versions.all(), fn(version) {
-      group(server_versions.group_name(version), [
-        before_all(server_pools.choose_version(version)),
+    setup(start, teardown: stop),
+    list.map(all(), fn(version) {
+      group(group_name(version), [
+        before_all(choose_version(version)),
         it("a NOTIFY from a pool connection arrives", fn(pools) {
           // Arrange
-          let messages = process.new_subject()
+          let messages = new_subject()
 
-          // Act and assert
-          pools
-          |> should
-          |> collect_with_listener(
-            messages,
-            within: 500,
-            work: fn(listener, connection) {
-              use _subscription <- result.try(listen(
-                listener,
-                "arriving_jobs",
-                messages,
-              ))
-              run_sql("NOTIFY arriving_jobs, 'hello'", connection)
-            },
-          )
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> collect_with_listener(
+              messages,
+              within: 500,
+              work: fn(listener, connection) {
+                use _subscription <- try(listen(
+                  listener,
+                  "arriving_jobs",
+                  messages,
+                ))
+                run_sql("NOTIFY arriving_jobs, 'hello'", connection)
+              },
+            )
+
+          // Assert
+          actual_value
           |> extract_listen_payloads()
           |> be_equal([#("arriving_jobs", "hello")])
           |> or_fail_with("Expected the notification on jobs")
         }),
         it("unlisten stops the notifications", fn(pools) {
           // Arrange
-          let messages = process.new_subject()
+          let messages = new_subject()
 
-          // Act and assert
-          pools
-          |> should
-          |> collect_with_listener(
-            messages,
-            within: 500,
-            work: fn(listener, connection) {
-              use subscription <- result.try(listen(
-                listener,
-                "ended_jobs",
-                messages,
-              ))
-              use Nil <- result.try(unlisten(listener, subscription))
-              run_sql("NOTIFY ended_jobs, 'after the end'", connection)
-            },
-          )
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> collect_with_listener(
+              messages,
+              within: 500,
+              work: fn(listener, connection) {
+                use subscription <- try(listen(listener, "ended_jobs", messages))
+                use Nil <- try(unlisten(listener, subscription))
+                run_sql("NOTIFY ended_jobs, 'after the end'", connection)
+              },
+            )
+
+          // Assert
+          actual_value
           |> be_empty()
           |> or_fail_with("Expected no notification after unlisten")
         }),
         it(
+          "unlisten before the first login removes a pending subscription",
+          fn(pools) {
+            // Arrange
+            let messages = new_subject()
+            let name = create_listener_name("pending_subscriptions")
+            let handle = named_listener(name)
+
+            // Act
+            let observed =
+              pools
+              |> should
+              |> run_with_supervised_listener(name, fn(gate, connection) {
+                use pending <- try(
+                  listen(handle, "removed_jobs", messages)
+                  |> map_error(format_error),
+                )
+                use Nil <- try(
+                  unlisten(handle, pending) |> map_error(format_error),
+                )
+                use _active <- try(
+                  listen(handle, "active_jobs", messages)
+                  |> map_error(format_error),
+                )
+                open_gate(gate)
+                use states <- try(receive_messages(
+                  messages,
+                  count: 3,
+                  within: 5000,
+                ))
+                use Nil <- try(
+                  run_sql(
+                    "NOTIFY removed_jobs, 'old'; NOTIFY active_jobs, 'new'",
+                    connection,
+                  )
+                  |> map_error(format_error),
+                )
+                receive_messages(messages, count: 1, within: 5000)
+                |> result.map(append(states, _))
+              })
+
+            // Assert
+            observed
+            |> extract_listen_payloads()
+            |> be_equal([
+              #("NotListening", ""),
+              #("NotListening", ""),
+              #("Listening active_jobs", ""),
+              #("active_jobs", "new"),
+            ])
+            |> or_fail_with(
+              "Only the channel still registered should be restored",
+            )
+          },
+        ),
+        it(
           "a supervised listener answers through its name, after NotListening and Listening",
           fn(pools) {
             // Arrange
-            let messages = process.new_subject()
+            let messages = new_subject()
             let name = create_listener_name("supervised_listener")
 
-            // Act and assert
-            pools
-            |> should
-            |> run_with_supervised_listener(name, fn(gate, connection) {
-              use _subscription <- result.try(
-                listen(named_listener(name), "named_jobs", messages)
-                |> result.map_error(error.describe_error),
-              )
-              listener_gate.open_gate(gate)
-              use states <- result.try(listen_messages.receive_messages(
-                messages,
-                count: 2,
-                within: 5000,
-              ))
-              use Nil <- result.try(
-                run_sql("NOTIFY named_jobs, 'by name'", connection)
-                |> result.map_error(error.describe_error),
-              )
-              listen_messages.receive_messages(messages, count: 1, within: 5000)
-              |> result.map(list.append(states, _))
-            })
+            // Act
+            let actual_value =
+              pools
+              |> should
+              |> run_with_supervised_listener(name, fn(gate, connection) {
+                use _subscription <- try(
+                  listen(named_listener(name), "named_jobs", messages)
+                  |> map_error(format_error),
+                )
+                open_gate(gate)
+                use states <- try(receive_messages(
+                  messages,
+                  count: 2,
+                  within: 5000,
+                ))
+                use Nil <- try(
+                  run_sql("NOTIFY named_jobs, 'by name'", connection)
+                  |> map_error(format_error),
+                )
+                receive_messages(messages, count: 1, within: 5000)
+                |> result.map(append(states, _))
+              })
+
+            // Assert
+            actual_value
             |> extract_listen_payloads()
             |> be_equal([
               #("NotListening", ""),
@@ -144,67 +216,76 @@ pub fn tests() -> TestSuite {
           },
         ),
         it(
-          "after a session crash the subject hears NotListening, then Listening, then NOTIFY",
+          "after a lost database connection the subject hears NotListening, then Listening, then NOTIFY",
           fn(pools) {
             // Arrange
-            let messages = process.new_subject()
+            let messages = new_subject()
             let name = create_listener_name("crashed_session_listener")
 
-            // Act and assert
-            pools
-            |> should
-            |> run_with_supervised_listener(name, fn(gate, connection) {
-              use _subscription <- result.try(
-                listen(named_listener(name), "revived_jobs", messages)
-                |> result.map_error(error.describe_error),
-              )
-              listener_gate.open_gate(gate)
-              use first_states <- result.try(listen_messages.receive_messages(
-                messages,
-                count: 2,
-                within: 5000,
-              ))
-              process.kill(
-                server_named_listener.listener_session_pid(
-                  listener.from_name(listener_name_to_hidden(name)),
-                ),
-              )
-              use crash_states <- result.try(listen_messages.receive_messages(
-                messages,
-                count: 2,
-                within: 5000,
-              ))
-              use Nil <- result.try(
-                run_sql("NOTIFY revived_jobs, 'after the crash'", connection)
-                |> result.map_error(error.describe_error),
-              )
-              listen_messages.receive_messages(messages, count: 1, within: 5000)
-              |> result.map(fn(notified) {
-                list.flatten([first_states, crash_states, notified])
+            // Act
+            let actual_value =
+              pools
+              |> should
+              |> run_with_supervised_listener(name, fn(gate, connection) {
+                use _subscription <- try(
+                  listen(named_listener(name), "revived_jobs", messages)
+                  |> map_error(format_error),
+                )
+                open_gate(gate)
+                use first_states <- try(receive_messages(
+                  messages,
+                  count: 2,
+                  within: 5000,
+                ))
+                break_gate(gate)
+                wait_refused(gate)
+                open_gate(gate)
+                use crash_states <- try(receive_messages(
+                  messages,
+                  count: 2,
+                  within: 5000,
+                ))
+                use Nil <- try(
+                  run_sql(
+                    "NOTIFY revived_jobs, 'after the disconnect'",
+                    connection,
+                  )
+                  |> map_error(format_error),
+                )
+                receive_messages(messages, count: 1, within: 5000)
+                |> result.map(fn(notified) {
+                  flatten([first_states, crash_states, notified])
+                })
               })
-            })
+
+            // Assert
+            actual_value
             |> extract_listen_payloads()
             |> be_equal([
               #("NotListening", ""),
               #("Listening revived_jobs", ""),
               #("NotListening", ""),
               #("Listening revived_jobs", ""),
-              #("revived_jobs", "after the crash"),
+              #("revived_jobs", "after the disconnect"),
             ])
             |> or_fail_with(
-              "Expected NotListening and Listening, again after the crash, then the notification",
+              "Expected NotListening and Listening, again after the disconnect, then the notification",
             )
           },
         ),
         it("the monitor of a listener fires when it stops", fn(pools) {
-          // Act and assert
-          pools
-          |> should
-          |> run_with_listener(fn(listener, _connection) {
-            use monitor <- result.try(monitor_listener(listener))
-            stop_listener(listener)
-            Ok(listen_messages.wait_for_down(monitor, within: 5000))
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_listener(fn(listener, _connection) {
+              use monitor <- try(start_listener_monitor(listener))
+              stop_listener(listener)
+              Ok(wait_for_down(monitor, within: 5000))
+            })
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_ok()
           |> be_equal(Nil)
@@ -212,30 +293,38 @@ pub fn tests() -> TestSuite {
         }),
         it("a channel name of 64 bytes is ChannelTooLong", fn(pools) {
           // Arrange
-          let messages = process.new_subject()
+          let messages = new_subject()
 
-          // Act and assert
-          pools
-          |> should
-          |> run_with_listener(fn(listener, _connection) {
-            listen(listener, too_long_channel, messages)
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_listener(fn(listener, _connection) {
+              listen(listener, too_long_channel, messages)
+            })
+
+          // Assert
+          actual_value
           |> be_error()
           |> have_cause()
           |> have_reason()
-          |> be_equal(error.ChannelTooLong(too_long_channel))
+          |> be_equal(ChannelTooLong(too_long_channel))
           |> or_fail_with("Expected ChannelTooLong")
         }),
         it("a subscription gives back the channel it listens on", fn(pools) {
           // Arrange
-          let messages = process.new_subject()
+          let messages = new_subject()
 
-          // Act and assert
-          pools
-          |> should
-          |> run_with_listener(fn(listener, _connection) {
-            listen(listener, "named_channel_jobs", messages)
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_listener(fn(listener, _connection) {
+              listen(listener, "named_channel_jobs", messages)
+            })
+
+          // Assert
+          actual_value
           |> be_ok()
           |> read_subscription_channel()
           |> be_equal("named_channel_jobs")
@@ -243,51 +332,63 @@ pub fn tests() -> TestSuite {
         }),
         it("a log line names the channel of a subscription", fn(pools) {
           // Arrange
-          let messages = process.new_subject()
+          let messages = new_subject()
 
-          // Act and assert
-          pools
-          |> should
-          |> run_with_listener(fn(listener, _connection) {
-            listen(listener, "stopped_jobs", messages)
-            |> result.map(format_stop_line)
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_listener(fn(listener, _connection) {
+              listen(listener, "stopped_jobs", messages)
+              |> result.map(format_stop_line)
+            })
+
+          // Assert
+          actual_value
           |> be_ok()
           |> be_equal("stop listening on stopped_jobs")
           |> or_fail_with("Expected the channel in the log line")
         }),
         it("a subject with no process is SubscriberHasNoProcess", fn(pools) {
           // Arrange
-          let nobody = process.named_subject(process.new_name("nobody_listens"))
+          let nobody = named_subject(new_name("nobody_listens"))
 
-          // Act and assert
-          pools
-          |> should
-          |> run_with_listener(fn(listener, _connection) {
-            listen(listener, "jobs", nobody)
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_listener(fn(listener, _connection) {
+              listen(listener, "jobs", nobody)
+            })
+
+          // Assert
+          actual_value
           |> be_error()
           |> have_cause()
           |> have_reason()
-          |> be_equal(error.SubscriberHasNoProcess)
+          |> be_equal(SubscriberHasNoProcess)
           |> or_fail_with("Expected SubscriberHasNoProcess")
         }),
         it("unlisten on a stopped listener is ListenerStopped", fn(pools) {
           // Arrange
-          let messages = process.new_subject()
+          let messages = new_subject()
 
-          // Act and assert
-          pools
-          |> should
-          |> run_with_listener(fn(listener, _connection) {
-            use subscription <- result.try(listen(listener, "jobs", messages))
-            stop_listener(listener)
-            unlisten(listener, subscription)
-          })
+          // Act
+          let actual_value =
+            pools
+            |> should
+            |> run_with_listener(fn(listener, _connection) {
+              use subscription <- try(listen(listener, "jobs", messages))
+              stop_listener(listener)
+              unlisten(listener, subscription)
+            })
+
+          // Assert
+          actual_value
           |> be_error()
           |> have_cause()
           |> have_reason()
-          |> be_equal(error.ListenerStopped)
+          |> be_equal(ListenerStopped)
           |> or_fail_with("Expected ListenerStopped")
         }),
       ])
@@ -295,49 +396,59 @@ pub fn tests() -> TestSuite {
   )
 }
 
-/// The mapping of each message and error of the driver's listener, with
-/// no server.
+/// Listener failures, cancellations and unsolicited messages on loopback.
 pub fn mapping_tests() -> TestSuite {
-  unit.describe("the listener, with no server", [
+  unit.describe("listener messages and failures", [
     unit.group("a start with no server", [
       unit.it("is ConnectFailed", fn() {
-        // Act and assert
         // Nothing listens on port 5449 on localhost.
-        server_pools.config(5449)
-        |> postgres_listener.start_listener
+
+        // Act
+        let actual_value =
+          config(5449)
+          |> start_listener
+
+        // Assert
+        actual_value
         |> should
         |> be_error()
         |> have_cause()
         |> have_reason()
-        |> be_equal(
-          error.ConnectFailed(error.ConnectionRefused("localhost", 5449)),
-        )
+        |> be_equal(ConnectFailed(ConnectionRefused("localhost", 5449)))
         |> or_fail_with("Expected ConnectionRefused")
       }),
     ]),
     unit.group("a listener that does not run", [
       unit.it("gives ListenerStopped to monitor_listener", fn() {
-        // Act and assert
-        named_listener(create_listener_name("no_listener_runs"))
-        |> monitor_listener
+        // Act
+        let actual_value =
+          named_listener(create_listener_name("no_listener_runs"))
+          |> start_listener_monitor
+
+        // Assert
+        actual_value
         |> should
         |> be_error()
         |> have_cause()
         |> have_reason()
-        |> be_equal(error.ListenerStopped)
+        |> be_equal(ListenerStopped)
         |> or_fail_with("Expected ListenerStopped")
       }),
       unit.it("refuses a config that cannot start, before any supervisor", fn() {
-        // Act and assert
-        server_pools.config(70_000)
-        |> postgres_listener.supervised_listener(name: create_listener_name(
-          "supervised_listener_bad_port",
-        ))
+        // Act
+        let actual_value =
+          config(70_000)
+          |> create_listener_child(name: create_listener_name(
+            "supervised_listener_bad_port",
+          ))
+
+        // Assert
+        actual_value
         |> should
         |> be_error()
         |> have_cause()
         |> have_reason()
-        |> be_equal(error.InvalidConfig(error.InvalidPort(70_000)))
+        |> be_equal(InvalidConfig(InvalidPort(70_000)))
         |> or_fail_with("Expected InvalidConfig(InvalidPort(70000))")
       }),
     ]),
@@ -346,11 +457,18 @@ pub fn mapping_tests() -> TestSuite {
     listener_error_tests(),
     unit.group("unsubscribe errors", [
       unit.it("a listener that is gone is ListenerStopped", fn() {
-        // Act and assert
-        listener.ListenerGone
+        // Act
+        let actual_value =
+          run_listener(first_driver_server.port, unsubscribe_after_stop)
+
+        // Assert
+        actual_value
         |> should
-        |> map_unsubscribe_error()
-        |> be_equal(error.ListenerStopped)
+        |> be_ok()
+        |> be_error()
+        |> have_cause()
+        |> have_reason()
+        |> be_equal(ListenerStopped)
         |> or_fail_with("Expected ListenerStopped")
       }),
     ]),
@@ -361,51 +479,56 @@ pub fn mapping_tests() -> TestSuite {
 fn listen_message_tests() {
   unit.group("listen messages", [
     unit.it("a notification keeps its channel, payload and process", fn() {
-      // Act and assert
-      process_message.NotificationArrived(connection_outcome.Notification(
-        process_id: 42,
-        channel: "jobs",
-        payload: "hello",
-      ))
+      // Act
+      let actual_value = with_proxy(read_notification)
+
+      // Assert
+      actual_value
       |> should
-      |> map_listen_message()
-      |> be_equal(NotificationArrived(
-        channel: "jobs",
-        payload: "hello",
-        process_id: 42,
-      ))
+      |> be_ok()
+      |> be_ok()
+      |> be_equal([
+        NotificationArrived(channel: "jobs", payload: "hello", process_id: 42),
+      ])
       |> or_fail_with("Expected the notification")
     }),
     unit.it("NotListening stays NotListening", fn() {
-      // Act and assert
-      process_message.NotListening
+      // Act
+      let actual_value = observe_changes(reopen)
+
+      // Assert
+      actual_value
       |> should
-      |> map_listen_message()
-      |> be_equal(NotListening)
+      |> be_ok()
+      |> be_equal([NotListening, Listening("jobs")])
       |> or_fail_with("Expected NotListening")
     }),
     unit.it("Listening keeps its channel", fn() {
-      // Act and assert
-      process_message.Listening("jobs")
+      // Act
+      let actual_value = observe_changes(reopen)
+
+      // Assert
+      actual_value
       |> should
-      |> map_listen_message()
-      |> be_equal(Listening("jobs"))
+      |> be_ok()
+      |> be_equal([NotListening, Listening("jobs")])
       |> or_fail_with("Expected Listening(jobs)")
     }),
     unit.it("a failed LISTEN keeps its channel and its reason", fn() {
-      // Act and assert
-      process_message.ListenFailed(
-        "jobs",
-        process_message.ListenDeadlinePassed(True),
-      )
+      // Act
+      let actual_value = observe_changes(delay_first_query)
+
+      // Assert
+      actual_value
       |> should
-      |> map_listen_message()
-      |> be_equal(ListenFailed(
-        channel: "jobs",
-        error: postgres_failure.without_query(error.QueryTimeout(
-          stopped_on_server: True,
-        )),
-      ))
+      |> be_ok()
+      |> be_equal([
+        NotListening,
+        ListenFailed(
+          channel: "jobs",
+          error: without_query(QueryTimeout(stopped_on_server: True)),
+        ),
+      ])
       |> or_fail_with("Expected ListenFailed with QueryTimeout")
     }),
   ])
@@ -414,48 +537,87 @@ fn listen_message_tests() {
 fn listen_failure_tests() {
   unit.group("failed LISTENs", [
     unit.it("a refused LISTEN is Server", fn() {
-      // Arrange
-      let report = server_reports.administrator_shutdown()
+      // Act
+      let actual_value = with_proxy(reject_listen)
 
-      // Act and assert
-      process_message.ListenRefused(report, Idle)
+      // Assert
+      actual_value
       |> should
-      |> map_listen_failure()
-      |> be_equal(error.Server(error.report_to_server_error(report)))
+      |> be_ok()
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(Server(
+        ServerError(
+          ..shutdown_error(),
+          severity: ErrorSeverity,
+          localized_severity: "ERROR",
+        ),
+      ))
       |> or_fail_with("Expected the report as a Server reason")
     }),
     unit.it("an unexpected answer is UnexpectedListenAnswer", fn() {
-      // Act and assert
-      process_message.ListenAnswerUnexpected
+      // Act
+      let actual_value = with_proxy(answer_twice)
+
+      // Assert
+      actual_value
       |> should
-      |> map_listen_failure()
-      |> be_equal(error.UnexpectedListenAnswer)
+      |> be_ok()
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(UnexpectedListenAnswer)
       |> or_fail_with("Expected UnexpectedListenAnswer")
     }),
     unit.it("a passed deadline is QueryTimeout", fn() {
-      // Act and assert
-      process_message.ListenDeadlinePassed(False)
+      // Act
+      let actual_value = observe_changes(hold_first_query)
+
+      // Assert
+      actual_value
       |> should
-      |> map_listen_failure()
-      |> be_equal(error.QueryTimeout(stopped_on_server: False))
+      |> be_ok()
+      |> be_equal([
+        NotListening,
+        ListenFailed(
+          channel: "jobs",
+          error: without_query(QueryTimeout(stopped_on_server: False)),
+        ),
+      ])
       |> or_fail_with("Expected QueryTimeout(False)")
     }),
     unit.it("a zero byte in the channel is RequestNotWritable", fn() {
-      // Act and assert
-      process_message.ChannelHasZeroByte
+      // Act
+      let actual_value =
+        run_listener(first_driver_server.port, listen(
+          _,
+          "jo\u{0}bs",
+          new_subject(),
+        ))
+
+      // Assert
+      actual_value
       |> should
-      |> map_listen_failure()
-      |> be_equal(
-        error.RequestNotWritable(error.ZeroByteInString("channel name")),
-      )
+      |> be_ok()
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(RequestNotWritable(ZeroByteInString("channel name")))
       |> or_fail_with("Expected RequestNotWritable for the channel name")
     }),
     unit.it("a connection process that is gone is ConnectionProcessDown", fn() {
-      // Act and assert
-      process_message.ListenerConnectionDown
+      // Act
+      let actual_value = read_worker_loss(first_driver_server)
+
+      // Assert
+      actual_value
       |> should
-      |> map_listen_failure()
-      |> be_equal(error.ConnectionProcessDown)
+      |> be_ok
+      |> be_error
+      |> have_cause
+      |> have_reason
+      |> be_equal(ConnectionProcessDown)
       |> or_fail_with("Expected ConnectionProcessDown")
     }),
   ])
@@ -464,35 +626,70 @@ fn listen_failure_tests() {
 fn listener_error_tests() {
   unit.group("refused subscribes", [
     unit.it("a long channel name is ChannelTooLong", fn() {
-      // Act and assert
-      process_message.ChannelTooLong(too_long_channel)
+      // Act
+      let actual_value =
+        run_listener(first_driver_server.port, listen(
+          _,
+          too_long_channel,
+          new_subject(),
+        ))
+
+      // Assert
+      actual_value
       |> should
-      |> map_listener_error()
-      |> be_equal(error.ChannelTooLong(too_long_channel))
+      |> be_ok()
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(ChannelTooLong(too_long_channel))
       |> or_fail_with("Expected ChannelTooLong")
     }),
     unit.it("a subject with no process is SubscriberHasNoProcess", fn() {
-      // Act and assert
-      process_message.SubscriberHasNoProcess
+      // Act
+      let actual_value =
+        run_listener(first_driver_server.port, listen(
+          _,
+          "jobs",
+          named_subject(new_name("missing")),
+        ))
+
+      // Assert
+      actual_value
       |> should
-      |> map_listener_error()
-      |> be_equal(error.SubscriberHasNoProcess)
+      |> be_ok()
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(SubscriberHasNoProcess)
       |> or_fail_with("Expected SubscriberHasNoProcess")
     }),
     unit.it("a failed LISTEN gives the reason of its failure", fn() {
-      // Act and assert
-      process_message.SubscribeFailed(process_message.ListenAnswerUnexpected)
+      // Act
+      let actual_value = with_proxy(answer_twice)
+
+      // Assert
+      actual_value
       |> should
-      |> map_listener_error()
-      |> be_equal(error.UnexpectedListenAnswer)
+      |> be_ok()
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(UnexpectedListenAnswer)
       |> or_fail_with("Expected UnexpectedListenAnswer")
     }),
     unit.it("a listener that is gone is ListenerStopped", fn() {
-      // Act and assert
-      process_message.ListenerProcessDown
+      // Act
+      let actual_value =
+        run_listener(first_driver_server.port, subscribe_after_stop)
+
+      // Assert
+      actual_value
       |> should
-      |> map_listener_error()
-      |> be_equal(error.ListenerStopped)
+      |> be_ok()
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(ListenerStopped)
       |> or_fail_with("Expected ListenerStopped")
     }),
   ])
@@ -501,40 +698,149 @@ fn listener_error_tests() {
 fn listener_start_error_tests() {
   unit.group("listener start errors", [
     unit.it("a failed connect is ConnectFailed", fn() {
-      // Act and assert
-      listener.ConnectFailed(connection_event.SetupTimedOut)
+      // Act
+      let actual_value = {
+        use endpoint <- try(start_silent_server())
+        Ok(config(endpoint) |> set_setup_timeout(150) |> start_listener)
+      }
+
+      // Assert
+      actual_value
       |> should
-      |> map_listener_start_error("db", 5432)
-      |> be_equal(error.ConnectFailed(error.SetupTimedOut))
+      |> be_ok()
+      |> be_error()
+      |> have_cause()
+      |> have_reason()
+      |> be_equal(ConnectFailed(SetupTimedOut))
       |> or_fail_with("Expected ConnectFailed(SetupTimedOut)")
     }),
     unit.it("a start that timed out is ListenerStartTimedOut", fn() {
-      // Act and assert
-      listener.ListenerNotStarted(actor.InitTimeout)
+      // Act
+      let actual_value = read_listener_timeout()
+      // Assert
+      actual_value
       |> should
-      |> map_listener_start_error("db", 5432)
-      |> be_equal(error.ListenerStartFailed(error.ListenerStartTimedOut))
+      |> be_ok
+      |> be_equal(ListenerStartFailed(ListenerStartTimedOut))
       |> or_fail_with("Expected ListenerStartTimedOut")
     }),
     unit.it("a refused start is ListenerInitFailed", fn() {
-      // Act and assert
-      listener.ListenerNotStarted(actor.InitFailed("no connection"))
+      // Act
+      let actual_value = read_listener_init_failure()
+      // Assert
+      actual_value
       |> should
-      |> map_listener_start_error("db", 5432)
+      |> be_ok
       |> be_equal(
-        error.ListenerStartFailed(error.ListenerInitFailed("no connection")),
+        ListenerStartFailed(ListenerInitFailed("the session did not start")),
       )
       |> or_fail_with("Expected ListenerInitFailed")
     }),
     unit.it("an exit during the start is ListenerProcessExited", fn() {
-      // Act and assert
-      listener.ListenerNotStarted(actor.InitExited(process.Killed))
+      // Act
+      let actual_value = read_start_exit()
+
+      // Assert
+      actual_value
       |> should
-      |> map_listener_start_error("db", 5432)
-      |> be_equal(
-        error.ListenerStartFailed(error.ListenerProcessExited("killed")),
-      )
+      |> be_ok
+      |> be_error
+      |> have_cause
+      |> have_reason
+      |> be_equal(ListenerStartFailed(ListenerProcessExited("killed")))
       |> or_fail_with("Expected ListenerProcessExited(killed)")
     }),
   ])
+}
+
+fn run_listener(endpoint, work) {
+  let settings =
+    config(endpoint)
+    |> set_query_timeout(TimeoutAfter(250))
+    |> set_cancel_timeout(500)
+    |> set_reconnect_delays(
+      first_delay_milliseconds: 10,
+      longest_delay_milliseconds: 50,
+    )
+  use handle <- try(start_listener(settings) |> map_error(format_error))
+  let outcome = work(handle)
+  stop_listener(handle)
+  Ok(outcome)
+}
+
+fn subscribe_after_stop(handle) {
+  stop_listener(handle)
+  listen(handle, "jobs", new_subject())
+}
+
+fn unsubscribe_after_stop(handle) {
+  use subscription <- try(listen(handle, "jobs", new_subject()))
+  stop_listener(handle)
+  unlisten(handle, subscription)
+}
+
+fn with_proxy(work) {
+  use #(endpoint, proxy) <- try(start_proxy(first_driver_server.port))
+  let answer = run_listener(endpoint, work(proxy, _))
+  stop_proxy(proxy)
+  answer
+}
+
+fn read_notification(proxy, handle) {
+  let messages = new_subject()
+  use _sub <- try(listen(handle, "jobs", messages) |> map_error(format_error))
+  let body = <<42:32, "jobs":utf8, 0, "hello":utf8, 0>>
+  inject(proxy, <<"A", { byte_size(body) + 4 }:32, body:bits>>)
+  receive_messages(messages, count: 1, within: 2000)
+}
+
+fn observe_changes(action) {
+  use #(endpoint, gate) <- try(start_gate(first_driver_server.port))
+  let answer = run_listener(endpoint, read_changes(gate, action, _))
+  stop_gate(gate)
+  result.flatten(answer)
+}
+
+fn read_changes(gate, action, handle) {
+  let messages = new_subject()
+  use _sub <- try(listen(handle, "jobs", messages) |> map_error(format_error))
+  action(gate)
+  receive_messages(messages, count: 2, within: 3000)
+}
+
+fn reopen(gate) {
+  break_gate(gate)
+  wait_refused(gate)
+  open_gate(gate)
+}
+
+fn shutdown_report() {
+  let body = <<
+    "SERROR":utf8,
+    0,
+    "VERROR":utf8,
+    0,
+    "C57P01":utf8,
+    0,
+    "Mterminating connection due to administrator command":utf8,
+    0,
+    0,
+  >>
+  <<"E", { byte_size(body) + 4 }:32, body:bits, "Z", 5:32, "I">>
+}
+
+fn reject_listen(proxy, handle) {
+  answer_next_request(proxy, shutdown_report())
+  listen(handle, "jobs", new_subject())
+}
+
+fn answer_twice(proxy, handle) {
+  answer_next_request(proxy, <<
+    "C",
+    11:32,
+    "LISTEN":utf8,
+    0,
+    shutdown_report():bits,
+  >>)
+  listen(handle, "jobs", new_subject())
 }

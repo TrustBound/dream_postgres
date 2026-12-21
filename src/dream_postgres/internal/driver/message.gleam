@@ -2,7 +2,7 @@
 //// and 3.2, as Gleam values.
 ////
 //// `driver/encode` writes a `FrontendMessage` as bytes, and `driver/decode`
-//// reads bytes as a `BackendMessage`. Neither touches a socket. The names
+//// reads bytes as a `BackendEvent`. Neither touches a socket. The names
 //// of the messages are the names of the PostgreSQL documentation, chapter
 //// "Frontend/Backend Protocol", section "Message Formats", so each one can
 //// be found there.
@@ -23,14 +23,6 @@ import dream_postgres/raw.{
 import gleam/list
 import gleam/option.{type Option}
 
-/// The protocol version that a StartupMessage asks for.
-pub type ProtocolVersion {
-  /// Version 3.0, which every supported PostgreSQL speaks.
-  Protocol30
-  /// Version 3.2, from PostgreSQL 18: cancel keys of up to 256 bytes.
-  Protocol32
-}
-
 /// A prepared statement or a portal, by name. The empty name is the unnamed
 /// one.
 pub type Target {
@@ -49,51 +41,22 @@ pub type Format {
 /// A message that the client sends to the server. The SQL of a Parse or a
 /// Query is a `text` of the session: a `String` for `utf8_text`.
 pub type FrontendMessage(text) {
-  /// Asks the server for TLS before the StartupMessage.
-  SslRequest
-  /// Asks the server for GSSAPI encryption before the StartupMessage.
-  GssEncryptionRequest
-  /// Asks the server, on a new connection, to cancel the query of another
-  /// one. The secret key has 4 bytes in protocol 3.0, and 4 to 256 bytes
-  /// in protocol 3.2.
-  CancelRequest(process_id: Int, secret_key: BitArray)
-  /// A GSSAPI or SSPI message.
-  GssResponse(data: BitArray)
-  /// Prepares a statement: its name, its SQL, and the type OIDs of the
-  /// first parameters (0 leaves a type for the server to choose).
-  Parse(statement: String, query: text, parameter_type_ids: List(Int))
+  /// Prepare a statement whose parameter types PostgreSQL will infer.
+  Parse(statement: String, query: text)
   /// Binds the parameters of a prepared statement to a portal, and gives
   /// the format of each result column. A cell's own form gives the format
   /// of each parameter.
-  Bind(
-    portal: String,
-    statement: String,
-    parameters: List(Cell),
-    result_formats: List(Format),
-  )
+  Bind(statement: String, parameters: List(Cell), result_formats: List(Format))
   /// Asks for the description of a prepared statement or a portal.
   Describe(target: Target)
-  /// Runs a portal. A row limit of 0 means no limit.
-  Execute(portal: String, row_limit: Int)
+  /// Run the unnamed portal through completion.
+  Execute
   /// Ends an extended query: the server answers each message before it.
   Sync
-  /// Asks the server to send what it has, without ending the query.
-  Flush
-  /// Closes a prepared statement or a portal.
-  Close(target: Target)
+  /// Evict one named statement from the cache.
+  Close(statement: String)
   /// Runs SQL with the simple query protocol.
   Query(query: text)
-  /// Calls a function by its OID, with the format of each argument from
-  /// its cell and the format of the result.
-  FunctionCall(function_id: Int, arguments: List(Cell), result_format: Format)
-  /// Part of the data of a `COPY ... FROM STDIN`.
-  CopyData(data: BitArray)
-  /// The end of the data of a `COPY ... FROM STDIN`.
-  CopyDone
-  /// Stops a `COPY ... FROM STDIN` with an error message.
-  CopyFail(message: String)
-  /// Ends the connection.
-  Terminate
 }
 
 /// One result column of a RowDescription: the description that the client
@@ -159,43 +122,6 @@ pub type ServerReport(text) {
   )
 }
 
-/// The report with each text of the session made a `String` by
-/// `read_text`.
-pub fn report_with_string_texts(
-  report: ServerReport(text),
-  read_text: fn(text) -> String,
-) -> ServerReport(String) {
-  let read_optional = option.map(_, read_text)
-  ServerReport(
-    severity: report.severity,
-    localized_severity: read_text(report.localized_severity),
-    code: report.code,
-    message: read_text(report.message),
-    detail: read_optional(report.detail),
-    hint: read_optional(report.hint),
-    position: report.position,
-    internal_position: report.internal_position,
-    internal_query: read_optional(report.internal_query),
-    context: read_optional(report.context),
-    schema: read_optional(report.schema),
-    table: read_optional(report.table),
-    column: read_optional(report.column),
-    data_type: read_optional(report.data_type),
-    constraint: read_optional(report.constraint),
-    file: read_optional(report.file),
-    line: report.line,
-    routine: read_optional(report.routine),
-    other_fields: list.map(report.other_fields, read_field(_, read_text)),
-  )
-}
-
-fn read_field(
-  field: #(Int, text),
-  read_text: fn(text) -> String,
-) -> #(Int, String) {
-  #(field.0, read_text(field.1))
-}
-
 /// The state of the connection's transaction, after each command.
 pub type TransactionStatus {
   /// Not in a transaction.
@@ -204,6 +130,15 @@ pub type TransactionStatus {
   InTransaction
   /// In a transaction that failed. Only a rollback can end it.
   InFailedTransaction
+}
+
+/// Every phase accepts a notice. Only a reply can violate the protocol.
+/// Keep the distinction until delivery, including during login and COPY.
+pub type BackendEvent(text) {
+  /// A notice, with every field the server sent.
+  NoticeResponse(report: ServerReport(text))
+  /// A message whose validity depends on the current phase.
+  Reply(message: BackendMessage(text))
 }
 
 /// A message that the server sends to the client. The names, messages and
@@ -273,8 +208,6 @@ pub type BackendMessage(text) {
   )
   /// The statement or portal returns no rows.
   NoData
-  /// A notice, with every field the server sent.
-  NoticeResponse(report: ServerReport(text))
   /// A `NOTIFY` on a channel that this connection listens to.
   NotificationResponse(process_id: Int, channel: text, payload: text)
   /// The parameters of a prepared statement.
@@ -291,9 +224,9 @@ pub type BackendMessage(text) {
   RowDescription(columns: List(ResultColumn(text)))
 }
 
-/// The answer to an SslRequest or a GssEncryptionRequest.
+/// The answer to an SslRequest.
 pub type EncryptionAnswer {
-  /// `S` to an SslRequest, `G` to a GssEncryptionRequest: the server starts
+  /// `S` to an SslRequest: the server starts
   /// the encryption. Bytes after this answer came before the encryption,
   /// so a client must close the connection when there are any.
   EncryptionAccepted
@@ -349,16 +282,38 @@ pub type ProtocolError {
   InvalidReportNumber(type_byte: Int, field_code: Int, value: String)
 }
 
-/// Why a frontend message cannot be written.
-pub type EncodeError {
-  /// A string field holds a zero byte, which would end it early.
-  ZeroByteInString(field: String)
-  /// A list has more items than a 16-bit count can give (65535).
-  TooManyItems(field: String, count: Int)
-  /// A number is outside the range of its field in the message.
-  NumberOutOfRange(field: String, value: Int)
-  /// A cancel secret key shorter than 4 or longer than 256 bytes.
-  SecretKeyLengthOutOfRange(length: Int)
-  /// A value or a message is longer than a 32-bit length can give.
-  MessageTooLong(length: Int)
+/// The report with each text of the session made a `String` by
+/// `read_text`.
+pub fn get_report_with_string_texts(
+  report: ServerReport(text),
+  read_text: fn(text) -> String,
+) -> ServerReport(String) {
+  ServerReport(
+    severity: report.severity,
+    localized_severity: read_text(report.localized_severity),
+    code: report.code,
+    message: read_text(report.message),
+    detail: option.map(report.detail, read_text),
+    hint: option.map(report.hint, read_text),
+    position: report.position,
+    internal_position: report.internal_position,
+    internal_query: option.map(report.internal_query, read_text),
+    context: option.map(report.context, read_text),
+    schema: option.map(report.schema, read_text),
+    table: option.map(report.table, read_text),
+    column: option.map(report.column, read_text),
+    data_type: option.map(report.data_type, read_text),
+    constraint: option.map(report.constraint, read_text),
+    file: option.map(report.file, read_text),
+    line: report.line,
+    routine: option.map(report.routine, read_text),
+    other_fields: list.map(report.other_fields, parse_field(_, read_text)),
+  )
+}
+
+fn parse_field(
+  field: #(Int, text),
+  read_text: fn(text) -> String,
+) -> #(Int, String) {
+  #(field.0, read_text(field.1))
 }

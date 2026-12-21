@@ -15,7 +15,8 @@ import dream_postgres/error.{
   UnexpectedNull, ValueOutOfRange,
 }
 import dream_postgres/internal/codec/codec_type.{
-  type Codec, type Origin, type ReadIssue, NamedPart, NotSameType,
+  type Codec, type Origin, type ReadIssue, NamedPart, NotSameType, decode,
+  placeholder,
 }
 import dream_postgres/internal/codec/value_reading.{
   type DecodeIssue, type TypeLookup, Malformed, NullValue, OutOfRange,
@@ -26,12 +27,15 @@ import dream_postgres/internal/driver/message.{
 import dream_postgres/raw.{
   type Cell, type ColumnDescription, type TypeDescription,
 }
-import gleam/dict
+import gleam/dict.{from_list, get}
 import gleam/dynamic.{type Dynamic}
-import gleam/int
-import gleam/list
-import gleam/result
-import gleam/set.{type Set}
+import gleam/int.{to_string}
+import gleam/list.{
+  all, drop, filter, filter_map, find, first, index_map, length, reverse,
+  try_map, zip,
+}
+import gleam/result.{map_error, replace_error, try, unwrap}
+import gleam/set.{type Set, contains, insert, new}
 
 /// Reads a row into a value of type `a`.
 pub opaque type Row(a) {
@@ -51,64 +55,6 @@ type Selector {
   Next
   At(position: Int)
   Named(name: String)
-}
-
-/// Reads the next column with the codec, then goes on with its value.
-pub fn column(codec: Codec(a), next: fn(a) -> Row(b)) -> Row(b) {
-  reading(Next, codec, next)
-}
-
-/// Reads the column at `position`, which counts from 1.
-pub fn column_at(
-  position: Int,
-  codec: Codec(a),
-  next: fn(a) -> Row(b),
-) -> Row(b) {
-  reading(At(position), codec, next)
-}
-
-/// Reads the column named `name`.
-pub fn column_named(
-  name: String,
-  codec: Codec(a),
-  next: fn(a) -> Row(b),
-) -> Row(b) {
-  reading(Named(name), codec, next)
-}
-
-/// Gives the value of the row.
-pub fn row(value: a) -> Row(a) {
-  Finished(value)
-}
-
-/// Reads a row of one column with the codec.
-pub fn single(codec: Codec(a)) -> Row(a) {
-  use value <- column(codec)
-  row(value)
-}
-
-fn reading(
-  selector: Selector,
-  codec: Codec(a),
-  next: fn(a) -> Row(b),
-) -> Row(b) {
-  Reading(
-    selector:,
-    codec_name: codec_type.name(codec),
-    format: codec_type.format(codec),
-    accepts: fn(description, lookup) {
-      codec_type.accepts(codec, description, lookup)
-    },
-    read: fn(value, description, lookup) {
-      codec_type.decode(codec, value, description, lookup)
-      |> result.map(next)
-    },
-    read_part: fn(content, origin) {
-      codec_type.read(codec, content, origin)
-      |> result.map(next)
-    },
-    skip: fn() { next(codec_type.placeholder(codec)) },
-  )
 }
 
 // --- The check -------------------------------------------------------------------
@@ -155,23 +101,57 @@ type Step {
   )
 }
 
+/// Reads the next column with the codec, then goes on with its value.
+pub fn column(codec: Codec(a), next: fn(a) -> Row(b)) -> Row(b) {
+  reading(Next, codec, next)
+}
+
+/// Reads the column at `position`, which counts from 1.
+pub fn get_column_at(
+  position: Int,
+  codec: Codec(a),
+  next: fn(a) -> Row(b),
+) -> Row(b) {
+  reading(At(position), codec, next)
+}
+
+/// Reads the column named `name`.
+pub fn get_column_named(
+  name: String,
+  codec: Codec(a),
+  next: fn(a) -> Row(b),
+) -> Row(b) {
+  reading(Named(name), codec, next)
+}
+
+/// Gives the value of the row.
+pub fn row(value: a) -> Row(a) {
+  Finished(value)
+}
+
+/// Reads a row of one column with the codec.
+pub fn single(codec: Codec(a)) -> Row(a) {
+  use value <- column(codec)
+  row(value)
+}
+
 /// The formats in which the server must send the columns: the codec's
 /// format for each column the reader reads, and text for the others.
-pub fn result_formats(checked: CheckedRow(a)) -> List(Format) {
+pub fn get_result_formats(checked: CheckedRow(a)) -> List(Format) {
   checked.formats
 }
 
 /// Whether every codec the reader reads with uses the binary format, as
 /// the fields of a composite value in binary need.
-pub fn reads_only_binary(checked: CheckedRow(a)) -> Bool {
-  list.all(checked.reads, fn(read) { read.format == BinaryFormat })
+pub fn is_binary_only(checked: CheckedRow(a)) -> Bool {
+  all(checked.reads, is_binary_read)
 }
 
 /// Checks that every codec the reader reads with uses the binary format,
 /// as a binary COPY needs. The first codec in the text format gives
 /// `CopyNeedsBinaryCodec` with its column.
 pub fn require_binary_reads(checked: CheckedRow(a)) -> Result(Nil, Reason) {
-  case list.find(checked.reads, fn(read) { read.format == TextFormat }) {
+  case find(checked.reads, is_text_read) {
     Error(Nil) -> Ok(Nil)
     Ok(read) ->
       Error(CopyNeedsBinaryCodec(
@@ -190,54 +170,111 @@ pub fn check(
   columns: List(DescribedColumn),
   lookup: TypeLookup,
 ) -> Result(CheckedRow(a), Reason) {
-  let steps = steps_of(reader, [])
-  let column_count = list.length(columns)
-  let numbered = list.index_map(columns, fn(column, index) { #(index, column) })
-  use found <- result.try(
-    case list.all(steps, fn(step) { step.selector == Next }) {
-      True -> in_order(steps, numbered, column_count)
-      False -> by_selector(steps, numbered, column_count, [], set.new())
-    },
-  )
-  use reads <- result.try(
-    list.try_map(found, fn(pair) { checked_read(pair, lookup) }),
-  )
+  let steps = get_steps_of(reader, [])
+  let column_count = length(columns)
+  let numbered = index_map(columns, get_numbered_column)
+  use found <- try(case all(steps, is_next_column) {
+    True -> sort_by_position(steps, numbered, column_count)
+    False -> get_by_selector(steps, numbered, column_count, [], new())
+  })
+  use reads <- try(try_map(found, fn(pair) { get_checked_read(pair, lookup) }))
   let read_formats =
     found
-    |> list.map(fn(pair) { #(pair.1.0, { pair.0 }.format) })
-    |> dict.from_list
-  let formats =
-    list.map(numbered, fn(numbered_column) {
-      dict.get(read_formats, numbered_column.0)
-      |> result.unwrap(TextFormat)
-    })
+    |> list.map(get_read_format)
+    |> from_list
+  let formats = list.map(numbered, get_column_format(_, read_formats))
   Ok(CheckedRow(reader:, reads:, column_count:, formats:))
 }
 
-fn steps_of(reader: Row(a), steps: List(Step)) -> List(Step) {
+// --- The read of the parts of a composite value -------------------------------
+
+/// Reads a value from the parts of a composite value, as `read_parameter`
+/// reads a composite parameter: `column` reads the next part, and
+/// `column_at` reads the part at its position. The reader must read every
+/// part.
+pub fn parse_parts(
+  reader: Row(a),
+  parts: List(#(Dynamic, Origin)),
+) -> Result(a, ReadIssue) {
+  parse_part_steps(reader, parts, length(parts), 0, 0)
+}
+
+// --- The read of a row --------------------------------------------------------------
+
+/// Reads a row: its cells, one for each column of the result.
+pub fn read(
+  checked: CheckedRow(a),
+  cells: List(Cell),
+  lookup: TypeLookup,
+) -> Result(a, Reason) {
+  let cell_count = length(cells)
+  case cell_count == checked.column_count {
+    False ->
+      Error(ProtocolViolation(
+        "a row has "
+        <> to_string(cell_count)
+        <> " values, and the result has "
+        <> to_string(checked.column_count)
+        <> " columns",
+      ))
+    True -> {
+      let by_position =
+        cells
+        |> index_map(get_numbered_value)
+        |> from_list
+      // Each planned position is less than the number of cells, so each
+      // read finds its cell.
+      let reads_with_cells =
+        filter_map(checked.reads, get_planned_value(_, by_position))
+      parse_steps(checked.reader, reads_with_cells, lookup, 1)
+    }
+  }
+}
+
+fn reading(
+  selector: Selector,
+  codec: Codec(a),
+  next: fn(a) -> Row(b),
+) -> Row(b) {
+  Reading(
+    selector:,
+    codec_name: codec_type.name(codec),
+    format: codec_type.format(codec),
+    accepts: fn(description, lookup) {
+      codec_type.accepts(codec, description, lookup)
+    },
+    read: fn(value, description, lookup) {
+      deserialize_step(value, description, lookup, codec, next)
+    },
+    read_part: fn(content, origin) { read_step(content, origin, codec, next) },
+    skip: fn() { get_next_placeholder(next, codec) },
+  )
+}
+
+fn get_steps_of(reader: Row(a), steps: List(Step)) -> List(Step) {
   case reader {
-    Finished(..) -> list.reverse(steps)
+    Finished(..) -> reverse(steps)
     Reading(selector:, codec_name:, format:, accepts:, skip:, ..) ->
-      steps_of(skip(), [
+      get_steps_of(skip(), [
         Step(selector:, codec_name:, format:, accepts:),
         ..steps
       ])
   }
 }
 
-fn in_order(
+fn sort_by_position(
   steps: List(Step),
   numbered: List(#(Int, DescribedColumn)),
   column_count: Int,
 ) -> Result(List(#(Step, #(Int, DescribedColumn))), Reason) {
-  let expected = list.length(steps)
+  let expected = length(steps)
   case expected == column_count {
-    True -> Ok(list.zip(steps, numbered))
+    True -> Ok(zip(steps, numbered))
     False -> Error(ColumnCountMismatch(expected:, got: column_count))
   }
 }
 
-fn by_selector(
+fn get_by_selector(
   steps: List(Step),
   numbered: List(#(Int, DescribedColumn)),
   column_count: Int,
@@ -245,69 +282,69 @@ fn by_selector(
   seen: Set(Int),
 ) -> Result(List(#(Step, #(Int, DescribedColumn))), Reason) {
   case steps {
-    [] -> Ok(list.reverse(found))
+    [] -> Ok(reverse(found))
     [step, ..rest] -> {
-      use match <- result.try(column_of(step.selector, numbered, column_count))
+      use match <- try(get_column_of(step.selector, numbered, column_count))
       let #(index, described) = match
-      use Nil <- result.try(unseen_column(seen, index, described))
-      by_selector(
+      use Nil <- try(get_unseen_column(seen, index, described))
+      get_by_selector(
         rest,
         numbered,
         column_count,
         [#(step, match), ..found],
-        set.insert(seen, index),
+        insert(seen, index),
       )
     }
   }
 }
 
-fn unseen_column(
+fn get_unseen_column(
   seen: Set(Int),
   index: Int,
   described: DescribedColumn,
 ) -> Result(Nil, Reason) {
-  case set.contains(seen, index) {
+  case contains(seen, index) {
     True ->
       Error(ColumnReadTwice(position: index + 1, name: described.column.name))
     False -> Ok(Nil)
   }
 }
 
-fn column_of(
+fn get_column_of(
   selector: Selector,
   numbered: List(#(Int, DescribedColumn)),
   column_count: Int,
 ) -> Result(#(Int, DescribedColumn), Reason) {
   case selector {
     Next -> Error(MixedColumnReaders)
-    At(position:) -> column_at_position(numbered, position, column_count)
-    Named(name:) -> column_of_name(numbered, name)
+    At(position:) -> get_column_at_position(numbered, position, column_count)
+    Named(name:) -> format_column_of_name(numbered, name)
   }
 }
 
-fn column_at_position(
+fn get_column_at_position(
   numbered: List(#(Int, DescribedColumn)),
   position: Int,
   column_count: Int,
 ) -> Result(#(Int, DescribedColumn), Reason) {
-  case list.filter(numbered, fn(pair) { pair.0 == position - 1 }) {
+  case filter(numbered, has_position(_, position)) {
     [match, ..] -> Ok(match)
     [] -> Error(NoColumnAtPosition(position:, columns: column_count))
   }
 }
 
-fn column_of_name(
+fn format_column_of_name(
   numbered: List(#(Int, DescribedColumn)),
   name: String,
 ) -> Result(#(Int, DescribedColumn), Reason) {
-  case list.filter(numbered, fn(pair) { { pair.1 }.column.name == name }) {
+  case filter(numbered, has_name(_, name)) {
     [] -> Error(NoColumnNamed(name:))
     [match] -> Ok(match)
-    matches -> Error(AmbiguousColumnName(name:, count: list.length(matches)))
+    matches -> Error(AmbiguousColumnName(name:, count: length(matches)))
   }
 }
 
-fn checked_read(
+fn get_checked_read(
   pair: #(Step, #(Int, DescribedColumn)),
   lookup: TypeLookup,
 ) -> Result(PlannedRead, Reason) {
@@ -331,20 +368,7 @@ fn checked_read(
   }
 }
 
-// --- The read of the parts of a composite value -------------------------------
-
-/// Reads a value from the parts of a composite value, as `read_parameter`
-/// reads a composite parameter: `column` reads the next part, and
-/// `column_at` reads the part at its position. The reader must read every
-/// part.
-pub fn read_parts(
-  reader: Row(a),
-  parts: List(#(Dynamic, Origin)),
-) -> Result(a, ReadIssue) {
-  read_part_steps(reader, parts, list.length(parts), 0, 0)
-}
-
-fn read_part_steps(
+fn parse_part_steps(
   reader: Row(a),
   parts: List(#(Dynamic, Origin)),
   part_count: Int,
@@ -354,16 +378,15 @@ fn read_part_steps(
   case reader {
     Finished(value:) if read_count == part_count -> Ok(value)
     Finished(..) -> Error(NotSameType)
-    Reading(selector:, read_part:, ..) -> {
-      use index <- result.try(part_index(selector, next_index))
-      use #(content, origin) <- result.try(part_at(parts, index))
-      use next <- result.try(read_part(content, origin))
-      read_part_steps(next, parts, part_count, index + 1, read_count + 1)
-    }
+    Reading(selector:, read_part:, ..) ->
+      parse_part(selector, next_index, parts, read_part, part_count, read_count)
   }
 }
 
-fn part_index(selector: Selector, next_index: Int) -> Result(Int, ReadIssue) {
+fn get_part_index(
+  selector: Selector,
+  next_index: Int,
+) -> Result(Int, ReadIssue) {
   case selector {
     Next -> Ok(next_index)
     At(position:) -> Ok(position - 1)
@@ -371,7 +394,7 @@ fn part_index(selector: Selector, next_index: Int) -> Result(Int, ReadIssue) {
   }
 }
 
-fn part_at(
+fn get_part_at(
   parts: List(#(Dynamic, Origin)),
   index: Int,
 ) -> Result(#(Dynamic, Origin), ReadIssue) {
@@ -379,48 +402,13 @@ fn part_at(
     True -> Error(NotSameType)
     False ->
       parts
-      |> list.drop(index)
-      |> list.first
-      |> result.replace_error(NotSameType)
+      |> drop(index)
+      |> first
+      |> replace_error(NotSameType)
   }
 }
 
-// --- The read of a row --------------------------------------------------------------
-
-/// Reads a row: its cells, one for each column of the result.
-pub fn read(
-  checked: CheckedRow(a),
-  cells: List(Cell),
-  lookup: TypeLookup,
-) -> Result(a, Reason) {
-  let cell_count = list.length(cells)
-  case cell_count == checked.column_count {
-    False ->
-      Error(ProtocolViolation(
-        "a row has "
-        <> int.to_string(cell_count)
-        <> " values, and the result has "
-        <> int.to_string(checked.column_count)
-        <> " columns",
-      ))
-    True -> {
-      let by_position =
-        cells
-        |> list.index_map(fn(value, index) { #(index, value) })
-        |> dict.from_list
-      // Each planned position is less than the number of cells, so each
-      // read finds its cell.
-      let reads_with_cells =
-        list.filter_map(checked.reads, fn(planned) {
-          dict.get(by_position, planned.position)
-          |> result.map(fn(value) { #(planned, value) })
-        })
-      read_steps(checked.reader, reads_with_cells, lookup, 1)
-    }
-  }
-}
-
-fn read_steps(
+fn parse_steps(
   reader: Row(a),
   reads: List(#(PlannedRead, Cell)),
   lookup: TypeLookup,
@@ -430,20 +418,107 @@ fn read_steps(
     Finished(value:), [] -> Ok(value)
     Reading(selector:, codec_name:, read:, ..), [#(planned, value), ..rest]
       if selector == planned.selector && codec_name == planned.codec_name
-    -> {
-      use next <- result.try(
-        read(value, planned.column.type_description, lookup)
-        |> result.map_error(fn(issue) { decode_reason(issue, planned) }),
-      )
-      read_steps(next, rest, lookup, count + 1)
-    }
+    -> parse_column(read, value, planned, lookup, rest, count)
     _, _ -> Error(ReaderDependsOnValue(read: count))
   }
 }
 
-fn decode_reason(issue: DecodeIssue, planned: PlannedRead) -> Reason {
+fn deserialize_reason(issue: DecodeIssue, planned: PlannedRead) -> Reason {
   let position = planned.position + 1
   let name = planned.column.column.name
+  create_decode_reason(issue, position, name)
+}
+
+fn is_binary_read(read: PlannedRead) -> Bool {
+  read.format == BinaryFormat
+}
+
+fn is_text_read(read: PlannedRead) -> Bool {
+  read.format == TextFormat
+}
+
+fn get_numbered_column(column, index) {
+  #(index, column)
+}
+
+fn is_next_column(step: Step) -> Bool {
+  step.selector == Next
+}
+
+fn get_read_format(pair: #(Step, #(Int, DescribedColumn))) {
+  #(pair.1.0, { pair.0 }.format)
+}
+
+fn get_column_format(numbered_column: #(Int, DescribedColumn), read_formats) {
+  get(read_formats, numbered_column.0)
+  |> unwrap(TextFormat)
+}
+
+fn get_numbered_value(value, index) {
+  #(index, value)
+}
+
+fn get_value_pair(value, planned) {
+  #(planned, value)
+}
+
+fn get_planned_value(planned: PlannedRead, by_position) {
+  get(by_position, planned.position)
+  |> result.map(get_value_pair(_, planned))
+}
+
+fn deserialize_step(value, description, lookup, codec, next) {
+  decode(codec, value, description, lookup)
+  |> result.map(next)
+}
+
+fn read_step(content, origin, codec, next) {
+  codec_type.read(codec, content, origin)
+  |> result.map(next)
+}
+
+fn get_next_placeholder(next, codec) {
+  next(placeholder(codec))
+}
+
+fn has_position(pair: #(Int, DescribedColumn), position) -> Bool {
+  pair.0 == position - 1
+}
+
+fn has_name(pair: #(Int, DescribedColumn), name) -> Bool {
+  { pair.1 }.column.name == name
+}
+
+fn parse_part(
+  selector: Selector,
+  next_index: Int,
+  parts: List(#(Dynamic, Origin)),
+  read_part: fn(Dynamic, Origin) -> Result(Row(a), ReadIssue),
+  part_count: Int,
+  read_count: Int,
+) {
+  use index <- try(get_part_index(selector, next_index))
+  use #(content, origin) <- try(get_part_at(parts, index))
+  use next <- try(read_part(content, origin))
+  parse_part_steps(next, parts, part_count, index + 1, read_count + 1)
+}
+
+fn parse_column(
+  read,
+  value: Cell,
+  planned: PlannedRead,
+  lookup: fn(Int) -> Result(TypeDescription, Nil),
+  rest: List(#(PlannedRead, Cell)),
+  count: Int,
+) {
+  use next <- try(
+    read(value, planned.column.type_description, lookup)
+    |> map_error(fn(issue) { deserialize_reason(issue, planned) }),
+  )
+  parse_steps(next, rest, lookup, count + 1)
+}
+
+fn create_decode_reason(issue: DecodeIssue, position, name) {
   case issue {
     NullValue -> UnexpectedNull(position:, name:)
     OutOfRange(value:) -> ValueOutOfRange(position:, name:, value:)

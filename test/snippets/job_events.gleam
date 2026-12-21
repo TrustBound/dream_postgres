@@ -1,10 +1,13 @@
 import dream_errors.{type Error}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/listener.{
-  type ListenMessage, type ListenerName, monitor_listener, named_listener,
+  type ListenMessage, type ListenerName, named_listener, start_listener_monitor,
 }
-import gleam/erlang/process.{type Down, type Selector, type Subject}
-import gleam/result
+import gleam/erlang/process.{
+  type Down, type Selector, type Subject, new_selector, select_map,
+  select_specific_monitor,
+}
+import gleam/result.{try}
 
 pub type JobEvent {
   JobMessage(message: ListenMessage)
@@ -18,9 +21,9 @@ pub fn job_events(
   notifications: ListenerName,
   jobs: Subject(ListenMessage),
 ) -> Result(Selector(JobEvent), Error(PostgresError)) {
-  use monitor <- result.try(monitor_listener(named_listener(notifications)))
-  process.new_selector()
-  |> process.select_map(jobs, JobMessage)
-  |> process.select_specific_monitor(monitor, ListenerEnded)
+  use monitor <- try(start_listener_monitor(named_listener(notifications)))
+  new_selector()
+  |> select_map(jobs, JobMessage)
+  |> select_specific_monitor(monitor, ListenerEnded)
   |> Ok
 }

@@ -1,5 +1,5 @@
 import dream_postgres/codec.{type Codec, custom}
-import gleam/string
+import gleam/string.{join, split}
 
 /// A path of the extension type `ltree`, such as `shop.books.poetry`.
 pub type CategoryPath {
@@ -17,9 +17,9 @@ pub fn category_path_codec() -> Codec(CategoryPath) {
 }
 
 fn category_path_to_text(path: CategoryPath) -> String {
-  string.join(path.labels, with: ".")
+  join(path.labels, with: ".")
 }
 
 fn category_path_from_text(text: String) -> Result(CategoryPath, String) {
-  Ok(CategoryPath(labels: string.split(text, on: ".")))
+  Ok(CategoryPath(labels: split(text, on: ".")))
 }

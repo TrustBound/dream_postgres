@@ -2,7 +2,7 @@
 //// protocol ends.
 
 import dream_postgres/internal/driver/connection/notices.{
-  after_step, plain_outcome, take_pending,
+  get_pending, handle_step, plain_outcome,
 }
 import dream_postgres/internal/driver/connection/outcome.{type Outcome}
 import dream_postgres/internal/driver/connection/process_message.{
@@ -24,10 +24,10 @@ import dream_postgres/internal/driver/query/step.{
   type Failure, type StatementResult, CopyNotSupported, ServerError,
 } as query_step
 import dream_postgres/internal/driver/transaction.{
-  type TransactionTracker, track, track_step,
+  type TransactionTracker, apply_step, track,
 }
 import dream_postgres/raw.{type StatementDescription}
-import gleam/option
+import gleam/option.{from_result}
 import gleam/result.{map_error}
 
 pub fn prepare_finisher(
@@ -36,7 +36,9 @@ pub fn prepare_finisher(
   query_step.Outcome(StatementDescription(text), ServerReport(text), text),
   text,
 ) {
-  fn(state, _socket, outcome) { finish_prepare(state, outcome, reply_to) }
+  fn(state, _socket, outcome) {
+    handle_prepare_answer(state, outcome, reply_to)
+  }
 }
 
 pub fn run_finisher(
@@ -46,7 +48,7 @@ pub fn run_finisher(
   text,
 ) {
   fn(state, _socket, outcome) {
-    finish_run(state, outcome, reply_to, run_failure)
+    handle_run_answer(state, outcome, reply_to, run_failure)
   }
 }
 
@@ -57,32 +59,17 @@ pub fn fixed_statement_run_finisher(
   text,
 ) {
   fn(state, _socket, outcome) {
-    finish_run(state, outcome, reply_to, fixed_statement_run_failure)
+    handle_run_answer(
+      state,
+      outcome,
+      reply_to,
+      create_fixed_statement_run_failure,
+    )
   }
 }
 
-fn finish_prepare(
-  state: State(text),
-  outcome: query_step.Outcome(
-    StatementDescription(text),
-    ServerReport(text),
-    text,
-  ),
-  reply_to: ReplyTo(Result(Prepared(text), PrepareError(text))),
-) -> State(text) {
-  let state = after_step(state, outcome.asynchronous_messages)
-  let tracker = track_prepare(state.tracker, outcome)
-  let warning_code = state.warning_code
-  let result =
-    outcome.result
-    |> result.map(Prepared(_, warning_code:))
-    |> map_error(PrepareRefused(_, outcome.status))
-  reply(reply_to, result)
-  State(..state, tracker:)
-}
-
 /// A prepare fails only with the server's error.
-pub fn track_prepare(
+pub fn handle_prepare(
   tracker: TransactionTracker(text),
   outcome: query_step.Outcome(
     StatementDescription(text),
@@ -93,40 +80,13 @@ pub fn track_prepare(
   track(
     tracker,
     outcome.status,
-    option.from_result(result_error(outcome.result)),
+    from_result(create_result_error(outcome.result)),
   )
-}
-
-fn result_error(result: Result(value, error)) -> Result(error, Nil) {
-  case result {
-    Ok(_value) -> Error(Nil)
-    Error(error) -> Ok(error)
-  }
-}
-
-fn finish_run(
-  state: State(text),
-  outcome: query_step.Outcome(StatementResult(text), Failure(text), text),
-  reply_to: ReplyTo(Result(Outcome(text), error)),
-  failing: fn(Failure(text), TransactionStatus) -> error,
-) -> State(text) {
-  let state = after_step(state, outcome.asynchronous_messages)
-  let tracker = track_step(state.tracker, outcome)
-  let #(state, result) = case outcome.result {
-    Ok(statement) -> {
-      let #(state, single) =
-        take_pending(state, plain_outcome(statement, outcome.status))
-      #(state, Ok(single))
-    }
-    Error(failure) -> #(state, Error(failing(failure, outcome.status)))
-  }
-  reply(reply_to, result)
-  State(..state, tracker:)
 }
 
 /// The server refused the prepare of a statement: a `prepare` or the first
 /// run of a statement.
-pub fn prepare_refused(
+pub fn handle_prepare_refusal(
   request: StatementRequest(text),
   report: ServerReport(text),
   status: TransactionStatus,
@@ -149,9 +109,56 @@ pub fn run_failure(
   }
 }
 
+fn handle_prepare_answer(
+  state: State(text),
+  outcome: query_step.Outcome(
+    StatementDescription(text),
+    ServerReport(text),
+    text,
+  ),
+  reply_to: ReplyTo(Result(Prepared(text), PrepareError(text))),
+) -> State(text) {
+  let state = handle_step(state, outcome.asynchronous_messages)
+  let tracker = handle_prepare(state.tracker, outcome)
+  let warning_code = state.warning_code
+  let result =
+    outcome.result
+    |> result.map(Prepared(_, warning_code:))
+    |> map_error(PrepareRefused(_, outcome.status))
+  reply(reply_to, result)
+  State(..state, tracker:)
+}
+
+fn create_result_error(result: Result(value, error)) -> Result(error, Nil) {
+  case result {
+    Ok(_value) -> Error(Nil)
+    Error(error) -> Ok(error)
+  }
+}
+
+fn handle_run_answer(
+  state: State(text),
+  outcome: query_step.Outcome(StatementResult(text), Failure(text), text),
+  reply_to: ReplyTo(Result(Outcome(text), error)),
+  failing: fn(Failure(text), TransactionStatus) -> error,
+) -> State(text) {
+  let state = handle_step(state, outcome.asynchronous_messages)
+  let tracker = apply_step(state.tracker, outcome)
+  let #(state, result) = case outcome.result {
+    Ok(statement) -> {
+      let #(state, single) =
+        get_pending(state, plain_outcome(statement, outcome.status))
+      #(state, Ok(single))
+    }
+    Error(failure) -> #(state, Error(failing(failure, outcome.status)))
+  }
+  reply(reply_to, result)
+  State(..state, tracker:)
+}
+
 /// A fixed statement is not a COPY, so a COPY answer breaks the
 /// protocol.
-fn fixed_statement_run_failure(
+fn create_fixed_statement_run_failure(
   failure: Failure(text),
   status: TransactionStatus,
 ) -> FixedStatementError(text) {

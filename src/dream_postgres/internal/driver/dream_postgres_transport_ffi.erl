@@ -1,15 +1,12 @@
 -module(dream_postgres_transport_ffi).
 -export([tcp_connect/4, tcp_send/2, tcp_receive/2, tcp_close/1,
          tls_connect/5, tls_send/2, tls_receive/2, tls_close/1,
-         peer_certificate/1, read_authority_file/1, reason_name/1, failure/1,
+         peer_certificate/1, read_authority_file/1,
          tcp_receive_next/1, tls_receive_next/1, socket_event/2,
          tcp_received_bytes/1, tls_received_bytes/1]).
 
-%% The socket calls of dream_postgres/internal/driver/transport. Each function does
-%% one OTP call and gives a Gleam result: {ok, Value} or {error, Reason},
-%% where Reason is a socket failure that transport.gleam turns into a typed
-%% error: {reason_atom, Atom}, {tls_alert, Alert}, or {other_reason, Text}
-%% (see failure/1).
+%% TCP reports a Posix code. TLS and active sockets can additionally
+%% report an alert. Neither path converts caller strings into atoms.
 
 %% Opens a TCP connection. show_econnreset gives a reset by the peer as
 %% econnreset, not as closed. A send that waits longer than SendTimeout
@@ -18,13 +15,13 @@ tcp_connect(Host, Port, Timeout, SendTimeout) ->
     Options = [binary, {active, false}, {packet, raw}, {nodelay, true},
                {keepalive, true}, {show_econnreset, true},
                {send_timeout, SendTimeout}, {send_timeout_close, true}],
-    failure_result(gen_tcp:connect(binary_to_list(Host), Port, Options, Timeout)).
+    tcp_result(gen_tcp:connect(binary_to_list(Host), Port, Options, Timeout)).
 
 tcp_send(Socket, Bytes) ->
-    failure_result(nil_result(gen_tcp:send(Socket, Bytes))).
+    tcp_result(nil_result(gen_tcp:send(Socket, Bytes))).
 
 tcp_receive(Socket, Timeout) ->
-    failure_result(gen_tcp:recv(Socket, 0, Timeout)).
+    tcp_result(gen_tcp:recv(Socket, 0, Timeout)).
 
 tcp_close(Socket) ->
     gen_tcp:close(Socket),
@@ -88,7 +85,7 @@ tls_result({ok, TlsSocket}, _Reference) ->
     {ok, TlsSocket};
 tls_result({error, Reason}, Reference) ->
     receive
-        {Reference, CheckReason} -> {error, {reason_atom, CheckReason}}
+        {Reference, CheckReason} -> {error, failure(CheckReason)}
     after 0 ->
         {error, failure(Reason)}
     end.
@@ -111,8 +108,27 @@ peer_certificate(Socket) ->
 %% ssl application gets the caller's list and never a file it reads later.
 read_authority_file(Path) ->
     case file:read_file(Path) of
-        {ok, Pem} -> {ok, [Der || {'Certificate', Der, not_encrypted} <- public_key:pem_decode(Pem)]};
-        {error, Reason} -> {error, Reason}
+        {ok, Pem} -> decode_authorities(Pem);
+        {error, Reason} -> {error, failure(Reason)}
+    end.
+
+%% A PEM label alone does not guarantee that the data is X.509. Never
+%% silently omit a broken entry from a caller's explicit trust store.
+%% Report the entry index without disclosing any bytes from the file.
+decode_authorities(Pem) ->
+    try public_key:pem_decode(Pem) of
+        Entries ->
+            Certificates = [Der || {'Certificate', Der, not_encrypted} <- Entries],
+            validate_authorities(Certificates, 1, [])
+    catch
+        error:_ -> {error, failure(invalid_pem)}
+    end.
+
+validate_authorities([], _, Acc) -> {ok, lists:reverse(Acc)};
+validate_authorities([Der | More], Index, Acc) ->
+    case dream_postgres_driver_ffi:certificate_hash_identifier(Der) of
+        {ok, _Identifier} -> validate_authorities(More, Index + 1, [Der | Acc]);
+        {error, nil} -> {error, failure({invalid_certificate, Index})}
     end.
 
 nil_result(ok) -> {ok, nil};
@@ -152,18 +168,22 @@ delivered(Socket, Tag, Bytes) ->
     after 0 -> Bytes
     end.
 
+tcp_result({ok, Value}) -> {ok, Value};
+tcp_result({error, Reason}) -> {error, os_reason(Reason)}.
+
 failure_result({ok, Value}) -> {ok, Value};
 failure_result({error, Reason}) -> {error, failure(Reason)}.
 
-%% The reason of a failed socket call as a Gleam SocketFailure. gen_tcp
-%% and inet give an atom, such as econnreset, closed or timeout. ssl also
-%% gives {tls_alert, {Alert, Description}} when the TLS layer sends or gets
-%% an alert, for example bad_record_mac for a record that no key of the
-%% session protects; its reason type is term() (ssl.erl, -type reason()).
-%% Any other shape keeps its printed form, so no reason is lost.
-failure(Reason) when is_atom(Reason) ->
-    {reason_atom, Reason};
 failure({tls_alert, {Alert, _Description}}) when is_atom(Alert) ->
-    {tls_alert, Alert};
+    {tls_alert, atom_to_binary(Alert)};
 failure(Reason) ->
-    {other_reason, unicode:characters_to_binary(io_lib:format("~0p", [Reason]))}.
+    {os_reason, os_reason(Reason)}.
+
+%% Keep the original OS atom or the exact printed value for a compound
+%% reason. The public Posix conversion also handles unknown atom names.
+os_reason(Reason) ->
+    case dream_postgres_posix_ffi:from_reason(Reason) of
+        {ok, Code} -> Code;
+        {error, {not_an_atom, Other}} ->
+            {unlisted, unicode:characters_to_binary(io_lib:format("~0p", [Other]))}
+    end.

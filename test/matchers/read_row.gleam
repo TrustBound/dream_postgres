@@ -2,12 +2,11 @@
 //// of a result, and reads a row with it.
 
 import dream_postgres/error.{type Reason}
-import dream_postgres/internal/row/reader.{type DescribedColumn}
 import dream_postgres/raw.{type Cell}
-import dream_postgres/row.{type Row, row_to_hidden}
+import dream_postgres/row.{type Row}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
-import fixtures/type_catalog
-import gleam/result
+import fixtures/codec_rows.{read_result}
+import fixtures/described_column.{type DescribedColumn}
 
 /// Check the reader against `columns` and read the row `cells` with it,
 /// with the types of the test catalog (`fixtures/type_catalog`). The chain
@@ -31,19 +30,6 @@ pub fn read_row(
 ) -> MatchResult(Result(a, Reason)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(row_reader) -> MatchOk(check_and_read(row_reader, columns, cells))
+    MatchOk(row_reader) -> MatchOk(read_result(row_reader, columns, cells))
   }
-}
-
-fn check_and_read(
-  row_reader: Row(a),
-  columns: List(DescribedColumn),
-  cells: List(Cell),
-) -> Result(a, Reason) {
-  use checked <- result.try(reader.check(
-    row_to_hidden(row_reader),
-    columns,
-    type_catalog.lookup,
-  ))
-  reader.read(checked, cells, type_catalog.lookup)
 }

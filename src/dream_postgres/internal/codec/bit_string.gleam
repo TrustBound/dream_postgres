@@ -4,43 +4,43 @@
 //// This module is internal to Dream Postgres.
 
 import dream_postgres/internal/codec/value_reading.{
-  type DecodeIssue, type TypeLookup, Malformed, binary_bytes, is_base,
-  wrong_size,
+  type DecodeIssue, type TypeLookup, Malformed, create_size_error, is_base,
+  serialize_binary_bytes,
 }
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
-import gleam/bit_array
-import gleam/result
+import gleam/bit_array.{bit_size}
+import gleam/result.{try}
 
-pub fn accepts_bit_string(
+pub fn is_bit_string_accepted(
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Bool {
   is_base(description, ["bit", "varbit"])
 }
 
-pub fn encode_bit_string(
+pub fn serialize_bit_string(
   value: BitArray,
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Cell, String) {
-  let length = bit_array.bit_size(value)
+  let length = bit_size(value)
   let padding = { 8 - length % 8 } % 8
   Ok(Binary(<<length:size(32), value:bits, 0:size(padding)>>))
 }
 
-pub fn decode_bit_string(
+pub fn deserialize_bit_string(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(BitArray, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(serialize_binary_bytes(value))
   case bytes {
-    <<length:size(32), rest:bits>> -> take_bit_string(rest, length)
-    _ -> Error(wrong_size(description, bytes))
+    <<length:size(32), rest:bits>> -> parse_bit_string(rest, length)
+    _ -> Error(create_size_error(description, bytes))
   }
 }
 
-fn take_bit_string(
+fn parse_bit_string(
   rest: BitArray,
   length: Int,
 ) -> Result(BitArray, DecodeIssue) {

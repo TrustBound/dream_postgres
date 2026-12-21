@@ -2,49 +2,73 @@
 //// pool, TLS, the statement cache, the interceptors, the secrets, a
 //// recorder, and the subjects for notices and pool events. Build one with
 //// `default_config` and the functions that set one field each, then give it
-//// to `pool.start_pool` or `pool.supervised_pool`.
+//// to `pool.start_pool` or `pool.create_pool_child`.
 
 import dream_errors.{type Error}
 import dream_postgres/codec.{type Codec}
-import dream_postgres/error.{type PostgresError, type Severity, InvalidConfig}
+import dream_postgres/error.{
+  type ConfigFault, type PostgresError, type Severity, InvalidCancelTimeout,
+  InvalidCheckoutTimeout, InvalidConfig, InvalidConnectTimeout,
+  InvalidQueryTimeout, InvalidReconnectDelays, InvalidReturnRollbackTimeout,
+  InvalidSetupTimeout, InvalidStatementCacheLimit,
+}
+import dream_postgres/internal/error/report.{parse_severity}
+
 import dream_postgres/interceptor.{type Interceptor}
-import dream_postgres/internal/driver/connection/backoff as connection_backoff
-import dream_postgres/internal/driver/connection/settings as connection_settings
+import dream_postgres/internal/driver/connection/backoff.{Backoff}
+import dream_postgres/internal/driver/connection/settings.{
+  type ConnectionConfig, type StatementCaching, ConnectionConfig,
+  UnnamedStatements,
+} as connection_settings
 import dream_postgres/internal/driver/deadline.{
   type RequestDeadline, Unbounded, Within,
 }
 import dream_postgres/internal/driver/login/login_config
 import dream_postgres/internal/driver/message.{type ServerReport, ServerReport}
 import dream_postgres/internal/driver/pool/pool_event
-import dream_postgres/internal/driver/pool/pool_settings.{type PoolConfig}
+import dream_postgres/internal/driver/pool/pool_settings.{
+  type PoolConfig, validate_health_check_interval,
+}
 import dream_postgres/internal/driver/session_text.{
   type SessionText, server_encoded_text, utf8_text,
 }
-import dream_postgres/internal/driver/sink
-import dream_postgres/internal/driver/transport
-import dream_postgres/internal/error/failure.{failure, failure_with_no_query}
-import dream_postgres/internal/pool/connection_state
-import dream_postgres/internal/query/driver_executor
+import dream_postgres/internal/driver/sink.{to}
+import dream_postgres/internal/driver/transport.{
+  type Address, type TlsNegotiation, DirectNegotiation, NoTls,
+  PostgresNegotiation, PreferTls, RequireTls, TransportConfig,
+}
+import dream_postgres/internal/error/failure.{create_queryless_failure, failure}
+import dream_postgres/internal/pool/connection_state.{
+  type Settings, new_settings,
+}
+import dream_postgres/internal/query/driver_executor.{
+  address_fault, create_checkout_error_reason, create_connect_failure,
+  create_connection_end_reason, create_pool_start_failure,
+}
 import dream_postgres/internal/recorder/replay.{type Replay}
-import dream_postgres/internal/secrets.{type Secrets, column, secrets, text}
-import dream_postgres/reconnect.{type ReconnectStep, ReconnectStep, full_jitter}
-import dream_postgres/recorder.{type Recorder}
-import dream_postgres/sql_state.{type SqlState}
+import dream_postgres/internal/recorder/secrets.{
+  type Secrets, column, secrets, text,
+}
+import dream_postgres/reconnect.{type ReconnectStep, get_jitter_delay}
+import dream_postgres/recorder.{type Attachment, type Recorder, PlainPool}
+import dream_postgres/sql_state.{type SqlState, parse_sql_state}
 import gleam/erlang/process.{type Subject}
 import gleam/function.{identity}
-import gleam/list
-import gleam/option.{type Option, None, Some}
-import gleam/result
+import gleam/list.{append}
+import gleam/option.{type Option, None, Some, map, unwrap}
+import gleam/result.{map_error, try}
 
 /// The settings of a pool. Build one with `default_config` and the
-/// functions that set one field each.
+/// functions that set one field each. The password is kept out of the
+/// printed config. For logging, use `get_connection_settings` so that
+/// other private values, such as text replacements, also stay out.
 ///
 /// ### Start a pool of 15 connections <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_app_pool.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
 /// import dream_errors.{type Error}
 /// import dream_postgres/config.{
-///   database, default_config, host, password, pool_size, user,
+///   database, default_config, host, password, set_pool_size, user,
 /// }
 /// import dream_postgres/error.{type PostgresError}
 /// import dream_postgres/pool.{type Connection, start_pool}
@@ -57,7 +81,7 @@ import gleam/result
 ///   |> database("app")
 ///   |> user("app")
 ///   |> password(app_password)
-///   |> pool_size(15)
+///   |> set_pool_size(15)
 ///   |> start_pool
 /// }
 /// ```
@@ -67,7 +91,7 @@ pub opaque type Config {
     port: Int,
     database: String,
     user: String,
-    password: Option(String),
+    password: login_config.Password,
     pool_size: Int,
     query_timeout: QueryTimeout,
     checkout_timeout_milliseconds: Int,
@@ -100,327 +124,6 @@ pub type QueryTimeout {
   /// client asks the server to cancel the query, and the call fails with
   /// the reason `QueryTimeout`.
   TimeoutAfter(milliseconds: Int)
-}
-
-/// The default config: host `localhost`, port 5432, database `postgres`,
-/// user `postgres`, no password, 10 connections, 5 seconds for each query
-/// and for each wait for a free connection, reconnects with full jitter
-/// from 100 ms up to 10 seconds, TLS that checks the certificate of the
-/// server against the authorities of the system and the host name, a
-/// cache of 512 prepared statements on each connection, no subject for
-/// notices or pool events, 5 seconds for each connect, 10 seconds for
-/// each setup, 2 seconds for each cancel, 30 seconds between health
-/// checks, and 5 seconds for the rollback when a call gives back a
-/// connection.
-///
-/// ### Start a pool on a host <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_pool_on.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_errors.{type Error}
-/// import dream_postgres/config.{default_config, host}
-/// import dream_postgres/error.{type PostgresError}
-/// import dream_postgres/pool.{type Connection, start_pool}
-///
-/// pub fn start_pool_on(
-///   server_host: String,
-/// ) -> Result(Connection, Error(PostgresError)) {
-///   default_config()
-///   |> host(server_host)
-///   |> start_pool
-/// }
-/// ```
-pub fn default_config() -> Config {
-  Config(
-    host: "localhost",
-    port: 5432,
-    database: "postgres",
-    user: "postgres",
-    password: None,
-    pool_size: 10,
-    query_timeout: TimeoutAfter(milliseconds: 5000),
-    checkout_timeout_milliseconds: 5000,
-    interceptors: [],
-    secrets: secrets(),
-    recorder: None,
-    reconnect_first_delay_milliseconds: 100,
-    reconnect_longest_delay_milliseconds: 10_000,
-    reconnect_strategy: full_jitter,
-    tls: TlsRequired(
-      check: CheckAuthorityAndHost(SystemAuthorities),
-      direct: False,
-    ),
-    statement_cache: CacheStatements(limit: 512),
-    notices: None,
-    pool_events: None,
-    connect_timeout_milliseconds: 5000,
-    setup_timeout_milliseconds: 10_000,
-    cancel_timeout_milliseconds: 2000,
-    health_check_interval_milliseconds: 30_000,
-    return_rollback_timeout_milliseconds: 5000,
-  )
-}
-
-/// Sets the host name or the IP address of the server.
-pub fn host(config: Config, host: String) -> Config {
-  Config(..config, host:)
-}
-
-/// Sets the port of the server.
-pub fn port(config: Config, port: Int) -> Config {
-  Config(..config, port:)
-}
-
-/// Sets the database.
-pub fn database(config: Config, database: String) -> Config {
-  Config(..config, database:)
-}
-
-/// Sets the database user.
-pub fn user(config: Config, user: String) -> Config {
-  Config(..config, user:)
-}
-
-/// Sets the password of the user.
-pub fn password(config: Config, password: String) -> Config {
-  Config(..config, password: Some(password))
-}
-
-/// Sets the number of connections of the pool.
-pub fn pool_size(config: Config, pool_size: Int) -> Config {
-  Config(..config, pool_size:)
-}
-
-/// Sets the longest time that one query, or one command of a
-/// transaction, may take: `TimeoutAfter(milliseconds:)`, or `NoTimeout`
-/// for a query that may run until the server answers, such as a
-/// migration that builds an index. The default is
-/// `TimeoutAfter(milliseconds: 5000)`. A `TimeoutAfter` below 1 is
-/// `InvalidConfig` at `start_pool` and at `supervised_pool`.
-///
-/// ### Let migrations run with no query timeout <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/migration_config.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_postgres/config.{type Config, NoTimeout, query_timeout}
-///
-/// /// The config of the pool that runs the migrations: a migration such as
-/// /// `CREATE INDEX CONCURRENTLY` can take far longer than a query of the
-/// /// app.
-/// pub fn migration_config(config: Config) -> Config {
-///   config
-///   |> query_timeout(NoTimeout)
-/// }
-/// ```
-pub fn query_timeout(config: Config, timeout: QueryTimeout) -> Config {
-  Config(..config, query_timeout: timeout)
-}
-
-/// Sets the longest time in milliseconds that a call waits for a free
-/// connection. The default is 5000. A value below 1 is `InvalidConfig` at
-/// `start_pool` and at `supervised_pool`.
-pub fn checkout_timeout(config: Config, milliseconds: Int) -> Config {
-  Config(..config, checkout_timeout_milliseconds: milliseconds)
-}
-
-/// Sets the longest time in milliseconds of each TCP connect, TLS answer
-/// and TLS handshake of a new connection. The default is 5000. A value
-/// below 1 is `InvalidConfig` at `start_pool` and at `supervised_pool`.
-pub fn connect_timeout(config: Config, milliseconds: Int) -> Config {
-  Config(..config, connect_timeout_milliseconds: milliseconds)
-}
-
-/// Sets the longest time in milliseconds of one setup of a new
-/// connection: the TCP connect, TLS and the login together. The default
-/// is 10_000. A value below 1 is `InvalidConfig` at `start_pool` and at
-/// `supervised_pool`.
-pub fn setup_timeout(config: Config, milliseconds: Int) -> Config {
-  Config(..config, setup_timeout_milliseconds: milliseconds)
-}
-
-/// Sets the longest time in milliseconds of the cancel after a query
-/// timeout. When the cancel takes longer, the pool closes and replaces
-/// the connection. The default is 2000. A value below 1 is
-/// `InvalidConfig` at `start_pool` and at `supervised_pool`.
-pub fn cancel_timeout(config: Config, milliseconds: Int) -> Config {
-  Config(..config, cancel_timeout_milliseconds: milliseconds)
-}
-
-/// Sets the time in milliseconds between two health checks of a
-/// connection that was free and unused for the whole interval. The
-/// default is 30_000. A value below 1 is `InvalidConfig` at `start_pool` and
-/// at `supervised_pool`.
-pub fn health_check_interval(config: Config, milliseconds: Int) -> Config {
-  Config(..config, health_check_interval_milliseconds: milliseconds)
-}
-
-/// Sets the longest time in milliseconds of the `ROLLBACK` that the pool
-/// sends when a call gives back a connection with a transaction open.
-/// When the rollback takes longer, the pool replaces the connection. The
-/// default is 5000. A value below 1 is `InvalidConfig` at `start_pool` and at
-/// `supervised_pool`.
-pub fn return_rollback_timeout(config: Config, milliseconds: Int) -> Config {
-  Config(..config, return_rollback_timeout_milliseconds: milliseconds)
-}
-
-/// Sets the delays of the reconnect backoff: the delay of the first
-/// attempt, doubled for each attempt after it up to the longest delay.
-/// The default is 100 and 10_000. A first delay below 1, or a longest delay
-/// below the first, is `InvalidConfig` at `start_pool` and at
-/// `supervised_pool`, with the fault `InvalidReconnectDelays`.
-pub fn reconnect_delays(
-  config: Config,
-  first_delay_milliseconds first: Int,
-  longest_delay_milliseconds longest: Int,
-) -> Config {
-  Config(
-    ..config,
-    reconnect_first_delay_milliseconds: first,
-    reconnect_longest_delay_milliseconds: longest,
-  )
-}
-
-/// Sets how long a connection waits before each attempt to connect again.
-/// The function gets the step and gives the wait in milliseconds; the
-/// wait is kept between 0 and the longest delay. The default is
-/// `full_jitter`.
-pub fn reconnect_strategy(
-  config: Config,
-  strategy: fn(ReconnectStep) -> Int,
-) -> Config {
-  Config(..config, reconnect_strategy: strategy)
-}
-
-/// Adds an interceptor after the ones added before. Each query and `run_sql` call
-/// of the pool, also in a transaction, goes through the interceptors in
-/// the order they were added. See `dream_postgres/interceptor`.
-///
-/// ### Add two interceptors to the config <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_tagged_pool.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_errors.{type Error}
-/// import dream_postgres/config.{type Config, intercept}
-/// import dream_postgres/error.{type PostgresError}
-/// import dream_postgres/pool.{type Connection, start_pool}
-/// import snippets/request_tagging.{log_slow_queries, tag_with_app_name}
-///
-/// pub fn start_tagged_pool(
-///   config: Config,
-/// ) -> Result(Connection, Error(PostgresError)) {
-///   config
-///   |> intercept(tag_with_app_name)
-///   |> intercept(log_slow_queries)
-///   |> start_pool
-/// }
-/// ```
-pub fn intercept(config: Config, added_interceptor: Interceptor) -> Config {
-  Config(
-    ..config,
-    interceptors: list.append(config.interceptors, [added_interceptor]),
-  )
-}
-
-/// Replaces each `secret` with `replacement` in each copy of a request that
-/// leaves the process: the SQL of a recording, the SQL of a `PostgresError`,
-/// and the text of the trace span of each statement. The database and the
-/// app always get the real values. The texts are replaced in the order they
-/// were added.
-///
-/// ### Declare the secrets of the app <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/app_config.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_postgres/codec.{text}
-/// import dream_postgres/config.{type Config, intercept, secret_column, secret_text}
-/// import snippets/request_tagging.{tag_with_app_name}
-///
-/// /// The config of the app, shared by the app and its tests. `config` points
-/// /// at the server of each run.
-/// pub fn app_config(config: Config) -> Config {
-///   config
-///   |> intercept(tag_with_app_name)
-///   |> secret_text("sk_live_", with: "sk_test_")
-///   |> secret_column("token", text, with: "token-redacted")
-/// }
-/// ```
-pub fn secret_text(
-  config: Config,
-  secret: String,
-  with replacement: String,
-) -> Config {
-  Config(..config, secrets: text(config.secrets, secret, with: replacement))
-}
-
-/// Replaces the value of each column called `name` in the rows that a
-/// recorder saves with `replacement`, written with `codec`. A NULL stays
-/// NULL. The rows of a `run_sql` call are not read, so they do not change.
-///
-/// ### Declare the secrets of the app <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/app_config.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_postgres/codec.{text}
-/// import dream_postgres/config.{type Config, intercept, secret_column, secret_text}
-/// import snippets/request_tagging.{tag_with_app_name}
-///
-/// /// The config of the app, shared by the app and its tests. `config` points
-/// /// at the server of each run.
-/// pub fn app_config(config: Config) -> Config {
-///   config
-///   |> intercept(tag_with_app_name)
-///   |> secret_text("sk_live_", with: "sk_test_")
-///   |> secret_column("token", text, with: "token-redacted")
-/// }
-/// ```
-pub fn secret_column(
-  config: Config,
-  name: String,
-  codec: Codec(a),
-  with replacement: a,
-) -> Config {
-  Config(
-    ..config,
-    secrets: column(config.secrets, name, codec, with: replacement),
-  )
-}
-
-/// Attaches a started recorder: `start_pool` and `supervised_pool` then make the
-/// connection of the recorder's mode. In `Record` mode it is a pool with
-/// the recorder after all other interceptors. In `Playback` mode it has no
-/// database: `start_pool` gives a connection that the recording answers, and
-/// `supervised_pool` gives a pool under the name that starts no connection and
-/// answers from the recording. In `Passthrough` mode it is a pool, and
-/// nothing is saved. `stop_pool` of the connection stops the recorder.
-///
-/// ### Connect the code under test to its recording <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/run_create_api_key.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_errors.{type Error}
-/// import dream_postgres/config.{type Config, record}
-/// import dream_postgres/error.{type PostgresError}
-/// import dream_postgres/pool.{start_pool, stop_pool}
-/// import dream_postgres/recorder.{type Recorder}
-/// import gleam/result
-/// import snippets/app_config.{app_config}
-/// import snippets/create_api_key.{type ApiKey, create_api_key}
-/// import snippets/with_api_keys_table.{with_api_keys_table}
-///
-/// /// One run of the test: in `Record` mode on the database of the app
-/// /// config, in `Playback` mode on the recording alone.
-/// pub fn run_create_api_key(
-///   config: Config,
-///   test_recorder: Recorder,
-///   owner: Int,
-/// ) -> Result(ApiKey, Error(PostgresError)) {
-///   use connection <- result.try(
-///     app_config(config)
-///     |> record(test_recorder)
-///     |> start_pool,
-///   )
-///   let created =
-///     with_api_keys_table(connection, create_api_key(_, owner, "s3cret"))
-///   stop_pool(connection)
-///   created
-/// }
-/// ```
-pub fn record(config: Config, test_recorder: Recorder) -> Config {
-  Config(..config, recorder: Some(test_recorder))
 }
 
 /// How a connection uses TLS.
@@ -460,43 +163,12 @@ pub type Authorities {
   AuthorityCertificates(certificates: List(BitArray))
 }
 
-/// Sets how each connection uses TLS. The default is `TlsRequired` with
-/// `CheckAuthorityAndHost(SystemAuthorities)`, so a server with no TLS or
-/// with a certificate that the system does not trust gives no
-/// connection.
-///
-/// ### Trust a private certificate authority <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_pool_with_private_authority.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_errors.{type Error}
-/// import dream_postgres/config.{
-///   AuthorityFile, CheckAuthorityAndHost, TlsRequired, default_config, host, tls,
-/// }
-/// import dream_postgres/error.{type PostgresError}
-/// import dream_postgres/pool.{type Connection, start_pool}
-///
-/// pub fn start_pool_with_private_authority(
-///   server_host: String,
-/// ) -> Result(Connection, Error(PostgresError)) {
-///   default_config()
-///   |> host(server_host)
-///   |> tls(TlsRequired(
-///     check: CheckAuthorityAndHost(AuthorityFile("/etc/ssl/database-ca.crt")),
-///     direct: False,
-///   ))
-///   |> start_pool
-/// }
-/// ```
-pub fn tls(config: Config, tls: Tls) -> Config {
-  Config(..config, tls:)
-}
-
 /// How each connection keeps its prepared statements.
 pub type StatementCache {
   /// Each statement is prepared one time under a name, and runs again by
   /// that name. Each connection keeps at most `limit` statements, and
   /// closes the one used least recently to make space. A limit below 1 is
-  /// `InvalidConfig` at `start_pool` and at `supervised_pool`, with the
+  /// `InvalidConfig` at `start_pool` and at `create_pool_child`, with the
   /// fault `InvalidStatementCacheLimit`. Use `NoStatementCache` to turn
   /// the cache off.
   CacheStatements(limit: Int)
@@ -506,35 +178,6 @@ pub type StatementCache {
   NoStatementCache
 }
 
-/// Sets how each connection keeps its prepared statements. The default is
-/// `CacheStatements(512)`. A `CacheStatements` limit below 1 is
-/// `InvalidConfig` at `start_pool` and at `supervised_pool`, with the fault
-/// `InvalidStatementCacheLimit`. `NoStatementCache` is the way to turn the
-/// cache off.
-///
-/// ### Prepare each statement again for each run <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_pool_without_statement_cache.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_errors.{type Error}
-/// import dream_postgres/config.{type Config, NoStatementCache, statement_cache}
-/// import dream_postgres/error.{type PostgresError}
-/// import dream_postgres/pool.{type Connection, start_pool}
-///
-/// pub fn start_pool_without_statement_cache(
-///   config: Config,
-/// ) -> Result(Connection, Error(PostgresError)) {
-///   config
-///   |> statement_cache(NoStatementCache)
-///   |> start_pool
-/// }
-/// ```
-pub fn statement_cache(
-  config: Config,
-  statement_cache: StatementCache,
-) -> Config {
-  Config(..config, statement_cache:)
-}
-
 /// A notice of the server, such as a `NOTICE` or a `WARNING` that a
 /// statement raised. It has the fields of `error.ServerError`.
 ///
@@ -542,6 +185,7 @@ pub fn statement_cache(
 /// `String` for every pool, and a `BitArray` for the connection of
 /// `server_text`, which reads the server's own encoding as bytes.
 pub type ServerNotice(text) {
+  /// Carries a nonfatal message delivered while processing a request.
   ServerNotice(
     severity: Severity,
     sql_state: SqlState,
@@ -568,36 +212,6 @@ pub type ServerNotice(text) {
     /// Any field that this record does not name, with its type byte.
     other_fields: List(#(Int, text)),
   )
-}
-
-/// Sends each notice of each connection of the pool to the subject, as it
-/// arrives: the notices of the statements, and the notices that come
-/// between them. A notice that came before the pool stopped reaches the
-/// subject before `stop_pool` returns.
-///
-/// ### Send the notices to a subject <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_pool_with_notices.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_errors.{type Error}
-/// import dream_postgres/config.{type Config, type ServerNotice, notices}
-/// import dream_postgres/error.{type PostgresError}
-/// import dream_postgres/pool.{type Connection, start_pool}
-/// import gleam/erlang/process.{type Subject}
-///
-/// pub fn start_pool_with_notices(
-///   config: Config,
-///   notice_subject: Subject(ServerNotice(String)),
-/// ) -> Result(Connection, Error(PostgresError)) {
-///   config
-///   |> notices(notice_subject)
-///   |> start_pool
-/// }
-/// ```
-pub fn notices(
-  config: Config,
-  subject: Subject(ServerNotice(String)),
-) -> Config {
-  Config(..config, notices: Some(subject))
 }
 
 /// What the pool does with its connections. Each event names the slot of
@@ -630,37 +244,12 @@ pub type PoolEvent {
   Stopping
 }
 
-/// Sends each event of the pool to the subject, in the order the pool
-/// changed. An event that came before the pool stopped reaches the
-/// subject before `stop_pool` returns.
-///
-/// ### Send the pool events to a subject <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_pool_with_events.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_errors.{type Error}
-/// import dream_postgres/config.{type Config, type PoolEvent, pool_events}
-/// import dream_postgres/error.{type PostgresError}
-/// import dream_postgres/pool.{type Connection, start_pool}
-/// import gleam/erlang/process.{type Subject}
-///
-/// pub fn start_pool_with_events(
-///   config: Config,
-///   event_subject: Subject(PoolEvent),
-/// ) -> Result(Connection, Error(PostgresError)) {
-///   config
-///   |> pool_events(event_subject)
-///   |> start_pool
-/// }
-/// ```
-pub fn pool_events(config: Config, subject: Subject(PoolEvent)) -> Config {
-  Config(..config, pool_events: Some(subject))
-}
-
 /// The settings of a config that users set, to read back, log or check.
 /// The password is not in it, so it is safe to log. The interceptors, the
 /// recorder, the event subjects and the reconnect strategy are not in it:
 /// they are behaviour, not settings.
 pub type ConnectionSettings {
+  /// Describes the server and login used to open a connection.
   ConnectionSettings(
     /// The host name or address of the server.
     host: String,
@@ -695,6 +284,781 @@ pub type ConnectionSettings {
     /// The longest delay between reconnects.
     reconnect_longest_delay_milliseconds: Int,
   )
+}
+
+/// The default config: host `localhost`, port 5432, database `postgres`,
+/// user `postgres`, no password, 10 connections, 5 seconds for each query
+/// and for each wait for a free connection, reconnects with full jitter
+/// from 100 ms up to 10 seconds, TLS that checks the certificate of the
+/// server against the authorities of the system and the host name, a
+/// cache of 512 prepared statements on each connection, no subject for
+/// notices or pool events, 5 seconds for each connect, 10 seconds for
+/// each setup, 2 seconds for each cancel, 30 seconds between health
+/// checks, and 5 seconds for the rollback when a call gives back a
+/// connection.
+///
+/// ### Start a pool on a host <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_pool_on.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/config.{default_config, host}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection, start_pool}
+///
+/// pub fn start_pool_on(
+///   server_host: String,
+/// ) -> Result(Connection, Error(PostgresError)) {
+///   default_config()
+///   |> host(server_host)
+///   |> start_pool
+/// }
+/// ```
+pub fn default_config() -> Config {
+  Config(
+    host: "localhost",
+    port: 5432,
+    database: "postgres",
+    user: "postgres",
+    password: login_config.no_password(),
+    pool_size: 10,
+    query_timeout: TimeoutAfter(milliseconds: 5000),
+    checkout_timeout_milliseconds: 5000,
+    interceptors: [],
+    secrets: secrets(),
+    recorder: None,
+    reconnect_first_delay_milliseconds: 100,
+    reconnect_longest_delay_milliseconds: 10_000,
+    reconnect_strategy: get_jitter_delay,
+    tls: TlsRequired(
+      check: CheckAuthorityAndHost(SystemAuthorities),
+      direct: False,
+    ),
+    statement_cache: CacheStatements(limit: 512),
+    notices: None,
+    pool_events: None,
+    connect_timeout_milliseconds: 5000,
+    setup_timeout_milliseconds: 10_000,
+    cancel_timeout_milliseconds: 2000,
+    health_check_interval_milliseconds: 30_000,
+    return_rollback_timeout_milliseconds: 5000,
+  )
+}
+
+/// Sets the host name or the IP address of the server.
+///
+/// ### Start a pool <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/connect.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/config.{
+///   TlsOff, database, default_config, host, password, port, set_pool_size, tls,
+///   user,
+/// }
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection, start_pool}
+///
+/// /// Starts a pool of 4 connections to the database `dream_test` on this
+/// /// machine. The local test server has no certificate, so TLS is off.
+/// pub fn connect(port_number: Int) -> Result(Connection, Error(PostgresError)) {
+///   default_config()
+///   |> host("localhost")
+///   |> port(port_number)
+///   |> database("dream_test")
+///   |> user("dream")
+///   |> password("dream")
+///   |> set_pool_size(4)
+///   |> tls(TlsOff)
+///   |> start_pool
+/// }
+/// ```
+pub fn host(config: Config, host: String) -> Config {
+  Config(..config, host:)
+}
+
+/// Sets the port of the server.
+///
+/// ### Start a pool <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/connect.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/config.{
+///   TlsOff, database, default_config, host, password, port, set_pool_size, tls,
+///   user,
+/// }
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection, start_pool}
+///
+/// /// Starts a pool of 4 connections to the database `dream_test` on this
+/// /// machine. The local test server has no certificate, so TLS is off.
+/// pub fn connect(port_number: Int) -> Result(Connection, Error(PostgresError)) {
+///   default_config()
+///   |> host("localhost")
+///   |> port(port_number)
+///   |> database("dream_test")
+///   |> user("dream")
+///   |> password("dream")
+///   |> set_pool_size(4)
+///   |> tls(TlsOff)
+///   |> start_pool
+/// }
+/// ```
+pub fn port(config: Config, port: Int) -> Config {
+  Config(..config, port:)
+}
+
+/// Sets the database.
+///
+/// ### Start a pool <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/connect.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/config.{
+///   TlsOff, database, default_config, host, password, port, set_pool_size, tls,
+///   user,
+/// }
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection, start_pool}
+///
+/// /// Starts a pool of 4 connections to the database `dream_test` on this
+/// /// machine. The local test server has no certificate, so TLS is off.
+/// pub fn connect(port_number: Int) -> Result(Connection, Error(PostgresError)) {
+///   default_config()
+///   |> host("localhost")
+///   |> port(port_number)
+///   |> database("dream_test")
+///   |> user("dream")
+///   |> password("dream")
+///   |> set_pool_size(4)
+///   |> tls(TlsOff)
+///   |> start_pool
+/// }
+/// ```
+pub fn database(config: Config, database: String) -> Config {
+  Config(..config, database:)
+}
+
+/// Sets the database user.
+///
+/// ### Start a pool <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/connect.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/config.{
+///   TlsOff, database, default_config, host, password, port, set_pool_size, tls,
+///   user,
+/// }
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection, start_pool}
+///
+/// /// Starts a pool of 4 connections to the database `dream_test` on this
+/// /// machine. The local test server has no certificate, so TLS is off.
+/// pub fn connect(port_number: Int) -> Result(Connection, Error(PostgresError)) {
+///   default_config()
+///   |> host("localhost")
+///   |> port(port_number)
+///   |> database("dream_test")
+///   |> user("dream")
+///   |> password("dream")
+///   |> set_pool_size(4)
+///   |> tls(TlsOff)
+///   |> start_pool
+/// }
+/// ```
+pub fn user(config: Config, user: String) -> Config {
+  Config(..config, user:)
+}
+
+/// Sets the password of the user.
+///
+/// ### Start a pool <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/connect.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/config.{
+///   TlsOff, database, default_config, host, password, port, set_pool_size, tls,
+///   user,
+/// }
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection, start_pool}
+///
+/// /// Starts a pool of 4 connections to the database `dream_test` on this
+/// /// machine. The local test server has no certificate, so TLS is off.
+/// pub fn connect(port_number: Int) -> Result(Connection, Error(PostgresError)) {
+///   default_config()
+///   |> host("localhost")
+///   |> port(port_number)
+///   |> database("dream_test")
+///   |> user("dream")
+///   |> password("dream")
+///   |> set_pool_size(4)
+///   |> tls(TlsOff)
+///   |> start_pool
+/// }
+/// ```
+pub fn password(config: Config, password: String) -> Config {
+  Config(..config, password: login_config.password(password))
+}
+
+/// Sets the number of connections of the pool.
+///
+/// ### A pool for many short queries <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/busy_service.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/config.{
+///   type Config, TimeoutAfter, set_checkout_timeout, set_pool_size,
+///   set_query_timeout,
+/// }
+///
+/// /// A pool for a service with many short queries: 20 connections, at most
+/// /// 2 seconds for each query, and at most 500 ms of wait for a free
+/// /// connection.
+/// pub fn busy_service(config: Config) -> Config {
+///   config
+///   |> set_pool_size(20)
+///   |> set_query_timeout(TimeoutAfter(milliseconds: 2000))
+///   |> set_checkout_timeout(500)
+/// }
+/// ```
+pub fn set_pool_size(config: Config, pool_size: Int) -> Config {
+  Config(..config, pool_size:)
+}
+
+/// Sets the longest time that one query, or one command of a
+/// transaction, may take: `TimeoutAfter(milliseconds:)`, or `NoTimeout`
+/// for a query that may run until the server answers, such as a
+/// migration that builds an index. The default is
+/// `TimeoutAfter(milliseconds: 5000)`. A `TimeoutAfter` below 1 is
+/// `InvalidConfig` at `start_pool` and at `create_pool_child`.
+///
+/// ### Let migrations run with no query timeout <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/migration_config.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/config.{type Config, NoTimeout, set_query_timeout}
+///
+/// /// The config of the pool that runs the migrations: a migration such as
+/// /// `CREATE INDEX CONCURRENTLY` can take far longer than a query of the
+/// /// app.
+/// pub fn migration_config(config: Config) -> Config {
+///   config
+///   |> set_query_timeout(NoTimeout)
+/// }
+/// ```
+pub fn set_query_timeout(config: Config, timeout: QueryTimeout) -> Config {
+  Config(..config, query_timeout: timeout)
+}
+
+/// Sets the longest time in milliseconds that a call waits for a free
+/// connection. The default is 5000. A value below 1 is `InvalidConfig` at
+/// `start_pool` and at `create_pool_child`.
+///
+/// ### A pool for many short queries <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/busy_service.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/config.{
+///   type Config, TimeoutAfter, set_checkout_timeout, set_pool_size,
+///   set_query_timeout,
+/// }
+///
+/// /// A pool for a service with many short queries: 20 connections, at most
+/// /// 2 seconds for each query, and at most 500 ms of wait for a free
+/// /// connection.
+/// pub fn busy_service(config: Config) -> Config {
+///   config
+///   |> set_pool_size(20)
+///   |> set_query_timeout(TimeoutAfter(milliseconds: 2000))
+///   |> set_checkout_timeout(500)
+/// }
+/// ```
+pub fn set_checkout_timeout(config: Config, milliseconds: Int) -> Config {
+  Config(..config, checkout_timeout_milliseconds: milliseconds)
+}
+
+/// Sets the longest time in milliseconds of each TCP connect, TLS answer
+/// and TLS handshake of a new connection. The default is 5000. A value
+/// below 1 is `InvalidConfig` at `start_pool` and at `create_pool_child`.
+///
+/// ### A pool on a distant server <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/distant_server.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/config.{
+///   type Config, host, set_cancel_timeout, set_connect_timeout,
+///   set_health_check_interval, set_return_rollback_timeout, set_setup_timeout,
+/// }
+///
+/// /// A pool on a server in another region: more time to connect and to log
+/// /// in, less time for a cancel, and fewer health checks. Each time is in
+/// /// milliseconds.
+/// pub fn distant_server(config: Config) -> Config {
+///   config
+///   |> host("db.eu-west.example.com")
+///   |> set_connect_timeout(3000)
+///   |> set_setup_timeout(15_000)
+///   |> set_cancel_timeout(1000)
+///   |> set_health_check_interval(60_000)
+///   |> set_return_rollback_timeout(5000)
+/// }
+/// ```
+pub fn set_connect_timeout(config: Config, milliseconds: Int) -> Config {
+  Config(..config, connect_timeout_milliseconds: milliseconds)
+}
+
+/// Sets the longest time in milliseconds of one setup of a new
+/// connection: the TCP connect, TLS and the login together. The default
+/// is 10_000. A value below 1 is `InvalidConfig` at `start_pool` and at
+/// `create_pool_child`.
+///
+/// ### A pool on a distant server <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/distant_server.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/config.{
+///   type Config, host, set_cancel_timeout, set_connect_timeout,
+///   set_health_check_interval, set_return_rollback_timeout, set_setup_timeout,
+/// }
+///
+/// /// A pool on a server in another region: more time to connect and to log
+/// /// in, less time for a cancel, and fewer health checks. Each time is in
+/// /// milliseconds.
+/// pub fn distant_server(config: Config) -> Config {
+///   config
+///   |> host("db.eu-west.example.com")
+///   |> set_connect_timeout(3000)
+///   |> set_setup_timeout(15_000)
+///   |> set_cancel_timeout(1000)
+///   |> set_health_check_interval(60_000)
+///   |> set_return_rollback_timeout(5000)
+/// }
+/// ```
+pub fn set_setup_timeout(config: Config, milliseconds: Int) -> Config {
+  Config(..config, setup_timeout_milliseconds: milliseconds)
+}
+
+/// Sets the longest time in milliseconds of the cancel after a query
+/// timeout. When the cancel takes longer, the pool closes and replaces
+/// the connection. The default is 2000. A value below 1 is
+/// `InvalidConfig` at `start_pool` and at `create_pool_child`.
+///
+/// ### A pool on a distant server <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/distant_server.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/config.{
+///   type Config, host, set_cancel_timeout, set_connect_timeout,
+///   set_health_check_interval, set_return_rollback_timeout, set_setup_timeout,
+/// }
+///
+/// /// A pool on a server in another region: more time to connect and to log
+/// /// in, less time for a cancel, and fewer health checks. Each time is in
+/// /// milliseconds.
+/// pub fn distant_server(config: Config) -> Config {
+///   config
+///   |> host("db.eu-west.example.com")
+///   |> set_connect_timeout(3000)
+///   |> set_setup_timeout(15_000)
+///   |> set_cancel_timeout(1000)
+///   |> set_health_check_interval(60_000)
+///   |> set_return_rollback_timeout(5000)
+/// }
+/// ```
+pub fn set_cancel_timeout(config: Config, milliseconds: Int) -> Config {
+  Config(..config, cancel_timeout_milliseconds: milliseconds)
+}
+
+/// Sets the time in milliseconds between two health checks of a
+/// connection that was free and unused for the whole interval. The
+/// default is 30_000. A value below 1 is `InvalidConfig` at `start_pool` and
+/// at `create_pool_child`.
+///
+/// ### A pool on a distant server <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/distant_server.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/config.{
+///   type Config, host, set_cancel_timeout, set_connect_timeout,
+///   set_health_check_interval, set_return_rollback_timeout, set_setup_timeout,
+/// }
+///
+/// /// A pool on a server in another region: more time to connect and to log
+/// /// in, less time for a cancel, and fewer health checks. Each time is in
+/// /// milliseconds.
+/// pub fn distant_server(config: Config) -> Config {
+///   config
+///   |> host("db.eu-west.example.com")
+///   |> set_connect_timeout(3000)
+///   |> set_setup_timeout(15_000)
+///   |> set_cancel_timeout(1000)
+///   |> set_health_check_interval(60_000)
+///   |> set_return_rollback_timeout(5000)
+/// }
+/// ```
+pub fn set_health_check_interval(config: Config, milliseconds: Int) -> Config {
+  Config(..config, health_check_interval_milliseconds: milliseconds)
+}
+
+/// Sets the longest time in milliseconds of the `ROLLBACK` that the pool
+/// sends when a call gives back a connection with a transaction open.
+/// When the rollback takes longer, the pool replaces the connection. The
+/// default is 5000. A value below 1 is `InvalidConfig` at `start_pool` and at
+/// `create_pool_child`.
+///
+/// ### A pool on a distant server <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/distant_server.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/config.{
+///   type Config, host, set_cancel_timeout, set_connect_timeout,
+///   set_health_check_interval, set_return_rollback_timeout, set_setup_timeout,
+/// }
+///
+/// /// A pool on a server in another region: more time to connect and to log
+/// /// in, less time for a cancel, and fewer health checks. Each time is in
+/// /// milliseconds.
+/// pub fn distant_server(config: Config) -> Config {
+///   config
+///   |> host("db.eu-west.example.com")
+///   |> set_connect_timeout(3000)
+///   |> set_setup_timeout(15_000)
+///   |> set_cancel_timeout(1000)
+///   |> set_health_check_interval(60_000)
+///   |> set_return_rollback_timeout(5000)
+/// }
+/// ```
+pub fn set_return_rollback_timeout(
+  config: Config,
+  milliseconds: Int,
+) -> Config {
+  Config(..config, return_rollback_timeout_milliseconds: milliseconds)
+}
+
+/// Sets the delays of the reconnect backoff: the delay of the first
+/// attempt, doubled for each attempt after it up to the longest delay.
+/// The default is 100 and 10_000. A first delay below 1, or a longest delay
+/// below the first, is `InvalidConfig` at `start_pool` and at
+/// `create_pool_child`, with the fault `InvalidReconnectDelays`.
+///
+/// ### Slower reconnects with no jitter <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/reconnect_settings.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/config.{
+///   type Config, set_reconnect_delays, set_reconnect_strategy,
+/// }
+/// import dream_postgres/reconnect.{type ReconnectStep}
+///
+/// /// Waits 500 ms before the first reconnect, doubles the wait after each
+/// /// failed attempt, and never waits longer than 30 seconds.
+/// pub fn slow_reconnects(config: Config) -> Config {
+///   config
+///   |> set_reconnect_delays(
+///     first_delay_milliseconds: 500,
+///     longest_delay_milliseconds: 30_000,
+///   )
+///   |> set_reconnect_strategy(without_jitter)
+/// }
+///
+/// /// Waits the whole capped delay of each step, with no random part.
+/// pub fn without_jitter(step: ReconnectStep) -> Int {
+///   step.capped_delay_milliseconds
+/// }
+/// ```
+pub fn set_reconnect_delays(
+  config: Config,
+  first_delay_milliseconds first: Int,
+  longest_delay_milliseconds longest: Int,
+) -> Config {
+  Config(
+    ..config,
+    reconnect_first_delay_milliseconds: first,
+    reconnect_longest_delay_milliseconds: longest,
+  )
+}
+
+/// Sets how long a connection waits before each attempt to connect again.
+/// The function gets the step and gives the wait in milliseconds; the
+/// wait is kept between 0 and the longest delay. The default is
+/// `get_jitter_delay`.
+///
+/// ### Slower reconnects with no jitter <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/reconnect_settings.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/config.{
+///   type Config, set_reconnect_delays, set_reconnect_strategy,
+/// }
+/// import dream_postgres/reconnect.{type ReconnectStep}
+///
+/// /// Waits 500 ms before the first reconnect, doubles the wait after each
+/// /// failed attempt, and never waits longer than 30 seconds.
+/// pub fn slow_reconnects(config: Config) -> Config {
+///   config
+///   |> set_reconnect_delays(
+///     first_delay_milliseconds: 500,
+///     longest_delay_milliseconds: 30_000,
+///   )
+///   |> set_reconnect_strategy(without_jitter)
+/// }
+///
+/// /// Waits the whole capped delay of each step, with no random part.
+/// pub fn without_jitter(step: ReconnectStep) -> Int {
+///   step.capped_delay_milliseconds
+/// }
+/// ```
+pub fn set_reconnect_strategy(
+  config: Config,
+  strategy: fn(ReconnectStep) -> Int,
+) -> Config {
+  Config(..config, reconnect_strategy: strategy)
+}
+
+/// Adds an interceptor after the ones added before. Each query and `run_sql` call
+/// of the pool, also in a transaction, goes through the interceptors in
+/// the order they were added. See `dream_postgres/interceptor`.
+///
+/// ### Add two interceptors to the config <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_tagged_pool.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/config.{type Config, intercept}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection, start_pool}
+/// import snippets/request_tagging.{log_slow_queries, tag_with_app_name}
+///
+/// pub fn start_tagged_pool(
+///   config: Config,
+/// ) -> Result(Connection, Error(PostgresError)) {
+///   config
+///   |> intercept(tag_with_app_name)
+///   |> intercept(log_slow_queries)
+///   |> start_pool
+/// }
+/// ```
+pub fn intercept(config: Config, added_interceptor: Interceptor) -> Config {
+  Config(
+    ..config,
+    interceptors: append(config.interceptors, [added_interceptor]),
+  )
+}
+
+/// Replaces each `secret` with `replacement` in each copy of a request that
+/// leaves the process: the SQL of a recording, the SQL of a `PostgresError`,
+/// and the text of the trace span of each statement. The database and the
+/// app always get the real values. The texts are replaced in the order they
+/// were added.
+///
+/// ### Declare the secrets of the app <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/app_config.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/codec.{text}
+/// import dream_postgres/config.{
+///   type Config, add_secret_column, add_secret_text, intercept,
+/// }
+/// import snippets/request_tagging.{tag_with_app_name}
+///
+/// /// The config of the app, shared by the app and its tests. `config` points
+/// /// at the server of each run.
+/// pub fn app_config(config: Config) -> Config {
+///   config
+///   |> intercept(tag_with_app_name)
+///   |> add_secret_text("sk_live_", with: "sk_test_")
+///   |> add_secret_column("token", text, with: "token-redacted")
+/// }
+/// ```
+pub fn add_secret_text(
+  config: Config,
+  secret: String,
+  with replacement: String,
+) -> Config {
+  Config(..config, secrets: text(config.secrets, secret, with: replacement))
+}
+
+/// Replaces the value of each column called `name` in the rows that a
+/// recorder saves with `replacement`, written with `codec`. A NULL stays
+/// NULL. The rows of a `run_sql` call are not read, so they do not change.
+///
+/// ### Declare the secrets of the app <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/app_config.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/codec.{text}
+/// import dream_postgres/config.{
+///   type Config, add_secret_column, add_secret_text, intercept,
+/// }
+/// import snippets/request_tagging.{tag_with_app_name}
+///
+/// /// The config of the app, shared by the app and its tests. `config` points
+/// /// at the server of each run.
+/// pub fn app_config(config: Config) -> Config {
+///   config
+///   |> intercept(tag_with_app_name)
+///   |> add_secret_text("sk_live_", with: "sk_test_")
+///   |> add_secret_column("token", text, with: "token-redacted")
+/// }
+/// ```
+pub fn add_secret_column(
+  config: Config,
+  name: String,
+  codec: Codec(a),
+  with replacement: a,
+) -> Config {
+  Config(
+    ..config,
+    secrets: column(config.secrets, name, codec, with: replacement),
+  )
+}
+
+/// Attaches a started recorder: `start_pool` and `create_pool_child` then make the
+/// connection of the recorder's mode. In `Record` mode it is a pool with
+/// the recorder after all other interceptors. In `Playback` mode it has no
+/// database: `start_pool` gives a connection that the recording answers, and
+/// `create_pool_child` gives a pool under the name that starts no connection and
+/// answers from the recording. In `Passthrough` mode it is a pool, and
+/// nothing is saved. `stop_pool` of the connection stops the recorder.
+///
+/// ### Connect the code under test to its recording <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/run_create_api_key.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/config.{type Config, record}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{start_pool, stop_pool}
+/// import dream_postgres/recorder.{type Recorder}
+/// import gleam/result.{try}
+/// import snippets/app_config.{app_config}
+/// import snippets/create_api_key.{type ApiKey, create_api_key}
+/// import snippets/with_api_keys_table.{with_api_keys_table}
+///
+/// /// One run of the test: in `Record` mode on the database of the app
+/// /// config, in `Playback` mode on the recording alone.
+/// pub fn run_create_api_key(
+///   config: Config,
+///   test_recorder: Recorder,
+///   owner: Int,
+/// ) -> Result(ApiKey, Error(PostgresError)) {
+///   use connection <- try(
+///     app_config(config)
+///     |> record(test_recorder)
+///     |> start_pool,
+///   )
+///   let created =
+///     with_api_keys_table(connection, run: create_api_key(owner, "s3cret", _))
+///   stop_pool(connection)
+///   created
+/// }
+/// ```
+pub fn record(config: Config, test_recorder: Recorder) -> Config {
+  Config(..config, recorder: Some(test_recorder))
+}
+
+/// Sets how each connection uses TLS. The default is `TlsRequired` with
+/// `CheckAuthorityAndHost(SystemAuthorities)`, so a server with no TLS or
+/// with a certificate that the system does not trust gives no
+/// connection.
+///
+/// ### Trust a private certificate authority <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_pool_with_private_authority.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/config.{
+///   AuthorityFile, CheckAuthorityAndHost, TlsRequired, default_config, host, tls,
+/// }
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection, start_pool}
+///
+/// pub fn start_pool_with_private_authority(
+///   server_host: String,
+/// ) -> Result(Connection, Error(PostgresError)) {
+///   default_config()
+///   |> host(server_host)
+///   |> tls(TlsRequired(
+///     check: CheckAuthorityAndHost(AuthorityFile("/etc/ssl/database-ca.crt")),
+///     direct: False,
+///   ))
+///   |> start_pool
+/// }
+/// ```
+pub fn tls(config: Config, tls: Tls) -> Config {
+  Config(..config, tls:)
+}
+
+/// Sets how each connection keeps its prepared statements. The default is
+/// `CacheStatements(512)`. A `CacheStatements` limit below 1 is
+/// `InvalidConfig` at `start_pool` and at `create_pool_child`, with the fault
+/// `InvalidStatementCacheLimit`. `NoStatementCache` is the way to turn the
+/// cache off.
+///
+/// ### Prepare each statement again for each run <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_pool_without_statement_cache.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/config.{type Config, NoStatementCache, set_statement_cache}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection, start_pool}
+///
+/// pub fn start_pool_without_statement_cache(
+///   config: Config,
+/// ) -> Result(Connection, Error(PostgresError)) {
+///   config
+///   |> set_statement_cache(NoStatementCache)
+///   |> start_pool
+/// }
+/// ```
+pub fn set_statement_cache(
+  config: Config,
+  statement_cache: StatementCache,
+) -> Config {
+  Config(..config, statement_cache:)
+}
+
+/// Sends each notice of each connection of the pool to the subject, as it
+/// arrives: the notices of the statements, and the notices that come
+/// between them. A notice that came before the pool stopped reaches the
+/// subject before `stop_pool` returns. If a named recipient is missing
+/// at delivery, the pool drops that notice subscription on every member.
+/// Queries continue. Start a new pool to subscribe again.
+///
+/// ### Send the notices to a subject <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_pool_with_notices.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/config.{type Config, type ServerNotice, notices}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection, start_pool}
+/// import gleam/erlang/process.{type Subject}
+///
+/// pub fn start_pool_with_notices(
+///   config: Config,
+///   notice_subject: Subject(ServerNotice(String)),
+/// ) -> Result(Connection, Error(PostgresError)) {
+///   config
+///   |> notices(notice_subject)
+///   |> start_pool
+/// }
+/// ```
+pub fn notices(
+  config: Config,
+  subject: Subject(ServerNotice(String)),
+) -> Config {
+  Config(..config, notices: Some(subject))
+}
+
+/// Sends each event of the pool to the subject, in the order the pool
+/// changed. An event that came before the pool stopped reaches the
+/// subject before `stop_pool` returns. If delivery to a named recipient
+/// fails, the pool drops that subscription and continues serving queries.
+///
+/// ### Send the pool events to a subject <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_pool_with_events.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/config.{type Config, type PoolEvent, set_pool_events}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection, start_pool}
+/// import gleam/erlang/process.{type Subject}
+///
+/// pub fn start_pool_with_events(
+///   config: Config,
+///   event_subject: Subject(PoolEvent),
+/// ) -> Result(Connection, Error(PostgresError)) {
+///   config
+///   |> set_pool_events(event_subject)
+///   |> start_pool
+/// }
+/// ```
+pub fn set_pool_events(config: Config, subject: Subject(PoolEvent)) -> Config {
+  Config(..config, pool_events: Some(subject))
 }
 
 /// Gets the settings of a config that are safe to log.
@@ -738,104 +1102,128 @@ pub fn get_connection_settings(config: Config) -> ConnectionSettings {
 
 /// The most connections the pool of the config holds.
 @internal
-pub fn connection_count(config: Config) -> Int {
+pub fn get_connection_count(config: Config) -> Int {
   config.pool_size
 }
 
 /// Refuses a time setting below 1 millisecond, before anything starts. A
 /// query timeout of `NoTimeout` has no time to check.
 @internal
-pub fn check_times(config: Config) -> Result(Nil, Error(PostgresError)) {
-  use <- refuse_query_timeout_below_one(config.query_timeout)
-  use <- refuse_below_one(
+pub fn validate_times(config: Config) -> Result(Nil, Error(PostgresError)) {
+  use <- handle_query_timeout_below_one_refusal(config.query_timeout)
+  use <- handle_below_one_refusal(
     config.checkout_timeout_milliseconds,
-    error.InvalidCheckoutTimeout,
+    InvalidCheckoutTimeout,
   )
-  use <- refuse_below_one(
-    config.connect_timeout_milliseconds,
-    error.InvalidConnectTimeout,
+  use Nil <- try(validate_transport_times(config))
+  use Nil <- try(
+    validate_health_check_interval(config.health_check_interval_milliseconds)
+    |> map_error(create_pool_start_failure),
   )
-  use <- refuse_below_one(
-    config.setup_timeout_milliseconds,
-    error.InvalidSetupTimeout,
-  )
-  use <- refuse_below_one(
-    config.cancel_timeout_milliseconds,
-    error.InvalidCancelTimeout,
-  )
-  use <- refuse_below_one(
-    config.health_check_interval_milliseconds,
-    error.InvalidHealthCheckInterval,
-  )
-  use <- refuse_below_one(
+  use <- handle_below_one_refusal(
     config.return_rollback_timeout_milliseconds,
-    error.InvalidReturnRollbackTimeout,
+    InvalidReturnRollbackTimeout,
   )
-  use <- refuse_reconnect_delays(
+  validate_session_policy(config)
+}
+
+/// Standalone connections and listeners use the session deadlines but
+/// never wait for a pool checkout, health check or return rollback.
+@internal
+pub fn validate_session_times(
+  config: Config,
+) -> Result(Nil, Error(PostgresError)) {
+  use <- handle_query_timeout_below_one_refusal(config.query_timeout)
+  use Nil <- try(validate_transport_times(config))
+  validate_session_policy(config)
+}
+
+fn validate_transport_times(
+  config: Config,
+) -> Result(Nil, Error(PostgresError)) {
+  use <- handle_below_one_refusal(
+    config.connect_timeout_milliseconds,
+    InvalidConnectTimeout,
+  )
+  use <- handle_below_one_refusal(
+    config.setup_timeout_milliseconds,
+    InvalidSetupTimeout,
+  )
+  use <- handle_below_one_refusal(
+    config.cancel_timeout_milliseconds,
+    InvalidCancelTimeout,
+  )
+  Ok(Nil)
+}
+
+fn validate_session_policy(
+  config: Config,
+) -> Result(Nil, Error(PostgresError)) {
+  use <- handle_reconnect_delays_refusal(
     config.reconnect_first_delay_milliseconds,
     config.reconnect_longest_delay_milliseconds,
   )
-  refuse_statement_cache_limit(config.statement_cache)
+  handle_statement_cache_limit_refusal(config.statement_cache)
 }
 
-fn refuse_statement_cache_limit(
+fn handle_statement_cache_limit_refusal(
   statement_cache: StatementCache,
 ) -> Result(Nil, Error(PostgresError)) {
   case statement_cache {
     CacheStatements(limit:) if limit < 1 ->
       Error(
-        failure_with_no_query(
-          InvalidConfig(error.InvalidStatementCacheLimit(limit:)),
+        create_queryless_failure(
+          InvalidConfig(InvalidStatementCacheLimit(limit:)),
         ),
       )
     CacheStatements(..) | NoStatementCache -> Ok(Nil)
   }
 }
 
-fn refuse_reconnect_delays(
+fn handle_reconnect_delays_refusal(
   first: Int,
   longest: Int,
   next: fn() -> Result(Nil, Error(PostgresError)),
 ) -> Result(Nil, Error(PostgresError)) {
-  case first < 1 || longest < first {
+  case has_invalid_delays(first, longest) {
     True ->
       Error(
-        failure_with_no_query(
-          InvalidConfig(error.InvalidReconnectDelays(first:, longest:)),
+        create_queryless_failure(
+          InvalidConfig(InvalidReconnectDelays(first:, longest:)),
         ),
       )
     False -> next()
   }
 }
 
-fn refuse_query_timeout_below_one(
+fn handle_query_timeout_below_one_refusal(
   timeout: QueryTimeout,
   next: fn() -> Result(Nil, Error(PostgresError)),
 ) -> Result(Nil, Error(PostgresError)) {
   case timeout {
     TimeoutAfter(milliseconds:) ->
-      refuse_below_one(milliseconds, error.InvalidQueryTimeout, next)
+      handle_below_one_refusal(milliseconds, InvalidQueryTimeout, next)
     NoTimeout -> next()
   }
 }
 
-fn refuse_below_one(
+fn handle_below_one_refusal(
   milliseconds: Int,
-  fault: fn(Int) -> error.ConfigFault,
+  fault: fn(Int) -> ConfigFault,
   next: fn() -> Result(Nil, Error(PostgresError)),
 ) -> Result(Nil, Error(PostgresError)) {
   case milliseconds < 1 {
-    True -> Error(failure_with_no_query(InvalidConfig(fault(milliseconds))))
+    True -> Error(create_queryless_failure(InvalidConfig(fault(milliseconds))))
     False -> next()
   }
 }
 
 /// How the recorder of the config, if any, takes part in the connection.
 @internal
-pub fn recorder_attachment(config: Config) -> recorder.Attachment {
+pub fn recorder_attachment(config: Config) -> Attachment {
   config.recorder
-  |> option.map(recorder.attachment(_, config.secrets))
-  |> option.unwrap(recorder.PlainPool)
+  |> map(recorder.attachment(_, config.secrets))
+  |> unwrap(PlainPool)
 }
 
 /// The settings that each call on the pool of the config needs.
@@ -844,11 +1232,11 @@ pub fn pool_settings(
   config: Config,
   lowest_interceptors: List(Interceptor),
   replay: Option(Replay),
-) -> connection_state.Settings {
-  connection_state.new_settings(
+) -> Settings {
+  new_settings(
     host: config.host,
     port: config.port,
-    query_deadline: request_deadline(config.query_timeout),
+    query_deadline: create_request_deadline(config.query_timeout),
     checkout_timeout_milliseconds: config.checkout_timeout_milliseconds,
     interceptors: config.interceptors,
     lowest_interceptors:,
@@ -861,7 +1249,7 @@ pub fn pool_settings(
 /// The deadline that the driver gives each request of a query.
 /// The deadline of the driver for a query timeout.
 @internal
-pub fn request_deadline(timeout: QueryTimeout) -> RequestDeadline {
+pub fn create_request_deadline(timeout: QueryTimeout) -> RequestDeadline {
   case timeout {
     TimeoutAfter(milliseconds:) -> Within(milliseconds:)
     NoTimeout -> Unbounded
@@ -871,99 +1259,79 @@ pub fn request_deadline(timeout: QueryTimeout) -> RequestDeadline {
 /// The config of the driver pool for the config, with its settings as the
 /// data of each connection.
 @internal
-pub fn pool_config(
+pub fn create_pool_config(
   config: Config,
   lowest_interceptors: List(Interceptor),
   replay: Option(Replay),
-) -> Result(PoolConfig(connection_state.Settings), Error(PostgresError)) {
-  pool_settings(config, lowest_interceptors, replay)
-  |> driver_pool_config(config, _)
-}
-
-/// The config of the driver pool for the config, with `attachment` as the
-/// data of each connection.
-@internal
-pub fn driver_pool_config(
-  config: Config,
-  attachment: attachment,
-) -> Result(PoolConfig(attachment), Error(PostgresError)) {
-  use address <- result.try(address_of(config))
-  use login_config <- result.try(login_config_of(config, utf8_text(), []))
+) -> Result(PoolConfig(Settings), Error(PostgresError)) {
+  let settings = get_connection_settings(config)
+  let attachment = pool_settings(config, lowest_interceptors, replay)
+  use address <- try(get_address(config))
+  use login_config <- try(create_login_config(config, utf8_text(), None))
   Ok(pool_settings.PoolConfig(
-    connection: connection_config_of(
+    connection: create_connection_config(
       config,
       address,
       login_config,
       config.notices,
     ),
-    health_check_interval_milliseconds: config.health_check_interval_milliseconds,
+    health_check_interval_milliseconds: settings.health_check_interval_milliseconds,
     health_check_deadline_milliseconds: 5000,
-    rollback_deadline_milliseconds: config.return_rollback_timeout_milliseconds,
+    rollback_deadline_milliseconds: settings.return_rollback_timeout_milliseconds,
     shutdown_deadline_milliseconds: 5000,
-    events: option.map(
+    events: map(
       config.pool_events,
-      sink.to(_, pool_event(_, config.host, config.port)),
+      to(_, pool_event(_, config.host, config.port)),
     ),
     attachment:,
   ))
 }
 
-fn address_of(
-  config: Config,
-) -> Result(transport.Address, Error(PostgresError)) {
+fn get_address(config: Config) -> Result(Address, Error(PostgresError)) {
   transport.address(config.host, config.port)
-  |> result.map_error(fn(address_error) {
-    failure_with_no_query(
-      error.InvalidConfig(driver_executor.address_fault(address_error)),
-    )
-  })
+  |> map_error(create_address_failure)
 }
 
-fn login_config_of(
+fn create_login_config(
   config: Config,
   text: SessionText(text),
-  parameters: List(#(String, String)),
+  options: Option(String),
 ) -> Result(login_config.LoginConfig(text), Error(PostgresError)) {
   login_config.new(
     user: config.user,
     database: config.database,
-    password: login_password(config.password),
-    parameters:,
-    channel_binding: login_config.PreferChannelBinding,
-    protocol_version: message.Protocol30,
+    password: config.password,
+    options:,
     text:,
   )
-  |> result.map_error(fn(config_error) {
-    failure_with_no_query(
-      error.InvalidConfig(driver_executor.login_config_fault(config_error)),
-    )
-  })
+  |> map_error(create_login_failure)
 }
 
-fn connection_config_of(
+fn create_connection_config(
   config: Config,
-  address: transport.Address,
+  address: Address,
   login_config: login_config.LoginConfig(text),
   notices: Option(Subject(ServerNotice(text))),
-) -> connection_settings.ConnectionConfig(text) {
-  connection_settings.ConnectionConfig(
-    transport: transport.TransportConfig(
+) -> ConnectionConfig(text) {
+  let settings = get_connection_settings(config)
+  ConnectionConfig(
+    transport: TransportConfig(
       address:,
       tls: transport_tls(config.tls),
-      connect_timeout_milliseconds: config.connect_timeout_milliseconds,
+      connect_timeout_milliseconds: settings.connect_timeout_milliseconds,
       send_timeout_milliseconds: 5000,
     ),
     login: login_config,
-    setup_timeout_milliseconds: config.setup_timeout_milliseconds,
-    cancel_timeout_milliseconds: config.cancel_timeout_milliseconds,
-    reconnect: connection_backoff.Backoff(
+    setup_timeout_milliseconds: settings.setup_timeout_milliseconds,
+    cancel_timeout_milliseconds: settings.cancel_timeout_milliseconds,
+    reconnect: Backoff(
       first_delay_milliseconds: config.reconnect_first_delay_milliseconds,
       longest_delay_milliseconds: config.reconnect_longest_delay_milliseconds,
-      strategy: reconnect_strategy_of(config),
+      strategy: config.reconnect_strategy,
     ),
     events: None,
     notifications: None,
-    notices: option.map(notices, sink.to(_, server_notice)),
+    notices: map(notices, to(_, server_notice)),
     statements: statement_caching(config.statement_cache),
   )
 }
@@ -972,29 +1340,28 @@ fn connection_config_of(
 /// bytes, for `server_text`: `client_encoding` is `SQL_ASCII`, `options`
 /// are its startup options, and each notice goes to `notices`.
 @internal
-pub fn server_text_connection_config(
+pub fn create_server_text_connection_config(
   config: Config,
   options: String,
   notices: Subject(ServerNotice(BitArray)),
-) -> Result(
-  connection_settings.ConnectionConfig(BitArray),
-  Error(PostgresError),
-) {
-  use address <- result.try(address_of(config))
-  use login_config <- result.try(
-    login_config_of(config, server_encoded_text(), [#("options", options)]),
-  )
-  Ok(connection_config_of(config, address, login_config, Some(notices)))
+) -> Result(ConnectionConfig(BitArray), Error(PostgresError)) {
+  use Nil <- try(validate_session_times(config))
+  use address <- try(get_address(config))
+  use login_config <- try(create_login_config(
+    config,
+    server_encoded_text(),
+    Some(options),
+  ))
+  Ok(create_connection_config(config, address, login_config, Some(notices)))
 }
 
 /// The TLS setting of the driver for the TLS of the config.
-@internal
-pub fn transport_tls(tls: Tls) -> transport.Tls {
+fn transport_tls(tls: Tls) -> transport.Tls {
   case tls {
-    TlsOff -> transport.NoTls
-    TlsPreferred -> transport.PreferTls
+    TlsOff -> NoTls
+    TlsPreferred -> PreferTls
     TlsRequired(check:, direct:) ->
-      transport.RequireTls(certificate_check(check), negotiation(direct))
+      RequireTls(certificate_check(check), negotiation(direct))
   }
 }
 
@@ -1017,29 +1384,25 @@ fn transport_authorities(authorities: Authorities) -> transport.Authorities {
   }
 }
 
-fn negotiation(direct: Bool) -> transport.TlsNegotiation {
+fn negotiation(direct: Bool) -> TlsNegotiation {
   case direct {
-    True -> transport.DirectNegotiation
-    False -> transport.PostgresNegotiation
+    True -> DirectNegotiation
+    False -> PostgresNegotiation
   }
 }
 
 /// The statement setting of the driver for the statement cache of the
 /// config.
-@internal
-pub fn statement_caching(
-  statement_cache: StatementCache,
-) -> connection_settings.StatementCaching {
+fn statement_caching(statement_cache: StatementCache) -> StatementCaching {
   case statement_cache {
     CacheStatements(limit:) -> connection_settings.CacheStatements(limit:)
-    NoStatementCache -> connection_settings.UnnamedStatements
+    NoStatementCache -> UnnamedStatements
   }
 }
 
 /// The notice of the client for a notice report of the driver, with the
 /// texts of the session.
-@internal
-pub fn server_notice(report: ServerReport(text)) -> ServerNotice(text) {
+fn server_notice(report: ServerReport(text)) -> ServerNotice(text) {
   let ServerReport(
     severity:,
     localized_severity:,
@@ -1062,8 +1425,8 @@ pub fn server_notice(report: ServerReport(text)) -> ServerNotice(text) {
     other_fields:,
   ) = report
   ServerNotice(
-    severity: error.severity_from_string(severity),
-    sql_state: sql_state.parse_sql_state(code),
+    severity: parse_severity(severity),
+    sql_state: parse_sql_state(code),
     message:,
     detail:,
     hint:,
@@ -1086,8 +1449,7 @@ pub fn server_notice(report: ServerReport(text)) -> ServerNotice(text) {
 
 /// The pool event of the client for a pool event of the driver. `host`
 /// and `port` are the server of the pool, for a connect error.
-@internal
-pub fn pool_event(
+fn pool_event(
   event: pool_event.PoolEvent,
   host: String,
   port: Int,
@@ -1097,11 +1459,7 @@ pub fn pool_event(
     pool_event.MemberDisconnected(slot:, error: end) ->
       Disconnected(
         slot:,
-        reason: failure(
-          None,
-          None,
-          driver_executor.connection_end_reason(end, identity),
-        ),
+        reason: failure(None, None, create_connection_end_reason(end, identity)),
       )
     pool_event.MemberReconnected(slot:) -> Reconnected(slot:)
     pool_event.MemberConnectFailed(slot:, error: connect_error) ->
@@ -1110,11 +1468,7 @@ pub fn pool_event(
         error: failure(
           None,
           None,
-          error.ConnectFailed(driver_executor.connect_failure(
-            connect_error,
-            host,
-            port,
-          )),
+          error.ConnectFailed(create_connect_failure(connect_error, host, port)),
         ),
       )
     pool_event.MemberReplacing(slot:) -> Replacing(slot:)
@@ -1126,25 +1480,13 @@ pub fn pool_event(
       Refused(error: failure(
         None,
         None,
-        driver_executor.checkout_error_reason(hold_error, host, port),
+        create_checkout_error_reason(hold_error, host, port),
       ))
     pool_event.PoolStopping -> Stopping
   }
 }
 
-fn reconnect_strategy_of(
-  config: Config,
-) -> fn(connection_backoff.BackoffStep) -> Int {
-  fn(step: connection_backoff.BackoffStep) {
-    config.reconnect_strategy(ReconnectStep(
-      attempt: step.attempt,
-      capped_delay_milliseconds: step.capped_delay_milliseconds,
-      previous_wait_milliseconds: step.previous_wait_milliseconds,
-    ))
-  }
-}
-
-fn login_password(password: Option(String)) -> login_config.Password {
+fn get_login_password(password: Option(String)) -> login_config.Password {
   case password {
     Some(text) -> login_config.password(text)
     None -> login_config.no_password()
@@ -1155,7 +1497,7 @@ fn login_password(password: Option(String)) -> login_config.Password {
 /// URL does not give keeps the default, except the database: with no
 /// database, the database is the user, as in libpq.
 @internal
-pub fn config_with_url_parts(
+pub fn apply_url_parts(
   host host: Option(String),
   port port: Option(Int),
   user user: Option(String),
@@ -1164,14 +1506,26 @@ pub fn config_with_url_parts(
   tls tls: Tls,
 ) -> Config {
   let default = default_config()
-  let url_user = option.unwrap(user, default.user)
+  let url_user = unwrap(user, default.user)
   Config(
     ..default,
-    host: option.unwrap(host, default.host),
-    port: option.unwrap(port, default.port),
+    host: unwrap(host, default.host),
+    port: unwrap(port, default.port),
     user: url_user,
-    password:,
-    database: option.unwrap(database, url_user),
+    password: get_login_password(password),
+    database: unwrap(database, url_user),
     tls:,
   )
+}
+
+fn create_address_failure(address_error) {
+  create_queryless_failure(error.InvalidConfig(address_fault(address_error)))
+}
+
+fn create_login_failure(config_error) {
+  create_queryless_failure(error.InvalidConfig(config_error))
+}
+
+fn has_invalid_delays(first: Int, longest: Int) -> Bool {
+  first < 1 || longest < first
 }

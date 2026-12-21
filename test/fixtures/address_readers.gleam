@@ -3,7 +3,9 @@
 //// `read_parameter` on composite parameters.
 
 import dream_postgres/codec.{type Codec, type Field, field, int, nullable, text}
-import dream_postgres/row.{column, column_at, column_named, composite, row}
+import dream_postgres/row.{
+  column, composite, get_column_at, get_column_named, row,
+}
 import fixtures/address_codec.{type Address, Address}
 import gleam/option.{None}
 
@@ -12,8 +14,8 @@ pub fn address_by_position_codec() -> Codec(Address) {
   composite(
     "address",
     read: {
-      use street <- column_at(1, text)
-      use city <- column_at(2, nullable(text))
+      use street <- get_column_at(1, text)
+      use city <- get_column_at(2, nullable(text))
       row(Address(street:, city:))
     },
     write: address_fields,
@@ -26,8 +28,8 @@ pub fn address_by_name_codec() -> Codec(Address) {
   composite(
     "address",
     read: {
-      use street <- column_named("street", text)
-      use city <- column_named("city", nullable(text))
+      use street <- get_column_named("street", text)
+      use city <- get_column_named("city", nullable(text))
       row(Address(street:, city:))
     },
     write: address_fields,
@@ -40,7 +42,7 @@ pub fn address_from_position_zero_codec() -> Codec(Address) {
   composite(
     "address",
     read: {
-      use street <- column_at(0, text)
+      use street <- get_column_at(0, text)
       row(Address(street:, city: None))
     },
     write: address_fields,

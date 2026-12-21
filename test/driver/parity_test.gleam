@@ -2,225 +2,64 @@
 //// proved, run on the driver, on the driver servers of PostgreSQL 16 to
 //// 19. `test/driver/PARITY.md` maps each case of the fork to its test.
 ////
-//// Each describe has its own kind of setup: a connection, a connection
-//// through a proxy, a pool, a pool through a proxy, nothing, or a
-//// supervised connection. Each start is in a setup whose teardown stops it.
+//// The public client checks out one real session per sequence. A proxy can
+//// change one Bind on the wire to verify server errors and recovery.
 
-import dream_postgres/internal/driver/connection.{start}
-import dream_postgres/internal/driver/connection/call.{type Connection}
-import dream_postgres/internal/driver/connection/event.{
-  ConnectionLost, Disconnected, SocketFailed, TransportRefused,
+import dream_postgres/config.{
+  AuthorityFile, CacheStatements, CheckAuthorityAndHost, NoCertificateCheck,
+  NoStatementCache, TlsOff, TlsRequired, get_connection_settings, host, tls,
 }
-import dream_postgres/internal/driver/connection/extended_query.{run}
-import dream_postgres/internal/driver/connection/settings.{
-  type ConnectionConfig, type StatementCaching, CacheStatements,
-  UnnamedStatements,
+import dream_postgres/error.{
+  AuthorityFileUnreadable, ConnectClosed, ConnectFailed, FatalSeverity,
+  HostNotFound, InvalidConfig, InvalidPort, ParameterCountMismatch,
+  ServerHasNoTls, TlsFailed,
 }
-import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
-import dream_postgres/internal/driver/connection/statement as connection_statement
-import dream_postgres/internal/driver/connection/status.{server_parameter}
-import dream_postgres/internal/driver/deadline.{Within}
-import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
-import dream_postgres/internal/driver/pool/pool_status.{PoolStatus}
-import dream_postgres/internal/driver/transport.{
-  AuthorityFile, AuthorityFileUnreadable, CheckAuthorityAndHost, ConnectClosed,
-  ConnectionReset, DnsLookupFailed, InvalidPort, NoCertificateCheck,
-  PostgresNegotiation, RequireTls, ServerRefusedTls, SocketClosed, TlsFailed,
-  address,
-}
+import dream_postgres/pool.{create_pool_child, create_pool_name}
 import dream_postgres/raw.{type Cell, Binary, Null, Text}
 import dream_test/context
-import dream_test/matchers.{
-  be_equal, be_error, be_ok, be_some, be_true, or_fail_with, should,
-}
+import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit_context.{
-  type ContextNode, after_each, before_each, describe, group, it,
+  type ContextNode, before_each, describe, group, it,
 }
 import driver/fake_server.{
   Answer, start_closing_server, start_fake_server, start_login_refusing_server,
 }
-import driver/proxy.{close_client, reset_client}
-import driver/server_connection.{
-  type ProxiedConnection, backend_pid, caching_config, connection_config,
-  connection_setup, database_config, host_config, next_event,
-  on_proxied_connection, parameter_config, parameters_config,
-  password_function_config, pid_of, proxied_setup, query_text,
-  run_failing_statement, run_failing_statement_with_parameters,
-  run_setup_simple_query, run_setup_statement, start_test_configured,
-  start_test_proxied, stop_connection, stop_proxied, supervised_connection_setup,
-  terminate_backend, tls_config, user_config, wait_for_proxied_reconnect,
-  wait_for_reconnect,
-}
-import driver/server_pool.{
-  type PoolSession, type ProxiedPool, held_backend_pid, hold_connection,
-  pool_session_setup, pool_status, proxied_pool_setup, start_test_pool,
-  start_test_proxied_pool, stop_pool_session, stop_proxied_pool,
-  wait_for_member_free, wait_for_member_free_count, while_holding,
-}
 import driver/servers.{
   type Server, driver_servers, first_driver_server, server_without_tls,
 }
-import fixtures/driver_tls.{transport_config}
-import fixtures/transport_connect.{connect_with_minute_deadline}
-import gleam/bit_array
+import fixtures/bind_refusals.{
+  Extra, Missing, ShortUuid, read_after_uuid, read_mismatch, read_recovery,
+  read_rejection,
+}
+import fixtures/login_probe.{read_login_code}
+import fixtures/login_refusals.{
+  read_closed, read_database_code, read_database_message, read_login_severity,
+  read_refusal_code, read_refusal_severity,
+}
+import fixtures/member_health.{
+  ServerTerminated, SocketClosed, SocketReset, read_idle_loss,
+}
+import fixtures/parity_session.{
+  type Session, add_sql, add_statement, configure_session, create_session,
+  read_acl, read_acl_row, read_failure, read_formats, read_names, read_null_acl,
+  read_rows, read_settings, read_tag, require_failure, run_session,
+}
+import fixtures/pool_faults.{read_session_status, read_supervisor_status}
+import fixtures/protocol_peer.{observe_connection, tls_refusal}
+import fixtures/query_frames.{observe_sql}
+import fixtures/reconnect.{read_prepared, read_restart}
+import fixtures/server_pools.{config}
+import gleam/bit_array.{from_string}
 import gleam/int.{to_string}
 import gleam/list.{append, map, try_map}
-import gleam/option.{None}
-import gleam/result.{map_error, try}
-import gleam/string.{inspect, join}
-import matchers/be_different_parts.{be_different_parts}
-import matchers/extract_changed_column_names.{extract_changed_column_names}
-import matchers/extract_client_closed.{extract_client_closed}
-import matchers/extract_column_names.{extract_column_names}
-import matchers/extract_command_result.{extract_command_result}
-import matchers/extract_command_rows.{extract_command_rows}
-import matchers/extract_command_tag.{extract_command_tag}
-import matchers/extract_connection_end.{extract_connection_end}
-import matchers/extract_ending_report.{extract_ending_report}
-import matchers/extract_first.{extract_first}
-import matchers/extract_login_refusal_code.{extract_login_refusal_code}
-import matchers/extract_login_refusal_report.{extract_login_refusal_report}
-import matchers/extract_outcome_tags.{extract_outcome_tags}
-import matchers/extract_printed_status.{extract_printed_status}
-import matchers/extract_report_code.{extract_report_code}
-import matchers/extract_report_message.{extract_report_message}
-import matchers/extract_report_severity.{extract_report_severity}
-import matchers/extract_result_columns.{extract_result_columns}
-import matchers/extract_run_failure.{extract_run_failure}
-import matchers/extract_run_refusal_code.{extract_run_refusal_code}
+import gleam/result.{try}
+import gleam/string.{join}
+import matchers/be_equal_parts.{be_equal_parts}
 import matchers/not_contain_text.{not_contain_text}
-
-/// The longest time of each request.
-const deadline = Within(5000)
 
 /// The printed form of the password `dream`, as a binary.
 const printed_password = "<<\"dream\">>"
-
-/// The tests of the parity suite. The describes run one after the other;
-/// the tests of one describe run at the same time.
-pub fn tests() -> TestSuite {
-  suite.group("dream_postgres/driver parity with the pgo fork", [
-    connection_tests(),
-    proxied_tests(),
-    pool_tests(),
-    proxied_pool_tests(),
-    unstarted_tests(),
-    supervisor_tests(),
-  ])
-}
-
-// Settings --------------------------------------------------------------------
-
-/// A `before_each` hook that starts a connection as `dream` to `server`,
-/// with the session time zone UTC and the statement caching `caching`.
-fn dream_connection(
-  server: Server,
-  caching: StatementCaching,
-) -> fn(Connection(String)) -> Result(Connection(String), String) {
-  start_test_configured(
-    parameter_config(server.port, "TimeZone", "UTC")
-    |> result.map(caching_config(_, caching)),
-  )
-}
-
-/// The user `dream_md5` logs in with the password `dream`. Its own name
-/// prints as `<<"dream_md5">>`, so only the password prints as
-/// `<<"dream">>`.
-fn md5_config() -> Result(ConnectionConfig(String), String) {
-  user_config(first_driver_server.port, "dream_md5", servers.password)
-}
-
-// With a connection of its own ------------------------------------------------
-
-fn connection_tests() -> TestSuite {
-  describe(
-    "with a connection of its own",
-    connection_setup(first_driver_server),
-    [
-      after_each(stop_connection),
-      group("on each driver server", map(driver_servers(), server_tests)),
-      group("the password", [
-        before_each(start_test_configured(md5_config())),
-        it("stays out of the status of the connection process", fn(connection) {
-          pid_of(connection)
-          |> should
-          |> extract_printed_status
-          |> not_contain_text(printed_password)
-          |> or_fail_with("Expected no password in the status")
-        }),
-      ]),
-    ],
-  )
-}
-
-fn server_tests(server: Server) -> ContextNode(Connection(String)) {
-  group("PostgreSQL " <> to_string(server.version), [
-    group("login errors", [
-      before_each(start_test_configured(password_function_config(server.port))),
-      it("logs in with a password from a function", fn(connection) {
-        // Act
-        let outcome =
-          run(
-            connection,
-            connection_statement.statement("SELECT 1"),
-            [],
-            [],
-            deadline,
-          )
-
-        // Assert
-        outcome
-        |> should
-        |> be_ok
-        |> extract_command_result
-        |> extract_command_rows
-        |> be_equal([[Text(<<"1">>)]])
-        |> or_fail_with("Expected the login to work and the query to run")
-      }),
-    ]),
-    group("startup parameters", map(setting_cases(), setting_test(server, _))),
-    group("sessions that the server ends", [
-      before_each(dream_connection(server, CacheStatements(512))),
-      it(
-        "gives the 57P01 of a session that the server ends during a run",
-        fn(connection) {
-          // Act
-          let answer =
-            run(
-              connection,
-              connection_statement.statement(terminate_own_session),
-              [],
-              [],
-              deadline,
-            )
-
-          // Assert
-          answer
-          |> should
-          |> be_error
-          |> extract_run_failure
-          |> extract_connection_end
-          |> extract_ending_report
-          |> extract_report_code
-          |> be_equal("57P01")
-          |> or_fail_with("Expected ServerEndedConnection with 57P01")
-        },
-      ),
-    ]),
-    group("requests", request_tests(server)),
-    group("the format of each column and parameter", format_tests(server)),
-    group("a column type that changes, with named statements", [
-      before_each(dream_connection(server, CacheStatements(512))),
-      ..map(type_changes(), cached_change_tests)
-    ]),
-    group("a column type that changes, with unnamed statements", [
-      before_each(dream_connection(server, UnnamedStatements)),
-      ..map(type_changes(), unnamed_change_tests)
-    ]),
-    group("statements after a schema change", schema_tests(server)),
-  ])
-}
 
 const terminate_own_session = "SELECT pg_terminate_backend(pg_backend_pid())"
 
@@ -236,6 +75,146 @@ type SettingCase {
     sql: String,
     expected: List(List(Cell)),
   )
+}
+
+const application_name_setting = "SELECT current_setting('application_name')"
+
+const three_settings =
+  "SELECT current_setting('application_name'), current_setting('client_encoding'), current_setting('TimeZone')"
+
+const three_settings_rows = [
+  [Text(<<"billing">>), Text(<<"UTF8">>), Text(<<"Europe/Paris">>)],
+]
+
+// Requests ----------------------------------------------------------------------
+
+const set_application_name = "SET application_name = 'testset'"
+
+const insert_update_statements = [
+  "CREATE TEMP TABLE parity_rows (id integer PRIMARY KEY, some_text text)",
+  "INSERT INTO parity_rows (id, some_text) VALUES (1, 'hello')",
+  "UPDATE parity_rows SET some_text = 'hello world'",
+  "INSERT INTO parity_rows (id, some_text) VALUES (2, 'hello again')",
+  "UPDATE parity_rows SET some_text = 'hello world' WHERE id = 1",
+  "UPDATE parity_rows SET some_text = 'goodbye, all' WHERE id = 3",
+  "SELECT * FROM parity_rows WHERE id = 3",
+]
+
+// Column type changes -------------------------------------------------------------
+
+/// A column of type `from` with `value`, altered to `to` with `using`. The
+/// value of the new type as text is `expected`.
+type TypeChange {
+  TypeChange(
+    from: String,
+    value: String,
+    to: String,
+    using: String,
+    expected: String,
+  )
+}
+
+const changing_select = "SELECT c FROM parity_change"
+
+const returning_insert =
+  "INSERT INTO parity_returning (v) VALUES (1) RETURNING w"
+
+const returning_table =
+  "CREATE TEMP TABLE parity_returning (v int4, w aclitem DEFAULT 'dream=r/dream')"
+
+const returning_change =
+  "ALTER TABLE parity_returning ALTER COLUMN w DROP DEFAULT; ALTER TABLE parity_returning ALTER COLUMN w TYPE int8 USING 1; ALTER TABLE parity_returning ALTER COLUMN w SET DEFAULT 5"
+
+const returning_count = "SELECT count(*) FROM parity_returning"
+
+const added_select = "SELECT * FROM parity_added"
+
+/// A table with `column` and one row of `value`, that gets the column
+/// `added`. The row then holds `expected`.
+type AddedColumn {
+  AddedColumn(
+    setup: String,
+    changed_name: String,
+    name: String,
+    column: String,
+    value: String,
+    added: String,
+    expected: List(Cell),
+  )
+}
+
+const transaction_select = "SELECT c FROM parity_in_transaction"
+
+// Closed sockets ----------------------------------------------------------------
+
+const missing_authority_file = "test/fixtures/ssl/parity_missing_ca.crt"
+
+const missing_authority_tls =
+  TlsRequired(
+    CheckAuthorityAndHost(AuthorityFile(missing_authority_file)),
+    False,
+  )
+
+const closing_tls = TlsRequired(NoCertificateCheck, False)
+
+/// The tests of the parity suite. The describes run one after the other;
+/// the tests of one describe run at the same time.
+pub fn tests() -> TestSuite {
+  suite.group("dream_postgres/driver parity with the pgo fork", [
+    connection_tests(),
+    proxied_tests(),
+    unstarted_tests(),
+    supervisor_tests(),
+  ])
+}
+
+// Settings --------------------------------------------------------------------
+
+// With a connection of its own ------------------------------------------------
+
+fn connection_tests() -> TestSuite {
+  describe(
+    "with a connection of its own",
+    context.value(create_session(first_driver_server.port)),
+    [
+      group("on each driver server", map(driver_servers(), server_tests)),
+    ],
+  )
+}
+
+fn server_tests(server: Server) -> ContextNode(Session) {
+  group("PostgreSQL " <> to_string(server.version), [
+    group("session settings", map(setting_cases(), setting_test(_, server))),
+    group("sessions that the server ends", [
+      before_each(configure_session(CacheStatements(512), server, _)),
+      it(
+        "gives the 57P01 of a session that the server ends during a run",
+        fn(connection) {
+          // Act
+          let answer =
+            run_session(connection, read_failure(terminate_own_session, _))
+
+          // Assert
+          answer
+          |> should
+          |> be_ok
+          |> be_equal("57P01")
+          |> or_fail_with("Expected ServerEndedConnection with 57P01")
+        },
+      ),
+    ]),
+    group("requests", request_tests(server)),
+    group("the format of each column and parameter", format_tests(server)),
+    group("a column type that changes, with named statements", [
+      before_each(configure_session(CacheStatements(512), server, _)),
+      ..map(type_changes(), cached_change_tests)
+    ]),
+    group("a column type that changes, with unnamed statements", [
+      before_each(configure_session(NoStatementCache, server, _)),
+      ..map(type_changes(), unnamed_change_tests)
+    ]),
+    group("statements after a schema change", schema_tests(server)),
+  ])
 }
 
 fn setting_cases() -> List(SettingCase) {
@@ -286,214 +265,150 @@ fn setting_cases() -> List(SettingCase) {
   ]
 }
 
-const application_name_setting = "SELECT current_setting('application_name')"
-
-const three_settings =
-  "SELECT current_setting('application_name'), current_setting('client_encoding'), current_setting('TimeZone')"
-
-const three_settings_rows = [
-  [Text(<<"billing">>), Text(<<"UTF8">>), Text(<<"Europe/Paris">>)],
-]
-
 fn setting_test(
-  server: Server,
   test_case: SettingCase,
-) -> ContextNode(Connection(String)) {
+  server: Server,
+) -> ContextNode(Session) {
   group(test_case.setup, [
-    before_each(
-      start_test_configured(parameters_config(server.port, test_case.parameters)),
-    ),
-    it(test_case.name, fn(connection) {
+    it(test_case.name, fn(_context) {
       // Act
       let outcome =
-        run(
-          connection,
-          connection_statement.statement(test_case.sql),
-          [],
-          [],
-          deadline,
-        )
+        read_settings(server.port, test_case.parameters, test_case.sql)
 
       // Assert
       outcome
       |> should
       |> be_ok
-      |> extract_command_result
-      |> extract_command_rows
       |> be_equal(test_case.expected)
-      |> or_fail_with("Expected the settings of the startup parameters")
+      |> or_fail_with("Expected the settings of the session")
     }),
   ])
 }
 
-// Requests ----------------------------------------------------------------------
-
-const set_application_name = "SET application_name = 'testset'"
-
-const unreadable_uuid = "SELECT $1::uuid"
-
-const insert_update_statements = [
-  "CREATE TEMP TABLE parity_rows (id integer PRIMARY KEY, some_text text)",
-  "INSERT INTO parity_rows (id, some_text) VALUES (1, 'hello')",
-  "UPDATE parity_rows SET some_text = 'hello world'",
-  "INSERT INTO parity_rows (id, some_text) VALUES (2, 'hello again')",
-  "UPDATE parity_rows SET some_text = 'hello world' WHERE id = 1",
-  "UPDATE parity_rows SET some_text = 'goodbye, all' WHERE id = 3",
-  "SELECT * FROM parity_rows WHERE id = 3",
-]
-
-fn request_tests(server: Server) -> List(ContextNode(Connection(String))) {
+fn request_tests(server: Server) -> List(ContextNode(Session)) {
   [
-    before_each(dream_connection(server, CacheStatements(512))),
+    before_each(configure_session(CacheStatements(512), server, _)),
     it("gives the tag SET for a SET of a reported parameter", fn(connection) {
       // Act
       let outcomes =
-        run_simple_query(
-          connection,
-          connection_statement.statement(set_application_name),
-          deadline,
-        )
+        run_session(connection, fn(held) {
+          use results <- try(observe_sql(set_application_name, held))
+          Ok(map(results, fn(result) { result.tag }))
+        })
 
       // Assert
       outcomes
       |> should
       |> be_ok
-      |> extract_outcome_tags
       |> be_equal(["SET"])
       |> or_fail_with("Expected the tag SET")
     }),
     group("after a SET of a reported parameter", set_tests()),
-    group("with a wrong number of parameters", parameter_count_tests()),
-    group("with a parameter that the server cannot read", refusal_tests()),
+    group("with a wrong number of parameters", parameter_count_tests(server)),
+    group("with a parameter that the server cannot read", refusal_tests(server)),
     group("with inserts and updates", insert_update_tests()),
     it("names each result column, so a decoder can name it", fn(connection) {
       // Act
       let outcome =
-        run(
-          connection,
-          connection_statement.statement(
-            "SELECT 1 AS first_column, 'x' AS second_column, 2",
-          ),
-          [],
-          [],
-          deadline,
-        )
+        run_session(connection, read_names(
+          "SELECT 1 AS first_column, 'x' AS second_column, 2",
+          _,
+        ))
 
       // Assert
       outcome
       |> should
       |> be_ok
-      |> extract_result_columns
-      |> extract_column_names
       |> be_equal(["first_column", "second_column", "?column?"])
       |> or_fail_with("Expected the name of each column")
     }),
   ]
 }
 
-fn set_tests() -> List(ContextNode(Connection(String))) {
+fn set_tests() -> List(ContextNode(Session)) {
   [
-    before_each(run_setup_simple_query(set_application_name)),
-    it(
-      "keeps a SET of a reported parameter as the server parameter",
-      fn(connection) {
-        // Act
-        let parameter = server_parameter(connection, "application_name")
+    before_each(add_sql(set_application_name, _)),
+    it("reports a SET of a parameter through SHOW", fn(connection) {
+      // Act
+      let parameter =
+        run_session(connection, read_rows("SHOW application_name", _))
 
-        // Assert
-        parameter
-        |> should
-        |> be_ok
-        |> be_some
-        |> be_equal("testset")
-        |> or_fail_with("Expected the SET in the server parameter")
-      },
-    ),
+      // Assert
+      parameter
+      |> should
+      |> be_ok
+      |> be_equal([[Text(<<"testset">>)]])
+      |> or_fail_with("Expected the SET in the server parameter")
+    }),
     it("keeps a SET of a reported parameter as the setting", fn(connection) {
       // Act
       let outcome =
-        run(
-          connection,
-          connection_statement.statement(application_name_setting),
-          [],
-          [],
-          deadline,
-        )
+        run_session(connection, read_rows(application_name_setting, _))
 
       // Assert
       outcome
       |> should
       |> be_ok
-      |> extract_command_result
-      |> extract_command_rows
       |> be_equal([[Text(<<"testset">>)]])
       |> or_fail_with("Expected the SET in the setting")
     }),
   ]
 }
 
-fn parameter_count_tests() -> List(ContextNode(Connection(String))) {
+fn parameter_count_tests(server: Server) -> List(ContextNode(Session)) {
   [
+    it("checks for missing parameters before Bind", fn(connection) {
+      // Act
+      let result = read_mismatch(connection, [])
+      // Assert
+      result
+      |> should
+      |> be_equal(Ok(ParameterCountMismatch(1, 0)))
+      |> or_fail_with("Expected a missing value")
+    }),
+    it("checks for extra parameters before Bind", fn(connection) {
+      // Act
+      let result = read_mismatch(connection, [1, 2])
+      // Assert
+      result
+      |> should
+      |> be_equal(Ok(ParameterCountMismatch(1, 2)))
+      |> or_fail_with("Expected an extra value")
+    }),
     it(
       "gives the 08P01 of the server for a wrong number of parameters",
-      fn(connection) {
+      fn(_context) {
         // Act
-        let answer =
-          run(
-            connection,
-            connection_statement.statement("SELECT $1::int4"),
-            [],
-            [],
-            deadline,
-          )
+        let answer = read_rejection(server.port, Missing)
 
         // Assert
         answer
         |> should
-        |> be_error
-        |> extract_run_refusal_code
+        |> be_ok
         |> be_equal("08P01")
         |> or_fail_with("Expected 08P01 for no parameter")
       },
     ),
-    it("gives the 08P01 of the server for too many parameters", fn(connection) {
+    it("gives the 08P01 of the server for too many parameters", fn(_context) {
       // Act
-      let answer =
-        run(
-          connection,
-          connection_statement.statement("SELECT $1::int4"),
-          [Text(<<"1">>), Text(<<"2">>)],
-          [],
-          deadline,
-        )
+      let answer = read_rejection(server.port, Extra)
 
       // Assert
       answer
       |> should
-      |> be_error
-      |> extract_run_refusal_code
+      |> be_ok
       |> be_equal("08P01")
       |> or_fail_with("Expected 08P01 for two parameters")
     }),
     group("after the refusal", [
-      before_each(run_failing_statement("SELECT $1::int4")),
-      it("gives the NULL of SELECT NULL after the refusal", fn(connection) {
+      it("gives the NULL of SELECT NULL after the refusal", fn(_context) {
         // Act
-        let outcome =
-          run(
-            connection,
-            connection_statement.statement("SELECT NULL"),
-            [],
-            [],
-            deadline,
-          )
+        let outcome = read_recovery(server.port)
 
         // Assert
         outcome
         |> should
         |> be_ok
-        |> extract_command_result
-        |> extract_command_rows
         |> be_equal([[Null]])
         |> or_fail_with("Expected the NULL")
       }),
@@ -501,55 +416,31 @@ fn parameter_count_tests() -> List(ContextNode(Connection(String))) {
   ]
 }
 
-fn refusal_tests() -> List(ContextNode(Connection(String))) {
+fn refusal_tests(server: Server) -> List(ContextNode(Session)) {
   [
     it(
       "gives the 08P01 of the server for a parameter it cannot read",
-      fn(connection) {
+      fn(_context) {
         // Act
-        let answer =
-          run(
-            connection,
-            connection_statement.statement(unreadable_uuid),
-            [Binary(<<1, 2, 3, 4, 5>>)],
-            [],
-            deadline,
-          )
+        let answer = read_rejection(server.port, ShortUuid)
 
         // Assert
         answer
         |> should
-        |> be_error
-        |> extract_run_refusal_code
+        |> be_ok
         |> be_equal("08P01")
         |> or_fail_with("Expected 08P01 for the parameter")
       },
     ),
     group("after the refusal", [
-      before_each(
-        run_failing_statement_with_parameters(unreadable_uuid, [
-          Binary(<<1, 2, 3, 4, 5>>),
-        ]),
-      ),
-      it("stays usable after the server refuses a parameter", fn(connection) {
+      it("stays usable after the server refuses a parameter", fn(_context) {
         // Act
-        let outcome =
-          run(
-            connection,
-            connection_statement.statement(
-              "CREATE TEMP TABLE parity_after_refusal (id integer)",
-            ),
-            [],
-            [],
-            deadline,
-          )
+        let outcome = read_after_uuid(server.port)
 
         // Assert
         outcome
         |> should
         |> be_ok
-        |> extract_command_result
-        |> extract_command_tag
         |> be_equal("CREATE TABLE")
         |> or_fail_with("Expected the CREATE TABLE after the refusal")
       }),
@@ -557,22 +448,21 @@ fn refusal_tests() -> List(ContextNode(Connection(String))) {
   ]
 }
 
-fn insert_update_tests() -> List(ContextNode(Connection(String))) {
+fn insert_update_tests() -> List(ContextNode(Session)) {
   [
     it(
       "gives the tag and the rows of inserts, updates and selects",
       fn(connection) {
         // Act
         let outcomes =
-          insert_update_statements
-          |> map(connection_statement.statement)
-          |> try_map(run(connection, _, [], [], deadline))
+          run_session(connection, fn(held) {
+            try_map(insert_update_statements, read_tag(_, held))
+          })
 
         // Assert
         outcomes
         |> should
         |> be_ok
-        |> extract_outcome_tags
         |> be_equal([
           "CREATE TABLE", "INSERT 0 1", "UPDATE 1", "INSERT 0 1", "UPDATE 1",
           "UPDATE 0", "SELECT 0",
@@ -581,26 +471,19 @@ fn insert_update_tests() -> List(ContextNode(Connection(String))) {
       },
     ),
     group("after them", [
-      before_each(run_setup_simple_query(join(insert_update_statements, "; "))),
+      before_each(add_sql(join(insert_update_statements, "; "), _)),
       it("gives the rows of the inserts and updates in order", fn(connection) {
         // Act
         let outcome =
-          run(
-            connection,
-            connection_statement.statement(
-              "SELECT * FROM parity_rows ORDER BY id",
-            ),
-            [],
-            [],
-            deadline,
-          )
+          run_session(connection, read_rows(
+            "SELECT * FROM parity_rows ORDER BY id",
+            _,
+          ))
 
         // Assert
         outcome
         |> should
         |> be_ok
-        |> extract_command_result
-        |> extract_command_rows
         |> be_equal([
           [Text(<<"1">>), Text(<<"hello world">>)],
           [Text(<<"2">>), Text(<<"hello again">>)],
@@ -612,22 +495,15 @@ fn insert_update_tests() -> List(ContextNode(Connection(String))) {
         fn(connection) {
           // Act
           let outcome =
-            run(
-              connection,
-              connection_statement.statement(
-                "SELECT some_text, id FROM parity_rows ORDER BY id",
-              ),
-              [],
-              [],
-              deadline,
-            )
+            run_session(connection, read_rows(
+              "SELECT some_text, id FROM parity_rows ORDER BY id",
+              _,
+            ))
 
           // Assert
           outcome
           |> should
           |> be_ok
-          |> extract_command_result
-          |> extract_command_rows
           |> be_equal([
             [Text(<<"hello world">>), Text(<<"1">>)],
             [Text(<<"hello again">>), Text(<<"2">>)],
@@ -641,28 +517,17 @@ fn insert_update_tests() -> List(ContextNode(Connection(String))) {
 
 // Formats -----------------------------------------------------------------------
 
-fn format_tests(server: Server) -> List(ContextNode(Connection(String))) {
+fn format_tests(server: Server) -> List(ContextNode(Session)) {
   [
-    before_each(dream_connection(server, CacheStatements(512))),
+    before_each(configure_session(CacheStatements(512), server, _)),
     it("gives each column in the format the caller asks for it", fn(connection) {
       // Act
-      let outcome =
-        run(
-          connection,
-          connection_statement.statement(
-            "SELECT 1::int4, 'dream=r/dream'::aclitem, '[1,2]'::int4range",
-          ),
-          [],
-          [BinaryFormat, TextFormat, BinaryFormat],
-          deadline,
-        )
+      let outcome = run_session(connection, read_formats)
 
       // Assert
       outcome
       |> should
       |> be_ok
-      |> extract_command_result
-      |> extract_command_rows
       |> be_equal([
         [
           Binary(<<1:32>>),
@@ -676,21 +541,12 @@ fn format_tests(server: Server) -> List(ContextNode(Connection(String))) {
       "sends a text parameter for a type with no binary format",
       fn(connection) {
         // Act
-        let outcome =
-          run(
-            connection,
-            connection_statement.statement("SELECT $1::aclitem::text"),
-            [Text(<<"dream=r/dream">>)],
-            [],
-            deadline,
-          )
+        let outcome = run_session(connection, read_acl)
 
         // Assert
         outcome
         |> should
         |> be_ok
-        |> extract_command_result
-        |> extract_command_rows
         |> be_equal([[Text(<<"dream=r/dream">>)]])
         |> or_fail_with("Expected the aclitem from its text")
       },
@@ -699,75 +555,34 @@ fn format_tests(server: Server) -> List(ContextNode(Connection(String))) {
       "sends a NULL parameter for a type with no binary format",
       fn(connection) {
         // Act
-        let outcome =
-          run(
-            connection,
-            connection_statement.statement("SELECT $1::aclitem"),
-            [Null],
-            [],
-            deadline,
-          )
+        let outcome = run_session(connection, read_null_acl)
 
         // Assert
         outcome
         |> should
         |> be_ok
-        |> extract_command_result
-        |> extract_command_rows
         |> be_equal([[Null]])
         |> or_fail_with("Expected a NULL aclitem")
       },
     ),
     group("with a table of an int4 and an aclitem", [
-      before_each(run_setup_simple_query(
+      before_each(add_sql(
         "CREATE TEMP TABLE parity_acl (id int4, acl aclitem)",
+        _,
       )),
       it("writes and reads a row with binary and text cells", fn(connection) {
         // Act
-        let outcome = {
-          use _inserted <- try(run(
-            connection,
-            connection_statement.statement(
-              "INSERT INTO parity_acl (id, acl) VALUES ($1, $2)",
-            ),
-            [Binary(<<7:32>>), Text(<<"dream=arw/dream">>)],
-            [],
-            deadline,
-          ))
-          run(
-            connection,
-            connection_statement.statement("SELECT id, acl FROM parity_acl"),
-            [],
-            [BinaryFormat, TextFormat],
-            deadline,
-          )
-        }
+        let outcome = run_session(connection, read_acl_row)
 
         // Assert
         outcome
         |> should
         |> be_ok
-        |> extract_command_result
-        |> extract_command_rows
         |> be_equal([[Binary(<<7:32>>), Text(<<"dream=arw/dream">>)]])
         |> or_fail_with("Expected the row as it was written")
       }),
     ]),
   ]
-}
-
-// Column type changes -------------------------------------------------------------
-
-/// A column of type `from` with `value`, altered to `to` with `using`. The
-/// value of the new type as text is `expected`.
-type TypeChange {
-  TypeChange(
-    from: String,
-    value: String,
-    to: String,
-    using: String,
-    expected: String,
-  )
 }
 
 fn type_changes() -> List(TypeChange) {
@@ -808,76 +623,61 @@ fn change_name(change: TypeChange) -> String {
   change.from <> " to " <> change.to
 }
 
-const changing_select = "SELECT c FROM parity_change"
-
 /// The hooks that make the table, run the select two times, and alter the
 /// column.
-fn change_hooks(change: TypeChange) -> List(ContextNode(Connection(String))) {
+fn change_hooks(change: TypeChange) -> List(ContextNode(Session)) {
   [
-    before_each(run_setup_simple_query(
+    before_each(add_sql(
       "CREATE TEMP TABLE parity_change (c "
-      <> change.from
-      <> "); INSERT INTO parity_change VALUES ("
-      <> change.value
-      <> ")",
+        <> change.from
+        <> "); INSERT INTO parity_change VALUES ("
+        <> change.value
+        <> ")",
+      _,
     )),
-    before_each(run_setup_statement(changing_select)),
-    before_each(run_setup_statement(changing_select)),
-    before_each(run_setup_simple_query(
+    before_each(add_statement(changing_select, _)),
+    before_each(add_statement(changing_select, _)),
+    before_each(add_sql(
       "ALTER TABLE parity_change ALTER COLUMN c TYPE "
-      <> change.to
-      <> " USING "
-      <> change.using,
+        <> change.to
+        <> " USING "
+        <> change.using,
+      _,
     )),
   ]
 }
 
-fn cached_change_tests(change: TypeChange) -> ContextNode(Connection(String)) {
+fn cached_change_tests(change: TypeChange) -> ContextNode(Session) {
   group(
     "from " <> change_name(change),
     append(change_hooks(change), [
-      it("gives StatementChanged for " <> change_name(change), fn(connection) {
-        // Act
-        let answer =
-          run(
-            connection,
-            connection_statement.statement(changing_select),
-            [],
-            [],
-            deadline,
-          )
+      it(
+        "describes the new columns for " <> change_name(change),
+        fn(connection) {
+          // Act
+          let answer = run_session(connection, read_names(changing_select, _))
 
-        // Assert
-        answer
-        |> should
-        |> be_error
-        |> extract_changed_column_names
-        |> be_equal(["c"])
-        |> or_fail_with("Expected StatementChanged")
-      }),
-      group("after the StatementChanged", [
-        before_each(run_failing_statement(changing_select)),
+          // Assert
+          answer
+          |> should
+          |> be_ok
+          |> be_equal(["c"])
+          |> or_fail_with("Expected the refreshed description")
+        },
+      ),
+      group("after automatic revalidation", [
+        before_each(add_statement(changing_select, _)),
         it(
-          "gives StatementChanged, then the new value, for "
-            <> change_name(change),
+          "reads the new value after revalidation for " <> change_name(change),
           fn(connection) {
             // Act
-            let outcome =
-              run(
-                connection,
-                connection_statement.statement(changing_select),
-                [],
-                [],
-                deadline,
-              )
+            let outcome = run_session(connection, read_rows(changing_select, _))
 
             // Assert
             outcome
             |> should
             |> be_ok
-            |> extract_command_result
-            |> extract_command_rows
-            |> be_equal([[Text(bit_array.from_string(change.expected))]])
+            |> be_equal([[Text(from_string(change.expected))]])
             |> or_fail_with("Expected the value of the new type")
           },
         ),
@@ -886,7 +686,7 @@ fn cached_change_tests(change: TypeChange) -> ContextNode(Connection(String)) {
   )
 }
 
-fn unnamed_change_tests(change: TypeChange) -> ContextNode(Connection(String)) {
+fn unnamed_change_tests(change: TypeChange) -> ContextNode(Session) {
   group(
     "from " <> change_name(change),
     append(change_hooks(change), [
@@ -894,22 +694,13 @@ fn unnamed_change_tests(change: TypeChange) -> ContextNode(Connection(String)) {
         "gives the new value at once for " <> change_name(change),
         fn(connection) {
           // Act
-          let outcome =
-            run(
-              connection,
-              connection_statement.statement(changing_select),
-              [],
-              [],
-              deadline,
-            )
+          let outcome = run_session(connection, read_rows(changing_select, _))
 
           // Assert
           outcome
           |> should
           |> be_ok
-          |> extract_command_result
-          |> extract_command_rows
-          |> be_equal([[Text(bit_array.from_string(change.expected))]])
+          |> be_equal([[Text(from_string(change.expected))]])
           |> or_fail_with("Expected the value of the new type")
         },
       ),
@@ -919,10 +710,10 @@ fn unnamed_change_tests(change: TypeChange) -> ContextNode(Connection(String)) {
 
 // Schema changes ------------------------------------------------------------------
 
-fn schema_tests(server: Server) -> List(ContextNode(Connection(String))) {
+fn schema_tests(server: Server) -> List(ContextNode(Session)) {
   [
     group("with a cache of 512 statements", [
-      before_each(dream_connection(server, CacheStatements(512))),
+      before_each(configure_session(CacheStatements(512), server, _)),
       group("a changed INSERT RETURNING", cached_returning_tests()),
       group(
         "a column added to a table",
@@ -931,36 +722,29 @@ fn schema_tests(server: Server) -> List(ContextNode(Connection(String))) {
       group("a changed statement in a transaction", transaction_tests()),
     ]),
     group("with unnamed statements", [
-      before_each(dream_connection(server, UnnamedStatements)),
+      before_each(configure_session(NoStatementCache, server, _)),
       group("a changed INSERT RETURNING", unnamed_returning_tests()),
       group("a column added to an aclitem column", [
-        before_each(run_setup_simple_query(
+        before_each(add_sql(
           "CREATE TEMP TABLE parity_added (c aclitem); "
-          <> "INSERT INTO parity_added VALUES ('dream=r/dream')",
+            <> "INSERT INTO parity_added VALUES ('dream=r/dream')",
+          _,
         )),
-        before_each(run_setup_statement(added_select)),
-        before_each(run_setup_simple_query(
+        before_each(add_statement(added_select, _)),
+        before_each(add_sql(
           "ALTER TABLE parity_added ADD COLUMN d int4 DEFAULT 3",
+          _,
         )),
         it(
           "gives the added column at once with unnamed statements",
           fn(connection) {
             // Act
-            let outcome =
-              run(
-                connection,
-                connection_statement.statement(added_select),
-                [],
-                [],
-                deadline,
-              )
+            let outcome = run_session(connection, read_rows(added_select, _))
 
             // Assert
             outcome
             |> should
             |> be_ok
-            |> extract_command_result
-            |> extract_command_rows
             |> be_equal([[Text(<<"dream=r/dream">>), Text(<<"3">>)]])
             |> or_fail_with("Expected both columns")
           },
@@ -970,76 +754,56 @@ fn schema_tests(server: Server) -> List(ContextNode(Connection(String))) {
   ]
 }
 
-const returning_insert =
-  "INSERT INTO parity_returning (v) VALUES (1) RETURNING w"
-
-const returning_table =
-  "CREATE TEMP TABLE parity_returning (v int4, w aclitem DEFAULT 'dream=r/dream')"
-
-const returning_change =
-  "ALTER TABLE parity_returning ALTER COLUMN w DROP DEFAULT; ALTER TABLE parity_returning ALTER COLUMN w TYPE int8 USING 1; ALTER TABLE parity_returning ALTER COLUMN w SET DEFAULT 5"
-
-const returning_count = "SELECT count(*) FROM parity_returning"
-
-fn cached_returning_tests() -> List(ContextNode(Connection(String))) {
+fn cached_returning_tests() -> List(ContextNode(Session)) {
   [
-    before_each(run_setup_simple_query(returning_table)),
+    before_each(add_sql(returning_table, _)),
     it(
       "gives the old default from an INSERT RETURNING before the change",
       fn(connection) {
-        run(
-          connection,
-          connection_statement.statement(returning_insert),
-          [],
-          [],
-          deadline,
-        )
+        // Act
+        let actual_value =
+          run_session(connection, read_rows(returning_insert, _))
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
-        |> extract_command_result
-        |> extract_command_rows
         |> be_equal([[Text(<<"dream=r/dream">>)]])
         |> or_fail_with("Expected the default of the aclitem column")
       },
     ),
     group("after the change", [
-      before_each(run_setup_statement(returning_insert)),
-      before_each(run_setup_simple_query(returning_change)),
-      before_each(run_failing_statement(returning_insert)),
+      before_each(add_statement(returning_insert, _)),
+      before_each(add_sql(returning_change, _)),
+
       it(
-        "gives the new default from a changed INSERT RETURNING after StatementChanged",
+        "gives the new default from a changed INSERT RETURNING after revalidation",
         fn(connection) {
-          run(
-            connection,
-            connection_statement.statement(returning_insert),
-            [],
-            [],
-            deadline,
-          )
+          // Act
+          let actual_value =
+            run_session(connection, read_rows(returning_insert, _))
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
-          |> extract_command_result
-          |> extract_command_rows
           |> be_equal([[Text(<<"5">>)]])
           |> or_fail_with("Expected the new default")
         },
       ),
       group("and the INSERT again", [
-        before_each(run_setup_statement(returning_insert)),
+        before_each(add_statement(returning_insert, _)),
         it(
           "inserts one row for each run of a changed INSERT RETURNING",
           fn(connection) {
-            run(
-              connection,
-              connection_statement.statement(returning_count),
-              [],
-              [],
-              deadline,
-            )
+            // Act
+            let actual_value =
+              run_session(connection, read_rows(returning_count, _))
+
+            // Assert
+            actual_value
             |> should
             |> be_ok
-            |> extract_command_result
-            |> extract_command_rows
             |> be_equal([[Text(<<"2">>)]])
             |> or_fail_with("Expected two rows in all")
           },
@@ -1049,64 +813,55 @@ fn cached_returning_tests() -> List(ContextNode(Connection(String))) {
   ]
 }
 
-fn unnamed_returning_tests() -> List(ContextNode(Connection(String))) {
+fn unnamed_returning_tests() -> List(ContextNode(Session)) {
   [
-    before_each(run_setup_simple_query(returning_table)),
+    before_each(add_sql(returning_table, _)),
     it(
       "gives the old default from an INSERT RETURNING, unnamed",
       fn(connection) {
-        run(
-          connection,
-          connection_statement.statement(returning_insert),
-          [],
-          [],
-          deadline,
-        )
+        // Act
+        let actual_value =
+          run_session(connection, read_rows(returning_insert, _))
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
-        |> extract_command_result
-        |> extract_command_rows
         |> be_equal([[Text(<<"dream=r/dream">>)]])
         |> or_fail_with("Expected the default of the aclitem column")
       },
     ),
     group("after the change", [
-      before_each(run_setup_statement(returning_insert)),
-      before_each(run_setup_simple_query(returning_change)),
+      before_each(add_statement(returning_insert, _)),
+      before_each(add_sql(returning_change, _)),
       it(
         "gives the new default from a changed INSERT RETURNING, unnamed",
         fn(connection) {
-          run(
-            connection,
-            connection_statement.statement(returning_insert),
-            [],
-            [],
-            deadline,
-          )
+          // Act
+          let actual_value =
+            run_session(connection, read_rows(returning_insert, _))
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
-          |> extract_command_result
-          |> extract_command_rows
           |> be_equal([[Text(<<"5">>)]])
           |> or_fail_with("Expected the new default")
         },
       ),
       group("and the INSERT again", [
-        before_each(run_setup_statement(returning_insert)),
+        before_each(add_statement(returning_insert, _)),
         it(
           "inserts one row for each changed INSERT RETURNING, unnamed",
           fn(connection) {
-            run(
-              connection,
-              connection_statement.statement(returning_count),
-              [],
-              [],
-              deadline,
-            )
+            // Act
+            let actual_value =
+              run_session(connection, read_rows(returning_count, _))
+
+            // Assert
+            actual_value
             |> should
             |> be_ok
-            |> extract_command_result
-            |> extract_command_rows
             |> be_equal([[Text(<<"2">>)]])
             |> or_fail_with("Expected two rows in all")
           },
@@ -1114,30 +869,14 @@ fn unnamed_returning_tests() -> List(ContextNode(Connection(String))) {
       ]),
     ]),
   ]
-}
-
-const added_select = "SELECT * FROM parity_added"
-
-/// A table with `column` and one row of `value`, that gets the column
-/// `added`. The row then holds `expected`.
-type AddedColumn {
-  AddedColumn(
-    setup: String,
-    changed_name: String,
-    name: String,
-    column: String,
-    value: String,
-    added: String,
-    expected: List(Cell),
-  )
 }
 
 fn added_columns() -> List(AddedColumn) {
   [
     AddedColumn(
       setup: "a column added to an aclitem column",
-      changed_name: "gives StatementChanged for a column added to a text column",
-      name: "gives a column added to a text column after StatementChanged",
+      changed_name: "describes the new columns for a column added to a text column",
+      name: "gives a column added to a text column after revalidation",
       column: "c aclitem",
       value: "'dream=r/dream'",
       added: "d int4 DEFAULT 3",
@@ -1145,8 +884,8 @@ fn added_columns() -> List(AddedColumn) {
     ),
     AddedColumn(
       setup: "an aclitem column added to an int4 column",
-      changed_name: "gives StatementChanged for a text column added to a column",
-      name: "gives a text column added to a column after StatementChanged",
+      changed_name: "describes the new columns for a text column added to a column",
+      name: "gives a text column added to a column after revalidation",
       column: "c int4",
       value: "1",
       added: "d aclitem DEFAULT 'dream=r/dream'",
@@ -1155,47 +894,42 @@ fn added_columns() -> List(AddedColumn) {
   ]
 }
 
-fn added_column_tests(change: AddedColumn) -> ContextNode(Connection(String)) {
+fn added_column_tests(change: AddedColumn) -> ContextNode(Session) {
   group(change.setup, [
-    before_each(run_setup_simple_query(
+    before_each(add_sql(
       "CREATE TEMP TABLE parity_added ("
-      <> change.column
-      <> "); INSERT INTO parity_added VALUES ("
-      <> change.value
-      <> ")",
+        <> change.column
+        <> "); INSERT INTO parity_added VALUES ("
+        <> change.value
+        <> ")",
+      _,
     )),
-    before_each(run_setup_statement(added_select)),
-    before_each(run_setup_simple_query(
+    before_each(add_statement(added_select, _)),
+    before_each(add_sql(
       "ALTER TABLE parity_added ADD COLUMN " <> change.added,
+      _,
     )),
     it(change.changed_name, fn(connection) {
-      run(
-        connection,
-        connection_statement.statement(added_select),
-        [],
-        [],
-        deadline,
-      )
+      // Act
+      let actual_value = run_session(connection, read_names(added_select, _))
+
+      // Assert
+      actual_value
       |> should
-      |> be_error
-      |> extract_changed_column_names
+      |> be_ok
       |> be_equal(["c", "d"])
-      |> or_fail_with("Expected StatementChanged with both columns")
+      |> or_fail_with("Expected the refreshed description with both columns")
     }),
-    group("after the StatementChanged", [
-      before_each(run_failing_statement(added_select)),
+    group("after automatic revalidation", [
+      before_each(add_statement(added_select, _)),
       it(change.name, fn(connection) {
-        run(
-          connection,
-          connection_statement.statement(added_select),
-          [],
-          [],
-          deadline,
-        )
+        // Act
+        let actual_value = run_session(connection, read_rows(added_select, _))
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
-        |> extract_command_result
-        |> extract_command_rows
         |> be_equal([change.expected])
         |> or_fail_with("Expected both columns")
       }),
@@ -1203,71 +937,64 @@ fn added_column_tests(change: AddedColumn) -> ContextNode(Connection(String)) {
   ])
 }
 
-const transaction_select = "SELECT c FROM parity_in_transaction"
-
-fn transaction_tests() -> List(ContextNode(Connection(String))) {
+fn transaction_tests() -> List(ContextNode(Session)) {
   [
-    before_each(run_setup_simple_query(
+    before_each(add_sql(
       "CREATE TEMP TABLE parity_in_transaction (c int8); "
-      <> "INSERT INTO parity_in_transaction VALUES (5)",
+        <> "INSERT INTO parity_in_transaction VALUES (5)",
+      _,
     )),
-    before_each(run_setup_statement(transaction_select)),
-    before_each(run_setup_simple_query(
+    before_each(add_statement(transaction_select, _)),
+    before_each(add_sql(
       "ALTER TABLE parity_in_transaction ALTER COLUMN c TYPE float8; BEGIN",
+      _,
     )),
     it(
       "refuses a changed statement in a transaction with 0A000",
       fn(connection) {
-        run(
-          connection,
-          connection_statement.statement(transaction_select),
-          [],
-          [],
-          deadline,
-        )
+        // Act
+        let actual_value =
+          run_session(connection, read_failure(transaction_select, _))
+
+        // Assert
+        actual_value
         |> should
-        |> be_error
-        |> extract_run_refusal_code
+        |> be_ok
         |> be_equal("0A000")
         |> or_fail_with("Expected 0A000")
       },
     ),
     group("after the refusal", [
-      before_each(run_failing_statement(transaction_select)),
+      before_each(require_failure(transaction_select, "0A000", _)),
       it(
         "refuses the next statement of the failed transaction with 25P02",
         fn(connection) {
-          run(
-            connection,
-            connection_statement.statement("SELECT 1"),
-            [],
-            [],
-            deadline,
-          )
+          // Act
+          let actual_value =
+            run_session(connection, read_failure("SELECT 1", _))
+
+          // Assert
+          actual_value
           |> should
-          |> be_error
-          |> extract_run_refusal_code
+          |> be_ok
           |> be_equal("25P02")
           |> or_fail_with("Expected 25P02")
         },
       ),
       group("and a ROLLBACK", [
-        before_each(run_failing_statement("SELECT 1")),
-        before_each(run_setup_simple_query("ROLLBACK")),
+        before_each(require_failure("SELECT 1", "25P02", _)),
+        before_each(add_sql("ROLLBACK", _)),
         it(
           "refuses a changed statement in a transaction, then prepares it",
           fn(connection) {
-            run(
-              connection,
-              connection_statement.statement(transaction_select),
-              [],
-              [],
-              deadline,
-            )
+            // Act
+            let actual_value =
+              run_session(connection, read_rows(transaction_select, _))
+
+            // Assert
+            actual_value
             |> should
             |> be_ok
-            |> extract_command_result
-            |> extract_command_rows
             |> be_equal([[Text(<<"5">>)]])
             |> or_fail_with("Expected the float8 value")
           },
@@ -1280,270 +1007,83 @@ fn transaction_tests() -> List(ContextNode(Connection(String))) {
 // With a proxied connection of its own --------------------------------------------
 
 fn proxied_tests() -> TestSuite {
-  describe(
-    "with a proxied connection of its own",
-    proxied_setup(first_driver_server, 10),
-    [
-      after_each(stop_proxied),
-      group("on each driver server", map(driver_servers(), session_tests)),
-    ],
-  )
-}
-
-/// The SQL of the prepared statements of the session. A simple query runs with
-/// the simple protocol, so it adds no statement of its own.
-const prepared_statements =
-  "SELECT statement FROM pg_prepared_statements ORDER BY statement"
-
-fn session_tests(server: Server) -> ContextNode(ProxiedConnection) {
-  group("PostgreSQL " <> to_string(server.version), [
-    before_each(start_test_proxied(server, 10)),
-    group("sessions that the server ends", [
-      it(
-        "connects again when the server ends an idle session",
-        fn(proxied: ProxiedConnection) {
-          // Act
-          let backends = {
-            use old <- try(backend_pid(proxied.connection))
-            use _ended <- try(terminate_backend(proxied.control, old))
-            use _back <- try(wait_for_reconnect(proxied.events))
-            use new <- try(backend_pid(proxied.connection))
-            Ok(#(old, new))
-          }
-
-          // Assert
-          backends
-          |> should
-          |> be_ok
-          |> be_different_parts
-          |> or_fail_with("Expected a new backend after the reconnect")
-        },
-      ),
-      it(
-        "tells of a reset by the network as ConnectionReset",
-        fn(proxied: ProxiedConnection) {
-          // Act
-          reset_client(proxied.proxy)
-          let event = next_event(proxied.events)
-
-          // Assert
-          event
-          |> should
-          |> be_ok
-          |> be_equal(
-            Disconnected(ConnectionLost(SocketFailed(ConnectionReset))),
-          )
-          |> or_fail_with("Expected the loss with ConnectionReset")
-        },
-      ),
-      it(
-        "tells of a close by the network as SocketClosed",
-        fn(proxied: ProxiedConnection) {
-          // Act
-          close_client(proxied.proxy)
-          let event = next_event(proxied.events)
-
-          // Assert
-          event
-          |> should
-          |> be_ok
-          |> be_equal(Disconnected(ConnectionLost(SocketFailed(SocketClosed))))
-          |> or_fail_with("Expected the loss with SocketClosed")
-        },
-      ),
-      group("after the server ended the session during a run", [
-        before_each(on_proxied_connection(run_setup_statement("SELECT 42"))),
-        before_each(
-          on_proxied_connection(run_failing_statement(terminate_own_session)),
-        ),
-        before_each(wait_for_proxied_reconnect),
-        reconnected_tests(),
-      ]),
-    ]),
+  describe("with a proxied connection of its own", context.value(Nil), [
+    group("on each driver server", map(driver_servers(), session_tests)),
   ])
 }
 
-fn reconnected_tests() -> ContextNode(ProxiedConnection) {
-  group("and the reconnect", [
-    it(
-      "runs on a new session after the server ended the last one",
-      fn(proxied: ProxiedConnection) {
-        run(
-          proxied.connection,
-          connection_statement.statement("SELECT 1"),
-          [],
-          [],
-          deadline,
-        )
-        |> should
-        |> be_ok
-        |> extract_command_result
-        |> extract_command_rows
-        |> be_equal([[Text(<<"1">>)]])
-        |> or_fail_with("Expected the run on the new session")
-      },
-    ),
-    it(
-      "runs a statement again on the new session",
-      fn(proxied: ProxiedConnection) {
-        run(
-          proxied.connection,
-          connection_statement.statement("SELECT 42"),
-          [],
-          [],
-          deadline,
-        )
-        |> should
-        |> be_ok
-        |> extract_command_result
-        |> extract_command_rows
-        |> be_equal([[Text(<<"42">>)]])
-        |> or_fail_with("Expected the statement to run again")
-      },
-    ),
-    it(
-      "prepares its statements again on the new session",
-      fn(proxied: ProxiedConnection) {
+fn session_tests(server: Server) -> ContextNode(Nil) {
+  group("PostgreSQL " <> to_string(server.version), [
+    group("sessions that the server ends", [
+      it("connects again when the server ends an idle session", fn(_context) {
         // Act
-        let outcomes = {
-          use _again <- try(
-            run(
-              proxied.connection,
-              connection_statement.statement("SELECT 42"),
-              [],
-              [],
-              deadline,
-            )
-            |> map_error(inspect),
-          )
-          run_simple_query(
-            proxied.connection,
-            connection_statement.statement(prepared_statements),
-            deadline,
-          )
-          |> map_error(inspect)
-        }
+        let answer = read_idle_loss(server.port, ServerTerminated)
 
         // Assert
-        outcomes
+        answer
         |> should
-        |> be_ok
-        |> extract_first
-        |> extract_command_result
-        |> extract_command_rows
-        |> be_equal([[Text(<<"SELECT 42">>)]])
-        |> or_fail_with("Expected one statement, prepared on the new session")
-      },
-    ),
-  ])
-}
+        |> be_equal(Ok(#(ServerTerminated, True)))
+        |> or_fail_with("Expected a new backend after termination")
+      }),
+      it("tells of a reset by the network as ConnectionReset", fn(_context) {
+        // Act
+        let answer = read_idle_loss(server.port, SocketReset)
 
-// With a pool of its own ----------------------------------------------------------
+        // Assert
+        answer
+        |> should
+        |> be_equal(Ok(#(SocketReset, True)))
+        |> or_fail_with("Expected a reset and a new backend")
+      }),
+      it("tells of a close by the network as SocketClosed", fn(_context) {
+        // Act
+        let answer = read_idle_loss(server.port, SocketClosed)
 
-fn pool_tests() -> TestSuite {
-  describe("with a pool of its own", pool_session_setup(first_driver_server), [
-    after_each(stop_pool_session),
-    group("on each driver server", map(driver_servers(), pool_server_tests)),
-  ])
-}
+        // Assert
+        answer
+        |> should
+        |> be_equal(Ok(#(SocketClosed, True)))
+        |> or_fail_with("Expected an orderly close and a new backend")
+      }),
+      group("after the server ended the session during a run", [
+        group("and the reconnect", [
+          it(
+            "runs on a new session after the server ended the last one",
+            fn(_context) {
+              // Act
+              let answer = read_restart(server.port, "SELECT 1")
 
-fn pool_server_tests(server: Server) -> ContextNode(PoolSession) {
-  group("PostgreSQL " <> to_string(server.version), [
-    group("the pool", [
-      group("with one connection", [
-        before_each(start_test_pool(server, 1)),
-        it("runs a query on a held connection", fn(session: PoolSession) {
-          // Act
-          let answer = hold_connection(session.pool, query_text(_, "SELECT 1"))
-
-          // Assert
-          answer
-          |> should
-          |> be_ok
-          |> be_equal("1")
-          |> or_fail_with("Expected the query to run on the held connection")
-        }),
-      ]),
-      group("with two connections", [
-        before_each(start_test_pool(server, 2)),
-        it(
-          "gives each connection back when its hold ends",
-          fn(session: PoolSession) {
+              // Assert
+              answer
+              |> should
+              |> be_equal(Ok(1))
+              |> or_fail_with("Expected the first run on the new session")
+            },
+          ),
+          it("runs a statement again on the new session", fn(_context) {
             // Act
-            let status = {
-              use Nil <- try(wait_for_member_free_count(session.pool_events, 2))
-              use _answers <- try(
-                while_holding(session.pool, 2, fn(held) {
-                  try_map(held, query_text(_, "SELECT 1"))
-                })
-                |> result.flatten,
-              )
-              use Nil <- try(wait_for_member_free_count(session.pool_events, 2))
-              pool_status(session.pool)
-            }
+            let answer = read_restart(server.port, "SELECT 42")
 
             // Assert
-            status
+            answer
             |> should
-            |> be_ok
-            |> be_equal(PoolStatus(
-              size: 2,
-              connected: 2,
-              available: 2,
-              held: 0,
-              waiting: 0,
-              last_connect_error: None,
-            ))
-            |> or_fail_with("Expected both connections back and free")
-          },
-        ),
+            |> be_equal(Ok(42))
+            |> or_fail_with("Expected the repeated statement to work")
+          }),
+          it("prepares its statements again on the new session", fn(_context) {
+            // Act
+            let answer = read_prepared(server.port)
+
+            // Assert
+            answer
+            |> should
+            |> be_equal(Ok([[Text(<<"SELECT 42">>)]]))
+            |> or_fail_with(
+              "Expected one statement prepared on the new session",
+            )
+          }),
+        ]),
       ]),
-    ]),
-  ])
-}
-
-// With a proxied pool of its own --------------------------------------------------
-
-fn proxied_pool_tests() -> TestSuite {
-  describe(
-    "with a proxied pool of its own",
-    proxied_pool_setup(first_driver_server),
-    [
-      after_each(stop_proxied_pool),
-      group(
-        "on each driver server",
-        map(driver_servers(), proxied_pool_server_tests),
-      ),
-    ],
-  )
-}
-
-fn proxied_pool_server_tests(server: Server) -> ContextNode(ProxiedPool) {
-  group("PostgreSQL " <> to_string(server.version), [
-    group("the pool", [
-      before_each(start_test_proxied_pool(server)),
-      it(
-        "replaces an idle connection whose socket closed",
-        fn(proxied: ProxiedPool) {
-          // Act
-          let backends = {
-            use Nil <- try(wait_for_member_free(proxied.pool_events, 0))
-            use first <- try(held_backend_pid(proxied.pool))
-            use Nil <- try(wait_for_member_free(proxied.pool_events, 0))
-            close_client(proxied.proxy)
-            use _back <- try(wait_for_reconnect(proxied.events))
-            use second <- try(held_backend_pid(proxied.pool))
-            Ok(#(first, second))
-          }
-
-          // Assert
-          backends
-          |> should
-          |> be_ok
-          |> be_different_parts
-          |> or_fail_with("Expected a new backend after the socket closed")
-        },
-      ),
     ]),
   ])
 }
@@ -1561,158 +1101,123 @@ fn unstarted_tests() -> TestSuite {
 fn login_error_tests(server: Server) -> ContextNode(Nil) {
   group("PostgreSQL " <> to_string(server.version), [
     group("login errors", [
-      it(
-        "gives the FATAL 28P01 of the server for a wrong password",
-        fn(_nothing) {
-          // Act
-          let started =
-            user_config(server.port, "dream", "wrong") |> result.map(start)
-
-          // Assert
-          started
-          |> should
-          |> be_ok
-          |> be_error
-          |> extract_login_refusal_code
-          |> be_equal("28P01")
-          |> or_fail_with("Expected the 28P01 of the server")
-        },
-      ),
-      it(
-        "gives the severity FATAL of the server for a wrong password",
-        fn(_nothing) {
-          // Act
-          let started =
-            user_config(server.port, "dream", "wrong") |> result.map(start)
-
-          // Assert
-          started
-          |> should
-          |> be_ok
-          |> be_error
-          |> extract_login_refusal_report
-          |> extract_report_severity
-          |> be_equal("FATAL")
-          |> or_fail_with("Expected the severity FATAL")
-        },
-      ),
-      it(
-        "gives the 3D000 of the server for a database that does not exist",
-        fn(_nothing) {
-          // Act
-          let started =
-            database_config(server.port, "parity_no_such_database")
-            |> result.map(start)
-
-          // Assert
-          started
-          |> should
-          |> be_ok
-          |> be_error
-          |> extract_login_refusal_code
-          |> be_equal("3D000")
-          |> or_fail_with("Expected the 3D000 of the server")
-        },
-      ),
-      it(
-        "gives the message of the server for a database that does not exist",
-        fn(_nothing) {
-          // Act
-          let started =
-            database_config(server.port, "parity_no_such_database")
-            |> result.map(start)
-
-          // Assert
-          started
-          |> should
-          |> be_ok
-          |> be_error
-          |> extract_login_refusal_report
-          |> extract_report_message
-          |> be_equal("database \"parity_no_such_database\" does not exist")
-          |> or_fail_with("Expected the message of the server")
-        },
-      ),
+      it("reports 28P01 for a wrong password", fn(_context) {
+        // Act
+        let actual = read_login_code(server.port, "dream", "wrong")
+        // Assert
+        actual
+        |> should
+        |> be_equal(Ok("28P01"))
+        |> or_fail_with(
+          "Expected that the client reports 28P01 for a wrong password",
+        )
+      }),
+      it("reports FATAL for a wrong password", fn(_context) {
+        // Act
+        let actual = read_login_severity(server.port)
+        // Assert
+        actual
+        |> should
+        |> be_equal(Ok(FatalSeverity))
+        |> or_fail_with(
+          "Expected that the client reports FATAL for a wrong password",
+        )
+      }),
+      it("reports 3D000 for a nonexistent database", fn(_context) {
+        // Act
+        let actual = read_database_code(server.port)
+        // Assert
+        actual
+        |> should
+        |> be_equal(Ok("3D000"))
+        |> or_fail_with(
+          "Expected that the client reports 3D000 for a nonexistent database",
+        )
+      }),
+      it("includes the missing database name in the message", fn(_context) {
+        // Act
+        let actual = read_database_message(server.port)
+        // Assert
+        actual
+        |> should
+        |> be_equal(Ok("database \"parity_no_such_database\" does not exist"))
+        |> or_fail_with(
+          "Expected that the client includes the missing database name in the message",
+        )
+      }),
     ]),
   ])
 }
 
 fn address_tests() -> List(ContextNode(Nil)) {
   [
-    it("refuses a negative port", fn(_nothing) {
-      address("localhost", -1)
-      |> should
-      |> be_error
-      |> be_equal(InvalidPort(-1))
-      |> or_fail_with("Expected InvalidPort(-1)")
-    }),
-    it(
-      "takes the ports 1 and 65535 and an IP address as the host",
-      fn(_nothing) {
-        address("127.0.0.1", 1)
-        |> result.map(transport.port)
-        |> should
-        |> be_ok
-        |> be_equal(1)
-        |> or_fail_with("Expected the port 1")
-      },
-    ),
-    it(
-      "takes the IPv6 address ::1 as the host with the port 65535",
-      fn(_nothing) {
-        address("::1", 65_535)
-        |> result.map(transport.host)
-        |> should
-        |> be_ok
-        |> be_equal("::1")
-        |> or_fail_with("Expected the host ::1")
-      },
-    ),
-    it("gives DnsLookupFailed for a host with no address", fn(_nothing) {
+    it("rejects a negative port", fn(_context) {
       // Act
-      let started =
-        host_config("no-such-host.invalid", 5432) |> result.map(start)
-
+      let actual = observe_connection(config(-1), "")
       // Assert
-      started
+      actual
       |> should
-      |> be_ok
-      |> be_error
-      |> be_equal(TransportRefused(DnsLookupFailed("no-such-host.invalid")))
-      |> or_fail_with("Expected DnsLookupFailed with the host")
+      |> be_equal(Ok(InvalidConfig(InvalidPort(-1))))
+      |> or_fail_with("Expected that the client rejects a negative port")
     }),
-    it("gives ServerRefusedTls for a server with no TLS", fn(_nothing) {
+    it("accepts port one on an IPv4 loopback address", fn(_context) {
       // Act
-      let started =
-        connection_config(server_without_tls)
-        |> result.map(tls_config(
-          _,
-          RequireTls(NoCertificateCheck, PostgresNegotiation),
-        ))
-        |> result.map(start)
-
+      let actual = read_address("127.0.0.1", 1)
       // Assert
-      started
+      actual
       |> should
-      |> be_ok
-      |> be_error
-      |> be_equal(TransportRefused(ServerRefusedTls))
-      |> or_fail_with("Expected ServerRefusedTls")
+      |> be_equal(Ok(#("127.0.0.1", 1)))
+      |> or_fail_with(
+        "Expected that the client accepts port one on an IPv4 loopback address",
+      )
+    }),
+    it("accepts port 65535 on an IPv6 loopback address", fn(_context) {
+      // Act
+      let actual = read_address("::1", 65_535)
+      // Assert
+      actual
+      |> should
+      |> be_equal(Ok(#("::1", 65_535)))
+      |> or_fail_with(
+        "Expected that the client accepts port 65535 on an IPv6 loopback address",
+      )
+    }),
+    it("identifies a host with no address", fn(_context) {
+      // Act
+      let actual =
+        observe_connection(config(5432) |> host("no-such-host.invalid"), "")
+      // Assert
+      actual
+      |> should
+      |> be_equal(Ok(ConnectFailed(HostNotFound("no-such-host.invalid"))))
+      |> or_fail_with(
+        "Expected that the client identifies a host with no address",
+      )
+    }),
+    it("requires TLS from a server without TLS", fn(_context) {
+      // Act
+      let actual =
+        observe_connection(config(server_without_tls) |> tls(closing_tls), "")
+      // Assert
+      actual
+      |> should
+      |> be_equal(Ok(ConnectFailed(TlsFailed(ServerHasNoTls))))
+      |> or_fail_with(
+        "Expected that the client requires TLS from a server without TLS",
+      )
     }),
   ]
 }
 
-// Closed sockets ----------------------------------------------------------------
-
-const missing_authority_file = "test/fixtures/ssl/parity_missing_ca.crt"
-
-const missing_authority_tls =
-  RequireTls(
-    CheckAuthorityAndHost(AuthorityFile(missing_authority_file)),
-    PostgresNegotiation,
-  )
-
-const closing_tls = RequireTls(NoCertificateCheck, PostgresNegotiation)
+fn read_address(address, number) {
+  let settings = config(number) |> host(address)
+  use _child <- result.map(create_pool_child(
+    settings,
+    name: create_pool_name("parity_address"),
+  ))
+  let endpoint = get_connection_settings(settings)
+  #(endpoint.host, endpoint.port)
+}
 
 fn socket_tests() -> List(ContextNode(Nil)) {
   [
@@ -1724,154 +1229,114 @@ fn socket_tests() -> List(ContextNode(Nil)) {
 
 fn login_refusal_tests() -> List(ContextNode(Nil)) {
   [
-    it("closes the socket when the server refuses the login", fn(_nothing) {
+    it("closes the socket after the login refusal", fn(_context) {
       // Act
-      let started = {
-        use #(refusing_port, refusing_server) <- try(
-          start_login_refusing_server(),
-        )
-        use config <- result.map(connection_config(refusing_port))
-        #(start(config), refusing_server)
-      }
-
+      let actual = read_closed(start_login_refusing_server(), TlsOff)
       // Assert
-      started
+      actual
       |> should
-      |> be_ok
-      |> extract_client_closed
-      |> be_true
-      |> or_fail_with("Expected a closed socket")
+      |> be_equal(Ok(True))
+      |> or_fail_with(
+        "Expected that the client closes the socket after the login refusal",
+      )
     }),
-    it("gives the 28P01 of a server that refuses the login", fn(_nothing) {
+    it("keeps SQLSTATE 28P01 after a login refusal", fn(_context) {
       // Act
-      let started = {
-        use #(refusing_port, _refusing_server) <- try(
-          start_login_refusing_server(),
-        )
-        connection_config(refusing_port) |> result.map(start)
-      }
-
+      let actual = read_refusal_code()
       // Assert
-      started
+      actual
       |> should
-      |> be_ok
-      |> be_error
-      |> extract_login_refusal_code
-      |> be_equal("28P01")
-      |> or_fail_with("Expected the 28P01 of the refusal")
+      |> be_equal(Ok("28P01"))
+      |> or_fail_with(
+        "Expected that the client keeps SQLSTATE 28P01 after a login refusal",
+      )
     }),
-    it(
-      "gives the severity FATAL of a server that refuses the login",
-      fn(_nothing) {
-        // Act
-        let started = {
-          use #(refusing_port, _refusing_server) <- try(
-            start_login_refusing_server(),
-          )
-          connection_config(refusing_port) |> result.map(start)
-        }
-
-        // Assert
-        started
-        |> should
-        |> be_ok
-        |> be_error
-        |> extract_login_refusal_report
-        |> extract_report_severity
-        |> be_equal("FATAL")
-        |> or_fail_with("Expected the severity FATAL of the refusal")
-      },
-    ),
+    it("keeps the FATAL severity after a login refusal", fn(_context) {
+      // Act
+      let actual = read_refusal_severity()
+      // Assert
+      actual
+      |> should
+      |> be_equal(Ok(FatalSeverity))
+      |> or_fail_with(
+        "Expected that the client keeps the FATAL severity after a login refusal",
+      )
+    }),
   ]
 }
 
 fn authority_tests() -> List(ContextNode(Nil)) {
   [
-    it("closes the socket when the CA file cannot be read", fn(_nothing) {
+    it("closes the socket after an authority file failure", fn(_context) {
       // Act
-      let connected = {
-        use #(fake_port, fake) <- result.map(start_fake_server(Answer(<<"S">>)))
-        let config =
-          transport_config("localhost", fake_port, missing_authority_tls)
-        #(try(config, connect_with_minute_deadline), fake)
-      }
-
+      let actual =
+        read_closed(start_fake_server(Answer(<<"S">>)), missing_authority_tls)
       // Assert
-      connected
+      actual
       |> should
-      |> be_ok
-      |> extract_client_closed
-      |> be_true
-      |> or_fail_with("Expected a closed socket")
+      |> be_equal(Ok(True))
+      |> or_fail_with(
+        "Expected that the client closes the socket after an authority file failure",
+      )
     }),
     it(
-      "gives AuthorityFileUnreadable when the CA file cannot be read",
-      fn(_nothing) {
+      "reports the missing authority file and operating system reason",
+      fn(_context) {
         // Act
-        let connected = {
-          use #(fake_port, _fake) <- result.map(
-            start_fake_server(Answer(<<"S">>)),
-          )
-          transport_config("localhost", fake_port, missing_authority_tls)
-          |> try(connect_with_minute_deadline)
-        }
-
+        let actual = read_missing_authority()
         // Assert
-        connected
+        actual
         |> should
-        |> be_ok
-        |> be_error
         |> be_equal(
-          TlsFailed(AuthorityFileUnreadable(missing_authority_file, "enoent")),
+          Ok(
+            ConnectFailed(
+              TlsFailed(AuthorityFileUnreadable(
+                missing_authority_file,
+                "enoent",
+              )),
+            ),
+          ),
         )
-        |> or_fail_with("Expected AuthorityFileUnreadable")
+        |> or_fail_with(
+          "Expected that the client reports the missing authority file and operating system reason",
+        )
       },
     ),
   ]
 }
 
+fn read_missing_authority() {
+  use #(number, _peer) <- try(start_fake_server(Answer(<<"S">>)))
+  observe_connection(config(number) |> tls(missing_authority_tls), "")
+}
+
 fn closing_tests() -> List(ContextNode(Nil)) {
   [
+    it("keeps the endpoint of a closed TLS connection", fn(_context) {
+      // Act
+      let actual =
+        tls_refusal(start_closing_server(), ConnectClosed("localhost", _))
+      // Assert
+      actual
+      |> should
+      |> be_ok
+      |> be_equal_parts
+      |> or_fail_with(
+        "Expected that the client keeps the endpoint of a closed TLS connection",
+      )
+    }),
     it(
-      "gives ConnectClosed and closes the socket when the server closes",
-      fn(_nothing) {
+      "closes the client socket after the server ends negotiation",
+      fn(_context) {
         // Act
-        let connected = {
-          use #(closing_port, _closing_server) <- result.map(
-            start_closing_server(),
-          )
-          transport_config("localhost", closing_port, closing_tls)
-          |> try(connect_with_minute_deadline)
-        }
-
+        let actual = read_closed(start_closing_server(), closing_tls)
         // Assert
-        connected
+        actual
         |> should
-        |> be_ok
-        |> be_error
-        |> be_equal(ConnectClosed)
-        |> or_fail_with("Expected ConnectClosed")
-      },
-    ),
-    it(
-      "closes the socket when the server closes after the SSLRequest",
-      fn(_nothing) {
-        // Act
-        let connected = {
-          use #(closing_port, closing_server) <- result.map(
-            start_closing_server(),
-          )
-          let config = transport_config("localhost", closing_port, closing_tls)
-          #(try(config, connect_with_minute_deadline), closing_server)
-        }
-
-        // Assert
-        connected
-        |> should
-        |> be_ok
-        |> extract_client_closed
-        |> be_true
-        |> or_fail_with("Expected a closed socket")
+        |> be_equal(Ok(True))
+        |> or_fail_with(
+          "Expected that the client closes the client socket after the server ends negotiation",
+        )
       },
     ),
   ]
@@ -1880,19 +1345,30 @@ fn closing_tests() -> List(ContextNode(Nil)) {
 // With a supervised connection of its own ---------------------------------------
 
 fn supervisor_tests() -> TestSuite {
-  describe(
-    "with a supervised connection of its own",
-    supervised_connection_setup(md5_config()),
-    [
-      group("the password", [
-        it("stays out of the status of the supervisor", fn(supervisor) {
-          supervisor
-          |> should
-          |> extract_printed_status
-          |> not_contain_text(printed_password)
-          |> or_fail_with("Expected no password in the status")
-        }),
-      ]),
-    ],
-  )
+  describe("with a supervised connection of its own", context.value(Nil), [
+    group("the password", [
+      it("stays out of the status of the connection process", fn(_context) {
+        // Act
+        let actual_value = read_session_status()
+
+        // Assert
+        actual_value
+        |> should
+        |> be_ok
+        |> not_contain_text(printed_password)
+        |> or_fail_with("Expected no password in the status")
+      }),
+      it("stays out of the status of the supervisor", fn(_context) {
+        // Act
+        let actual_value = read_supervisor_status()
+
+        // Assert
+        actual_value
+        |> should
+        |> be_ok
+        |> not_contain_text(printed_password)
+        |> or_fail_with("Expected no password in the status")
+      }),
+    ]),
+  ])
 }

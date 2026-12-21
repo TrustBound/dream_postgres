@@ -14,7 +14,7 @@ Dream Postgres makes an OpenTelemetry span for each call that your app makes to 
 
 ## What makes a span
 
-Dream Postgres depends on `opentelemetry_api` only. The driver starts a span of kind `CLIENT` for each statement that the app sends: the prepare and the run of a query, a `run_sql` call, the commands of a transaction, a `copy_from` and a `copy_to`. The span starts and ends in the process that made the call, so it is a child of the current span of that process, for example the span of an HTTP request.
+Dream Postgres depends on `opentelemetry_api` only. The driver starts a span of kind `CLIENT` for each statement that the app sends: the prepare and the run of a query, a `run_sql` call, the commands of a transaction, a `run_copy_from` and a `run_copy_to`. The span starts and ends in the process that made the call, so it is a child of the current span of that process, for example the span of an HTTP request.
 
 With no OpenTelemetry SDK running, each span call is a no-op of the API.
 
@@ -38,8 +38,8 @@ import dream_postgres/row.{single}
 
 /// The span of this query is named `user.find_by_email`.
 pub fn find_user_id(
-  connection: Connection,
   email: String,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   query("SELECT id FROM users WHERE email = $1")
   |> named("user.find_by_email")
@@ -85,7 +85,7 @@ The name of a query plays no part in the statement cache, whose key is the SQL t
 | `server.address` | the host of the config | always |
 | `server.port` | the port of the config | when it is not 5432 |
 | `db.query.summary` | the name of `named` | when the query has a name |
-| `db.query.text` | the SQL text | for a prepare, a run and a COPY, whose values go as parameters, but not for a `run_sql` call |
+| `db.query.text` | the SQL text | for prepare, execution and COPY, and for `run_sql` only when a configured text replacement changes the SQL |
 | `db.operation.name` | the operation of the command tag, for example `SELECT` | when the statement worked and gave exactly one tag |
 | `db.response.status_code` | the SQLSTATE of the last warning (class `01`), or the SQLSTATE of the failure | when there is one |
 | `error.type` | the SQLSTATE of the server, or else the name of the error | when the statement failed |
@@ -103,7 +103,7 @@ These are the attributes of the two spans of `find_user_id` in the test, with th
 
 No span holds a parameter value. The test of `find_user_id` passes the email `ada@example.com` as `$1`, and checks every attribute of both spans: `db.query.text` is `SELECT id FROM users WHERE email = $1`, and no attribute holds the email.
 
-A `run_sql` call runs with the simple query protocol, so its text can hold values. Its span has no `db.query.text`.
+A `run_sql` call runs with the simple query protocol, so its text can hold values. Its span omits `db.query.text` by default. If a configured `add_secret_text` replacement changes the SQL, the span records the transformed statement. Only matching text is replaced. Other literals in that statement remain visible. Use a parameterized query for values that must stay out of traces.
 
 ## What makes no span
 

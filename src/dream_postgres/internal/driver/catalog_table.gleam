@@ -22,23 +22,18 @@ import dream_postgres/raw.{
   type Cell, type TypeDescription, type TypeKind, Array, Base, Composite, Domain,
   Enum, Multirange, Null, Pseudo, Range, Text, TypeDescription,
 }
-import gleam/bit_array
-import gleam/dict.{type Dict}
-import gleam/int
-import gleam/list.{reverse, try_each, try_fold, try_map}
-import gleam/option.{type Option}
-import gleam/result.{replace_error, try, unwrap}
+import gleam/bit_array.{to_string}
+import gleam/dict.{type Dict, from_list, get, insert, new, size}
+import gleam/int.{parse}
+import gleam/list.{filter_map, map, repeat, reverse, try_each, try_fold, try_map}
+import gleam/option.{type Option, from_result}
+import gleam/result.{replace, replace_error, try, unwrap}
 
 // Types -----------------------------------------------------------------------
 
 /// The description of each type of one snapshot of the server's catalog.
 pub opaque type CatalogTable {
-  CatalogTable(
-    types: Dict(Int, TypeDescription),
-    /// For each domain, the first type of its chain of base types that is
-    /// not a domain.
-    underlying: Dict(Int, Int),
-  )
+  CatalogTable(types: Dict(Int, TypeDescription))
 }
 
 /// Why rows of the catalog query do not make a table.
@@ -96,7 +91,7 @@ type SortedRows {
 ///
 /// A table in which no type OID is found.
 pub fn empty() -> CatalogTable {
-  CatalogTable(types: dict.new(), underlying: dict.new())
+  CatalogTable(types: new())
 }
 
 /// Makes a table from the rows of the catalog query, in the order of the
@@ -111,18 +106,20 @@ pub fn empty() -> CatalogTable {
 /// - `Ok(CatalogTable)`: each type of the rows, with its parts
 /// - `Error(RowError)`: a row that cannot be read, a type kind that is not
 ///   known, a part that is not a type of the rows, or a circular domain
-pub fn from_rows(rows: List(List(Cell))) -> Result(CatalogTable, RowError) {
-  let no_rows = SortedRows(types: [], labels: dict.new(), fields: dict.new())
+pub fn create_catalog(
+  rows: List(List(Cell)),
+) -> Result(CatalogTable, RowError) {
+  let no_rows = SortedRows(types: [], labels: new(), fields: new())
   use sorted <- try(try_fold(rows, no_rows, add_row))
   use descriptions <- try(
-    try_map(reverse(sorted.types), describe_type(_, sorted)),
+    try_map(reverse(sorted.types), create_type_description(_, sorted)),
   )
-  let types = descriptions |> list.map(keyed_description) |> dict.from_list
-  use Nil <- try(try_each(descriptions, check_parts(_, types)))
-  use underlying <- try(
-    try_map(domain_ids(descriptions), underlying_pair(_, types)),
+  let types = descriptions |> map(get_keyed_description) |> from_list
+  use Nil <- try(try_each(descriptions, validate_parts(_, types)))
+  use Nil <- try(
+    try_each(get_domain_ids(descriptions), validate_domain(_, types)),
   )
-  Ok(CatalogTable(types:, underlying: dict.from_list(underlying)))
+  Ok(CatalogTable(types:))
 }
 
 /// The description of a type, as the server's catalog has it. A domain is
@@ -138,27 +135,7 @@ pub fn from_rows(rows: List(List(Cell))) -> Result(CatalogTable, RowError) {
 /// - `Some(TypeDescription)`: the type's description
 /// - `None`: the table has no type with this OID
 pub fn find(table: CatalogTable, type_id: Int) -> Option(TypeDescription) {
-  dict.get(table.types, type_id) |> option.from_result
-}
-
-/// The description of the type that holds the values of a type: for a
-/// domain, the first type of its chain of base types that is not a domain,
-/// and for any other type, the type itself.
-///
-/// ## Parameters
-///
-/// - `table`: the table
-/// - `type_id`: the type OID
-///
-/// ## Returns
-///
-/// - `Some(TypeDescription)`: the description of the underlying type
-/// - `None`: the table has no type with this OID
-pub fn find_underlying(
-  table: CatalogTable,
-  type_id: Int,
-) -> Option(TypeDescription) {
-  find(table, dict.get(table.underlying, type_id) |> unwrap(type_id))
+  get(table.types, type_id) |> from_result
 }
 
 /// One table with the types of both tables. Each table is complete, so the
@@ -174,10 +151,7 @@ pub fn find_underlying(
 ///
 /// The table with every type of both.
 pub fn merge(table: CatalogTable, more: CatalogTable) -> CatalogTable {
-  CatalogTable(
-    types: dict.merge(table.types, more.types),
-    underlying: dict.merge(table.underlying, more.underlying),
-  )
+  CatalogTable(types: dict.merge(table.types, more.types))
 }
 
 // Reading the rows ------------------------------------------------------------
@@ -186,17 +160,8 @@ fn add_row(
   sorted: SortedRows,
   cells: List(Cell),
 ) -> Result(SortedRows, RowError) {
-  use row <- try(read_row(cells))
-  Ok(case row {
-    TypeRow(facts:) -> SortedRows(..sorted, types: [facts, ..sorted.types])
-    LabelRow(type_id:, label:) ->
-      SortedRows(..sorted, labels: prepend(sorted.labels, type_id, label))
-    FieldRow(type_id:, name:, field_type_id:) ->
-      SortedRows(
-        ..sorted,
-        fields: prepend(sorted.fields, type_id, #(name, field_type_id)),
-      )
-  })
+  use row <- try(parse_row(cells))
+  Ok(add_catalog_row(row, sorted))
 }
 
 fn prepend(
@@ -204,10 +169,10 @@ fn prepend(
   key: Int,
   value: value,
 ) -> Dict(Int, List(value)) {
-  dict.insert(lists, key, [value, ..dict.get(lists, key) |> unwrap([])])
+  insert(lists, key, [value, ..get(lists, key) |> unwrap([])])
 }
 
-fn read_row(cells: List(Cell)) -> Result(Row, RowError) {
+fn parse_row(cells: List(Cell)) -> Result(Row, RowError) {
   case cells {
     [
       Text(<<"type">>),
@@ -222,14 +187,14 @@ fn read_row(cells: List(Cell)) -> Result(Row, RowError) {
       Text(subtype),
       Text(range),
     ] ->
-      read_type_row(cells, #(id, element, base, subtype, range), #(
+      parse_type_row(cells, #(id, element, base, subtype, range), #(
         schema,
         name,
         kind,
         category,
       ))
     [Text(<<"label">>), Text(id), Text(_position), Text(label), ..rest] ->
-      read_label_row(cells, id, label, rest)
+      parse_label_row(cells, id, label, rest)
     [
       Text(<<"field">>),
       Text(id),
@@ -237,25 +202,25 @@ fn read_row(cells: List(Cell)) -> Result(Row, RowError) {
       Text(name),
       Text(field_type),
       ..rest
-    ] -> read_field_row(cells, id, name, field_type, rest)
+    ] -> parse_field_row(cells, id, name, field_type, rest)
     _other -> Error(UnreadableRow(cells))
   }
 }
 
-fn read_type_row(
+fn parse_type_row(
   cells: List(Cell),
   numbers: #(BitArray, BitArray, BitArray, BitArray, BitArray),
   texts: #(BitArray, BitArray, BitArray, BitArray),
 ) -> Result(Row, RowError) {
-  use id <- try(number_of(numbers.0, cells))
-  use element_type_id <- try(number_of(numbers.1, cells))
-  use base_type_id <- try(number_of(numbers.2, cells))
-  use range_subtype_id <- try(number_of(numbers.3, cells))
-  use multirange_range_id <- try(number_of(numbers.4, cells))
-  use schema <- try(text_of(texts.0, cells))
-  use name <- try(text_of(texts.1, cells))
-  use kind <- try(text_of(texts.2, cells))
-  use category <- try(text_of(texts.3, cells))
+  use id <- try(parse_number(numbers.0, cells))
+  use element_type_id <- try(parse_number(numbers.1, cells))
+  use base_type_id <- try(parse_number(numbers.2, cells))
+  use range_subtype_id <- try(parse_number(numbers.3, cells))
+  use multirange_range_id <- try(parse_number(numbers.4, cells))
+  use schema <- try(get_text(texts.0, cells))
+  use name <- try(get_text(texts.1, cells))
+  use kind <- try(get_text(texts.2, cells))
+  use category <- try(get_text(texts.3, cells))
   Ok(
     TypeRow(TypeFacts(
       id:,
@@ -271,60 +236,60 @@ fn read_type_row(
   )
 }
 
-fn read_label_row(
+fn parse_label_row(
   cells: List(Cell),
   id: BitArray,
   label: BitArray,
   rest: List(Cell),
 ) -> Result(Row, RowError) {
-  use Nil <- try(all_null(rest, 7, cells))
-  use type_id <- try(number_of(id, cells))
-  use label <- try(text_of(label, cells))
+  use Nil <- try(validate_all_null(rest, 7, cells))
+  use type_id <- try(parse_number(id, cells))
+  use label <- try(get_text(label, cells))
   Ok(LabelRow(type_id:, label:))
 }
 
-fn read_field_row(
+fn parse_field_row(
   cells: List(Cell),
   id: BitArray,
   name: BitArray,
   field_type: BitArray,
   rest: List(Cell),
 ) -> Result(Row, RowError) {
-  use Nil <- try(all_null(rest, 6, cells))
-  use type_id <- try(number_of(id, cells))
-  use name <- try(text_of(name, cells))
-  use field_type_id <- try(number_of(field_type, cells))
+  use Nil <- try(validate_all_null(rest, 6, cells))
+  use type_id <- try(parse_number(id, cells))
+  use name <- try(get_text(name, cells))
+  use field_type_id <- try(parse_number(field_type, cells))
   Ok(FieldRow(type_id:, name:, field_type_id:))
 }
 
 /// The cells after the facts of a label or a field row are all NULL.
-fn all_null(
+fn validate_all_null(
   rest: List(Cell),
   count: Int,
   cells: List(Cell),
 ) -> Result(Nil, RowError) {
-  case rest == list.repeat(Null, count) {
+  case rest == repeat(Null, count) {
     True -> Ok(Nil)
     False -> Error(UnreadableRow(cells))
   }
 }
 
-fn text_of(bytes: BitArray, cells: List(Cell)) -> Result(String, RowError) {
-  bit_array.to_string(bytes) |> replace_error(UnreadableRow(cells))
+fn get_text(bytes: BitArray, cells: List(Cell)) -> Result(String, RowError) {
+  to_string(bytes) |> replace_error(UnreadableRow(cells))
 }
 
-fn number_of(bytes: BitArray, cells: List(Cell)) -> Result(Int, RowError) {
-  use text <- try(text_of(bytes, cells))
-  int.parse(text) |> replace_error(UnreadableRow(cells))
+fn parse_number(bytes: BitArray, cells: List(Cell)) -> Result(Int, RowError) {
+  use text <- try(get_text(bytes, cells))
+  parse(text) |> replace_error(UnreadableRow(cells))
 }
 
 // Describing the types --------------------------------------------------------
 
-fn describe_type(
+fn create_type_description(
   facts: TypeFacts,
   sorted: SortedRows,
 ) -> Result(TypeDescription, RowError) {
-  use kind <- try(kind_of(facts, sorted))
+  use kind <- try(get_kind_of(facts, sorted))
   Ok(TypeDescription(
     id: facts.id,
     schema: facts.schema,
@@ -337,13 +302,16 @@ fn describe_type(
 /// with an element type is an array, also `int2vector` and `oidvector`,
 /// whose binary form is the form of an array. Other base types with an
 /// element type, such as `name` or `point`, are base types.
-fn kind_of(facts: TypeFacts, sorted: SortedRows) -> Result(TypeKind, RowError) {
+fn get_kind_of(
+  facts: TypeFacts,
+  sorted: SortedRows,
+) -> Result(TypeKind, RowError) {
   case facts.kind, facts.category {
     "b", "A" if facts.element_type_id != 0 -> Ok(Array(facts.element_type_id))
     "b", _category -> Ok(Base)
-    "c", _category -> Ok(Composite(in_order(sorted.fields, facts.id)))
+    "c", _category -> Ok(Composite(sort_by_position(sorted.fields, facts.id)))
     "d", _category -> Ok(Domain(facts.base_type_id))
-    "e", _category -> Ok(Enum(in_order(sorted.labels, facts.id)))
+    "e", _category -> Ok(Enum(sort_by_position(sorted.labels, facts.id)))
     "r", _category -> Ok(Range(facts.range_subtype_id))
     "m", _category -> Ok(Multirange(facts.multirange_range_id))
     "p", _category -> Ok(Pseudo)
@@ -352,38 +320,44 @@ fn kind_of(facts: TypeFacts, sorted: SortedRows) -> Result(TypeKind, RowError) {
 }
 
 /// The labels or the fields of a type, in the order of the query.
-fn in_order(lists: Dict(Int, List(value)), type_id: Int) -> List(value) {
-  dict.get(lists, type_id) |> unwrap([]) |> reverse
+fn sort_by_position(
+  lists: Dict(Int, List(value)),
+  type_id: Int,
+) -> List(value) {
+  get(lists, type_id) |> unwrap([]) |> reverse
 }
 
-fn keyed_description(description: TypeDescription) -> #(Int, TypeDescription) {
+fn get_keyed_description(
+  description: TypeDescription,
+) -> #(Int, TypeDescription) {
   #(description.id, description)
 }
 
 // Checking the table ----------------------------------------------------------
 
-fn check_parts(
+fn validate_parts(
   description: TypeDescription,
   types: Dict(Int, TypeDescription),
 ) -> Result(Nil, RowError) {
-  parts_of(description.kind) |> try_each(check_part(_, description.id, types))
+  get_parts_of(description.kind)
+  |> try_each(validate_part(_, description.id, types))
 }
 
-fn check_part(
+fn validate_part(
   part_type_id: Int,
   type_id: Int,
   types: Dict(Int, TypeDescription),
 ) -> Result(Nil, RowError) {
-  dict.get(types, part_type_id)
-  |> result.replace(Nil)
+  get(types, part_type_id)
+  |> replace(Nil)
   |> replace_error(MissingPart(type_id:, part_type_id:))
 }
 
 /// The type OIDs that a kind names.
-fn parts_of(kind: TypeKind) -> List(Int) {
+fn get_parts_of(kind: TypeKind) -> List(Int) {
   case kind {
     Base | Enum(..) | Pseudo -> []
-    Composite(fields:) -> list.map(fields, field_type_id)
+    Composite(fields:) -> map(fields, get_field_type_id)
     Domain(base_type_id:) -> [base_type_id]
     Range(element_type_id:) -> [element_type_id]
     Multirange(range_type_id:) -> [range_type_id]
@@ -391,47 +365,54 @@ fn parts_of(kind: TypeKind) -> List(Int) {
   }
 }
 
-fn field_type_id(field: #(String, Int)) -> Int {
+fn get_field_type_id(field: #(String, Int)) -> Int {
   field.1
 }
 
-fn domain_ids(descriptions: List(TypeDescription)) -> List(Int) {
-  list.filter_map(descriptions, domain_id)
+fn get_domain_ids(descriptions: List(TypeDescription)) -> List(Int) {
+  filter_map(descriptions, get_domain_id)
 }
 
-fn domain_id(description: TypeDescription) -> Result(Int, Nil) {
+fn get_domain_id(description: TypeDescription) -> Result(Int, Nil) {
   case description.kind {
     Domain(..) -> Ok(description.id)
     _other -> Error(Nil)
   }
 }
 
-/// A domain with the first type of its chain that is not a domain. A
-/// chain longer than the number of types comes back to itself.
-fn underlying_pair(
+/// The part check has already rejected missing base types. A chain
+/// longer than the table can only revisit one of its domains.
+fn validate_domain(
   domain_id: Int,
   types: Dict(Int, TypeDescription),
-) -> Result(#(Int, Int), RowError) {
-  use underlying <- try(follow_chain(
-    types,
-    domain_id,
-    domain_id,
-    dict.size(types),
-  ))
-  Ok(#(domain_id, underlying))
+) -> Result(Nil, RowError) {
+  validate_chain(types, domain_id, domain_id, size(types))
 }
 
-fn follow_chain(
+fn validate_chain(
   types: Dict(Int, TypeDescription),
   type_id: Int,
   domain_id: Int,
   steps_left: Int,
-) -> Result(Int, RowError) {
-  case dict.get(types, type_id), steps_left {
+) -> Result(Nil, RowError) {
+  case get(types, type_id), steps_left {
     Ok(TypeDescription(kind: Domain(..), ..)), 0 ->
       Error(CircularDomain(domain_id))
     Ok(TypeDescription(kind: Domain(base_type_id:), ..)), _steps_left ->
-      follow_chain(types, base_type_id, domain_id, steps_left - 1)
-    _not_a_domain, _steps_left -> Ok(type_id)
+      validate_chain(types, base_type_id, domain_id, steps_left - 1)
+    _not_a_domain, _steps_left -> Ok(Nil)
+  }
+}
+
+fn add_catalog_row(row: Row, sorted: SortedRows) {
+  case row {
+    TypeRow(facts:) -> SortedRows(..sorted, types: [facts, ..sorted.types])
+    LabelRow(type_id:, label:) ->
+      SortedRows(..sorted, labels: prepend(sorted.labels, type_id, label))
+    FieldRow(type_id:, name:, field_type_id:) ->
+      SortedRows(
+        ..sorted,
+        fields: prepend(sorted.fields, type_id, #(name, field_type_id)),
+      )
   }
 }

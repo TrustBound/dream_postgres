@@ -5,7 +5,7 @@ import dream_test/types.{
   type MatchResult, AssertionFailure, EqualityFailure, MatchFailed, MatchOk,
 }
 import gleam/option.{Some}
-import gleam/string
+import gleam/string.{inspect}
 import matchers/run_with_table.{type TableRun}
 
 /// Check that the ids that stayed in the table are `expected`, lowest
@@ -42,8 +42,8 @@ fn check_rows(table_run: TableRun(a), expected: List(Int)) -> MatchResult(a) {
         operator: "leave_rows",
         message: "",
         payload: Some(EqualityFailure(
-          actual: string.inspect(table_run.rows),
-          expected: string.inspect(expected),
+          actual: inspect(table_run.rows),
+          expected: inspect(expected),
         )),
       ))
   }

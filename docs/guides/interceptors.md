@@ -34,11 +34,11 @@ These two interceptors change the request, and watch the time of each request:
 
 ```gleam
 import dream_postgres/interceptor.{type Outcome, type Request, Request}
-import gleam/io
-import gleam/option
-import gleam/order
-import gleam/time/duration
-import gleam/time/timestamp
+import gleam/io.{println}
+import gleam/option.{unwrap}
+import gleam/order.{Eq, Gt, Lt}
+import gleam/time/duration.{compare, milliseconds}
+import gleam/time/timestamp.{difference, system_time}
 
 /// Puts a comment in front of the SQL, so that `pg_stat_activity` and the
 /// server log show which app sent it.
@@ -55,13 +55,12 @@ pub fn log_slow_queries(
   request: Request,
   next: fn(Request) -> Outcome,
 ) -> Outcome {
-  let started = timestamp.system_time()
+  let started = system_time()
   let outcome = next(request)
-  let elapsed = timestamp.difference(started, timestamp.system_time())
-  case duration.compare(elapsed, duration.milliseconds(500)) {
-    order.Gt ->
-      io.println("slow query: " <> option.unwrap(request.name, request.sql))
-    order.Lt | order.Eq -> Nil
+  let elapsed = difference(started, system_time())
+  case compare(elapsed, milliseconds(500)) {
+    Gt -> println("slow query: " <> unwrap(request.name, request.sql))
+    Lt | Eq -> Nil
   }
   outcome
 }
@@ -92,7 +91,7 @@ pub fn start_tagged_pool(
 }
 ```
 
-`with_interceptor` adds an interceptor to one connection value, for the calls that use it. The connection that it got does not change.
+`add_connection_interceptor` adds an interceptor to one connection value, for the calls that use it. The connection that it got does not change.
 
 ### Add an interceptor to one call <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/tagged_query.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -100,7 +99,7 @@ pub fn start_tagged_pool(
 import dream_errors.{type Error}
 import dream_postgres/codec.{text}
 import dream_postgres/error.{type PostgresError}
-import dream_postgres/pool.{type Connection, with_interceptor}
+import dream_postgres/pool.{type Connection, add_connection_interceptor}
 import dream_postgres/query.{one, query}
 import dream_postgres/row.{single}
 import snippets/request_tagging.{tag_with_app_name}
@@ -110,7 +109,10 @@ pub fn current_sql(
   connection: Connection,
 ) -> Result(String, Error(PostgresError)) {
   query("SELECT current_query()")
-  |> one(single(text), with_interceptor(connection, tag_with_app_name))
+  |> one(
+    single(text),
+    add_connection_interceptor(connection, using: tag_with_app_name),
+  )
 }
 ```
 
@@ -119,27 +121,27 @@ The test of `current_sql` gets `/* billing */ SELECT current_query()` back from 
 ## The order of the chain
 
 1. The interceptors of the config, in the order that `intercept` added them. The first one gets the request first.
-2. The interceptors of `with_interceptor`, in the order that they were added.
+2. The interceptors of `add_connection_interceptor`, in the order that they were added.
 3. The recorder of `config.record`, in record mode. It runs after all others, so it records the request as it reaches the database.
 4. The database. On a connection of a recorder in playback mode, the recording answers in its place.
 
 The interceptors of `recorder.intercept` are not in this chain. They change only the copy that the recorder keeps, so the database and the app get the real values. The [recorded queries guide](recorded-queries.md) shows them.
 
-Inside a transaction and inside `with_connection`, each request goes through the same chain as on the pool.
+Inside a transaction and inside `run_with_connection`, each request goes through the same chain as on the pool.
 
 ## What goes through the chain
 
 | Call | Kind of the request |
 |---|---|
-| `all`, `one`, `maybe_one`, `affected` | `Statement` |
+| `all`, `one`, `load_optional_row`, `affected` | `Statement` |
 | `run_sql` | `Sql` |
 | `BEGIN`, `COMMIT`, `ROLLBACK` and the savepoint commands of a transaction | `Sql` |
-| `copy_from` | `CopyFrom`, with the table, the columns and the rows |
-| `copy_to` | `CopyTo`, with the query inside the COPY as its SQL |
+| `run_copy_from` | `CopyFrom`, with the table, the columns and the rows |
+| `run_copy_to` | `CopyTo`, with the query inside the COPY as its SQL |
 
 These go through no interceptor:
 
-- `verify_queries`, because it runs no query. It only prepares each query.
+- `validate_queries`, because it runs no query. It only prepares each query.
 - The `LISTEN` and `UNLISTEN` of a listener, which has a connection of its own.
 - The statements that the driver sends for its own work: the load of the type catalog, and the `ROLLBACK` and the health check of a pool connection.
 
@@ -368,8 +370,8 @@ import dream_postgres/interceptor.{
   SqlAnswer, StatementAnswer, refuse,
 }
 import dream_postgres/raw.{type ColumnDescription, type StatementDescription}
-import gleam/list
-import gleam/result
+import gleam/list.{any}
+import gleam/result.{try}
 
 /// Refuses each answer that has a column named `password`, so no password
 /// hash reaches the code that reads the rows.
@@ -378,7 +380,7 @@ pub fn refuse_password_columns(
   next: fn(Request) -> Outcome,
 ) -> Outcome {
   next(request)
-  |> result.try(check_columns)
+  |> try(check_columns)
 }
 
 fn check_columns(answer: Answer) -> Outcome {
@@ -393,7 +395,7 @@ fn refuse_a_password_column(
   answer: Answer,
   description: StatementDescription(String),
 ) -> Outcome {
-  case list.any(description.columns, is_password) {
+  case any(description.columns, is_password) {
     True -> Error(refuse("the answer has a password column"))
     False -> Ok(answer)
   }
@@ -406,14 +408,15 @@ fn is_password(column: ColumnDescription(String)) -> Bool {
 
 ## Read a parameter
 
-An interceptor reads the value of a parameter with `read_parameter` and a codec. The codec names the type again, because each parameter of a request has its own type. A codec of another type gives an error, never a value of the wrong type: `read_parameter(id, text)` on an `int` parameter gives `DifferentType`. A parameter of `query.secret_parameter` is never read.
+An interceptor reads the value of a parameter with `deserialize_parameter` and a codec. The codec names the type again, because each parameter of a request has its own type. A codec of another type gives an error, never a value of the wrong type: `deserialize_parameter(id, text)` on an `int` parameter gives `DifferentType`. A parameter of `query.add_secret_parameter` is never read.
 
 ### Answer one user without the database <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/answer_user_seven.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_postgres/codec.{type Field, field, int, text}
 import dream_postgres/interceptor.{
-  type Outcome, type Request, column, read_parameter, rows,
+  type Outcome, type Request, DifferentType, NamedPartNotReadable,
+  SecretParameter, UnreadableText, column, deserialize_parameter, rows,
 }
 import gleam/option.{Some}
 
@@ -434,20 +437,25 @@ fn answer_user(
   request: Request,
   next: fn(Request) -> Outcome,
 ) -> Outcome {
-  case read_parameter(id, int) {
+  case deserialize_parameter(id, int) {
     Ok(7) -> rows([column("email", "text")], [[field(text, "ada@example.com")]])
-    _ -> next(request)
+    // Secret or unreadable parameters must go to the real database.
+    Ok(_)
+    | Error(SecretParameter(..))
+    | Error(DifferentType(..))
+    | Error(UnreadableText(..))
+    | Error(NamedPartNotReadable(..)) -> next(request)
   }
 }
 ```
 
 A `custom` or `enum` codec reads a parameter of a `custom` or `enum` codec through its text form, the text that PostgreSQL reads.
 
-A composite codec reads a parameter of its own type through the fields that its `write` function gives. Its reader reads them with `column` or `column_at`. A reader that uses `column_named` gives `NamedPartNotReadable`, because a parameter's fields have no names before the server describes the type.
+A composite codec reads a parameter of its own type through the fields that its `write` function gives. Its reader reads them with `column` or `get_column_at`. A reader that uses `get_column_named` gives `NamedPartNotReadable`, because a parameter's fields have no names before the server describes the type.
 
 ## Read and answer a COPY
 
-A `CopyFrom` request holds the table, the columns and the rows of a `copy_from`. `get_table_name` and `get_table_schema` read the table. `get_table_schema` gives `None` for a table found through the search path.
+A `CopyFrom` request holds the table, the columns and the rows of a `run_copy_from`. `get_table_name` and `get_table_schema` read the table. `get_table_schema` gives `None` for a table found through the search path.
 
 ### Refuse a COPY into one table <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/refuse_audit_copies.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -476,14 +484,14 @@ fn copies_into_audit_log(kind: RequestKind) -> Bool {
 }
 ```
 
-`next_copy_row` gives the fields of the next row and the rows after it. Each read makes the rows again from the rows of the app. So an interceptor can read the rows, and the COPY still sends every row.
+`get_next_copy_row` gives the fields of the next row and the rows after it. Each read makes the rows again from the rows of the app. So an interceptor can read the rows, and the COPY still sends every row.
 
 ### Count the rows of a COPY <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/count_copied_rows.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_postgres/interceptor.{
   type Outcome, type Request, type RowFeed, CopyFrom, CopyFromAnswer, CopyTo,
-  Sql, Statement, next_copy_row,
+  Sql, Statement, get_next_copy_row,
 }
 import gleam/option.{None, Some}
 
@@ -499,14 +507,14 @@ pub fn count_copied_rows(
 }
 
 fn count_rows(rows: RowFeed, counted: Int) -> Int {
-  case next_copy_row(rows) {
+  case get_next_copy_row(rows) {
     Some(#(_fields, rest)) -> count_rows(rest, counted + 1)
     None -> counted
   }
 }
 ```
 
-`copy_to_rows` answers a `copy_to` with no database, as `rows` answers a query. The reader of the `copy_to` folds over these rows as it does over the rows of the database.
+`copy_to_rows` answers a `run_copy_to` with no database, as `rows` answers a query. The reader of the `run_copy_to` folds over these rows as it does over the rows of the database.
 
 ### Answer a COPY TO with rows <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/answer_user_export.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -539,7 +547,7 @@ Each builder gives a `Reason`. Return it as `Error(reason)`. The reason maps to 
 
 | Builder | Failure | Kind |
 |---|---|---|
-| `server_error(sql_state, message)` | a server error with the SQLSTATE and the message | by the SQLSTATE: `DeadlockDetected` is `Retry`, `UniqueViolation` is `Conflict` |
+| `create_server_error(sql_state, message)` | a server error with the SQLSTATE and the message | by the SQLSTATE: `DeadlockDetected` is `Retry`, `UniqueViolation` is `Conflict` |
 | `connection_lost()` | the server closed the connection during the query | `Unavailable` |
 | `timeout()` | the query did not finish before its deadline | `Timeout` |
 | `refuse(reason)` | the interceptor refused the request, which never reaches the database | `Failed` |
@@ -547,7 +555,9 @@ Each builder gives a `Reason`. Return it as `Error(reason)`. The reason maps to 
 ### Simulate a deadlock <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/simulate_deadlock.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-import dream_postgres/interceptor.{type Outcome, type Request, server_error}
+import dream_postgres/interceptor.{
+  type Outcome, type Request, create_server_error,
+}
 import dream_postgres/sql_state.{DeadlockDetected}
 import gleam/option.{None, Some}
 
@@ -557,7 +567,7 @@ pub fn simulate_deadlock(
 ) -> Outcome {
   case request.name {
     Some("account.transfer") ->
-      Error(server_error(DeadlockDetected, "deadlock detected"))
+      Error(create_server_error(DeadlockDetected, "deadlock detected"))
     Some(_) | None -> next(request)
   }
 }

@@ -2,12 +2,15 @@
 //// short.
 
 import dream_errors.{type Error, get_cause, get_kind_name}
-import dream_postgres/error.{type PostgresError, type Reason}
-import dream_postgres/sql_state
+import dream_postgres/error.{
+  type PostgresError, type Reason, CommitRolledBack, RollbackAlsoFailed, Server,
+  SqlStatementFailed,
+}
+import dream_postgres/sql_state.{sql_state_to_string}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
-import gleam/int
+import gleam/int.{to_string}
 import gleam/option.{Some}
-import gleam/string
+import gleam/string.{inspect}
 
 /// Give the kind name of the error, a space, and its reason in short: the
 /// SQLSTATE of a server error, `CommitRolledBack` and the SQLSTATE of a
@@ -46,21 +49,19 @@ fn cause_summary(failure: Error(PostgresError)) -> String {
 
 fn reason_summary(reason: Reason) -> String {
   case reason {
-    error.Server(server_error) ->
-      sql_state.sql_state_to_string(server_error.sql_state)
-    error.CommitRolledBack(cause: Some(server_error)) ->
-      "CommitRolledBack "
-      <> sql_state.sql_state_to_string(server_error.sql_state)
-    error.SqlStatementFailed(statements_run:, server_error:) ->
+    Server(server_error) -> sql_state_to_string(server_error.sql_state)
+    CommitRolledBack(cause: Some(server_error)) ->
+      "CommitRolledBack " <> sql_state_to_string(server_error.sql_state)
+    SqlStatementFailed(statements_run:, server_error:) ->
       "SqlStatementFailed "
-      <> int.to_string(statements_run)
+      <> to_string(statements_run)
       <> " "
-      <> sql_state.sql_state_to_string(server_error.sql_state)
-    error.RollbackAlsoFailed(step_error:, rollback_error:) ->
+      <> sql_state_to_string(server_error.sql_state)
+    RollbackAlsoFailed(step_error:, rollback_error:) ->
       "RollbackAlsoFailed "
       <> summary(step_error)
       <> ", then "
       <> reason_summary(rollback_error.reason)
-    _ -> string.inspect(reason)
+    _ -> inspect(reason)
   }
 }

@@ -33,7 +33,9 @@ fn numbers_in_range(
   lowest: Int,
   highest: Int,
 ) -> MatchResult(List(Int)) {
-  case filter(numbers, fn(number) { number < lowest || number > highest }) {
+  case
+    filter(numbers, fn(number) { is_outside_range(number, lowest, highest) })
+  {
     [] -> MatchOk(numbers)
     outside ->
       MatchFailed(AssertionFailure(
@@ -48,4 +50,8 @@ fn numbers_in_range(
         )),
       ))
   }
+}
+
+fn is_outside_range(number: Int, lowest: Int, highest: Int) -> Bool {
+  number < lowest || number > highest
 }

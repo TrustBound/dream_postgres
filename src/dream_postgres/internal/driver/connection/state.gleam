@@ -11,8 +11,8 @@ import dream_postgres/internal/driver/connection/process_message.{
 }
 import dream_postgres/internal/driver/connection/reply.{type ReplyTo}
 import dream_postgres/internal/driver/connection/request_failure.{
-  type FixedStatementError, type PrepareError, type Refusal, type RunError,
-  type SimpleQueryError,
+  type FixedStatementError, type PrepareError, type RequestFailure,
+  type RunError, type SimpleQueryError,
 }
 import dream_postgres/internal/driver/connection/settings.{type ConnectionConfig}
 import dream_postgres/internal/driver/login.{type CancelKey}
@@ -26,7 +26,7 @@ import dream_postgres/internal/driver/statement_cache.{
   type CachedStatement, type StatementCache,
 }
 import dream_postgres/internal/driver/transaction.{type TransactionTracker}
-import dream_postgres/internal/driver/transport
+import dream_postgres/internal/driver/transport.{type Connection}
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Subject, type Timer}
 import gleam/option.{type Option}
@@ -103,10 +103,10 @@ pub type Running(text) {
 
 pub type Link(text) {
   /// Connected and logged in. `bytes` are read but not decoded yet.
-  Open(socket: transport.Connection, bytes: BitArray)
+  Open(socket: Connection, bytes: BitArray)
   /// Lost. Requests are refused with `refusal` until the process connects
   /// again.
-  Lost(refusal: Refusal(text))
+  Lost(refusal: RequestFailure(text))
 }
 
 /// A request that waits, with its number and its deadline timer. A
@@ -134,4 +134,4 @@ pub type Current {
 /// What finishes a step: the state, the socket for a next step of the
 /// same request, and the step's outcome.
 pub type Finisher(outcome, text) =
-  fn(State(text), transport.Connection, outcome) -> State(text)
+  fn(State(text), Connection, outcome) -> State(text)

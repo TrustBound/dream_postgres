@@ -2,20 +2,20 @@
 
 import dream_postgres/codec.{int, text}
 import dream_postgres/config.{default_config}
-import dream_postgres/error
+import dream_postgres/error.{NoRows}
 import dream_postgres/network.{Ipv4, Ipv6}
 import dream_postgres/query.{named, parameter, query}
 import dream_postgres/sql_state.{UniqueViolation, parse_sql_state}
-import dream_postgres/table.{table, table_in_schema}
+import dream_postgres/table.{create_table_in_schema, table}
 import dream_postgres/vector.{
   dict_to_sparse_vector, list_to_half_vector, list_to_vector,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
-import dream_test/unit
-import fixtures/postgres_failure
+import dream_test/unit.{describe, group, it}
+import fixtures/postgres_failure.{without_query}
 import fixtures/reader_failures.{missing_column_failure, unique_email_failure}
-import gleam/dict
+import gleam/dict.{from_list}
 import snippets/audit_table_name.{format_audit_table}
 import snippets/codec_name_label.{get_optional_text_name}
 import snippets/condition_label.{format_condition}
@@ -34,9 +34,9 @@ import snippets/target_line.{format_target}
 import snippets/vector_size.{is_embedding_size}
 
 pub fn tests() -> TestSuite {
-  unit.describe("the examples of the readers", [
-    unit.group("reading a codec", [
-      unit.it("names an optional text codec as errors name it", fn() {
+  describe("the examples of the readers", [
+    group("reading a codec", [
+      it("names an optional text codec as errors name it", fn() {
         // Act
         let found = get_optional_text_name()
 
@@ -47,8 +47,8 @@ pub fn tests() -> TestSuite {
         |> or_fail_with("Expected the name of an optional text codec")
       }),
     ]),
-    unit.group("reading a config", [
-      unit.it("gives the host and the port of a config for a log line", fn() {
+    group("reading a config", [
+      it("gives the host and the port of a config for a log line", fn() {
         // Arrange
         let config = default_config()
 
@@ -62,8 +62,8 @@ pub fn tests() -> TestSuite {
         |> or_fail_with("Expected localhost:5432")
       }),
     ]),
-    unit.group("reading a network", [
-      unit.it("sees one host in an IPv4 network of 32 bits", fn() {
+    group("reading a network", [
+      it("sees one host in an IPv4 network of 32 bits", fn() {
         // Arrange
         let address = Ipv4(192, 168, 1, 10)
 
@@ -76,7 +76,7 @@ pub fn tests() -> TestSuite {
         |> be_equal(True)
         |> or_fail_with("Expected one host")
       }),
-      unit.it("sees more than one host in an IPv4 network of 24 bits", fn() {
+      it("sees more than one host in an IPv4 network of 24 bits", fn() {
         // Arrange
         let address = Ipv4(192, 168, 1, 0)
 
@@ -89,7 +89,7 @@ pub fn tests() -> TestSuite {
         |> be_equal(False)
         |> or_fail_with("Expected more than one host")
       }),
-      unit.it("sees one host in an IPv6 network of 128 bits", fn() {
+      it("sees one host in an IPv6 network of 128 bits", fn() {
         // Arrange
         let address = Ipv6(0, 0, 0, 0, 0, 0, 0, 1)
 
@@ -103,8 +103,8 @@ pub fn tests() -> TestSuite {
         |> or_fail_with("Expected one IPv6 host")
       }),
     ]),
-    unit.group("reading a query", [
-      unit.it("gives the SQL of a query for a log line", fn() {
+    group("reading a query", [
+      it("gives the SQL of a query for a log line", fn() {
         // Arrange
         let subject = query("SELECT 1")
 
@@ -117,7 +117,7 @@ pub fn tests() -> TestSuite {
         |> be_equal("sql: SELECT 1")
         |> or_fail_with("Expected the SQL in the log line")
       }),
-      unit.it("gives the name of a named query", fn() {
+      it("gives the name of a named query", fn() {
         // Arrange
         let subject = query("SELECT 1") |> named("user.find")
 
@@ -130,7 +130,7 @@ pub fn tests() -> TestSuite {
         |> be_equal("user.find")
         |> or_fail_with("Expected the name of the query")
       }),
-      unit.it("gives a label for a query with no name", fn() {
+      it("gives a label for a query with no name", fn() {
         // Arrange
         let subject = query("SELECT 1")
 
@@ -143,7 +143,7 @@ pub fn tests() -> TestSuite {
         |> be_equal("unnamed")
         |> or_fail_with("Expected the label of a query with no name")
       }),
-      unit.it("counts the parameters of a query", fn() {
+      it("counts the parameters of a query", fn() {
         // Arrange
         let subject =
           query("SELECT $1, $2")
@@ -159,7 +159,7 @@ pub fn tests() -> TestSuite {
         |> be_equal(2)
         |> or_fail_with("Expected two parameters")
       }),
-      unit.it("counts no parameter for a query with none", fn() {
+      it("counts no parameter for a query with none", fn() {
         // Arrange
         let subject = query("SELECT 1")
 
@@ -173,8 +173,8 @@ pub fn tests() -> TestSuite {
         |> or_fail_with("Expected no parameter")
       }),
     ]),
-    unit.group("reading a SQLSTATE", [
-      unit.it("names a listed condition", fn() {
+    group("reading a SQLSTATE", [
+      it("names a listed condition", fn() {
         // Arrange
         let state = UniqueViolation
 
@@ -187,7 +187,7 @@ pub fn tests() -> TestSuite {
         |> be_equal("unique_violation")
         |> or_fail_with("Expected the condition name")
       }),
-      unit.it("gives the code of an unlisted condition", fn() {
+      it("gives the code of an unlisted condition", fn() {
         // Arrange
         let state = parse_sql_state("ZZ999")
 
@@ -200,7 +200,7 @@ pub fn tests() -> TestSuite {
         |> be_equal("unlisted ZZ999")
         |> or_fail_with("Expected the unlisted code")
       }),
-      unit.it("sees a refused constraint in a unique violation", fn() {
+      it("sees a refused constraint in a unique violation", fn() {
         // Arrange
         let state = UniqueViolation
 
@@ -213,7 +213,7 @@ pub fn tests() -> TestSuite {
         |> be_equal(True)
         |> or_fail_with("Expected a constraint failure")
       }),
-      unit.it("sees no refused constraint in a serialization failure", fn() {
+      it("sees no refused constraint in a serialization failure", fn() {
         // Arrange
         let state = parse_sql_state("40001")
 
@@ -227,10 +227,10 @@ pub fn tests() -> TestSuite {
         |> or_fail_with("Expected no constraint failure")
       }),
     ]),
-    unit.group("reading a table", [
-      unit.it("names the audit table of a table in a schema", fn() {
+    group("reading a table", [
+      it("names the audit table of a table in a schema", fn() {
         // Arrange
-        let subject = table_in_schema("billing", "invoices")
+        let subject = create_table_in_schema("billing", "invoices")
 
         // Act
         let found = format_audit_table(subject)
@@ -241,9 +241,9 @@ pub fn tests() -> TestSuite {
         |> be_equal("audit_invoices")
         |> or_fail_with("Expected the audit table name")
       }),
-      unit.it("gives the schema and the name of a table in a schema", fn() {
+      it("gives the schema and the name of a table in a schema", fn() {
         // Arrange
-        let subject = table_in_schema("billing", "invoices")
+        let subject = create_table_in_schema("billing", "invoices")
 
         // Act
         let found = format_qualified_name(subject)
@@ -254,7 +254,7 @@ pub fn tests() -> TestSuite {
         |> be_equal("billing.invoices")
         |> or_fail_with("Expected the schema and the name")
       }),
-      unit.it("gives only the name of a table from the search path", fn() {
+      it("gives only the name of a table from the search path", fn() {
         // Arrange
         let subject = table("users")
 
@@ -268,8 +268,8 @@ pub fn tests() -> TestSuite {
         |> or_fail_with("Expected only the name")
       }),
     ]),
-    unit.group("reading a vector", [
-      unit.it("sees the size of a vector", fn() {
+    group("reading a vector", [
+      it("sees the size of a vector", fn() {
         // Arrange
         let assert Ok(subject) = list_to_vector([1.0, 2.0, 3.0])
 
@@ -282,7 +282,7 @@ pub fn tests() -> TestSuite {
         |> be_equal(True)
         |> or_fail_with("Expected three dimensions")
       }),
-      unit.it("sees a vector of another size", fn() {
+      it("sees a vector of another size", fn() {
         // Arrange
         let assert Ok(subject) = list_to_vector([1.0, 2.0, 3.0])
 
@@ -295,7 +295,7 @@ pub fn tests() -> TestSuite {
         |> be_equal(False)
         |> or_fail_with("Expected not four dimensions")
       }),
-      unit.it("sees the size of a half vector", fn() {
+      it("sees the size of a half vector", fn() {
         // Arrange
         let assert Ok(subject) = list_to_half_vector([1.0, 2.0])
 
@@ -308,10 +308,10 @@ pub fn tests() -> TestSuite {
         |> be_equal(True)
         |> or_fail_with("Expected two dimensions")
       }),
-      unit.it("sees the size of a sparse vector", fn() {
+      it("sees the size of a sparse vector", fn() {
         // Arrange
         let assert Ok(subject) =
-          dict_to_sparse_vector(5, dict.from_list([#(0, 1.0)]))
+          dict_to_sparse_vector(5, from_list([#(0, 1.0)]))
 
         // Act
         let found = is_vocabulary_size(subject, 5)
@@ -323,8 +323,8 @@ pub fn tests() -> TestSuite {
         |> or_fail_with("Expected five dimensions")
       }),
     ]),
-    unit.group("reading a failure", [
-      unit.it("gives the message of the server", fn() {
+    group("reading a failure", [
+      it("gives the message of the server", fn() {
         // Arrange
         let failure = unique_email_failure()
 
@@ -337,9 +337,9 @@ pub fn tests() -> TestSuite {
         |> be_equal("the message")
         |> or_fail_with("Expected the message of the server")
       }),
-      unit.it("says that the server sent no report for a missing row", fn() {
+      it("says that the server sent no report for a missing row", fn() {
         // Arrange
-        let failure = postgres_failure.without_query(error.NoRows)
+        let failure = without_query(NoRows)
 
         // Act
         let found = format_server_message(failure)
@@ -350,7 +350,7 @@ pub fn tests() -> TestSuite {
         |> be_equal("the server sent no error report")
         |> or_fail_with("Expected no report")
       }),
-      unit.it("sees the email key in a unique violation", fn() {
+      it("sees the email key in a unique violation", fn() {
         // Arrange
         let failure = unique_email_failure()
 
@@ -363,9 +363,9 @@ pub fn tests() -> TestSuite {
         |> be_equal(True)
         |> or_fail_with("Expected the email key")
       }),
-      unit.it("sees no email key for a missing row", fn() {
+      it("sees no email key for a missing row", fn() {
         // Arrange
-        let failure = postgres_failure.without_query(error.NoRows)
+        let failure = without_query(NoRows)
 
         // Act
         let found = is_email_key_violated(failure)
@@ -376,7 +376,7 @@ pub fn tests() -> TestSuite {
         |> be_equal(False)
         |> or_fail_with("Expected no email key")
       }),
-      unit.it("gives the table that a failure names", fn() {
+      it("gives the table that a failure names", fn() {
         // Arrange
         let failure = missing_column_failure()
 
@@ -389,9 +389,9 @@ pub fn tests() -> TestSuite {
         |> be_equal("users")
         |> or_fail_with("Expected the table users")
       }),
-      unit.it("gives a note when a failure names no table", fn() {
+      it("gives a note when a failure names no table", fn() {
         // Arrange
-        let failure = postgres_failure.without_query(error.NoRows)
+        let failure = without_query(NoRows)
 
         // Act
         let found = format_failed_table(failure)

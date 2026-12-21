@@ -10,21 +10,40 @@
 ////
 //// This module is internal to Dream Postgres.
 
+import dream_postgres/error.{
+  type CertificateFault, InvalidCertificate, UnsupportedSignatureAlgorithm,
+}
 import dream_postgres/internal/driver/crypto.{
   type HashAlgorithm, Sha224, Sha256, Sha384, Sha512, hash,
 }
 import gleam/list.{key_find}
 import gleam/result.{replace_error, try}
 
-/// Why a certificate gives no channel binding data.
-pub type CertificateError {
-  /// The bytes are not the DER form of an X.509 certificate.
-  InvalidCertificate
-  /// The certificate's signature algorithm names no hash function that
-  /// RFC 5929 section 4.1 can use, for example Ed25519. The value is the
-  /// object identifier of the signature algorithm, or of the hash of an
-  /// RSASSA-PSS signature, as its list of numbers.
-  UnsupportedSignatureAlgorithm(object_identifier: List(Int))
+/// Gives the `tls-server-end-point` channel binding data of a server
+/// certificate (RFC 5929 section 4.1).
+///
+/// ## Parameters
+///
+/// - `certificate`: the DER bytes of the server's TLS certificate
+///
+/// ## Returns
+///
+/// - `Ok(hash)`: the hash of `certificate`, with the hash function of its
+///   signature algorithm
+/// - `Error(CertificateFault)`: the bytes are not a certificate, or its
+///   signature algorithm names no hash that RFC 5929 can use
+pub fn create_server_end_point_hash(
+  certificate: BitArray,
+) -> Result(BitArray, CertificateFault) {
+  use identifier <- try(
+    get_certificate_hash_identifier(certificate)
+    |> replace_error(InvalidCertificate),
+  )
+  use algorithm <- try(
+    key_find(hash_of_identifier, identifier)
+    |> replace_error(UnsupportedSignatureAlgorithm(identifier)),
+  )
+  Ok(hash(algorithm, certificate))
 }
 
 /// The hash function of each signature algorithm, by the object identifier
@@ -73,31 +92,6 @@ const hash_of_identifier: List(#(List(Int), HashAlgorithm)) = [
 ]
 
 @external(erlang, "dream_postgres_driver_ffi", "certificate_hash_identifier")
-fn certificate_hash_identifier(certificate: BitArray) -> Result(List(Int), Nil)
-
-/// Gives the `tls-server-end-point` channel binding data of a server
-/// certificate (RFC 5929 section 4.1).
-///
-/// ## Parameters
-///
-/// - `certificate`: the DER bytes of the server's TLS certificate
-///
-/// ## Returns
-///
-/// - `Ok(hash)`: the hash of `certificate`, with the hash function of its
-///   signature algorithm
-/// - `Error(CertificateError)`: the bytes are not a certificate, or its
-///   signature algorithm names no hash that RFC 5929 can use
-pub fn server_end_point_hash(
+fn get_certificate_hash_identifier(
   certificate: BitArray,
-) -> Result(BitArray, CertificateError) {
-  use identifier <- try(
-    certificate_hash_identifier(certificate)
-    |> replace_error(InvalidCertificate),
-  )
-  use algorithm <- try(
-    key_find(hash_of_identifier, identifier)
-    |> replace_error(UnsupportedSignatureAlgorithm(identifier)),
-  )
-  Ok(hash(algorithm, certificate))
-}
+) -> Result(List(Int), Nil)

@@ -2,7 +2,7 @@
 //// a division by zero, and a read of a setting.
 
 import dream_errors.{type Error}
-import dream_postgres/codec
+import dream_postgres/codec.{int, text}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{affected, all, one, parameter, query}
@@ -17,12 +17,12 @@ import dream_postgres/row.{single}
 /// // -> Ok(1)
 /// ```
 pub fn insert(
-  connection: Connection,
   table: String,
   id: Int,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   query("INSERT INTO " <> table <> " (id) VALUES ($1)")
-  |> parameter(codec.int, id)
+  |> parameter(int, id)
   |> affected(connection)
 }
 
@@ -35,11 +35,11 @@ pub fn insert(
 /// // -> Ok([1, 2])
 /// ```
 pub fn ids(
-  connection: Connection,
   table: String,
+  connection: Connection,
 ) -> Result(List(Int), Error(PostgresError)) {
   query("SELECT id FROM " <> table <> " ORDER BY id")
-  |> all(single(codec.int), connection)
+  |> all(single(int), connection)
 }
 
 /// Runs `SELECT 1 / 0`, which the server refuses with SQLSTATE 22012.
@@ -54,7 +54,7 @@ pub fn divide_by_zero(
   connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   query("SELECT 1 / 0")
-  |> one(single(codec.int), connection)
+  |> one(single(int), connection)
 }
 
 /// The value of the setting `name`.
@@ -66,10 +66,10 @@ pub fn divide_by_zero(
 /// // -> Ok("read committed")
 /// ```
 pub fn setting(
-  connection: Connection,
   name: String,
+  connection: Connection,
 ) -> Result(String, Error(PostgresError)) {
   query("SELECT current_setting($1)")
-  |> parameter(codec.text, name)
-  |> one(single(codec.text), connection)
+  |> parameter(text, name)
+  |> one(single(text), connection)
 }

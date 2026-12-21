@@ -3,7 +3,7 @@
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import driver/test_tracer.{type RecordedSpan}
 import gleam/list.{key_find}
-import gleam/option.{type Option}
+import gleam/option.{type Option, from_result}
 
 /// Gives the value of the attribute `key` of the span, or `None` when the
 /// span has no such attribute.
@@ -22,7 +22,6 @@ pub fn extract_span_attribute(
 ) -> MatchResult(Option(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(span) ->
-      MatchOk(key_find(span.attributes, key) |> option.from_result)
+    MatchOk(span) -> MatchOk(key_find(span.attributes, key) |> from_result)
   }
 }

@@ -4,7 +4,6 @@
 import dream_postgres/internal/driver/catalog.{type Catalog}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/pool/pool_failure.{type HoldError}
-import dream_postgres/internal/driver/pool/pool_status.{type PoolStatus}
 import dream_postgres/internal/driver/pool_member.{type MemberReport}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{
@@ -17,13 +16,12 @@ pub type Lease {
   Lease(id: Int, connection: Connection(String), manager: Pid)
 }
 
-/// Sends a request to the manager's process (see the FFI module).
-@external(erlang, "dream_postgres_pool_ffi", "deliver")
-pub fn deliver(manager: Pid, message: PoolMessage(attachment)) -> Nil
-
-/// The request inside a message of `deliver`.
-@external(erlang, "dream_postgres_pool_ffi", "request_of")
-pub fn request_of(message: Dynamic) -> PoolMessage(attachment)
+/// The settings and catalog selected together for one checkout. A name
+/// can be registered again between this read and the request for a lease.
+pub type Selection(attachment) {
+  /// The manager that supplied both values must also supply the session.
+  Selection(manager: Pid, settings: attachment, catalog: Catalog)
+}
 
 /// A pool: the subject of its manager process. For a pool that started
 /// under a name, the subject is the name's, so a handle stays valid when a
@@ -36,14 +34,14 @@ pub type Pool(attachment) {
 /// is a name for these messages.
 pub type PoolMessage(attachment) {
   CheckOut(
+    selected: Pid,
     caller: Pid,
     deadline_milliseconds: Int,
     reply: Subject(Result(Lease, HoldError)),
   )
   CheckIn(lease_id: Int)
   WaiterExpired(waiter_id: Int)
-  StatusRequest(reply: Subject(PoolStatus))
-  CatalogRequest(reply: Subject(Catalog))
+  SelectionRequest(reply: Subject(Selection(attachment)))
   AttachmentRequest(reply: Subject(attachment))
   StopRequest(deadline_milliseconds: Int, reply: Subject(Nil))
   DrainDeadlinePassed
@@ -52,3 +50,11 @@ pub type PoolMessage(attachment) {
   MonitorFired(monitor: Monitor)
   ExitReceived(exit: ExitMessage)
 }
+
+/// Sends a request to the manager's process (see the FFI module).
+@external(erlang, "dream_postgres_pool_ffi", "deliver")
+pub fn deliver(manager: Pid, message: PoolMessage(attachment)) -> Nil
+
+/// The request inside a message of `deliver`.
+@external(erlang, "dream_postgres_pool_ffi", "request_of")
+pub fn get_request_of(message: Dynamic) -> PoolMessage(attachment)

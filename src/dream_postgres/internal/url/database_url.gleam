@@ -9,13 +9,13 @@ import dream_postgres/error.{
   UnknownSslNegotiation, UnsupportedParameter, UnsupportedScheme,
   UnsupportedSslMode, UrlDatabase, UrlHost, UrlParameters, UrlPassword, UrlUser,
 }
-import gleam/dict.{type Dict}
-import gleam/int
-import gleam/list
-import gleam/option.{type Option, None, Some}
-import gleam/result
-import gleam/string
-import gleam/uri
+import gleam/dict.{type Dict, get, has_key, insert, new}
+import gleam/int.{to_string}
+import gleam/list.{try_fold}
+import gleam/option.{type Option, None, Some, unwrap}
+import gleam/result.{map, replace_error, try}
+import gleam/string.{contains, reverse, split, split_once}
+import gleam/uri.{percent_decode}
 
 /// The parts of a database URL. An empty part is `None`.
 pub type DatabaseUrl {
@@ -53,20 +53,20 @@ pub type RootCertificate {
 
 /// Reads the parts of a database URL.
 pub fn parse(url: String) -> Result(DatabaseUrl, UrlFault) {
-  use #(scheme, after_scheme) <- result.try(
-    string.split_once(url, "://") |> result.replace_error(MissingScheme),
+  use #(scheme, after_scheme) <- try(
+    split_once(url, "://") |> replace_error(MissingScheme),
   )
-  use Nil <- result.try(check_scheme(scheme))
+  use Nil <- try(validate_scheme(scheme))
   let #(before_query, query) = split_at_first(after_scheme, "?")
   let #(authority, path) = split_at_first(before_query, "/")
   let #(user_information, host_and_port) = split_at_last(authority, "@")
-  use #(user, password) <- result.try(read_user_information(user_information))
-  use #(host, port) <- result.try(read_host_and_port(host_and_port))
-  use database <- result.try(decode_part(option.unwrap(path, ""), UrlDatabase))
-  use parameters <- result.try(read_parameters(query))
-  use ssl_mode <- result.try(read_ssl_mode(dict.get(parameters, "sslmode")))
-  use direct_negotiation <- result.try(
-    read_negotiation(dict.get(parameters, "sslnegotiation")),
+  use #(user, password) <- try(parse_user_information(user_information))
+  use #(host, port) <- try(parse_host_and_port(host_and_port))
+  use database <- try(deserialize_part(unwrap(path, ""), UrlDatabase))
+  use parameters <- try(parse_parameters(query))
+  use ssl_mode <- try(parse_ssl_mode(get(parameters, "sslmode")))
+  use direct_negotiation <- try(
+    parse_negotiation(get(parameters, "sslnegotiation")),
   )
   Ok(DatabaseUrl(
     user:,
@@ -75,12 +75,12 @@ pub fn parse(url: String) -> Result(DatabaseUrl, UrlFault) {
     port:,
     database:,
     ssl_mode:,
-    root_certificate: read_root_certificate(dict.get(parameters, "sslrootcert")),
+    root_certificate: read_root_certificate(get(parameters, "sslrootcert")),
     direct_negotiation:,
   ))
 }
 
-fn check_scheme(scheme: String) -> Result(Nil, UrlFault) {
+fn validate_scheme(scheme: String) -> Result(Nil, UrlFault) {
   case scheme {
     "postgres" | "postgresql" -> Ok(Nil)
     _ -> Error(UnsupportedScheme(scheme:))
@@ -93,7 +93,7 @@ fn split_at_first(
   text: String,
   separator: String,
 ) -> #(String, Option(String)) {
-  case string.split_once(text, separator) {
+  case split_once(text, separator) {
     Ok(#(before, after)) -> #(before, Some(after))
     Error(Nil) -> #(text, None)
   }
@@ -103,62 +103,59 @@ fn split_at_first(
 // text after it. A password may hold an `@`, so the host follows the last
 // one.
 fn split_at_last(text: String, separator: String) -> #(Option(String), String) {
-  case string.split_once(string.reverse(text), separator) {
+  case split_once(reverse(text), separator) {
     Ok(#(reversed_after, reversed_before)) -> #(
-      Some(string.reverse(reversed_before)),
-      string.reverse(reversed_after),
+      Some(reverse(reversed_before)),
+      reverse(reversed_after),
     )
     Error(Nil) -> #(None, text)
   }
 }
 
-fn read_user_information(
+fn parse_user_information(
   user_information: Option(String),
 ) -> Result(#(Option(String), Option(String)), UrlFault) {
   let #(user_text, password_text) =
-    split_at_first(option.unwrap(user_information, ""), ":")
-  use user <- result.try(decode_part(user_text, UrlUser))
-  use password <- result.try(decode_part(
-    option.unwrap(password_text, ""),
-    UrlPassword,
-  ))
+    split_at_first(unwrap(user_information, ""), ":")
+  use user <- try(deserialize_part(user_text, UrlUser))
+  use password <- try(deserialize_part(unwrap(password_text, ""), UrlPassword))
   Ok(#(user, password))
 }
 
-fn read_host_and_port(
+fn parse_host_and_port(
   host_and_port: String,
 ) -> Result(#(Option(String), Option(Int)), UrlFault) {
-  case string.contains(host_and_port, ","), host_and_port {
+  case contains(host_and_port, ","), host_and_port {
     True, _ -> Error(MultipleHosts)
-    False, "[" <> bracketed -> read_bracketed_host(bracketed)
-    False, _ -> read_named_host(host_and_port)
+    False, "[" <> bracketed -> parse_bracketed_host(bracketed)
+    False, _ -> parse_named_host(host_and_port)
   }
 }
 
 // An IPv6 address in square brackets, with an optional port after it.
-fn read_bracketed_host(
+fn parse_bracketed_host(
   bracketed: String,
 ) -> Result(#(Option(String), Option(Int)), UrlFault) {
-  case string.split_once(bracketed, "]") {
+  case split_once(bracketed, "]") {
     Ok(#(address, "")) -> Ok(#(Some(address), None))
     Ok(#(address, ":" <> port_text)) ->
-      read_port(port_text) |> result.map(fn(port) { #(Some(address), port) })
+      parse_port(port_text) |> map(create_host_port(_, address))
     Ok(#(_address, _text_after_bracket)) | Error(Nil) ->
       Error(MalformedBracketedHost)
   }
 }
 
-fn read_named_host(
+fn parse_named_host(
   host_and_port: String,
 ) -> Result(#(Option(String), Option(Int)), UrlFault) {
   let #(host_text, port_text) = split_at_first(host_and_port, ":")
-  use host <- result.try(decode_part(host_text, UrlHost))
-  use Nil <- result.try(check_host(host))
-  use port <- result.try(read_port(option.unwrap(port_text, "")))
+  use host <- try(deserialize_part(host_text, UrlHost))
+  use Nil <- try(validate_host(host))
+  use port <- try(parse_port(unwrap(port_text, "")))
   Ok(#(host, port))
 }
 
-fn check_host(host: Option(String)) -> Result(Nil, UrlFault) {
+fn validate_host(host: Option(String)) -> Result(Nil, UrlFault) {
   case host {
     Some("/" <> directory) -> Error(UnixSocketHost(path: "/" <> directory))
     None -> Error(UnixSocketNotSupported)
@@ -168,42 +165,42 @@ fn check_host(host: Option(String)) -> Result(Nil, UrlFault) {
 
 // An empty port is the default port, as in libpq. A port is only digits,
 // with no sign and no leading zero.
-fn read_port(text: String) -> Result(Option(Int), UrlFault) {
-  case text, int.parse(text) |> result.try(only_digits(_, text)) {
+fn parse_port(text: String) -> Result(Option(Int), UrlFault) {
+  case text, int.parse(text) |> try(parse_digits(_, text)) {
     "", _ -> Ok(None)
     _, Ok(port) if port >= 1 && port <= 65_535 -> Ok(Some(port))
     _, Ok(_) | _, Error(Nil) -> Error(InvalidUrlPort(port: text))
   }
 }
 
-fn only_digits(port: Int, text: String) -> Result(Int, Nil) {
-  case int.to_string(port) == text {
+fn parse_digits(port: Int, text: String) -> Result(Int, Nil) {
+  case to_string(port) == text {
     True -> Ok(port)
     False -> Error(Nil)
   }
 }
 
 // The percent-decoded text, or `None` when it is empty.
-fn decode_part(
+fn deserialize_part(
   text: String,
   part: UrlPart,
 ) -> Result(Option(String), UrlFault) {
-  case uri.percent_decode(text) {
+  case percent_decode(text) {
     Ok("") -> Ok(None)
     Ok(decoded) -> Ok(Some(decoded))
     Error(Nil) -> Error(InvalidPercentEncoding(part:))
   }
 }
 
-fn read_parameters(
+fn parse_parameters(
   query: Option(String),
 ) -> Result(Dict(String, String), UrlFault) {
   case query {
-    None -> Ok(dict.new())
+    None -> Ok(new())
     Some(text) ->
       text
-      |> string.split("&")
-      |> list.try_fold(dict.new(), add_parameter)
+      |> split("&")
+      |> try_fold(new(), add_parameter)
   }
 }
 
@@ -211,34 +208,34 @@ fn add_parameter(
   parameters: Dict(String, String),
   text: String,
 ) -> Result(Dict(String, String), UrlFault) {
-  use #(encoded_name, encoded_value) <- result.try(
-    string.split_once(text, "=")
-    |> result.replace_error(ParameterWithoutValue(name: text)),
+  use #(encoded_name, encoded_value) <- try(
+    split_once(text, "=")
+    |> replace_error(ParameterWithoutValue(name: text)),
   )
-  use name <- result.try(decode_parameter(encoded_name))
-  use value <- result.try(decode_parameter(encoded_value))
-  use Nil <- result.try(check_parameter_name(name))
-  case dict.has_key(parameters, name) {
+  use name <- try(deserialize_parameter(encoded_name))
+  use value <- try(deserialize_parameter(encoded_value))
+  use Nil <- try(validate_parameter_name(name))
+  case has_key(parameters, name) {
     True -> Error(ParameterGivenTwice(name:))
-    False -> Ok(dict.insert(parameters, name, value))
+    False -> Ok(insert(parameters, name, value))
   }
 }
 
-fn decode_parameter(text: String) -> Result(String, UrlFault) {
-  uri.percent_decode(text)
-  |> result.replace_error(InvalidPercentEncoding(part: UrlParameters))
+fn deserialize_parameter(text: String) -> Result(String, UrlFault) {
+  percent_decode(text)
+  |> replace_error(InvalidPercentEncoding(part: UrlParameters))
 }
 
 // The parameters of libpq that a config has a setting for. A config has no
 // connect timeout, so `connect_timeout` is not one of them.
-fn check_parameter_name(name: String) -> Result(Nil, UrlFault) {
+fn validate_parameter_name(name: String) -> Result(Nil, UrlFault) {
   case name {
     "sslmode" | "sslrootcert" | "sslnegotiation" -> Ok(Nil)
     _ -> Error(UnsupportedParameter(name:))
   }
 }
 
-fn read_ssl_mode(mode: Result(String, Nil)) -> Result(SslMode, UrlFault) {
+fn parse_ssl_mode(mode: Result(String, Nil)) -> Result(SslMode, UrlFault) {
   case mode {
     Ok("disable") -> Ok(Disable)
     Ok("prefer") -> Ok(Prefer)
@@ -250,7 +247,7 @@ fn read_ssl_mode(mode: Result(String, Nil)) -> Result(SslMode, UrlFault) {
   }
 }
 
-fn read_negotiation(
+fn parse_negotiation(
   negotiation: Result(String, Nil),
 ) -> Result(Bool, UrlFault) {
   case negotiation {
@@ -266,4 +263,8 @@ fn read_root_certificate(path: Result(String, Nil)) -> RootCertificate {
     Ok("system") -> SystemRootCertificate
     Ok(file) -> RootCertificateFile(path: file)
   }
+}
+
+fn create_host_port(port, address) {
+  #(Some(address), port)
 }

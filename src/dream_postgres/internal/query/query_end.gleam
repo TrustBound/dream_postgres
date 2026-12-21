@@ -3,11 +3,11 @@
 //// after the end. A query with no timeout has no end, and each of its calls
 //// waits until the server answers.
 
-import dream_postgres/error.{type Reason}
+import dream_postgres/error.{type Reason, QueryTimeout}
 import dream_postgres/internal/driver/deadline.{
   type RequestDeadline, Unbounded, Within,
 }
-import gleam/result
+import gleam/result.{map}
 
 /// When a query must end.
 pub type QueryEnd {
@@ -19,7 +19,7 @@ pub type QueryEnd {
 }
 
 /// The end of a query that starts now, with the deadline of the settings.
-pub fn from_deadline(deadline: RequestDeadline) -> QueryEnd {
+pub fn get_from_deadline(deadline: RequestDeadline) -> QueryEnd {
   case deadline {
     Within(milliseconds:) ->
       EndsAt(at_milliseconds: monotonic_milliseconds() + milliseconds)
@@ -30,26 +30,26 @@ pub fn from_deadline(deadline: RequestDeadline) -> QueryEnd {
 /// The deadline of the next call of the query: the time that is left until
 /// its end, or `Unbounded` for a query with no end. A query whose end has
 /// passed starts no call: it is `QueryTimeout`.
-pub fn next_call_deadline(
+pub fn get_next_call_deadline(
   query_end: QueryEnd,
 ) -> Result(RequestDeadline, Reason) {
   case query_end {
     EndsAt(at_milliseconds:) ->
-      remaining_milliseconds(at_milliseconds) |> result.map(Within)
+      get_remaining_milliseconds(at_milliseconds) |> map(Within)
     NoEnd -> Ok(Unbounded)
-  }
-}
-
-// The milliseconds that are left until `at_milliseconds`, or `QueryTimeout`
-// when none are.
-fn remaining_milliseconds(at_milliseconds: Int) -> Result(Int, Reason) {
-  let remaining = at_milliseconds - monotonic_milliseconds()
-  case remaining > 0 {
-    True -> Ok(remaining)
-    False -> Error(error.QueryTimeout(stopped_on_server: True))
   }
 }
 
 /// The time of the monotonic clock of the VM, in milliseconds.
 @external(erlang, "dream_postgres_driver_executor_ffi", "monotonic_milliseconds")
 pub fn monotonic_milliseconds() -> Int
+
+// The milliseconds that are left until `at_milliseconds`, or `QueryTimeout`
+// when none are.
+fn get_remaining_milliseconds(at_milliseconds: Int) -> Result(Int, Reason) {
+  let remaining = at_milliseconds - monotonic_milliseconds()
+  case remaining > 0 {
+    True -> Ok(remaining)
+    False -> Error(QueryTimeout(stopped_on_server: True))
+  }
+}

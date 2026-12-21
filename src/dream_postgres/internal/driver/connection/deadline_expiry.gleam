@@ -1,19 +1,23 @@
 //// The deadline of a request passed: the cancel, and the end of the cancel.
 
 import dream_postgres/internal/driver/connection/cancel.{
-  for_current, lose_at_deadline, start_cancel,
+  apply_to_current, handle_deadline_loss, start_cancel,
 }
-import dream_postgres/internal/driver/connection/copy_end.{end_running_copy}
+import dream_postgres/internal/driver/connection/copy_end.{stop_running_copy}
 import dream_postgres/internal/driver/connection/process_message.{
   type CancelFailure,
 }
-import dream_postgres/internal/driver/connection/request_deadline.{end_waiting}
-import dream_postgres/internal/driver/connection/running_request.{next_request}
+import dream_postgres/internal/driver/connection/request_deadline.{stop_waiting}
+import dream_postgres/internal/driver/connection/running_request.{
+  run_next_request,
+}
 import dream_postgres/internal/driver/connection/state.{
   type Current, type State, Current, Open, State,
 }
-import dream_postgres/internal/driver/query/copy_step as query_copy_step
-import dream_postgres/internal/driver/transport
+import dream_postgres/internal/driver/query/copy_step.{
+  stop_at_deadline, stop_copy_exchange,
+}
+import dream_postgres/internal/driver/transport.{type Connection}
 import gleam/option.{Some}
 
 /// The deadline of a waiting request ends it at once. The deadline of the
@@ -31,33 +35,33 @@ import gleam/option.{Some}
 /// acts on a cancel only between rows, never while it waits to write a row
 /// that the caller did not take. A COPY that the server ended already
 /// waits for its caller, with its own result.
-pub fn deadline_reached(state: State(text), id: Int) -> State(text) {
+pub fn handle_deadline(state: State(text), id: Int) -> State(text) {
   case state.current, state.running, state.link {
     Some(current), Some(_running), Open(socket:, ..) if current.id == id ->
-      start_cancel(state, socket, current)
-      |> end_running_copy(query_copy_step.stop_at_deadline)
-    _, _, _ -> end_waiting(state, id)
+      start_cancel(state, current, socket)
+      |> stop_running_copy(stop_at_deadline)
+    _, _, _ -> stop_waiting(state, id)
   }
 }
 
 /// A cancel that the server took lets the request end. A cancel that could
 /// not reach the server leaves the statement running, so the connection
 /// is closed and replaced.
-pub fn cancel_finished(
+pub fn handle_cancel_completion(
   state: State(text),
   id: Int,
   cancel_result: Result(Nil, CancelFailure),
 ) -> State(text) {
   case cancel_result {
-    Ok(Nil) -> for_current(state, id, mark_cancel_done)
-    Error(_unreached) -> for_current(state, id, lose_at_deadline)
+    Ok(Nil) -> apply_to_current(state, id, set_cancel_done)
+    Error(_unreached) -> apply_to_current(state, id, handle_deadline_loss)
   }
 }
 
 /// A cancel that did not end in time leaves the connection in an unknown
 /// state, so it is closed and replaced.
-pub fn cancel_over(state: State(text), id: Int) -> State(text) {
-  for_current(state, id, lose_at_deadline)
+pub fn handle_cancel_timeout(state: State(text), id: Int) -> State(text) {
+  apply_to_current(state, id, handle_deadline_loss)
 }
 
 /// A `COPY ... FROM STDIN` that still runs gets its CopyFail only now.
@@ -65,12 +69,12 @@ pub fn cancel_over(state: State(text), id: Int) -> State(text) {
 /// a pending cancel when a statement fails. A CopyFail sent before the
 /// server took the cancel could end the COPY first, and leave the cancel
 /// to stop the next statement.
-fn mark_cancel_done(
+fn set_cancel_done(
   state: State(text),
-  _socket: transport.Connection,
   current: Current,
+  _socket: Connection,
 ) -> State(text) {
   State(..state, current: Some(Current(..current, cancel_done: True)))
-  |> end_running_copy(query_copy_step.abandon_copy)
-  |> next_request
+  |> stop_running_copy(stop_copy_exchange)
+  |> run_next_request
 }

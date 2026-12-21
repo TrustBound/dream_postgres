@@ -15,9 +15,9 @@
 //// This module is internal to Dream Postgres.
 
 import dream_postgres/raw.{type StatementDescription}
-import gleam/dict.{type Dict}
+import gleam/dict.{type Dict, delete, get, size, to_list}
 import gleam/int.{to_string}
-import gleam/list.{fold}
+import gleam/list.{append, fold}
 import gleam/option.{type Option, None, Some}
 
 /// The number of statements a connection keeps when its settings name no
@@ -45,7 +45,11 @@ type Entry(text) {
 
 /// A statement of the cache: its name on the server and its description.
 pub type CachedStatement(text) {
-  CachedStatement(name: String, description: StatementDescription(text))
+  CachedStatement(
+    sql: text,
+    name: String,
+    description: StatementDescription(text),
+  )
 }
 
 /// An empty cache.
@@ -75,27 +79,10 @@ pub fn lookup(
   cache: StatementCache(text),
   sql: text,
 ) -> #(StatementCache(text), Option(CachedStatement(text))) {
-  case dict.get(cache.entries, sql) {
-    Ok(entry) -> #(touch(cache, sql, entry), Some(cached(entry)))
+  case get(cache.entries, sql) {
+    Ok(entry) -> #(touch(cache, sql, entry), Some(cached(sql, entry)))
     Error(Nil) -> #(cache, None)
   }
-}
-
-fn touch(
-  cache: StatementCache(text),
-  sql: text,
-  entry: Entry(text),
-) -> StatementCache(text) {
-  let used = Entry(..entry, last_used: cache.clock)
-  StatementCache(
-    ..cache,
-    entries: dict.insert(cache.entries, sql, used),
-    clock: cache.clock + 1,
-  )
-}
-
-fn cached(entry: Entry(text)) -> CachedStatement(text) {
-  CachedStatement(name: entry.name, description: entry.description)
 }
 
 /// Gives a new statement name, which no statement of this cache had.
@@ -107,14 +94,14 @@ fn cached(entry: Entry(text)) -> CachedStatement(text) {
 /// ## Returns
 ///
 /// The cache and the name, for example `dream_postgres_1`.
-pub fn new_name(
+pub fn create_name(
   cache: StatementCache(text),
 ) -> #(StatementCache(text), String) {
   let name = "dream_postgres_" <> to_string(cache.next_name)
   #(StatementCache(..cache, next_name: cache.next_name + 1), name)
 }
 
-/// Keeps a statement that the server prepared. Call `make_room` before
+/// Keeps a statement that the server prepared. Call `remove_oldest_entry` before
 /// the prepare, so the cache never holds more than its limit.
 ///
 /// ## Parameters
@@ -152,53 +139,40 @@ pub fn insert(
 /// ## Returns
 ///
 /// The cache, with room for one more statement.
-pub fn make_room(cache: StatementCache(text)) -> StatementCache(text) {
-  let full = dict.size(cache.entries) >= cache.limit
-  case full, dict.to_list(cache.entries) {
-    True, [first, ..others] -> forget(cache, least_recent(first, others))
+pub fn remove_oldest_entry(
+  cache: StatementCache(text),
+) -> StatementCache(text) {
+  let full = size(cache.entries) >= cache.limit
+  case full, to_list(cache.entries) {
+    True, [first, ..others] -> {
+      let #(sql, entry) = fold(others, first, get_older_entry)
+      forget(cache, cached(sql, entry))
+    }
     _, _ -> cache
   }
 }
 
-fn least_recent(
-  first: #(text, Entry(text)),
-  others: List(#(text, Entry(text))),
-) -> text {
-  let #(sql, _entry) = fold(others, first, older_entry)
-  sql
-}
-
-fn older_entry(
-  oldest: #(text, Entry(text)),
-  candidate: #(text, Entry(text)),
-) -> #(text, Entry(text)) {
-  case { candidate.1 }.last_used < { oldest.1 }.last_used {
-    True -> candidate
-    False -> oldest
-  }
-}
-
-/// Removes the statement of `sql`, and puts its name in the names to
-/// close. A statement that is not in the cache changes nothing.
+/// Removes a statement selected by the connection and queues its name
+/// for Close. The connection serializes requests, so no other statement
+/// can replace this entry before the request finishes.
 ///
 /// ## Parameters
 ///
-/// - `cache`: the cache
-/// - `sql`: the SQL of the statement
+/// - `cache`: the cache of the current session
+/// - `statement`: the entry just selected, inserted or evicted
 ///
 /// ## Returns
 ///
 /// The cache without the statement.
-pub fn forget(cache: StatementCache(text), sql: text) -> StatementCache(text) {
-  case dict.get(cache.entries, sql) {
-    Ok(entry) ->
-      StatementCache(
-        ..cache,
-        entries: dict.delete(cache.entries, sql),
-        stale: list.append(cache.stale, [entry.name]),
-      )
-    Error(Nil) -> cache
-  }
+pub fn forget(
+  cache: StatementCache(text),
+  statement: CachedStatement(text),
+) -> StatementCache(text) {
+  StatementCache(
+    ..cache,
+    entries: delete(cache.entries, statement.sql),
+    stale: append(cache.stale, [statement.name]),
+  )
 }
 
 /// Takes every name to close on the server, oldest first.
@@ -210,8 +184,35 @@ pub fn forget(cache: StatementCache(text), sql: text) -> StatementCache(text) {
 /// ## Returns
 ///
 /// The cache with no names to close, and the names.
-pub fn take_stale(
+pub fn remove_stale_entries(
   cache: StatementCache(text),
 ) -> #(StatementCache(text), List(String)) {
   #(StatementCache(..cache, stale: []), cache.stale)
+}
+
+fn touch(
+  cache: StatementCache(text),
+  sql: text,
+  entry: Entry(text),
+) -> StatementCache(text) {
+  let used = Entry(..entry, last_used: cache.clock)
+  StatementCache(
+    ..cache,
+    entries: dict.insert(cache.entries, sql, used),
+    clock: cache.clock + 1,
+  )
+}
+
+fn cached(sql: text, entry: Entry(text)) -> CachedStatement(text) {
+  CachedStatement(sql:, name: entry.name, description: entry.description)
+}
+
+fn get_older_entry(
+  oldest: #(text, Entry(text)),
+  candidate: #(text, Entry(text)),
+) -> #(text, Entry(text)) {
+  case { candidate.1 }.last_used < { oldest.1 }.last_used {
+    True -> candidate
+    False -> oldest
+  }
 }

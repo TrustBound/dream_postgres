@@ -2,20 +2,31 @@
 //// sends the notifications of its channels to the subjects that subscribed.
 
 import dream_errors.{type Error}
-import dream_postgres/config.{type Config, pool_config}
-import dream_postgres/error.{type PostgresError}
-import dream_postgres/internal/driver/listener as driver_listener
-import dream_postgres/internal/driver/listener/process_message
-import dream_postgres/internal/driver/sink
-import dream_postgres/internal/error/failure.{failure_with_no_query}
-import dream_postgres/internal/pool/connection_state.{
-  settings_host, settings_port, settings_query_deadline,
+import dream_postgres/config.{
+  type Config, create_pool_config, validate_session_times,
 }
-import dream_postgres/internal/query/driver_executor
-import gleam/erlang/process.{type Monitor, type Subject}
+import dream_postgres/error.{type PostgresError}
+import dream_postgres/internal/driver/listener.{
+  create_from_name, start, start_registry_monitor, stop, subscribe, supervised,
+  unsubscribe,
+} as driver_listener
+import dream_postgres/internal/driver/listener/process_message.{
+  type ListenerMessage, type ListenerProcessMessage, ListenerConfig,
+}
+import dream_postgres/internal/driver/pool/pool_settings.{type PoolConfig}
+import dream_postgres/internal/driver/sink.{to}
+import dream_postgres/internal/error/failure.{create_queryless_failure}
+import dream_postgres/internal/pool/connection_state.{
+  type Settings, get_host, get_port, get_query_deadline,
+}
+import dream_postgres/internal/query/driver_executor.{
+  create_listen_failure_reason, create_listener_error_reason,
+  create_listener_start_error_reason, create_unsubscribe_error_reason,
+}
+import gleam/erlang/process.{type Monitor, type Name, type Subject, new_name}
 import gleam/option.{None}
-import gleam/otp/supervision.{type ChildSpecification}
-import gleam/result
+import gleam/otp/supervision.{type ChildSpecification, map_data}
+import gleam/result.{map, map_error, try}
 
 /// A listener: one connection of its own, outside the pool, that listens
 /// for `NOTIFY` on the channels of its subscriptions. The first
@@ -27,7 +38,7 @@ import gleam/result
 /// and a session that owns the connection. A crash of the session of a
 /// supervised listener keeps the subscriptions: each subject gets
 /// `NotListening`, then `Listening` when the new session listens. A crash
-/// of the registry ends every subscription. See `monitor_listener`.
+/// of the registry ends every subscription. See `start_listener_monitor`.
 pub opaque type Listener {
   Listener(listener: driver_listener.Listener)
 }
@@ -35,6 +46,29 @@ pub opaque type Listener {
 /// One subscription of a subject to a channel. `unlisten` ends it.
 pub opaque type Subscription {
   Subscription(subscription: process_message.Subscription, channel: String)
+}
+
+/// The name of a listener that runs under a supervisor. Make it one time
+/// when the program starts, with `create_listener_name("notifications")`:
+/// each name is an atom.
+pub opaque type ListenerName {
+  ListenerName(hidden: Name(ListenerProcessMessage))
+}
+
+/// What the subject of a subscription gets.
+pub type ListenMessage {
+  /// A notification on the channel, from the server process with
+  /// `process_id`.
+  NotificationArrived(channel: String, payload: String, process_id: Int)
+  /// The session does not listen on the channel: the connection is not up
+  /// yet, or it is lost. `Listening` or `ListenFailed` follows when the
+  /// connection is up again. A notification between the two can be lost.
+  NotListening
+  /// The listener listens on the channel again, after `NotListening`.
+  Listening(channel: String)
+  /// The `LISTEN` for the channel failed after a reconnect. The listener
+  /// tries again after the next reconnect.
+  ListenFailed(channel: String, error: Error(PostgresError))
 }
 
 /// Gets the channel of a subscription.
@@ -55,51 +89,38 @@ pub fn get_subscription_channel(subscription: Subscription) -> String {
   subscription.channel
 }
 
-/// The name of a listener that runs under a supervisor. Make it one time
-/// when the program starts, with `create_listener_name("notifications")`:
-/// each name is an atom.
-pub opaque type ListenerName {
-  ListenerName(hidden: process.Name(process_message.ListenerProcessMessage))
-}
-
 /// A new listener name, made from the prefix and a unique number. Each name
 /// is an atom, and the Erlang VM never frees an atom, so make it one time
 /// when the program starts.
+///
+/// ### Allocate service names once at startup and build the handles clients keep <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/service_handles.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/listener.{
+///   type Listener, create_listener_name, named_listener,
+/// }
+/// import dream_postgres/pool.{
+///   type Connection, create_named_connection, create_pool_name,
+/// }
+///
+/// /// Allocate service names once at startup and build the handles clients keep.
+/// pub fn create_handles() -> #(Connection, Listener) {
+///   #(
+///     create_named_connection(create_pool_name("orders")),
+///     named_listener(create_listener_name("changes")),
+///   )
+/// }
+/// ```
 pub fn create_listener_name(prefix: String) -> ListenerName {
-  process.new_name(prefix)
+  new_name(prefix)
   |> ListenerName
-}
-
-/// The process name inside the listener name, for the modules of this
-/// package.
-@internal
-pub fn listener_name_to_hidden(
-  name: ListenerName,
-) -> process.Name(process_message.ListenerProcessMessage) {
-  name.hidden
-}
-
-/// What the subject of a subscription gets.
-pub type ListenMessage {
-  /// A notification on the channel, from the server process with
-  /// `process_id`.
-  NotificationArrived(channel: String, payload: String, process_id: Int)
-  /// The session does not listen on the channel: the connection is not up
-  /// yet, or it is lost. `Listening` or `ListenFailed` follows when the
-  /// connection is up again. A notification between the two can be lost.
-  NotListening
-  /// The listener listens on the channel again, after `NotListening`.
-  Listening(channel: String)
-  /// The `LISTEN` for the channel failed after a reconnect. The listener
-  /// tries again after the next reconnect.
-  ListenFailed(channel: String, error: Error(PostgresError))
 }
 
 /// Starts a listener with the server, the login and the TLS of the
 /// config, linked to the calling process. It waits until its connection
 /// is up: a server that does not answer gives an error. Each `LISTEN` may
 /// take the query timeout of the config, with no limit for `NoTimeout`.
-/// The pool settings of the config do not apply.
+/// Invalid session timeouts fail before startup. Pool-only settings do not apply.
 ///
 /// ### Start a listener and listen on a channel <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/listen_for_jobs.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
@@ -111,34 +132,29 @@ pub type ListenMessage {
 ///   type ListenMessage, type Listener, type Subscription, listen, start_listener,
 /// }
 /// import gleam/erlang/process.{type Subject}
-/// import gleam/result
+/// import gleam/result.{try}
 ///
 /// /// Starts a listener and subscribes the subject to the channel `jobs`.
 /// pub fn listen_for_jobs(
 ///   config: Config,
 ///   jobs: Subject(ListenMessage),
 /// ) -> Result(#(Listener, Subscription), Error(PostgresError)) {
-///   use listener <- result.try(start_listener(config))
-///   use subscription <- result.try(listen(listener, "jobs", jobs))
+///   use listener <- try(start_listener(config))
+///   use subscription <- try(listen(listener, "jobs", jobs))
 ///   Ok(#(listener, subscription))
 /// }
 /// ```
 pub fn start_listener(
   config: Config,
 ) -> Result(Listener, Error(PostgresError)) {
-  use checked <- result.try(pool_config(config, [], None))
-  driver_listener.start(process_message.ListenerConfig(
+  use Nil <- try(validate_session_times(config))
+  use checked <- try(create_pool_config(config, [], None))
+  start(ListenerConfig(
     connection: checked.connection,
-    deadline: settings_query_deadline(checked.attachment),
+    deadline: get_query_deadline(checked.attachment),
   ))
-  |> result.map(Listener)
-  |> result.map_error(fn(start_error) {
-    failure_with_no_query(driver_executor.listener_start_error_reason(
-      start_error,
-      settings_host(checked.attachment),
-      settings_port(checked.attachment),
-    ))
-  })
+  |> map(Listener)
+  |> map_error(create_start_failure(_, checked))
 }
 
 /// The child specification of a listener under the app's supervisor,
@@ -152,41 +168,42 @@ pub fn start_listener(
 ///
 /// ```gleam
 /// import dream_postgres/config.{type Config}
-/// import dream_postgres/error.{describe_error}
-/// import dream_postgres/listener.{type ListenerName, supervised_listener}
-/// import gleam/otp/actor
-/// import gleam/otp/static_supervisor.{type Supervisor}
-/// import gleam/result
+/// import dream_postgres/error.{format_error}
+/// import dream_postgres/listener.{type ListenerName, create_listener_child}
+/// import gleam/otp/actor.{type Started}
+/// import gleam/otp/static_supervisor.{type Supervisor, OneForOne, add, new, start}
+/// import gleam/result.{map_error, replace_error, try}
 ///
 /// /// Starts the app's supervisor with a listener under the name
 /// /// `notifications`.
 /// pub fn start_listener_supervisor(
 ///   config: Config,
 ///   notifications: ListenerName,
-/// ) -> Result(actor.Started(Supervisor), String) {
-///   use listener_child <- result.try(
-///     supervised_listener(config, name: notifications)
-///     |> result.map_error(describe_error),
+/// ) -> Result(Started(Supervisor), String) {
+///   use listener_child <- try(
+///     create_listener_child(config, name: notifications)
+///     |> map_error(format_error),
 ///   )
-///   static_supervisor.new(static_supervisor.OneForOne)
-///   |> static_supervisor.add(listener_child)
-///   |> static_supervisor.start
-///   |> result.replace_error("the supervisor did not start")
+///   new(OneForOne)
+///   |> add(listener_child)
+///   |> start
+///   |> replace_error("the supervisor did not start")
 /// }
 /// ```
-pub fn supervised_listener(
+pub fn create_listener_child(
   config: Config,
   name name: ListenerName,
 ) -> Result(ChildSpecification(Listener), Error(PostgresError)) {
-  use checked <- result.try(pool_config(config, [], None))
-  driver_listener.supervised(
-    process_message.ListenerConfig(
+  use Nil <- try(validate_session_times(config))
+  use checked <- try(create_pool_config(config, [], None))
+  supervised(
+    ListenerConfig(
       connection: checked.connection,
-      deadline: settings_query_deadline(checked.attachment),
+      deadline: get_query_deadline(checked.attachment),
     ),
     name.hidden,
   )
-  |> supervision.map_data(Listener)
+  |> map_data(Listener)
   |> Ok
 }
 
@@ -216,7 +233,7 @@ pub fn supervised_listener(
 /// }
 /// ```
 pub fn named_listener(name: ListenerName) -> Listener {
-  Listener(driver_listener.from_name(name.hidden))
+  Listener(create_from_name(name.hidden))
 }
 
 /// A monitor of the listener's registry, owned by the calling process.
@@ -234,10 +251,13 @@ pub fn named_listener(name: ListenerName) -> Listener {
 /// import dream_errors.{type Error}
 /// import dream_postgres/error.{type PostgresError}
 /// import dream_postgres/listener.{
-///   type ListenMessage, type ListenerName, monitor_listener, named_listener,
+///   type ListenMessage, type ListenerName, named_listener, start_listener_monitor,
 /// }
-/// import gleam/erlang/process.{type Down, type Selector, type Subject}
-/// import gleam/result
+/// import gleam/erlang/process.{
+///   type Down, type Selector, type Subject, new_selector, select_map,
+///   select_specific_monitor,
+/// }
+/// import gleam/result.{try}
 ///
 /// pub type JobEvent {
 ///   JobMessage(message: ListenMessage)
@@ -251,20 +271,18 @@ pub fn named_listener(name: ListenerName) -> Listener {
 ///   notifications: ListenerName,
 ///   jobs: Subject(ListenMessage),
 /// ) -> Result(Selector(JobEvent), Error(PostgresError)) {
-///   use monitor <- result.try(monitor_listener(named_listener(notifications)))
-///   process.new_selector()
-///   |> process.select_map(jobs, JobMessage)
-///   |> process.select_specific_monitor(monitor, ListenerEnded)
+///   use monitor <- try(start_listener_monitor(named_listener(notifications)))
+///   new_selector()
+///   |> select_map(jobs, JobMessage)
+///   |> select_specific_monitor(monitor, ListenerEnded)
 ///   |> Ok
 /// }
 /// ```
-pub fn monitor_listener(
+pub fn start_listener_monitor(
   listener: Listener,
 ) -> Result(Monitor, Error(PostgresError)) {
-  driver_listener.monitor_registry(listener.listener)
-  |> result.map_error(fn(listener_error) {
-    failure_with_no_query(driver_executor.listener_error_reason(listener_error))
-  })
+  start_registry_monitor(listener.listener)
+  |> map_error(create_listener_failure)
 }
 
 /// Stops the listener and its connection. Its subscribers get no message.
@@ -277,25 +295,26 @@ pub fn monitor_listener(
 /// import dream_postgres/listener.{
 ///   type Listener, type Subscription, stop_listener, unlisten,
 /// }
-/// import gleam/result
+/// import gleam/result.{try}
 ///
 /// /// Ends the subscription, then stops the listener.
 /// pub fn stop_listening(
 ///   listener: Listener,
 ///   subscription: Subscription,
 /// ) -> Result(Nil, Error(PostgresError)) {
-///   use Nil <- result.try(unlisten(listener, subscription))
+///   use Nil <- try(unlisten(listener, subscription))
 ///   stop_listener(listener)
 ///   Ok(Nil)
 /// }
 /// ```
 pub fn stop_listener(listener: Listener) -> Nil {
-  driver_listener.stop(listener.listener)
+  stop(listener.listener)
 }
 
 /// Subscribes the subject to the channel. The channel name is exact: `Jobs`
 /// and `jobs` are two channels. The subscription ends with `unlisten`, or
-/// when the process of the subject ends.
+/// when the process of the subject ends. A failed delivery to a missing
+/// registered name also ends that subscription. Other subscribers remain.
 ///
 /// The result is `Ok` when the session listens on the channel, and also
 /// when the connection is not up: then the subject gets `NotListening` at
@@ -309,12 +328,12 @@ pub fn stop_listener(listener: Listener) -> Nil {
 /// import dream_postgres/listener.{
 ///   type ListenMessage, ListenFailed, Listening, NotListening, NotificationArrived,
 /// }
-/// import gleam/erlang/process.{type Subject}
+/// import gleam/erlang/process.{type Subject, receive}
 ///
 /// /// The payload of the next notification, or `Error(Nil)` when none came
 /// /// within 5 seconds. It skips the messages about the listening state.
 /// pub fn next_job(jobs: Subject(ListenMessage)) -> Result(String, Nil) {
-///   case process.receive(jobs, 5000) {
+///   case receive(jobs, 5000) {
 ///     Ok(NotificationArrived(payload:, ..)) -> Ok(payload)
 ///     Ok(NotListening) | Ok(Listening(..)) | Ok(ListenFailed(..)) ->
 ///       next_job(jobs)
@@ -327,15 +346,9 @@ pub fn listen(
   channel: String,
   subject: Subject(ListenMessage),
 ) -> Result(Subscription, Error(PostgresError)) {
-  driver_listener.subscribe(
-    listener.listener,
-    channel,
-    sink.to(subject, listen_message),
-  )
-  |> result.map(Subscription(_, channel:))
-  |> result.map_error(fn(listener_error) {
-    failure_with_no_query(driver_executor.listener_error_reason(listener_error))
-  })
+  subscribe(listener.listener, channel, to(subject, listen_message))
+  |> map(Subscription(_, channel:))
+  |> map_error(create_listener_failure)
 }
 
 /// Ends the subscription. When it was the last one of its channel, the
@@ -349,14 +362,14 @@ pub fn listen(
 /// import dream_postgres/listener.{
 ///   type Listener, type Subscription, stop_listener, unlisten,
 /// }
-/// import gleam/result
+/// import gleam/result.{try}
 ///
 /// /// Ends the subscription, then stops the listener.
 /// pub fn stop_listening(
 ///   listener: Listener,
 ///   subscription: Subscription,
 /// ) -> Result(Nil, Error(PostgresError)) {
-///   use Nil <- result.try(unlisten(listener, subscription))
+///   use Nil <- try(unlisten(listener, subscription))
 ///   stop_listener(listener)
 ///   Ok(Nil)
 /// }
@@ -365,20 +378,13 @@ pub fn unlisten(
   listener: Listener,
   subscription: Subscription,
 ) -> Result(Nil, Error(PostgresError)) {
-  driver_listener.unsubscribe(listener.listener, subscription.subscription)
-  |> result.map_error(fn(unsubscribe_error) {
-    failure_with_no_query(driver_executor.unsubscribe_error_reason(
-      unsubscribe_error,
-    ))
-  })
+  unsubscribe(listener.listener, subscription.subscription)
+  |> map_error(create_unsubscribe_failure)
 }
 
 /// The listen message of the client for a message of the driver's
 /// listener.
-@internal
-pub fn listen_message(
-  message: process_message.ListenerMessage,
-) -> ListenMessage {
+fn listen_message(message: ListenerMessage) -> ListenMessage {
   case message {
     process_message.NotificationArrived(notification:) ->
       NotificationArrived(
@@ -391,9 +397,23 @@ pub fn listen_message(
     process_message.ListenFailed(channel:, error: failure) ->
       ListenFailed(
         channel:,
-        error: failure_with_no_query(driver_executor.listen_failure_reason(
-          failure,
-        )),
+        error: create_queryless_failure(create_listen_failure_reason(failure)),
       )
   }
+}
+
+fn create_start_failure(start_error, checked: PoolConfig(Settings)) {
+  create_queryless_failure(create_listener_start_error_reason(
+    start_error,
+    get_host(checked.attachment),
+    get_port(checked.attachment),
+  ))
+}
+
+fn create_listener_failure(listener_error) {
+  create_queryless_failure(create_listener_error_reason(listener_error))
+}
+
+fn create_unsubscribe_failure(unsubscribe_error) {
+  create_queryless_failure(create_unsubscribe_error_reason(unsubscribe_error))
 }

@@ -51,3 +51,7 @@ pub fn open_gate(gate: Gate) -> Nil
 /// Closes everything and ends the proxy.
 @external(erlang, "listener_gate_ffi", "stop")
 pub fn stop_gate(gate: Gate) -> Nil
+
+/// Run a long query for the next LISTEN so the server can confirm its cancellation.
+@external(erlang, "listener_gate_ffi", "delay_first_query")
+pub fn delay_first_query(gate: Gate) -> Nil

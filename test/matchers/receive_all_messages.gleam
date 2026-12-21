@@ -2,8 +2,8 @@
 //// message comes for a while.
 
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
-import gleam/erlang/process.{type Subject}
-import gleam/list
+import gleam/erlang/process.{type Subject, receive}
+import gleam/list.{reverse}
 
 /// After the work of the chain, collect each message of `subject` in the
 /// order they came, until none comes for `milliseconds`. The chain goes
@@ -38,8 +38,8 @@ fn collect(
   milliseconds: Int,
   collected: List(message),
 ) -> List(message) {
-  case process.receive(subject, milliseconds) {
+  case receive(subject, milliseconds) {
     Ok(message) -> collect(subject, milliseconds, [message, ..collected])
-    Error(Nil) -> list.reverse(collected)
+    Error(Nil) -> reverse(collected)
   }
 }

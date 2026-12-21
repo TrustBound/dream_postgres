@@ -4,14 +4,14 @@
 import dream_errors.{type Error}
 import dream_postgres/config.{type Config}
 import dream_postgres/error.{type PostgresError}
-import dream_postgres/pool.{type Connection}
-import dream_postgres/recorder.{type RecorderBuilder}
+import dream_postgres/pool.{type Connection, start_pool, stop_pool}
+import dream_postgres/recorder.{type RecorderBuilder, start_recorder}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
 import gleam/option.{Some}
 import gleam/result
-import gleam/string
+import gleam/string.{inspect}
 
 /// Start the recorder of the builder, start the connection of `config`
 /// with it, run `work` on the connection, and stop the connection. The
@@ -46,14 +46,14 @@ fn run_started(
   work: fn(Connection) -> a,
 ) -> MatchResult(a) {
   let ran = {
-    use test_recorder <- result.try(recorder.start_recorder(builder))
+    use test_recorder <- result.try(start_recorder(builder))
     use connection <- result.try(
       config
       |> config.record(test_recorder)
-      |> pool.start_pool,
+      |> start_pool,
     )
     let done = work(connection)
-    pool.stop_pool(connection)
+    stop_pool(connection)
     Ok(done)
   }
   case ran {
@@ -67,7 +67,7 @@ fn start_failure(failure: Error(PostgresError)) -> MatchResult(a) {
     operator: "run_with_recorder",
     message: "",
     payload: Some(CustomMatcherFailure(
-      actual: string.inspect(failure),
+      actual: inspect(failure),
       description: "expected the recorder and its connection to start",
     )),
   ))

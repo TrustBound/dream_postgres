@@ -6,17 +6,17 @@ import dream_postgres/internal/driver/connection/call.{
 }
 import dream_postgres/internal/driver/connection/outcome.{type Outcome}
 import dream_postgres/internal/driver/connection/process_message.{
-  CachedDescription, FixedStatementRunRequest, ServerDescription,
+  type Prepared, CachedDescription, FixedStatementRunRequest, ServerDescription,
 }
 import dream_postgres/internal/driver/connection/request_failure.{
   type FixedStatementError, type PrepareError, type RunError,
   FixedStatementFailed, PrepareFailed, RunFailed,
 }
 import dream_postgres/internal/driver/connection/statement.{
-  type Statement, recorded_text,
+  type Statement, set_recorded_text,
 }
 import dream_postgres/internal/driver/connection/tracing.{
-  outcome_ending, prepare_ending, traced,
+  create_outcome_ending, create_prepare_ending, traced,
 }
 import dream_postgres/internal/driver/deadline.{type RequestDeadline}
 import dream_postgres/internal/driver/fixed_statement.{
@@ -24,7 +24,7 @@ import dream_postgres/internal/driver/fixed_statement.{
 }
 import dream_postgres/internal/driver/message.{type Format}
 import dream_postgres/raw.{type Cell, type StatementDescription}
-import gleam/result
+import gleam/result.{map}
 
 /// Prepares a statement and describes it, before any run. A statement
 /// that the cache holds is answered from the cache, with no round trip.
@@ -46,31 +46,29 @@ import gleam/result
 /// - `Ok(StatementDescription)`: the parameter types and the result columns
 /// - `Error(PrepareRefused(report, status))`: the server refused it
 /// - `Error(PrepareUnencodable(error))`: the SQL cannot be written
-/// - `Error(PrepareNotConnected(error))`: a supervised process has not
-///   connected yet
 /// - `Error(PrepareFailed(failure))`: the request failed on its connection
 pub fn prepare(
-  connection: Connection(text),
   statement: Statement(text),
   deadline: RequestDeadline,
+  connection: Connection(text),
 ) -> Result(StatementDescription(text), PrepareError(text)) {
   {
     use <-
       traced(
-        connection,
         statement,
-        recorded_text(statement, connection.session_text),
+        set_recorded_text(statement, connection.session_text),
         _,
-        prepare_ending,
+        connection,
+        run: create_prepare_ending,
       )
     request(
-      connection,
       prepare_request(statement.sql, CachedDescription, _),
       deadline,
-      PrepareFailed,
+      connection,
+      run: PrepareFailed,
     )
   }
-  |> result.map(fn(prepared) { prepared.description })
+  |> map(get_description)
 }
 
 /// Prepares a statement and gives the server's description of it now. A
@@ -94,31 +92,29 @@ pub fn prepare(
 ///   columns, as the server describes them now
 /// - `Error(PrepareRefused(report, status))`: the server refused it
 /// - `Error(PrepareUnencodable(error))`: the SQL cannot be written
-/// - `Error(PrepareNotConnected(error))`: a supervised process has not
-///   connected yet
 /// - `Error(PrepareFailed(failure))`: the request failed on its connection
-pub fn describe_current(
-  connection: Connection(text),
+pub fn load_current_type(
   statement: Statement(text),
   deadline: RequestDeadline,
+  connection: Connection(text),
 ) -> Result(StatementDescription(text), PrepareError(text)) {
   {
     use <-
       traced(
-        connection,
         statement,
-        recorded_text(statement, connection.session_text),
+        set_recorded_text(statement, connection.session_text),
         _,
-        prepare_ending,
+        connection,
+        run: create_prepare_ending,
       )
     request(
-      connection,
       prepare_request(statement.sql, ServerDescription, _),
       deadline,
-      PrepareFailed,
+      connection,
+      run: PrepareFailed,
     )
   }
-  |> result.map(fn(prepared) { prepared.description })
+  |> map(get_description)
 }
 
 /// Runs a statement with its parameters. Each cell carries its own format.
@@ -142,30 +138,28 @@ pub fn describe_current(
 ///   the server since the driver cached it, and did not run
 /// - `Error(RunUnencodable(error))`: the SQL or a parameter cannot be
 ///   written
-/// - `Error(RunNotConnected(error))`: a supervised process has not
-///   connected yet
 /// - `Error(RunFailed(failure))`: the request failed on its connection
 pub fn run(
-  connection: Connection(text),
   statement: Statement(text),
   parameters: List(Cell),
   result_formats: List(Format),
   deadline: RequestDeadline,
+  connection: Connection(text),
 ) -> Result(Outcome(text), RunError(text)) {
   use <-
     traced(
-      connection,
       statement,
-      recorded_text(statement, connection.session_text),
+      set_recorded_text(statement, connection.session_text),
       _,
-      outcome_ending,
+      connection,
+      run: create_outcome_ending,
     )
   run_without_span(
-    connection,
     statement.sql,
     parameters,
     result_formats,
     deadline,
+    connection,
   )
 }
 
@@ -188,15 +182,13 @@ pub fn run(
 /// - `Error(FixedStatementRefused(report, status))`: the server refused it
 /// - `Error(FixedStatementAnswerUnexpected)`: the server answered with a
 ///   COPY
-/// - `Error(FixedStatementNotConnected(error))`: a supervised process has
-///   not connected yet
 /// - `Error(FixedStatementFailed(failure))`: the request failed on its
 ///   connection
 pub fn load_built_in_types(
-  connection: Connection(text),
   deadline: RequestDeadline,
+  connection: Connection(text),
 ) -> Result(Outcome(text), FixedStatementError(text)) {
-  run_fixed_statement(connection, built_in_types_load, [], deadline)
+  run_fixed_statement(built_in_types_load, [], deadline, connection)
 }
 
 /// Looks up one type and the types it is made of: runs the fixed statement
@@ -217,43 +209,45 @@ pub fn load_built_in_types(
 /// - `Error(FixedStatementRefused(report, status))`: the server refused it
 /// - `Error(FixedStatementAnswerUnexpected)`: the server answered with a
 ///   COPY
-/// - `Error(FixedStatementNotConnected(error))`: a supervised process has
-///   not connected yet
 /// - `Error(FixedStatementFailed(failure))`: the request failed on its
 ///   connection
-pub fn look_up_type(
-  connection: Connection(text),
+pub fn find_type(
   type_id: Int,
   deadline: RequestDeadline,
+  connection: Connection(text),
 ) -> Result(Outcome(text), FixedStatementError(text)) {
-  run_fixed_statement(connection, type_lookup, [type_id], deadline)
+  run_fixed_statement(type_lookup, [type_id], deadline, connection)
 }
 
 fn run_fixed_statement(
-  connection: Connection(text),
   sql: FixedStatement,
   parameters: List(Int),
   deadline: RequestDeadline,
+  connection: Connection(text),
 ) -> Result(Outcome(text), FixedStatementError(text)) {
   request(
-    connection,
     FixedStatementRunRequest(sql, parameters, _),
     deadline,
-    FixedStatementFailed,
+    connection,
+    run: FixedStatementFailed,
   )
 }
 
 fn run_without_span(
-  connection: Connection(text),
   sql: text,
   parameters: List(Cell),
   result_formats: List(Format),
   deadline: RequestDeadline,
+  connection: Connection(text),
 ) -> Result(Outcome(text), RunError(text)) {
   request(
-    connection,
     run_request(sql, parameters, result_formats, _),
     deadline,
-    RunFailed,
+    connection,
+    run: RunFailed,
   )
+}
+
+fn get_description(prepared: Prepared(text)) {
+  prepared.description
 }

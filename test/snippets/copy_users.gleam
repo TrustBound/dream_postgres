@@ -1,6 +1,6 @@
 import dream_errors.{type Error}
 import dream_postgres/codec.{type Field, field, int, nullable, text}
-import dream_postgres/copy.{copy_from}
+import dream_postgres/copy.{run_copy_from}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/row.{type Row, column, row}
@@ -24,10 +24,10 @@ pub fn user_fields(user: User) -> List(Field) {
 }
 
 pub fn load_users(
-  connection: Connection,
   users: List(User),
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
-  copy_from(
+  run_copy_from(
     connection,
     into: table("users"),
     columns: ["id", "email"],

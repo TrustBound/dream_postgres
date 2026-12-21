@@ -136,8 +136,8 @@ import snippets/user_row.{type User, user_row}
 /// Gives the users with the ids. The list goes to PostgreSQL as one array
 /// parameter.
 pub fn find_users(
-  connection: Connection,
   user_ids: List(Int),
+  connection: Connection,
 ) -> Result(List(User), Error(PostgresError)) {
   "SELECT id, email, name FROM users WHERE id = ANY($1) ORDER BY id"
   |> query
@@ -170,14 +170,14 @@ pub fn mood_codec() -> Codec(Mood) {
 
 ## JSON
 
-`codec.json` and `codec.jsonb` read and write a `Json` value of `dream_postgres/json`. That value is always a valid JSON document. `json.gleam_json_to_json` makes one from a `gleam_json` value, and `json.decode_json` reads it with a decoder:
+`codec.json` and `codec.jsonb` read and write a `Json` value of `dream_postgres/json`. That value is always a valid JSON document. `json.gleam_json_to_json` makes one from a `gleam_json` value, and `json.deserialize_json` reads it with a decoder:
 
 ### Write and read a JSON document <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/theme_json.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-import dream_postgres/json.{type Json, decode_json, gleam_json_to_json}
-import gleam/dynamic/decode
-import gleam/json as gleam_json
+import dream_postgres/json.{type Json, deserialize_json, gleam_json_to_json}
+import gleam/dynamic/decode.{type Decoder, field, success}
+import gleam/json.{type DecodeError, object} as gleam_json
 
 pub type Theme {
   Theme(dark: Bool, font_size: Int)
@@ -185,7 +185,7 @@ pub type Theme {
 
 /// The theme as a JSON document, for a `json` or a `jsonb` parameter.
 pub fn theme_document(theme: Theme) -> Json {
-  gleam_json.object([
+  object([
     #("dark", gleam_json.bool(theme.dark)),
     #("font_size", gleam_json.int(theme.font_size)),
   ])
@@ -193,16 +193,14 @@ pub fn theme_document(theme: Theme) -> Json {
 }
 
 /// The theme of a JSON document that a `json` or a `jsonb` column gave.
-pub fn theme_from_document(
-  document: Json,
-) -> Result(Theme, gleam_json.DecodeError) {
-  decode_json(document, theme_decoder())
+pub fn theme_from_document(document: Json) -> Result(Theme, DecodeError) {
+  deserialize_json(document, theme_decoder())
 }
 
-fn theme_decoder() -> decode.Decoder(Theme) {
-  use dark <- decode.field("dark", decode.bool)
-  use font_size <- decode.field("font_size", decode.int)
-  decode.success(Theme(dark:, font_size:))
+fn theme_decoder() -> Decoder(Theme) {
+  use dark <- field("dark", decode.bool)
+  use font_size <- field("font_size", decode.int)
+  success(Theme(dark:, font_size:))
 }
 ```
 
@@ -216,7 +214,7 @@ fn theme_decoder() -> decode.Decoder(Theme) {
 
 ```gleam
 import dream_postgres/codec.{type Codec, custom}
-import gleam/string
+import gleam/string.{join, split}
 
 /// A path of the extension type `ltree`, such as `shop.books.poetry`.
 pub type CategoryPath {
@@ -234,11 +232,11 @@ pub fn category_path_codec() -> Codec(CategoryPath) {
 }
 
 fn category_path_to_text(path: CategoryPath) -> String {
-  string.join(path.labels, with: ".")
+  join(path.labels, with: ".")
 }
 
 fn category_path_from_text(text: String) -> Result(CategoryPath, String) {
-  Ok(CategoryPath(labels: string.split(text, on: ".")))
+  Ok(CategoryPath(labels: split(text, on: ".")))
 }
 ```
 

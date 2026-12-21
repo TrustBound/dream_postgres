@@ -3,8 +3,8 @@ import dream_postgres/interceptor.{
   SqlAnswer, StatementAnswer, refuse,
 }
 import dream_postgres/raw.{type ColumnDescription, type StatementDescription}
-import gleam/list
-import gleam/result
+import gleam/list.{any}
+import gleam/result.{try}
 
 /// Refuses each answer that has a column named `password`, so no password
 /// hash reaches the code that reads the rows.
@@ -13,7 +13,7 @@ pub fn refuse_password_columns(
   next: fn(Request) -> Outcome,
 ) -> Outcome {
   next(request)
-  |> result.try(check_columns)
+  |> try(check_columns)
 }
 
 fn check_columns(answer: Answer) -> Outcome {
@@ -28,7 +28,7 @@ fn refuse_a_password_column(
   answer: Answer,
   description: StatementDescription(String),
 ) -> Outcome {
-  case list.any(description.columns, is_password) {
+  case any(description.columns, is_password) {
     True -> Error(refuse("the answer has a password column"))
     False -> Ok(answer)
   }

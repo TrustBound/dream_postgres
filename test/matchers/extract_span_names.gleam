@@ -2,7 +2,7 @@
 
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import driver/test_tracer.{type RecordedSpan}
-import gleam/list
+import gleam/list.{map}
 
 /// Give the name of each span, in order.
 ///
@@ -20,7 +20,7 @@ pub fn extract_span_names(
 ) -> MatchResult(List(String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(spans) -> MatchOk(list.map(spans, span_name))
+    MatchOk(spans) -> MatchOk(map(spans, span_name))
   }
 }
 

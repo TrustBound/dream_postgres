@@ -5,7 +5,9 @@
 import dream_test/coverage.{minimum_percent, show_missing, source_directory}
 import dream_test/reporters/bdd
 import dream_test/reporters/progress
-import dream_test/runner
+import dream_test/runner.{
+  exit_on_failure, progress_reporter, results_reporters, run,
+}
 import dream_test/suite.{type TestSuite}
 import driver/backoff_test
 import driver/bit_array_test
@@ -26,7 +28,6 @@ import driver/login_test
 import driver/notices_test
 import driver/parity_test
 import driver/pool_test
-import driver/pool_without_database_test
 import driver/prepare_refresh_test
 import driver/query_copy_test
 import driver/query_server_test
@@ -73,7 +74,6 @@ pub fn suites() -> List(TestSuite) {
     connection_copy_test.tests(),
     connection_fixed_statement_test.tests(),
     pool_test.tests(),
-    pool_without_database_test.tests(),
     catalog_table_test.tests(),
     catalog_test.tests(),
     listener_test.tests(),
@@ -94,15 +94,15 @@ pub fn suites() -> List(TestSuite) {
 /// `src/dream_postgres/internal/driver`.
 pub fn main() -> Nil {
   runner.new(suites())
-  |> runner.progress_reporter(progress.new())
-  |> runner.results_reporters([bdd.new()])
+  |> progress_reporter(progress.new())
+  |> results_reporters([bdd.new()])
   |> runner.coverage(
     coverage.new()
     |> source_directory("src/dream_postgres/internal/driver")
     |> show_missing()
     |> minimum_percent(100.0),
   )
-  |> runner.exit_on_failure()
-  |> runner.run()
+  |> exit_on_failure()
+  |> run()
   Nil
 }

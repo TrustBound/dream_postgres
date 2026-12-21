@@ -3,8 +3,8 @@
 
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import fixtures/document_links.{type DocumentLinks, type RepositoryLink}
-import gleam/list
-import simplifile
+import gleam/list.{filter}
+import simplifile.{is_directory, is_file}
 
 /// Find the repository links at the version of the package whose path is
 /// not a file or a folder of the repository. The chain goes on with those
@@ -27,7 +27,7 @@ pub fn links_to_missing_files(
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(links) ->
       MatchOk(
-        list.filter(links.repository_links, fn(link) {
+        filter(links.repository_links, fn(link) {
           link.ref == links.version && !path_exists(link.path)
         }),
       )
@@ -35,6 +35,5 @@ pub fn links_to_missing_files(
 }
 
 fn path_exists(path: String) -> Bool {
-  simplifile.is_file(path) == Ok(True)
-  || simplifile.is_directory(path) == Ok(True)
+  is_file(path) == Ok(True) || is_directory(path) == Ok(True)
 }

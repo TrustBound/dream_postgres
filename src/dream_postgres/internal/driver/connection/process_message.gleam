@@ -14,7 +14,7 @@ import dream_postgres/internal/driver/connection/request_failure.{
 import dream_postgres/internal/driver/deadline.{type RequestDeadline}
 import dream_postgres/internal/driver/fixed_statement.{type FixedStatement}
 import dream_postgres/internal/driver/message.{
-  type EncodeError, type Format, type ServerReport, type TransactionStatus,
+  type Format, type ServerReport, type TransactionStatus,
 }
 import dream_postgres/internal/driver/query/step.{type CopyDirection}
 import dream_postgres/internal/driver/transport.{
@@ -152,5 +152,4 @@ pub type CancelFailure {
   CancelUnreachable(error: TransportError)
   CancelNotSent(error: SendError)
   CancelNotAnswered(error: ReceiveError)
-  CancelUnencodable(error: EncodeError)
 }

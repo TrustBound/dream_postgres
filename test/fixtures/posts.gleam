@@ -2,14 +2,14 @@
 //// `SELECT id, title FROM posts WHERE user_id = $1`, with its statement,
 //// its row reader and the cells of its rows.
 
-import dream_postgres/codec.{codec_to_hidden}
-import dream_postgres/internal/query/definition.{type Query}
+import dream_postgres/codec.{int, text}
+import dream_postgres/query.{type Query, parameter}
 import dream_postgres/raw.{
   type Cell, type StatementDescription, Binary, ParameterDescription,
   StatementDescription,
 }
 import dream_postgres/row.{type Row, column, row}
-import fixtures/column_description
+import fixtures/column_description.{new}
 
 /// The SQL of the posts query.
 ///
@@ -30,8 +30,8 @@ pub fn sql() -> String {
 /// posts.query() |> query.named("post.find")
 /// ```
 pub fn query() -> Query {
-  definition.query(sql())
-  |> definition.parameter(codec_to_hidden(codec.int), 7)
+  query.query(sql())
+  |> parameter(int, 7)
 }
 
 /// The description of the prepared posts query: one `int4` parameter, and
@@ -40,12 +40,12 @@ pub fn query() -> Query {
 /// ## Example
 ///
 /// ```gleam
-/// fake_executor.returning(posts.statement(), [posts.cells(1, "First")])
+/// query_peer.returning(posts.statement(), [posts.cells(1, "First")])
 /// ```
 pub fn statement() -> StatementDescription(String) {
   StatementDescription(parameters: [ParameterDescription(23)], columns: [
-    column_description.new("id", 23),
-    column_description.new("title", 25),
+    new("id", 23),
+    new("title", 25),
   ])
 }
 
@@ -54,12 +54,12 @@ pub fn statement() -> StatementDescription(String) {
 /// ## Example
 ///
 /// ```gleam
-/// runner.all(posts.query(), posts.reader(), executor, [])
+/// query.all(posts.query(), posts.reader(), connection)
 /// // -> Ok([#(1, "First")])
 /// ```
 pub fn reader() -> Row(#(Int, String)) {
-  use id <- column(codec.int)
-  use title <- column(codec.text)
+  use id <- column(int)
+  use title <- column(text)
   row(#(id, title))
 }
 

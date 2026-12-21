@@ -8,7 +8,7 @@ import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
 import gleam/option.{Some}
-import gleam/string
+import gleam/string.{inspect}
 
 /// Gives the rows, the command tag and the row count of a statement
 /// answer. Every other answer fails.
@@ -39,7 +39,7 @@ fn result_of(answer: Answer) -> MatchResult(CommandResult) {
         operator: "extract_answer_result",
         message: "",
         payload: Some(CustomMatcherFailure(
-          actual: string.inspect(answer),
+          actual: inspect(answer),
           description: "expected the answer of a statement",
         )),
       ))

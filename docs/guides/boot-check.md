@@ -1,6 +1,6 @@
 # Check the queries at boot
 
-A query can stop fitting the schema: a migration changes the type of a column, renames it, or drops it. Without a check, the app finds out at the first run of that query. `verify_queries` checks each query of the app against the live database when the app starts, and runs none of them. This guide shows how to make the checks, what `verify_queries` checks, and the message of each failure. Each code block is a file that the tests of this package run against PostgreSQL.
+A query can stop fitting the schema: a migration changes the type of a column, renames it, or drops it. Without a check, the app finds out at the first run of that query. `validate_queries` checks each query of the app against the live database when the app starts, and runs none of them. This guide shows how to make the checks, what `validate_queries` checks, and the message of each failure. Each code block is a file that the tests of this package run against PostgreSQL.
 
 ## Table of Contents
 
@@ -15,7 +15,7 @@ A query can stop fitting the schema: a migration changes the type of a column, r
 
 A `QueryCheck` is a query and how its rows are read:
 
-- `query_check(query, reader)` is the check of a query whose rows the reader reads, as `all`, `one` and `maybe_one` read them.
+- `query_check(query, reader)` is the check of a query whose rows the reader reads, as `all`, `one` and `load_optional_row` read them.
 - `command_check(query)` is the check of a command whose rows are not read, as `affected` runs it.
 
 A check uses the codec of each parameter, not its value. So a query that is built only for its check gives each parameter `codec.codec_placeholder` of its codec. Each codec has a placeholder: the [codecs guide](codecs.md) lists them.
@@ -52,13 +52,13 @@ Give each query the name of the query that the app runs, with `named`. The messa
 
 ## Run the checks at boot
 
-`verify_queries` takes a list of lists, one list for each module:
+`validate_queries` takes a list of lists, one list for each module:
 
 ### Check the queries at boot <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/check_database.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_errors.{type Error}
-import dream_postgres/boot_check.{verify_queries}
+import dream_postgres/boot_check.{validate_queries}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import snippets/user_checks.{queries}
@@ -67,7 +67,7 @@ import snippets/user_checks.{queries}
 pub fn check_database(
   connection: Connection,
 ) -> Result(Nil, List(Error(PostgresError))) {
-  verify_queries(connection, [queries()])
+  validate_queries([queries()], connection)
 }
 ```
 
@@ -77,7 +77,7 @@ The error lists one error for each query that fails, in the order of the checks.
 
 ## What verify checks
 
-`verify_queries` holds one connection for all checks. For each query:
+`validate_queries` holds one connection for all checks. For each query:
 
 1. The server prepares the SQL and describes it as it is now, also when the statement cache of the connection holds the query. A missing table or column fails here, with the error of the server.
 2. The codec of each parameter is checked against the type of that parameter.

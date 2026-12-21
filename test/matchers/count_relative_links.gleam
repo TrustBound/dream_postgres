@@ -2,7 +2,7 @@
 
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 import fixtures/document_links.{type DocumentLinks}
-import gleam/list
+import gleam/list.{length}
 
 /// Count the relative links. The chain goes on with the count.
 ///
@@ -21,6 +21,6 @@ pub fn count_relative_links(
 ) -> MatchResult(Int) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(links) -> MatchOk(list.length(links.relative_links))
+    MatchOk(links) -> MatchOk(length(links.relative_links))
   }
 }

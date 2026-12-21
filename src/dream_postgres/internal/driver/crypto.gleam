@@ -59,14 +59,6 @@ pub fn hmac(
   mac(Hmac, algorithm, key, data)
 }
 
-@external(erlang, "crypto", "mac")
-fn mac(
-  kind: MacKind,
-  algorithm: HashAlgorithm,
-  key: BitArray,
-  data: BitArray,
-) -> BitArray
-
 /// Derives a key from a password with PBKDF2 and HMAC (RFC 8018). SCRAM
 /// calls this function `Hi` (RFC 5802 section 2.2).
 ///
@@ -82,7 +74,7 @@ fn mac(
 ///
 /// The derived key.
 @external(erlang, "crypto", "pbkdf2_hmac")
-pub fn pbkdf2_hmac(
+pub fn create_pbkdf2_hmac(
   algorithm: HashAlgorithm,
   password: String,
   salt: BitArray,
@@ -102,7 +94,7 @@ pub fn pbkdf2_hmac(
 /// Each byte of `first` exclusive-ored with the byte of `second` at the
 /// same position.
 @external(erlang, "crypto", "exor")
-pub fn exclusive_or(first: BitArray, second: BitArray) -> BitArray
+pub fn apply_exclusive_or(first: BitArray, second: BitArray) -> BitArray
 
 /// Compares two byte strings of the same length in a time that does not
 /// depend on where they differ.
@@ -116,7 +108,7 @@ pub fn exclusive_or(first: BitArray, second: BitArray) -> BitArray
 ///
 /// `True` when the bytes are equal.
 @external(erlang, "crypto", "hash_equals")
-pub fn equal_in_constant_time(first: BitArray, second: BitArray) -> Bool
+pub fn is_equal_in_constant_time(first: BitArray, second: BitArray) -> Bool
 
 /// Random bytes from the operating system's secure source, for example the
 /// client nonce of a SCRAM login.
@@ -129,4 +121,12 @@ pub fn equal_in_constant_time(first: BitArray, second: BitArray) -> Bool
 ///
 /// `count` random bytes.
 @external(erlang, "crypto", "strong_rand_bytes")
-pub fn random_bytes(count: Int) -> BitArray
+pub fn create_random_bytes(count: Int) -> BitArray
+
+@external(erlang, "crypto", "mac")
+fn mac(
+  kind: MacKind,
+  algorithm: HashAlgorithm,
+  key: BitArray,
+  data: BitArray,
+) -> BitArray

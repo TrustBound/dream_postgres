@@ -1,18 +1,17 @@
 //// Proves a listener under a name: a handle of the name works, stays
 //// valid when the supervisor starts the listener again, and gives
-//// `ListenerProcessDown` while no listener has the name. A crash of the
+//// `ListenerStopped` while no listener has the name. A crash of the
 //// session keeps the subscriptions, and a crash of the registry reaches a
 //// monitor of it.
 
-import dream_postgres/internal/driver/listener.{
-  from_name, monitor_registry, subscribe,
+import dream_postgres/error.{ListenerStopped}
+import dream_postgres/listener.{
+  Listening, NotListening, create_listener_name, listen, named_listener,
+  start_listener_monitor,
 }
-import dream_postgres/internal/driver/listener/process_message.{
-  ListenerProcessDown, Listening, NotListening,
-}
-import dream_test/context
+import dream_test/context.{setup}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
-import dream_test/suite.{type TestSuite}
+import dream_test/suite.{type TestSuite, group}
 import dream_test/unit
 import dream_test/unit_context.{describe, it}
 import driver/server_named_listener.{
@@ -23,16 +22,17 @@ import driver/server_named_listener.{
   subscribe_during_unreported_loss,
 }
 import driver/servers.{first_driver_server}
-import fixtures/identity_sink.{identity_sink}
-import gleam/erlang/process
+import gleam/erlang/process.{Killed, new_subject}
 import gleam/result.{map_error, replace, try}
 import gleam/string.{inspect}
 import matchers/extract_arrived_notification.{extract_arrived_notification}
 import matchers/extract_channel_and_payload.{extract_channel_and_payload}
+import matchers/have_cause.{have_cause}
+import matchers/have_reason.{have_reason}
 
 /// The tests of a listener under a name.
 pub fn tests() -> TestSuite {
-  suite.group("a listener under a name", [
+  group("a listener under a name", [
     named_tests(),
     restarted_tests(),
     session_crash_tests(),
@@ -40,35 +40,41 @@ pub fn tests() -> TestSuite {
     up_rule_tests(),
     unreported_loss_tests(),
     unit.describe("with no listener under the name", [
-      unit.it("gives ListenerProcessDown for a subscribe", fn() {
+      unit.it("gives ListenerStopped for a subscribe", fn() {
         // Arrange
-        let handle = from_name(process.new_name("listener_test_unused"))
+        let handle =
+          named_listener(create_listener_name("listener_test_unused"))
 
         // Act
         let answer =
-          subscribe(handle, "svc_unused", identity_sink(process.new_subject()))
+          listen(handle, "svc_unused", new_subject())
           |> replace(Nil)
 
         // Assert
         answer
         |> should
         |> be_error
-        |> be_equal(ListenerProcessDown)
-        |> or_fail_with("Expected ListenerProcessDown")
+        |> have_cause
+        |> have_reason
+        |> be_equal(ListenerStopped)
+        |> or_fail_with("Expected ListenerStopped")
       }),
-      unit.it("gives ListenerProcessDown for a monitor of the registry", fn() {
+      unit.it("gives ListenerStopped for a monitor of the registry", fn() {
         // Arrange
-        let handle = from_name(process.new_name("listener_test_unmonitored"))
+        let handle =
+          named_listener(create_listener_name("listener_test_unmonitored"))
 
         // Act
-        let answer = monitor_registry(handle) |> replace(Nil)
+        let answer = start_listener_monitor(handle) |> replace(Nil)
 
         // Assert
         answer
         |> should
         |> be_error
-        |> be_equal(ListenerProcessDown)
-        |> or_fail_with("Expected ListenerProcessDown")
+        |> have_cause
+        |> have_reason
+        |> be_equal(ListenerStopped)
+        |> or_fail_with("Expected ListenerStopped")
       }),
     ]),
   ])
@@ -77,7 +83,7 @@ pub fn tests() -> TestSuite {
 fn named_tests() -> TestSuite {
   describe(
     "under a supervisor",
-    context.setup(
+    setup(
       setup: fn() { start_named_listener(first_driver_server) },
       teardown: stop_named_listener,
     ),
@@ -85,11 +91,7 @@ fn named_tests() -> TestSuite {
       it("subscribes through a handle of its name", fn(named: NamedListener) {
         // Act
         let answer =
-          subscribe(
-            named.handle,
-            "svc_named_first",
-            identity_sink(process.new_subject()),
-          )
+          listen(named.handle, "svc_named_first", new_subject())
           |> replace(Nil)
           |> map_error(inspect)
 
@@ -119,7 +121,7 @@ fn named_tests() -> TestSuite {
 fn restarted_tests() -> TestSuite {
   describe(
     "started again by its supervisor",
-    context.setup(
+    setup(
       setup: fn() { start_named_listener(first_driver_server) },
       teardown: stop_named_listener,
     ),
@@ -130,11 +132,7 @@ fn restarted_tests() -> TestSuite {
           // Act
           let answer = {
             use Nil <- try(restart_listener(named.supervisor))
-            subscribe(
-              named.handle,
-              "svc_named_again",
-              identity_sink(process.new_subject()),
-            )
+            listen(named.handle, "svc_named_again", new_subject())
             |> replace(Nil)
             |> map_error(inspect)
           }
@@ -158,7 +156,11 @@ fn session_crash_tests() -> TestSuite {
     session_crash_setup(first_driver_server),
     [
       it("says NotListening at the crash", fn(outcome: CrashOutcome) {
-        outcome.crash.lost
+        // Act
+        let actual_value = outcome.crash.lost
+
+        // Assert
+        actual_value
         |> should
         |> be_ok
         |> be_equal(NotListening)
@@ -167,7 +169,11 @@ fn session_crash_tests() -> TestSuite {
       it(
         "says Listening once the new session listens, with no new subscribe",
         fn(outcome: CrashOutcome) {
-          outcome.crash.again
+          // Act
+          let actual_value = outcome.crash.again
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> be_equal(Listening(outcome.gated.channel))
@@ -177,7 +183,11 @@ fn session_crash_tests() -> TestSuite {
       it(
         "gives a notification sent after the new session listens",
         fn(outcome: CrashOutcome) {
-          outcome.crash.notified
+          // Act
+          let actual_value = outcome.crash.notified
+
+          // Assert
+          actual_value
           |> should
           |> be_ok
           |> extract_arrived_notification
@@ -193,7 +203,7 @@ fn session_crash_tests() -> TestSuite {
 fn registry_crash_tests() -> TestSuite {
   describe(
     "with a registry that crashes",
-    context.setup(
+    setup(
       setup: fn() { start_named_listener(first_driver_server) },
       teardown: stop_named_listener,
     ),
@@ -206,7 +216,7 @@ fn registry_crash_tests() -> TestSuite {
         reason
         |> should
         |> be_ok
-        |> be_equal(process.Killed)
+        |> be_equal(Killed)
         |> or_fail_with("Expected the Down of the killed registry")
       }),
     ],
@@ -219,13 +229,17 @@ fn registry_crash_tests() -> TestSuite {
 fn up_rule_tests() -> TestSuite {
   describe(
     "a subscribe that the registry handles before the report of the login",
-    context.setup(
+    setup(
       setup: fn() { start_gated_named_listener(first_driver_server) },
       teardown: stop_gated_named_listener,
     ),
     [
       it("gives NotListening, then Listening", fn(gated: GatedNamedListener) {
-        subscribe_before_up_report(gated)
+        // Act
+        let actual_value = subscribe_before_up_report(gated)
+
+        // Assert
+        actual_value
         |> should
         |> be_equal(Ok(#(NotListening, Listening(gated.channel))))
         |> or_fail_with("Expected NotListening, then Listening")
@@ -239,13 +253,17 @@ fn up_rule_tests() -> TestSuite {
 fn unreported_loss_tests() -> TestSuite {
   describe(
     "a subscribe whose LISTEN meets a loss that the registry has not handled",
-    context.setup(
+    setup(
       setup: fn() { start_gated_named_listener(first_driver_server) },
       teardown: stop_gated_named_listener,
     ),
     [
       it("gives NotListening, then Listening", fn(gated: GatedNamedListener) {
-        subscribe_during_unreported_loss(gated)
+        // Act
+        let actual_value = subscribe_during_unreported_loss(gated)
+
+        // Assert
+        actual_value
         |> should
         |> be_equal(Ok(#(NotListening, Listening(gated.channel <> "_second"))))
         |> or_fail_with("Expected NotListening, then Listening")

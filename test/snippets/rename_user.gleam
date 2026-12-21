@@ -7,9 +7,9 @@ import dream_postgres/query.{affected, parameter, query}
 /// Gives the user a new name, and gives the number of rows that changed:
 /// 0 when no user has the id.
 pub fn rename_user(
-  connection: Connection,
   user_id: Int,
   name: String,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   "UPDATE users SET name = $1 WHERE id = $2"
   |> query

@@ -2,7 +2,7 @@
 //// check of a reader sees only the branch of the placeholder value of each
 //// codec, 0 for `codec.int`, so a read must refuse another branch.
 
-import dream_postgres/codec
+import dream_postgres/codec.{int, numeric, text}
 import dream_postgres/row.{type Row, column, row}
 import gleam/option.{type Option, None, Some}
 
@@ -18,10 +18,10 @@ import gleam/option.{type Option, None, Some}
 /// // -> Ok(#(0, Some("Ada")))
 /// ```
 pub fn branching() -> Row(#(Int, Option(String))) {
-  use kind <- column(codec.int)
+  use kind <- column(int)
   case kind {
     0 -> {
-      use name <- column(codec.text)
+      use name <- column(text)
       row(#(kind, Some(name)))
     }
     _ -> row(#(kind, None))
@@ -41,14 +41,14 @@ pub fn branching() -> Row(#(Int, Option(String))) {
 /// // -> Error(ReaderDependsOnValue(read: 2))
 /// ```
 pub fn switching() -> Row(#(Int, String)) {
-  use kind <- column(codec.int)
+  use kind <- column(int)
   case kind {
     0 -> {
-      use name <- column(codec.text)
+      use name <- column(text)
       row(#(kind, name))
     }
     _ -> {
-      use score <- column(codec.numeric)
+      use score <- column(numeric)
       row(#(kind, score))
     }
   }

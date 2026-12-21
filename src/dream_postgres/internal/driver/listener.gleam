@@ -25,7 +25,7 @@
 ////
 //// The registry sends each message to a subscriber through the
 //// subscriber's sink, so the map of the sink runs in the registry's
-//// process. When that map crashes, the registry drops the sink: it ends
+//// process. When delivery fails, the registry drops the sink: it ends
 //// the subscription, the same as when the subscriber's process stops, and
 //// asks for `UNLISTEN` when it was the last one of its channel. The other
 //// subscribers and the listener go on (see `driver/sink`).
@@ -87,7 +87,7 @@ import dream_postgres/internal/driver/listener/process_message.{
   type ListenerConfig, type ListenerError, type ListenerMessage,
   type ListenerProcessMessage, type ReplyTo, type SessionMessage,
   type Subscription, ChannelTooLong, ListenerProcessDown, StopRequest,
-  SubscribeRequest, SubscriberHasNoProcess, UnsubscribeRequest, call_process,
+  SubscribeRequest, SubscriberHasNoProcess, UnsubscribeRequest, run_process_call,
   send_to_registry,
 }
 import dream_postgres/internal/driver/listener/registry.{
@@ -97,12 +97,19 @@ import dream_postgres/internal/driver/listener/session.{start as start_session}
 import dream_postgres/internal/driver/sink.{type Sink}
 import gleam/bit_array.{byte_size}
 import gleam/erlang/process.{
-  type Down, type Monitor, type Name, type Pid, type Subject, subject_owner,
+  type Down, type ExitReason, type Monitor, type Name, type Pid, type Selector,
+  type Subject, demonitor_process, named, named_subject, new_selector,
+  new_subject, select_map, select_specific_monitor, selector_receive_forever,
+  subject_owner,
 }
-import gleam/otp/actor
-import gleam/otp/static_supervisor.{AnySignificant, RestForOne}
-import gleam/otp/supervision.{type ChildSpecification, Transient}
-import gleam/result.{map_error, replace_error, try}
+import gleam/otp/actor.{type Started, InitExited, InitFailed, Started}
+import gleam/otp/static_supervisor.{
+  type Supervisor, AnySignificant, RestForOne, add, auto_shutdown, new,
+}
+import gleam/otp/supervision.{
+  type ChildSpecification, Transient, restart, significant, supervisor, worker,
+}
+import gleam/result.{flatten, map, map_error, replace_error, try, unwrap}
 
 // Types -----------------------------------------------------------------------
 
@@ -130,7 +137,7 @@ pub opaque type Listener {
 /// What the starter of `start` waits for.
 type Opening {
   Opened(result: Result(Nil, ConnectError(String)))
-  ListenerDown(reason: process.ExitReason)
+  ListenerDown(reason: ExitReason)
 }
 
 /// The longest channel name, in bytes: PostgreSQL's NAMEDATALEN less one.
@@ -153,42 +160,11 @@ const longest_channel_bytes = 63
 /// - `Error(StartError)`: the connect, the login or the start failed. No
 ///   process stays.
 pub fn start(config: ListenerConfig) -> Result(Listener, StartError) {
-  let opened = process.new_subject()
+  let opened = new_subject()
   use started <- try(
     start_registry(config, Linked(opened)) |> map_error(ListenerNotStarted),
   )
-  wait_until_opened(started, opened)
-}
-
-/// Waits for the end of the first attempt of the connection, or for the
-/// end of the registry, with no timer: the connection ends its attempt by
-/// its own setup deadline. After a failed attempt it also waits for the
-/// end of the registry, which stops at once after its session, so no
-/// process stays.
-fn wait_until_opened(
-  started: actor.Started(Subject(ListenerProcessMessage)),
-  opened: Subject(Result(Nil, ConnectError(String))),
-) -> Result(Listener, StartError) {
-  let monitor = process.monitor(started.pid)
-  let opening =
-    process.new_selector()
-    |> process.select_map(opened, Opened)
-    |> process.select_specific_monitor(monitor, listener_down)
-  case process.selector_receive_forever(opening) {
-    Opened(Ok(Nil)) -> {
-      process.demonitor_process(monitor)
-      Ok(Listener(started.data))
-    }
-    Opened(Error(error)) -> {
-      process.selector_receive_forever(opening)
-      Error(ConnectFailed(error))
-    }
-    ListenerDown(reason) -> Error(ListenerNotStarted(actor.InitExited(reason)))
-  }
-}
-
-fn listener_down(down: Down) -> Opening {
-  ListenerDown(down.reason)
+  run_until_open(started, opened)
 }
 
 /// The listener as a child of a gleam_otp supervisor: a supervisor of its
@@ -226,37 +202,8 @@ pub fn supervised(
   config: ListenerConfig,
   name: Name(ListenerProcessMessage),
 ) -> ChildSpecification(Listener) {
-  supervision.supervisor(fn() { start_supervisor(config, name) })
-  |> supervision.restart(Transient)
-}
-
-/// The registry is significant: its normal end after `stop` shuts the
-/// supervisor down. Both children are transient: the session ends normally
-/// only when the registry closed it.
-fn start_supervisor(
-  config: ListenerConfig,
-  name: Name(ListenerProcessMessage),
-) -> Result(actor.Started(Listener), actor.StartError) {
-  let registry =
-    supervision.worker(fn() { start_registry(config, Named(name)) })
-    |> supervision.restart(Transient)
-    |> supervision.significant(True)
-  let session =
-    supervision.worker(fn() { start_named_session(config, name) })
-    |> supervision.restart(Transient)
-  static_supervisor.new(RestForOne)
-  |> static_supervisor.auto_shutdown(AnySignificant)
-  |> static_supervisor.add(registry)
-  |> static_supervisor.add(session)
-  |> static_supervisor.start
-  |> result.map(started_listener(_, name))
-}
-
-fn started_listener(
-  started: actor.Started(static_supervisor.Supervisor),
-  name: Name(ListenerProcessMessage),
-) -> actor.Started(Listener) {
-  actor.Started(pid: started.pid, data: from_name(name))
+  supervisor(fn() { start_supervisor(config, name) })
+  |> restart(Transient)
 }
 
 /// The listener that runs, or will run, under a name. It makes the handle
@@ -272,8 +219,8 @@ fn started_listener(
 ///
 /// A handle of the listener. While no registry has the name, each call
 /// with it gives `ListenerProcessDown`, and `stop` gives `Nil`.
-pub fn from_name(name: Name(ListenerProcessMessage)) -> Listener {
-  Listener(subject: process.named_subject(name))
+pub fn create_from_name(name: Name(ListenerProcessMessage)) -> Listener {
+  Listener(subject: named_subject(name))
 }
 
 /// A monitor of the listener's registry: the process that keeps the
@@ -297,22 +244,12 @@ pub fn from_name(name: Name(ListenerProcessMessage)) -> Listener {
 /// - `Ok(Monitor)`: a monitor of the registry that runs now, owned by the
 ///   caller. A registry that stops at once gives its `Down` at once.
 /// - `Error(ListenerProcessDown)`: no registry runs
-pub fn monitor_registry(listener: Listener) -> Result(Monitor, ListenerError) {
+pub fn start_registry_monitor(
+  listener: Listener,
+) -> Result(Monitor, ListenerError) {
   subject_owner(listener.subject)
-  |> result.map(process.monitor)
+  |> map(process.monitor)
   |> replace_error(ListenerProcessDown)
-}
-
-/// Finds the registry by its name once, so the session sends to its
-/// process ID. The supervisor starts the session after the registry, so
-/// the name has a process.
-fn start_named_session(
-  config: ListenerConfig,
-  name: Name(ListenerProcessMessage),
-) -> Result(actor.Started(Subject(SessionMessage)), actor.StartError) {
-  process.named(name)
-  |> replace_error(actor.InitFailed("the registry of the listener is gone"))
-  |> try(start_session(config, _))
 }
 
 /// Stops the listener and its connection.
@@ -327,7 +264,7 @@ fn start_named_session(
 /// already. Its subscribers get no message. A supervised listener's
 /// supervisor then stops, and is not started again.
 pub fn stop(listener: Listener) -> Nil {
-  call(listener, StopRequest) |> result.unwrap(Nil)
+  call(listener, StopRequest) |> unwrap(Nil)
 }
 
 // Subscribing -----------------------------------------------------------------
@@ -335,7 +272,7 @@ pub fn stop(listener: Listener) -> Nil {
 /// Subscribes a sink to a channel. The first subscription of a channel
 /// makes the session send `LISTEN`. The registry monitors the process that
 /// owns the sink's subject, and ends the subscription when that process
-/// stops, or when the sink's map crashes.
+/// stops, or when delivery fails.
 ///
 /// ## Parameters
 ///
@@ -358,20 +295,13 @@ pub fn subscribe(
   channel: String,
   subscriber: Sink(ListenerMessage),
 ) -> Result(Subscription, ListenerError) {
-  use Nil <- try(check_channel(channel))
+  use Nil <- try(validate_channel(channel))
   use owner <- try(
     sink.owner(subscriber) |> replace_error(SubscriberHasNoProcess),
   )
   call(listener, SubscribeRequest(channel, subscriber, owner, _))
   |> replace_error(ListenerProcessDown)
-  |> result.flatten
-}
-
-fn check_channel(channel: String) -> Result(Nil, ListenerError) {
-  case byte_size(<<channel:utf8>>) > longest_channel_bytes {
-    True -> Error(ChannelTooLong(channel))
-    False -> Ok(Nil)
-  }
+  |> flatten
 }
 
 /// Ends a subscription. When it was the last one of its channel, the
@@ -394,6 +324,75 @@ pub fn unsubscribe(
   |> replace_error(ListenerGone)
 }
 
+/// Waits for the end of the first attempt of the connection, or for the
+/// end of the registry, with no timer: the connection ends its attempt by
+/// its own setup deadline. After a failed attempt it also waits for the
+/// end of the registry, which stops at once after its session, so no
+/// process stays.
+fn run_until_open(
+  started: Started(Subject(ListenerProcessMessage)),
+  opened: Subject(Result(Nil, ConnectError(String))),
+) -> Result(Listener, StartError) {
+  let monitor = process.monitor(started.pid)
+  let opening =
+    new_selector()
+    |> select_map(opened, Opened)
+    |> select_specific_monitor(monitor, handle_listener_down)
+  handle_open_result(opening, monitor, started)
+}
+
+fn handle_listener_down(down: Down) -> Opening {
+  ListenerDown(down.reason)
+}
+
+/// The registry is significant: its normal end after `stop` shuts the
+/// supervisor down. Both children are transient: the session ends normally
+/// only when the registry closed it.
+fn start_supervisor(
+  config: ListenerConfig,
+  name: Name(ListenerProcessMessage),
+) -> Result(Started(Listener), actor.StartError) {
+  let registry =
+    worker(fn() { start_registry(config, Named(name)) })
+    |> restart(Transient)
+    |> significant(True)
+  let session =
+    worker(fn() { start_named_session(config, name) })
+    |> restart(Transient)
+  new(RestForOne)
+  |> auto_shutdown(AnySignificant)
+  |> add(registry)
+  |> add(session)
+  |> static_supervisor.start
+  |> map(started_listener(_, name))
+}
+
+fn started_listener(
+  started: Started(Supervisor),
+  name: Name(ListenerProcessMessage),
+) -> Started(Listener) {
+  Started(pid: started.pid, data: create_from_name(name))
+}
+
+/// Finds the registry by its name once, so the session sends to its
+/// process ID. The supervisor starts the session after the registry, so
+/// the name has a process.
+fn start_named_session(
+  config: ListenerConfig,
+  name: Name(ListenerProcessMessage),
+) -> Result(Started(Subject(SessionMessage)), actor.StartError) {
+  named(name)
+  |> replace_error(InitFailed("the registry of the listener is gone"))
+  |> try(start_session(config, _))
+}
+
+fn validate_channel(channel: String) -> Result(Nil, ListenerError) {
+  case byte_size(<<channel:utf8>>) > longest_channel_bytes {
+    True -> Error(ChannelTooLong(channel))
+    False -> Ok(Nil)
+  }
+}
+
 /// Waits for the answer of the registry until it comes, or gives
 /// `Error(Nil)` when the registry is gone.
 fn call(
@@ -401,13 +400,41 @@ fn call(
   make: fn(ReplyTo(reply)) -> ListenerProcessMessage,
 ) -> Result(reply, Nil) {
   use registry <- try(subject_owner(listener.subject))
-  call_process(registry, send_request(registry, make, _))
+  run_process_call(registry, run_process_request(registry, make, _))
 }
 
-fn send_request(
+fn run_process_request(
   registry: Pid,
   make: fn(ReplyTo(reply)) -> ListenerProcessMessage,
   reply_to: ReplyTo(reply),
 ) -> Nil {
   send_to_registry(registry, make(reply_to))
+}
+
+fn handle_opened_listener(
+  monitor: Monitor,
+  started: Started(Subject(ListenerProcessMessage)),
+) {
+  demonitor_process(monitor)
+  Ok(Listener(started.data))
+}
+
+fn handle_listener_failure(
+  opening: Selector(Opening),
+  error: ConnectError(String),
+) {
+  selector_receive_forever(opening)
+  Error(ConnectFailed(error))
+}
+
+fn handle_open_result(
+  opening: Selector(Opening),
+  monitor: Monitor,
+  started: Started(Subject(ListenerProcessMessage)),
+) {
+  case selector_receive_forever(opening) {
+    Opened(Ok(Nil)) -> handle_opened_listener(monitor, started)
+    Opened(Error(error)) -> handle_listener_failure(opening, error)
+    ListenerDown(reason) -> Error(ListenerNotStarted(InitExited(reason)))
+  }
 }

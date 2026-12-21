@@ -6,16 +6,16 @@
 
 import dream_postgres/error.{type Reason}
 import dream_postgres/interceptor.{
-  type Interceptor, type Outcome, type Request, type RowFeed, CopyFrom,
-  CopyFromAnswer, CopyTo, CopyToAnswer, Request, Sql, SqlAnswer, Statement,
-  StatementAnswer, next_copy_row,
+  type Answer, type Interceptor, type Outcome, type Request, type RowFeed,
+  CopyFrom, CopyFromAnswer, CopyTo, CopyToAnswer, Request, Sql, SqlAnswer,
+  Statement, StatementAnswer, get_next_copy_row, refuse,
 }
-import gleam/erlang/process.{type Subject}
-import gleam/int
-import gleam/list
+import gleam/erlang/process.{type Subject, send}
+import gleam/int.{to_string}
+import gleam/list.{length}
 import gleam/option.{None, Some}
 import gleam/result
-import gleam/string
+import gleam/string.{inspect, join, starts_with}
 
 /// An interceptor that refuses every request with `string.inspect` of the
 /// request as the reason, as a careless log line would print it.
@@ -27,7 +27,7 @@ import gleam/string
 /// ```
 pub fn refuse_with_request_text() -> Interceptor {
   fn(request: Request, _next: fn(Request) -> Outcome) {
-    Error(interceptor.refuse(string.inspect(request)))
+    Error(refuse(inspect(request)))
   }
 }
 
@@ -116,8 +116,8 @@ pub fn fail_named(name: String, reason: Reason) -> Interceptor {
 /// ```
 pub fn refuse_rollback() -> Interceptor {
   fn(request: Request, next: fn(Request) -> Outcome) {
-    case string.starts_with(request.sql, "ROLLBACK") {
-      True -> Error(interceptor.refuse("rollback refused"))
+    case starts_with(request.sql, "ROLLBACK") {
+      True -> Error(refuse("rollback refused"))
       False -> next(request)
     }
   }
@@ -136,20 +136,7 @@ pub fn refuse_rollback() -> Interceptor {
 pub fn send_tags_to(seen: Subject(Result(String, Reason))) -> Interceptor {
   fn(request: Request, next: fn(Request) -> Outcome) {
     let outcome = next(request)
-    process.send(
-      seen,
-      result.map(outcome, fn(answer) {
-        case answer {
-          StatementAnswer(result: command_result, ..) -> command_result.tag
-          SqlAnswer(results:) ->
-            results
-            |> list.map(fn(command_result) { command_result.tag })
-            |> string.join(", ")
-          CopyFromAnswer(count:) -> "COPY " <> int.to_string(count)
-          CopyToAnswer(..) -> "COPY"
-        }
-      }),
-    )
+    send(seen, result.map(outcome, fn(answer) { get_answer_tags(answer) }))
     outcome
   }
 }
@@ -181,15 +168,27 @@ pub fn count_first_row_fields(
 }
 
 fn count_rows(rows: RowFeed, counted: Int) -> Int {
-  case next_copy_row(rows) {
+  case get_next_copy_row(rows) {
     Some(#(_fields, rest)) -> count_rows(rest, counted + 1)
     None -> counted
   }
 }
 
 fn first_row_size(rows: RowFeed) -> Int {
-  case next_copy_row(rows) {
-    Some(#(fields, _rest)) -> list.length(fields)
+  case get_next_copy_row(rows) {
+    Some(#(fields, _rest)) -> length(fields)
     None -> 0
+  }
+}
+
+fn get_answer_tags(answer: Answer) {
+  case answer {
+    StatementAnswer(result: command_result, ..) -> command_result.tag
+    SqlAnswer(results:) ->
+      results
+      |> list.map(fn(command_result) { command_result.tag })
+      |> join(", ")
+    CopyFromAnswer(count:) -> "COPY " <> to_string(count)
+    CopyToAnswer(..) -> "COPY"
   }
 }

@@ -1,5 +1,5 @@
 import dream_errors.{type Error}
-import dream_postgres/boot_check.{SchemaFingerprint, check_schema}
+import dream_postgres/boot_check.{SchemaFingerprint, validate_schema}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 
@@ -17,5 +17,5 @@ pub const user_schema =
 pub fn check_models(
   connection: Connection,
 ) -> Result(Nil, List(Error(PostgresError))) {
-  check_schema(connection, [user_schema])
+  validate_schema([user_schema], connection)
 }

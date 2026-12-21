@@ -40,15 +40,15 @@ import dream_postgres/listener.{
   type ListenMessage, type Listener, type Subscription, listen, start_listener,
 }
 import gleam/erlang/process.{type Subject}
-import gleam/result
+import gleam/result.{try}
 
 /// Starts a listener and subscribes the subject to the channel `jobs`.
 pub fn listen_for_jobs(
   config: Config,
   jobs: Subject(ListenMessage),
 ) -> Result(#(Listener, Subscription), Error(PostgresError)) {
-  use listener <- result.try(start_listener(config))
-  use subscription <- result.try(listen(listener, "jobs", jobs))
+  use listener <- try(start_listener(config))
+  use subscription <- try(listen(listener, "jobs", jobs))
   Ok(#(listener, subscription))
 }
 ```
@@ -63,12 +63,12 @@ A notification comes to the subject as a `ListenMessage`. This function waits fo
 import dream_postgres/listener.{
   type ListenMessage, ListenFailed, Listening, NotListening, NotificationArrived,
 }
-import gleam/erlang/process.{type Subject}
+import gleam/erlang/process.{type Subject, receive}
 
 /// The payload of the next notification, or `Error(Nil)` when none came
 /// within 5 seconds. It skips the messages about the listening state.
 pub fn next_job(jobs: Subject(ListenMessage)) -> Result(String, Nil) {
-  case process.receive(jobs, 5000) {
+  case receive(jobs, 5000) {
     Ok(NotificationArrived(payload:, ..)) -> Ok(payload)
     Ok(NotListening) | Ok(Listening(..)) | Ok(ListenFailed(..)) ->
       next_job(jobs)
@@ -112,14 +112,14 @@ import dream_postgres/error.{type PostgresError}
 import dream_postgres/listener.{
   type Listener, type Subscription, stop_listener, unlisten,
 }
-import gleam/result
+import gleam/result.{try}
 
 /// Ends the subscription, then stops the listener.
 pub fn stop_listening(
   listener: Listener,
   subscription: Subscription,
 ) -> Result(Nil, Error(PostgresError)) {
-  use Nil <- result.try(unlisten(listener, subscription))
+  use Nil <- try(unlisten(listener, subscription))
   stop_listener(listener)
   Ok(Nil)
 }
@@ -127,36 +127,36 @@ pub fn stop_listening(
 
 ## Run a listener under a supervisor
 
-`supervised_listener` gives the child specification of a listener under a name. Make the name one time when the program starts, with `create_listener_name`: each name is an atom.
+`create_listener_child` gives the child specification of a listener under a name. Make the name one time when the program starts, with `create_listener_name`: each name is an atom.
 
 ### Start a listener under a supervisor <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_listener_supervisor.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_postgres/config.{type Config}
-import dream_postgres/error.{describe_error}
-import dream_postgres/listener.{type ListenerName, supervised_listener}
-import gleam/otp/actor
-import gleam/otp/static_supervisor.{type Supervisor}
-import gleam/result
+import dream_postgres/error.{format_error}
+import dream_postgres/listener.{type ListenerName, create_listener_child}
+import gleam/otp/actor.{type Started}
+import gleam/otp/static_supervisor.{type Supervisor, OneForOne, add, new, start}
+import gleam/result.{map_error, replace_error, try}
 
 /// Starts the app's supervisor with a listener under the name
 /// `notifications`.
 pub fn start_listener_supervisor(
   config: Config,
   notifications: ListenerName,
-) -> Result(actor.Started(Supervisor), String) {
-  use listener_child <- result.try(
-    supervised_listener(config, name: notifications)
-    |> result.map_error(describe_error),
+) -> Result(Started(Supervisor), String) {
+  use listener_child <- try(
+    create_listener_child(config, name: notifications)
+    |> map_error(format_error),
   )
-  static_supervisor.new(static_supervisor.OneForOne)
-  |> static_supervisor.add(listener_child)
-  |> static_supervisor.start
-  |> result.replace_error("the supervisor did not start")
+  new(OneForOne)
+  |> add(listener_child)
+  |> start
+  |> replace_error("the supervisor did not start")
 }
 ```
 
-The start does not wait for the server. Until the connection is up, each subscriber gets `NotListening`. The config is checked when `supervised_listener` runs, so a wrong config is an error before the supervisor starts.
+The start does not wait for the server. Until the connection is up, each subscriber gets `NotListening`. The config is checked when `create_listener_child` runs, so a wrong config is an error before the supervisor starts.
 
 `named_listener` gives the listener that runs under the name. It holds only the name, so it stays valid when the supervisor starts the listener again. While no listener runs under the name, `listen` and `unlisten` fail with `ListenerStopped`.
 
@@ -192,7 +192,7 @@ A listener from `start_listener` has no supervisor. Its registry is linked to th
 
 ## Know when the subscriptions end
 
-The end of the registry ends every subscription, with no message to the subscribers. `monitor_listener` gives a monitor of the registry, owned by the calling process. The caller gets the `Down` of the monitor when the registry ends, by a crash or by `stop_listener`. A crash of the session alone gives no `Down`, because the subscriptions stay.
+The end of the registry ends every subscription, with no message to the subscribers. `start_listener_monitor` gives a monitor of the registry, owned by the calling process. The caller gets the `Down` of the monitor when the registry ends, by a crash or by `stop_listener`. A crash of the session alone gives no `Down`, because the subscriptions stay.
 
 This selector gives the messages of the subject and the end of the registry:
 
@@ -202,10 +202,13 @@ This selector gives the messages of the subject and the end of the registry:
 import dream_errors.{type Error}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/listener.{
-  type ListenMessage, type ListenerName, monitor_listener, named_listener,
+  type ListenMessage, type ListenerName, named_listener, start_listener_monitor,
 }
-import gleam/erlang/process.{type Down, type Selector, type Subject}
-import gleam/result
+import gleam/erlang/process.{
+  type Down, type Selector, type Subject, new_selector, select_map,
+  select_specific_monitor,
+}
+import gleam/result.{try}
 
 pub type JobEvent {
   JobMessage(message: ListenMessage)
@@ -219,15 +222,15 @@ pub fn job_events(
   notifications: ListenerName,
   jobs: Subject(ListenMessage),
 ) -> Result(Selector(JobEvent), Error(PostgresError)) {
-  use monitor <- result.try(monitor_listener(named_listener(notifications)))
-  process.new_selector()
-  |> process.select_map(jobs, JobMessage)
-  |> process.select_specific_monitor(monitor, ListenerEnded)
+  use monitor <- try(start_listener_monitor(named_listener(notifications)))
+  new_selector()
+  |> select_map(jobs, JobMessage)
+  |> select_specific_monitor(monitor, ListenerEnded)
   |> Ok
 }
 ```
 
-After a `ListenerEnded`, a supervised listener comes back with no subscription. Call `listen` again through `named_listener`, and call `monitor_listener` again. `monitor_listener` fails with `ListenerStopped` when no listener runs.
+After a `ListenerEnded`, a supervised listener comes back with no subscription. Call `listen` again through `named_listener`, and call `start_listener_monitor` again. `start_listener_monitor` fails with `ListenerStopped` when no listener runs.
 
 The test of this selector stops the listener with `stop_listener`, and the selector gives `ListenerEnded`.
 

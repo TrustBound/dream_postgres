@@ -2,8 +2,8 @@
 //// element type: `int4range`, `daterange`, `tstzrange` and a range type
 //// that an app makes.
 
-import gleam/list
-import gleam/string
+import gleam/list.{any, contains}
+import gleam/string.{replace, to_utf_codepoints, utf_codepoint_to_int}
 
 /// One end of a range.
 pub type Bound(a) {
@@ -17,7 +17,9 @@ pub type Bound(a) {
 
 /// A range: empty, or the values between two bounds.
 pub type Range(a) {
+  /// Represents a PostgreSQL range containing no values.
   EmptyRange
+  /// Stores the lower and upper bounds of a nonempty range.
   Range(lower: Bound(a), upper: Bound(a))
 }
 
@@ -29,6 +31,18 @@ pub type Range(a) {
 /// PostgreSQL keeps a range of integers or dates in one form: `[1,11)`
 /// for `[1,10]`. The text is that of the range as given, so a range read
 /// from PostgreSQL has the server's text.
+///
+/// ### Format a half-open week <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/week.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/range.{Exclusive, Inclusive, Range, range_to_string}
+/// import gleam/int.{to_string}
+///
+/// /// Format a half-open week.
+/// pub fn format_week() -> String {
+///   range_to_string(Range(Inclusive(1), Exclusive(8)), to_string)
+/// }
+/// ```
 pub fn range_to_string(
   range: Range(a),
   element_to_string: fn(a) -> String,
@@ -36,52 +50,56 @@ pub fn range_to_string(
   case range {
     EmptyRange -> "empty"
     Range(lower:, upper:) ->
-      lower_bound_text(lower, element_to_string)
+      format_lower_bound_text(lower, element_to_string)
       <> ","
-      <> upper_bound_text(upper, element_to_string)
+      <> format_upper_bound_text(upper, element_to_string)
   }
 }
 
-fn lower_bound_text(
+fn format_lower_bound_text(
   bound: Bound(a),
   element_to_string: fn(a) -> String,
 ) -> String {
   case bound {
     Unbounded -> "("
-    Inclusive(value) -> "[" <> bound_value_text(element_to_string(value))
-    Exclusive(value) -> "(" <> bound_value_text(element_to_string(value))
+    Inclusive(value) -> "[" <> format_bound_value_text(element_to_string(value))
+    Exclusive(value) -> "(" <> format_bound_value_text(element_to_string(value))
   }
 }
 
-fn upper_bound_text(
+fn format_upper_bound_text(
   bound: Bound(a),
   element_to_string: fn(a) -> String,
 ) -> String {
   case bound {
     Unbounded -> ")"
-    Inclusive(value) -> bound_value_text(element_to_string(value)) <> "]"
-    Exclusive(value) -> bound_value_text(element_to_string(value)) <> ")"
+    Inclusive(value) -> format_bound_value_text(element_to_string(value)) <> "]"
+    Exclusive(value) -> format_bound_value_text(element_to_string(value)) <> ")"
   }
 }
 
-fn bound_value_text(text: String) -> String {
-  case text == "" || list.any(string.to_utf_codepoints(text), needs_quotes) {
-    True -> "\"" <> doubled_quotes_and_backslashes(text) <> "\""
+fn format_bound_value_text(text: String) -> String {
+  case is_quoted_bound(text) {
+    True -> "\"" <> serialize_quoted_text(text) <> "\""
     False -> text
   }
 }
 
-fn doubled_quotes_and_backslashes(text: String) -> String {
+fn serialize_quoted_text(text: String) -> String {
   text
-  |> string.replace("\\", "\\\\")
-  |> string.replace("\"", "\"\"")
+  |> replace("\\", "\\\\")
+  |> replace("\"", "\"\"")
 }
 
 // The characters that make PostgreSQL quote a bound: the quote, the
 // backslash, the brackets, the comma and white space.
-fn needs_quotes(character: UtfCodepoint) -> Bool {
-  list.contains(
+fn has_special_characters(character: UtfCodepoint) -> Bool {
+  contains(
     [34, 92, 40, 41, 91, 93, 44, 32, 9, 10, 11, 12, 13],
-    string.utf_codepoint_to_int(character),
+    utf_codepoint_to_int(character),
   )
+}
+
+fn is_quoted_bound(text: String) -> Bool {
+  text == "" || any(to_utf_codepoints(text), has_special_characters)
 }

@@ -14,21 +14,28 @@ import dream_postgres/internal/driver/listener/process_message.{
   NotListening, NotificationArrived, NotificationReceived, SessionConnectFailed,
   SessionLost, SessionStarted, SessionUp, StopRequest, SubscribeFailed,
   SubscribeRequest, Subscription, UnlistenRequest, UnsubscribeRequest,
-  call_process, reply, request_of,
+  get_request_of, reply, run_process_call,
 }
 import dream_postgres/internal/driver/listener/session.{start as start_session}
 import dream_postgres/internal/driver/sink.{
-  type Delivery, type Sink, Delivered, MapFailed,
+  type Delivery, type Sink, Delivered, DeliveryFailed,
 }
-import gleam/dict.{type Dict}
-import gleam/erlang/atom
+import gleam/dict.{
+  type Dict, delete, get, insert, map_values, new, to_list, values,
+}
+import gleam/erlang/atom.{create}
 import gleam/erlang/process.{
-  type Down, type Monitor, type Name, type Pid, type Subject,
+  type Down, type Monitor, type Name, type Pid, type Subject, demonitor_process,
+  new_selector, select_monitors, select_record, self, send,
 }
 import gleam/list.{any, filter, fold, unique}
-import gleam/option.{type Option, None, Some}
-import gleam/otp/actor
-import gleam/result.{replace, replace_error, try}
+import gleam/option.{type Option, None, Some, to_result}
+import gleam/otp/actor.{
+  type Builder, type Initialised, type Next, type StartError, type Started,
+  continue, initialised, named, new_with_initialiser, on_message, returning,
+  selecting, stop,
+}
+import gleam/result.{replace, replace_error, try, unwrap}
 
 // Types -----------------------------------------------------------------------
 
@@ -92,38 +99,38 @@ type RegistryState {
 pub fn start(
   config: ListenerConfig,
   placement: Placement,
-) -> Result(actor.Started(Subject(ListenerProcessMessage)), actor.StartError) {
+) -> Result(Started(Subject(ListenerProcessMessage)), StartError) {
   let timeout = config.connection.setup_timeout_milliseconds
-  actor.new_with_initialiser(timeout, initialise_registry(_, config, placement))
-  |> actor.on_message(handle_registry_message)
+  new_with_initialiser(timeout, init_registry(_, config, placement))
+  |> on_message(handle_registry_message)
   |> with_name(placement)
   |> actor.start
 }
 
 fn with_name(
-  builder: actor.Builder(
+  builder: Builder(
     RegistryState,
     ListenerProcessMessage,
     Subject(ListenerProcessMessage),
   ),
   placement: Placement,
-) -> actor.Builder(
+) -> Builder(
   RegistryState,
   ListenerProcessMessage,
   Subject(ListenerProcessMessage),
 ) {
   case placement {
-    Named(name) -> actor.named(builder, name)
+    Named(name) -> named(builder, name)
     Linked(_starter) -> builder
   }
 }
 
-fn initialise_registry(
+fn init_registry(
   subject: Subject(ListenerProcessMessage),
   config: ListenerConfig,
   placement: Placement,
 ) -> Result(
-  actor.Initialised(
+  Initialised(
     RegistryState,
     ListenerProcessMessage,
     Subject(ListenerProcessMessage),
@@ -132,7 +139,7 @@ fn initialise_registry(
 ) {
   case placement {
     Linked(starter) ->
-      start_session(config, process.self())
+      start_session(config, self())
       |> replace(registry_initialised(subject, Some(starter)))
       |> replace_error("the session did not start")
     Named(_name) -> Ok(registry_initialised(subject, None))
@@ -142,27 +149,27 @@ fn initialise_registry(
 fn registry_initialised(
   subject: Subject(ListenerProcessMessage),
   starter: Option(Subject(Result(Nil, ConnectError(String)))),
-) -> actor.Initialised(
+) -> Initialised(
   RegistryState,
   ListenerProcessMessage,
   Subject(ListenerProcessMessage),
 ) {
   let state =
-    RegistryState(session: None, up: False, starter:, subscriptions: dict.new())
+    RegistryState(session: None, up: False, starter:, subscriptions: new())
   let selector =
-    process.new_selector()
-    |> process.select_record(
-      atom.create("dream_postgres_listener_request"),
+    new_selector()
+    |> select_record(
+      create("dream_postgres_listener_request"),
       1,
-      request_of,
+      get_request_of,
     )
-    |> process.select_monitors(monitored_process_down)
-  actor.initialised(state)
-  |> actor.selecting(selector)
-  |> actor.returning(subject)
+    |> select_monitors(handle_monitor_down)
+  initialised(state)
+  |> selecting(selector)
+  |> returning(subject)
 }
 
-fn monitored_process_down(down: Down) -> ListenerProcessMessage {
+fn handle_monitor_down(down: Down) -> ListenerProcessMessage {
   MonitoredProcessDown(down.monitor)
 }
 
@@ -171,29 +178,21 @@ fn monitored_process_down(down: Down) -> ListenerProcessMessage {
 fn handle_registry_message(
   state: RegistryState,
   message: ListenerProcessMessage,
-) -> actor.Next(RegistryState, ListenerProcessMessage) {
+) -> Next(RegistryState, ListenerProcessMessage) {
   case message {
     SubscribeRequest(channel:, subscriber:, owner:, reply: reply_to) ->
-      actor.continue(add_subscriber(state, channel, subscriber, owner, reply_to))
-    UnsubscribeRequest(subscription:, reply: reply_to) -> {
-      let state = remove_subscriber(state, subscription.monitor)
-      reply(reply_to, Nil)
-      actor.continue(state)
-    }
-    StopRequest(reply: reply_to) -> {
-      close_session(state)
-      reply(reply_to, Nil)
-      actor.stop()
-    }
+      continue(add_subscriber(state, channel, subscriber, owner, reply_to))
+    UnsubscribeRequest(subscription:, reply: reply_to) ->
+      handle_unsubscribe(state, subscription, reply_to)
+    StopRequest(reply: reply_to) -> stop_registry(state, reply_to)
     SessionStarted(session:, pid:) ->
-      actor.continue(session_started(state, session, pid))
-    SessionUp -> actor.continue(session_up(state))
-    SessionLost -> actor.continue(lost(RegistryState(..state, up: False)))
+      continue(handle_session_start(state, session, pid))
+    SessionUp -> continue(handle_session_ready(state))
+    SessionLost -> continue(lost(RegistryState(..state, up: False)))
     SessionConnectFailed(error) -> first_connect_failed(state, error)
-    NotificationReceived(notification) ->
-      actor.continue(deliver(state, notification))
+    NotificationReceived(notification) -> continue(deliver(state, notification))
     MonitoredProcessDown(monitor) ->
-      actor.continue(monitored_process_ended(state, monitor))
+      continue(handle_process_end(state, monitor))
   }
 }
 
@@ -220,7 +219,7 @@ fn add_subscriber(
 /// first subscriber of a channel needs a `LISTEN`, and a later one
 /// listens when the others do.
 fn admission(state: RegistryState, channel: String) -> Admission {
-  case state.up, subscribers_on(state, channel) {
+  case state.up, find_subscribers(state, channel) {
     False, _subscribers -> Admit(False)
     True, [] -> listen(state, channel) |> listen_admission
     True, subscribers -> Admit(any(subscribers, is_listening))
@@ -243,7 +242,7 @@ fn added(
   owner: Pid,
 ) -> #(RegistryState, Result(Subscription, ListenerError)) {
   let monitor = process.monitor(owner)
-  let subscriptions = dict.insert(state.subscriptions, monitor, subscriber)
+  let subscriptions = insert(state.subscriptions, monitor, subscriber)
   let state = RegistryState(..state, subscriptions:)
   let state = case subscriber.listening {
     True -> state
@@ -255,7 +254,7 @@ fn added(
 /// Removes the subscriber of a monitor, if it is still there. When it was
 /// the last one of its channel, the session sends `UNLISTEN`.
 fn remove_subscriber(state: RegistryState, monitor: Monitor) -> RegistryState {
-  case dict.get(state.subscriptions, monitor) {
+  case get(state.subscriptions, monitor) {
     Ok(subscriber) -> removed(state, monitor, subscriber.channel)
     Error(Nil) -> state
   }
@@ -266,12 +265,9 @@ fn removed(
   monitor: Monitor,
   channel: String,
 ) -> RegistryState {
-  process.demonitor_process(monitor)
+  demonitor_process(monitor)
   let state =
-    RegistryState(
-      ..state,
-      subscriptions: dict.delete(state.subscriptions, monitor),
-    )
+    RegistryState(..state, subscriptions: delete(state.subscriptions, monitor))
   case has_subscribers(state, channel) {
     True -> state
     False -> unlisten(state, channel)
@@ -283,7 +279,12 @@ fn removed(
 /// channel, because the channel has no subscriber to listen again for, and
 /// after a refusal the notifications of the channel reach no subscriber.
 fn unlisten(state: RegistryState, channel: String) -> RegistryState {
-  call_session(state, UnlistenRequest(channel, _)) |> result.unwrap(Nil)
+  // The registry never sends LISTEN before SessionUp. A new session
+  // starts empty and restores only the channels still in the registry.
+  case state.up {
+    False -> Nil
+    True -> run_session_call(state, UnlistenRequest(channel, _)) |> unwrap(Nil)
+  }
   state
 }
 
@@ -291,25 +292,25 @@ fn unlisten(state: RegistryState, channel: String) -> RegistryState {
 /// stops before it answers, the connection is not up: the next session
 /// listens.
 fn listen(state: RegistryState, channel: String) -> Listened {
-  call_session(state, ListenRequest(channel, _)) |> result.unwrap(ListenLost)
+  run_session_call(state, ListenRequest(channel, _)) |> unwrap(ListenLost)
 }
 
 /// Closes the connection of the session, which then stops. With no
 /// session there is nothing to close.
-fn close_session(state: RegistryState) -> Nil {
-  call_session(state, CloseRequest) |> result.unwrap(Nil)
+fn stop_session(state: RegistryState) -> Nil {
+  run_session_call(state, CloseRequest) |> unwrap(Nil)
 }
 
 /// Waits for the answer of the session until it comes, or gives
 /// `Error(Nil)` when the registry has no session or the session is gone.
 /// The session never waits for the registry, so the two never wait for
 /// each other.
-fn call_session(
+fn run_session_call(
   state: RegistryState,
   make: fn(ReplyTo(reply)) -> SessionMessage,
 ) -> Result(reply, Nil) {
-  use session <- try(option.to_result(state.session, Nil))
-  call_process(session.pid, send_to_session(session, make, _))
+  use session <- try(to_result(state.session, Nil))
+  run_process_call(session.pid, send_to_session(session, make, _))
 }
 
 fn send_to_session(
@@ -317,7 +318,7 @@ fn send_to_session(
   make: fn(ReplyTo(reply)) -> SessionMessage,
   reply_to: ReplyTo(reply),
 ) -> Nil {
-  process.send(session.subject, make(reply_to))
+  send(session.subject, make(reply_to))
 }
 
 // Sessions, notifications and reconnects --------------------------------------
@@ -325,7 +326,7 @@ fn send_to_session(
 /// A new session listens on nothing. A subscriber that still listens
 /// listened on an earlier session whose end the registry did not see yet,
 /// so it gets `NotListening`.
-fn session_started(
+fn handle_session_start(
   state: RegistryState,
   subject: Subject(SessionMessage),
   pid: Pid,
@@ -344,14 +345,14 @@ fn session_started(
 /// the session for `LISTEN` on each channel and tells its subscribers the
 /// result. The first one of a listener from `start` also answers its
 /// starter.
-fn session_up(state: RegistryState) -> RegistryState {
-  let state = answer_starter(RegistryState(..state, up: True))
-  list.fold(channels(state), state, listen_on_session)
+fn handle_session_ready(state: RegistryState) -> RegistryState {
+  let state = handle_start_reply(RegistryState(..state, up: True))
+  list.fold(channels(state), state, run_listen)
 }
 
-fn answer_starter(state: RegistryState) -> RegistryState {
+fn handle_start_reply(state: RegistryState) -> RegistryState {
   case state.starter {
-    Some(starter) -> process.send(starter, Ok(Nil))
+    Some(starter) -> send(starter, Ok(Nil))
     None -> Nil
   }
   RegistryState(..state, starter: None)
@@ -363,23 +364,20 @@ fn answer_starter(state: RegistryState) -> RegistryState {
 fn first_connect_failed(
   state: RegistryState,
   error: ConnectError(String),
-) -> actor.Next(RegistryState, ListenerProcessMessage) {
+) -> Next(RegistryState, ListenerProcessMessage) {
   case state.starter {
     Some(starter) -> {
-      process.send(starter, Error(error))
-      close_session(state)
-      actor.stop()
+      send(starter, Error(error))
+      stop_session(state)
+      stop()
     }
-    None -> actor.continue(state)
+    None -> continue(state)
   }
 }
 
 /// The end of the session is a loss: the next session listens again. Any
 /// other monitor is a subscriber's.
-fn monitored_process_ended(
-  state: RegistryState,
-  monitor: Monitor,
-) -> RegistryState {
+fn handle_process_end(state: RegistryState, monitor: Monitor) -> RegistryState {
   case option.map(state.session, monitor_of) == Some(monitor) {
     True -> lost(RegistryState(..state, session: None, up: False))
     False -> remove_subscriber(state, monitor)
@@ -394,68 +392,61 @@ fn deliver(
   state: RegistryState,
   notification: Notification(String),
 ) -> RegistryState {
-  entries_on(state, notification.channel)
+  find_entries(state, notification.channel)
   |> fold(state, tell(NotificationArrived(notification)))
 }
 
 /// A step of a fold over subscriptions: sends the message through the
-/// sink of one subscription. A sink whose map crashed is dropped: its
+/// sink of one subscription. A sink whose delivery failed is dropped: its
 /// subscription ends, the same as when the subscriber's process stops.
 fn tell(
   message: ListenerMessage,
 ) -> fn(RegistryState, #(Monitor, Subscriber)) -> RegistryState {
-  fn(state: RegistryState, entry: #(Monitor, Subscriber)) {
-    let #(monitor, subscriber) = entry
-    sink.deliver(subscriber.sink, message)
-    |> keep_subscriber(state, monitor, _)
-  }
+  fn(state, entry) { notify_subscriber(state, entry, message) }
 }
 
-fn keep_subscriber(
+fn store_subscriber(
   state: RegistryState,
   monitor: Monitor,
   delivery: Delivery,
 ) -> RegistryState {
   case delivery {
     Delivered -> state
-    MapFailed -> remove_subscriber(state, monitor)
+    DeliveryFailed -> remove_subscriber(state, monitor)
   }
 }
 
 /// Only the subscribers that listen get `NotListening`: one that came
 /// while the connection was not up got it already.
 fn lost(state: RegistryState) -> RegistryState {
-  let listening = dict.to_list(state.subscriptions) |> filter(entry_listens)
+  let listening = to_list(state.subscriptions) |> filter(is_entry_listening)
   RegistryState(
     ..state,
-    subscriptions: dict.map_values(state.subscriptions, not_listening),
+    subscriptions: map_values(state.subscriptions, set_inactive),
   )
   |> fold(listening, _, tell(NotListening))
 }
 
-fn entry_listens(entry: #(Monitor, Subscriber)) -> Bool {
+fn is_entry_listening(entry: #(Monitor, Subscriber)) -> Bool {
   is_listening(entry.1)
 }
 
-fn not_listening(_monitor: Monitor, subscriber: Subscriber) -> Subscriber {
+fn set_inactive(_monitor: Monitor, subscriber: Subscriber) -> Subscriber {
   Subscriber(..subscriber, listening: False)
 }
 
-fn listen_on_session(state: RegistryState, channel: String) -> RegistryState {
+fn run_listen(state: RegistryState, channel: String) -> RegistryState {
   let listened = listen(state, channel)
   let listening = listened == ListenWorked
-  let entries = entries_on(state, channel)
+  let entries = find_entries(state, channel)
   let state =
     RegistryState(
       ..state,
-      subscriptions: dict.map_values(
-        state.subscriptions,
-        fn(_monitor, subscriber) {
-          listening_after(subscriber, channel, listening)
-        },
-      ),
+      subscriptions: map_values(state.subscriptions, fn(_monitor, subscriber) {
+        set_listening_after(subscriber, channel, listening)
+      }),
     )
-  case listen_message(channel, listened) {
+  case create_listener_message(channel, listened) {
     Some(message) -> fold(entries, state, tell(message))
     None -> state
   }
@@ -463,7 +454,7 @@ fn listen_on_session(state: RegistryState, channel: String) -> RegistryState {
 
 /// A `LISTEN` that meets a loss tells nothing: the subscribers got
 /// `NotListening` already, and the next reconnect listens again.
-fn listen_message(
+fn create_listener_message(
   channel: String,
   listened: Listened,
 ) -> Option(ListenerMessage) {
@@ -475,7 +466,7 @@ fn listen_message(
 }
 
 /// The subscribers of `channel` listen when its `LISTEN` worked.
-fn listening_after(
+fn set_listening_after(
   subscriber: Subscriber,
   channel: String,
   listening: Bool,
@@ -491,33 +482,59 @@ fn is_listening(subscriber: Subscriber) -> Bool {
 }
 
 fn channels(state: RegistryState) -> List(String) {
-  dict.values(state.subscriptions) |> list.map(channel_of) |> unique
+  values(state.subscriptions) |> list.map(get_channel) |> unique
 }
 
-fn channel_of(subscriber: Subscriber) -> String {
+fn get_channel(subscriber: Subscriber) -> String {
   subscriber.channel
 }
 
 fn has_subscribers(state: RegistryState, channel: String) -> Bool {
-  subscribers_on(state, channel) != []
+  find_subscribers(state, channel) != []
 }
 
 /// Each subscription of `channel`, with the monitor that names it.
-fn entries_on(
+fn find_entries(
   state: RegistryState,
   channel: String,
 ) -> List(#(Monitor, Subscriber)) {
-  dict.to_list(state.subscriptions) |> filter(entry_on_channel(_, channel))
+  to_list(state.subscriptions) |> filter(find_channel_entry(_, channel))
 }
 
-fn entry_on_channel(entry: #(Monitor, Subscriber), channel: String) -> Bool {
-  on_channel(entry.1, channel)
+fn find_channel_entry(entry: #(Monitor, Subscriber), channel: String) -> Bool {
+  is_on_channel(entry.1, channel)
 }
 
-fn subscribers_on(state: RegistryState, channel: String) -> List(Subscriber) {
-  dict.values(state.subscriptions) |> filter(on_channel(_, channel))
+fn find_subscribers(state: RegistryState, channel: String) -> List(Subscriber) {
+  values(state.subscriptions) |> filter(is_on_channel(_, channel))
 }
 
-fn on_channel(subscriber: Subscriber, channel: String) -> Bool {
+fn is_on_channel(subscriber: Subscriber, channel: String) -> Bool {
   subscriber.channel == channel
+}
+
+fn notify_subscriber(
+  state: RegistryState,
+  entry: #(Monitor, Subscriber),
+  message,
+) {
+  let #(monitor, subscriber) = entry
+  sink.deliver(subscriber.sink, message)
+  |> store_subscriber(state, monitor, _)
+}
+
+fn handle_unsubscribe(
+  state: RegistryState,
+  subscription: Subscription,
+  reply_to: ReplyTo(Nil),
+) {
+  let state = remove_subscriber(state, subscription.monitor)
+  reply(reply_to, Nil)
+  continue(state)
+}
+
+fn stop_registry(state: RegistryState, reply_to: ReplyTo(Nil)) {
+  stop_session(state)
+  reply(reply_to, Nil)
+  stop()
 }

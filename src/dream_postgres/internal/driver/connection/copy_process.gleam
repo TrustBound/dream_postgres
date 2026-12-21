@@ -6,9 +6,9 @@ import dream_postgres/internal/driver/connection/copy_exchange.{
   CopyFaultNotStarted, CopyFaultRefused, CopySession, EndedCopy, PushedEnd,
   PushedRow, StartEnded,
 }
-import dream_postgres/internal/driver/connection/notices.{take_pending}
+import dream_postgres/internal/driver/connection/notices.{get_pending}
 import dream_postgres/internal/driver/connection/outcome.{Outcome}
-import dream_postgres/internal/driver/connection/reply.{type ReplyTo, reply}
+import dream_postgres/internal/driver/connection/reply.{reply}
 import dream_postgres/internal/driver/connection/request_failure.{
   type ChunkError, type RequestFailure, ChunkCopyNotRunning, ChunkFailed,
   ChunkRefused, DeadlinePassed,
@@ -21,12 +21,12 @@ import dream_postgres/internal/driver/query/step.{
   type CopyResult, type Failure, CopyCompleted, CopyNotSupported, NoCopyStarted,
   ServerError,
 } as query_step
-import gleam/erlang/process
-import gleam/list
+import gleam/erlang/process.{demonitor_process}
+import gleam/list.{each}
 import gleam/option.{type Option, None, Some}
 import gleam/result.{map_error}
 
-pub fn running_copy(
+pub fn get_running_copy(
   state: State(text),
   copy_state: CopyState(text),
   session: CopySession(text),
@@ -43,7 +43,7 @@ pub fn copy_row(
   row: BitArray,
 ) -> State(text) {
   reply(session.pushes, PushedRow(row))
-  running_copy(state, copy_state, CopySession(..session, row_pushed: True))
+  get_running_copy(state, copy_state, CopySession(..session, row_pushed: True))
 }
 
 /// The row count of the COPY, or why there is none. A statement that ran
@@ -55,11 +55,7 @@ pub fn copy_result(
 ) -> #(State(text), Result(Int, CopyFault(text))) {
   case outcome.result {
     Ok(CopyCompleted(count:)) -> #(state, Ok(count))
-    Ok(NoCopyStarted(result:)) -> {
-      let #(state, completed) =
-        take_pending(state, Outcome([], result, [], [], outcome.status))
-      #(state, Error(CopyFaultNotStarted(Some(completed))))
-    }
+    Ok(NoCopyStarted(result:)) -> handle_completed_copy(state, result, outcome)
     Error(CopyNotSupported(..)) -> #(state, Error(CopyFaultNotStarted(None)))
     Error(ServerError(report)) -> #(
       state,
@@ -68,7 +64,7 @@ pub fn copy_result(
   }
 }
 
-pub fn deadline_result(
+pub fn create_deadline_result(
   state: State(text),
   ended: Result(Int, CopyFault(text)),
 ) -> Result(Int, CopyFault(text)) {
@@ -81,24 +77,25 @@ pub fn deadline_result(
 
 /// Gives the end of the COPY to its caller, and keeps the end while the
 /// caller did not finish its side yet.
-pub fn settle_copy(
+pub fn handle_copy(
   session: CopySession(text),
   ended: Result(Int, CopyFault(text)),
   warning_code: Option(String),
 ) -> Option(EndedCopy(text)) {
-  answer_session(session, ended, warning_code)
-  close_session(session, ended)
+  get_answer_session(session, ended, warning_code)
+  stop_session(session, ended)
 }
 
 /// Gives the end of the COPY to each chunk that waits for it, and to the
 /// caller: to its start, when it still waits for the start, else as a
 /// push.
-pub fn answer_session(
+pub fn get_answer_session(
   session: CopySession(text),
   ended: Result(Int, CopyFault(text)),
   warning_code: Option(String),
 ) -> Nil {
-  list.each(session.waiting_chunks, reply(_, chunk_answer(ended)))
+  let answer = create_chunk_answer(get_copy_failure(ended))
+  each(session.waiting_chunks, reply(_, answer))
   case session.start {
     Some(start) ->
       reply(start, result.replace(ended, Nil) |> map_error(StartEnded))
@@ -106,39 +103,17 @@ pub fn answer_session(
   }
 }
 
-/// A caller that got the end with its start, or that finished its side
-/// already, needs the COPY no more, and the process watches it no more.
-/// Else the end waits until the caller finishes its side.
-fn close_session(
-  session: CopySession(text),
-  ended: Result(Int, CopyFault(text)),
-) -> Option(EndedCopy(text)) {
-  case session.start, session.finished {
-    None, False -> Some(EndedCopy(session.id, session.monitor, ended))
-    Some(_start), _ | None, True -> {
-      process.demonitor_process(session.monitor)
-      None
-    }
-  }
-}
-
-/// A chunk that met the end of its COPY: the failure or the refusal that
-/// ended it. A COPY that ended with no failure takes no more data.
-pub fn chunk_answer(
-  ended: Result(Int, CopyFault(text)),
+/// Both waiting and late chunks must see the failure of their own
+/// stream. No matching failure means the stream accepts no more data.
+pub fn create_chunk_answer(
+  failure: Option(CopyFault(text)),
 ) -> Result(Nil, ChunkError(text)) {
-  case ended {
-    Error(CopyFaultFailed(failure)) -> Error(ChunkFailed(failure))
-    Error(CopyFaultRefused(report, status)) ->
+  case failure {
+    Some(CopyFaultFailed(cause)) -> Error(ChunkFailed(cause))
+    Some(CopyFaultRefused(report, status)) ->
       Error(ChunkRefused(report, status))
-    Ok(_count) | Error(CopyFaultNotStarted(..)) -> Error(ChunkCopyNotRunning)
+    Some(CopyFaultNotStarted(..)) | None -> Error(ChunkCopyNotRunning)
   }
-}
-
-/// A chunk for a COPY that does not run, and that did not end with a
-/// failure that the process keeps: it gets `ChunkCopyNotRunning`.
-pub fn refuse_chunk(reply_to: ReplyTo(Result(Nil, ChunkError(text)))) -> Nil {
-  reply(reply_to, Error(ChunkCopyNotRunning))
 }
 
 /// The process pushed a row that the caller did not take yet, so it reads
@@ -152,13 +127,48 @@ pub fn paused(state: State(text)) -> Bool {
 
 /// A COPY that runs when the connection is lost ends with the loss. One
 /// that ended before keeps its own result.
-pub fn lost_copy(
+pub fn handle_copy_loss(
   state: State(text),
   failure: RequestFailure(text),
 ) -> Option(EndedCopy(text)) {
   case state.running {
     Some(RunningCopy(session:, ..)) ->
-      close_session(session, Error(CopyFaultFailed(failure)))
+      stop_session(session, Error(CopyFaultFailed(failure)))
     _ -> state.copy
+  }
+}
+
+/// A caller that got the end with its start, or that finished its side
+/// already, needs the COPY no more, and the process watches it no more.
+/// Else the end waits until the caller finishes its side.
+fn stop_session(
+  session: CopySession(text),
+  ended: Result(Int, CopyFault(text)),
+) -> Option(EndedCopy(text)) {
+  case session.start, session.finished {
+    None, False -> Some(EndedCopy(session.id, session.monitor, ended))
+    Some(_start), _ | None, True -> {
+      demonitor_process(session.monitor)
+      None
+    }
+  }
+}
+
+fn handle_completed_copy(
+  state: State(text),
+  result,
+  outcome: query_step.Outcome(CopyResult, Failure(text), text),
+) {
+  let #(state, completed) =
+    get_pending(state, Outcome([], result, [], [], outcome.status))
+  #(state, Error(CopyFaultNotStarted(Some(completed))))
+}
+
+fn get_copy_failure(
+  ended: Result(Int, CopyFault(text)),
+) -> Option(CopyFault(text)) {
+  case ended {
+    Error(fault) -> Some(fault)
+    Ok(_) -> None
   }
 }

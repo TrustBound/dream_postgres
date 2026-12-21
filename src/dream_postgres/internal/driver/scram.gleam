@@ -16,14 +16,86 @@
 //// This module is internal to Dream Postgres.
 
 import dream_postgres/internal/driver/crypto.{
-  Sha256, equal_in_constant_time, exclusive_or, hash, hmac, pbkdf2_hmac,
+  Sha256, apply_exclusive_or, create_pbkdf2_hmac, hash, hmac,
+  is_equal_in_constant_time,
 }
-import dream_postgres/internal/driver/saslprep.{saslprep}
+import dream_postgres/internal/driver/saslprep.{
+  EmptyAfterMapping, InvalidBidirectionalText, ProhibitedCodePoint, saslprep,
+}
 import gleam/bit_array.{base64_decode, base64_encode, byte_size, to_string}
 import gleam/bool.{guard}
 import gleam/int.{parse}
-import gleam/result.{replace_error, try}
+import gleam/result.{map, replace_error, try}
 import gleam/string.{replace, split, starts_with}
+
+/// The channel binding of an exchange: the gs2-header of RFC 5802 section
+/// 7.
+pub type ChannelBinding {
+  /// `n`: the client does not use channel binding, because it has no TLS
+  /// or the caller turned channel binding off.
+  ClientWithoutChannelBinding
+  /// `y`: the client can bind to the channel, but the server did not offer
+  /// a mechanism that does.
+  ServerWithoutChannelBinding
+  /// `p=tls-server-end-point`: the exchange binds to the TLS connection,
+  /// with the hash of the server's certificate (RFC 5929 section 4.1).
+  ServerEndPoint(certificate_hash: BitArray)
+}
+
+/// Why `client_final` refuses the server-first-message.
+pub type ServerFirstError {
+  /// The server nonce has `length` bytes, more than
+  /// `longest_server_nonce`, so the client-final-message would not fit in
+  /// `longest_sasl_message`.
+  ServerNonceTooLong(length: Int)
+  /// The server-first-message does not have the form
+  /// `r=<nonce>,s=<salt>,i=<iteration count>`, with optional extensions
+  /// after it (RFC 5802 section 7).
+  InvalidServerFirstMessage(message: BitArray)
+  /// The server-first-message starts with the reserved attribute `m=`. RFC
+  /// 5802 section 5.1 says that a client must then fail the exchange.
+  MandatoryExtension(attribute: String)
+  /// The server's nonce does not start with the client's nonce, or adds
+  /// nothing to it.
+  ServerNonceMismatch(server_nonce: String)
+  /// The salt is not base64.
+  InvalidSalt(salt: String)
+  /// The iteration count is not a whole number of 1 or more.
+  InvalidIterationCount(iteration_count: String)
+}
+
+/// Why `verify_server_final` refuses the server-final-message.
+pub type ServerFinalError {
+  /// The server-final-message is not `v=<signature>` or `e=<error>`, with
+  /// optional extensions after it.
+  InvalidServerFinalMessage(message: BitArray)
+  /// The server ended the exchange with an error (`e=`), for example
+  /// `invalid-proof`.
+  ServerReportedError(error: String)
+  /// The server's signature is not the one that the password's key gives,
+  /// so the server does not know the key.
+  ServerSignatureMismatch
+}
+
+/// The client-first-message, and what the next step needs from it.
+pub opaque type ClientFirst {
+  ClientFirst(
+    gs2_header: String,
+    bare_message: String,
+    client_nonce: String,
+    channel_binding: ChannelBinding,
+  )
+}
+
+/// The client-final-message, and the server signature that it expects.
+pub opaque type ClientFinal {
+  ClientFinal(message: String, server_signature: BitArray)
+}
+
+/// The values of a server-first-message.
+type ServerChallenge {
+  ServerChallenge(nonce: String, salt: BitArray, iteration_count: Int)
+}
 
 /// The length in bytes of a SHA-256 key and of each SCRAM-SHA-256 proof.
 const key_length = 32
@@ -101,10 +173,10 @@ pub fn longest_server_nonce() -> Int {
   longest_sasl_message
   - length_field_bytes
   - string.byte_size(channel_binding_attribute)
-  - base64_length(channel_binding_input)
+  - get_base64_length(channel_binding_input)
   - string.byte_size(nonce_attribute)
   - string.byte_size(proof_attribute)
-  - base64_length(key_length)
+  - get_base64_length(key_length)
 }
 
 /// The number of characters of the padded base64 of `bytes` bytes: 4 for
@@ -117,22 +189,8 @@ pub fn longest_server_nonce() -> Int {
 /// ## Returns
 ///
 /// The number of base64 characters.
-pub fn base64_length(bytes: Int) -> Int {
+pub fn get_base64_length(bytes: Int) -> Int {
   { bytes + 2 } / 3 * 4
-}
-
-/// The most bytes whose padded base64 has `characters` characters or
-/// fewer: 3 bytes for each 4 characters.
-///
-/// ## Parameters
-///
-/// - `characters`: the number of base64 characters, 0 or more
-///
-/// ## Returns
-///
-/// The number of bytes.
-pub fn longest_base64_input(characters: Int) -> Int {
-  characters / 4 * 3
 }
 
 /// The client-first-message-bare before the nonce: `n=`, the user name as
@@ -146,77 +204,8 @@ pub fn longest_base64_input(characters: Int) -> Int {
 ///
 /// The start of the client-first-message-bare, for example `n=,r=` for
 /// the empty user name.
-pub fn bare_message_before_nonce(user_name: String) -> String {
-  "n=" <> sasl_name(user_name) <> ",r="
-}
-
-/// The channel binding of an exchange: the gs2-header of RFC 5802 section
-/// 7.
-pub type ChannelBinding {
-  /// `n`: the client does not use channel binding, because it has no TLS
-  /// or the caller turned channel binding off.
-  ClientWithoutChannelBinding
-  /// `y`: the client can bind to the channel, but the server did not offer
-  /// a mechanism that does.
-  ServerWithoutChannelBinding
-  /// `p=tls-server-end-point`: the exchange binds to the TLS connection,
-  /// with the hash of the server's certificate (RFC 5929 section 4.1).
-  ServerEndPoint(certificate_hash: BitArray)
-}
-
-/// Why `client_final` refuses the server-first-message.
-pub type ServerFirstError {
-  /// The server nonce has `length` bytes, more than
-  /// `longest_server_nonce`, so the client-final-message would not fit in
-  /// `longest_sasl_message`.
-  ServerNonceTooLong(length: Int)
-  /// The server-first-message does not have the form
-  /// `r=<nonce>,s=<salt>,i=<iteration count>`, with optional extensions
-  /// after it (RFC 5802 section 7).
-  InvalidServerFirstMessage(message: BitArray)
-  /// The server-first-message starts with the reserved attribute `m=`. RFC
-  /// 5802 section 5.1 says that a client must then fail the exchange.
-  MandatoryExtension(attribute: String)
-  /// The server's nonce does not start with the client's nonce, or adds
-  /// nothing to it.
-  ServerNonceMismatch(server_nonce: String)
-  /// The salt is not base64.
-  InvalidSalt(salt: String)
-  /// The iteration count is not a whole number of 1 or more.
-  InvalidIterationCount(iteration_count: String)
-}
-
-/// Why `verify_server_final` refuses the server-final-message.
-pub type ServerFinalError {
-  /// The server-final-message is not `v=<signature>` or `e=<error>`, with
-  /// optional extensions after it.
-  InvalidServerFinalMessage(message: BitArray)
-  /// The server ended the exchange with an error (`e=`), for example
-  /// `invalid-proof`.
-  ServerReportedError(error: String)
-  /// The server's signature is not the one that the password's key gives,
-  /// so the server does not know the key.
-  ServerSignatureMismatch
-}
-
-/// The client-first-message, and what the next step needs from it.
-pub opaque type ClientFirst {
-  ClientFirst(
-    gs2_header: String,
-    bare_message: String,
-    client_nonce: String,
-    channel_binding: ChannelBinding,
-  )
-}
-
-/// The client-final-message, and the server signature that it expects.
-pub opaque type ClientFinal {
-  ClientFinal(message: String, server_signature: BitArray)
-}
-
-/// The values of a server-first-message.
-type ServerChallenge {
-  ServerChallenge(nonce: String, salt: BitArray, iteration_count: Int)
+pub fn get_bare_message_before_nonce(user_name: String) -> String {
+  "n=" <> format_sasl_name(user_name) <> ",r="
 }
 
 /// Starts an exchange.
@@ -227,7 +216,7 @@ type ServerChallenge {
 ///   uses the user of the StartupMessage, so libpq sends the empty name.
 /// - `client_nonce`: random bytes from `crypto:strong_rand_bytes/1`, 18 or
 ///   more, new for each exchange. The message holds them as base64.
-///   `login.client_nonce` keeps them to `login.longest_client_nonce()`.
+///   A public session always supplies 18 random bytes.
 /// - `channel_binding`: the channel binding of the exchange
 ///
 /// ## Returns
@@ -240,8 +229,8 @@ pub fn client_first(
 ) -> ClientFirst {
   let nonce = base64_encode(client_nonce, True)
   ClientFirst(
-    gs2_header: gs2_header(channel_binding),
-    bare_message: bare_message_before_nonce(user_name) <> nonce,
+    gs2_header: get_gs2_header(channel_binding),
+    bare_message: get_bare_message_before_nonce(user_name) <> nonce,
     client_nonce: nonce,
     channel_binding:,
   )
@@ -256,7 +245,7 @@ pub fn client_first(
 /// ## Returns
 ///
 /// The gs2-header and the client-first-message-bare.
-pub fn client_first_message(first: ClientFirst) -> BitArray {
+pub fn format_client_first_message(first: ClientFirst) -> BitArray {
   <<first.gs2_header:utf8, first.bare_message:utf8>>
 }
 
@@ -281,7 +270,7 @@ pub fn client_first_message(first: ClientFirst) -> BitArray {
 ///   to expect
 /// - `Error(ServerFirstError)`: the server nonce is longer than
 ///   `longest_server_nonce`, or the message is not valid
-pub fn client_final(
+pub fn get_client_final(
   first: ClientFirst,
   password: String,
   server_first_message: BitArray,
@@ -290,10 +279,10 @@ pub fn client_final(
     to_string(server_first_message)
     |> replace_error(InvalidServerFirstMessage(server_first_message)),
   )
-  use challenge <- try(read_server_first(text, server_first_message))
-  use _ <- try(check_nonce_length(challenge.nonce))
-  use _ <- try(check_nonce(challenge.nonce, first.client_nonce))
-  let binding = base64_encode(channel_binding_input(first), True)
+  use challenge <- try(parse_server_first(text, server_first_message))
+  use _ <- try(validate_nonce_length(challenge.nonce))
+  use _ <- try(validate_nonce(challenge.nonce, first.client_nonce))
+  let binding = base64_encode(get_channel_binding_input(first), True)
   let without_proof =
     channel_binding_attribute <> binding <> nonce_attribute <> challenge.nonce
   let authentication_message = <<
@@ -303,7 +292,12 @@ pub fn client_final(
     ",",
     without_proof:utf8,
   >>
-  Ok(final_message(password, challenge, without_proof, authentication_message))
+  Ok(format_final_message(
+    password,
+    challenge,
+    without_proof,
+    authentication_message,
+  ))
 }
 
 /// Gives the bytes of the client-final-message, for a SASLResponse.
@@ -315,7 +309,7 @@ pub fn client_final(
 /// ## Returns
 ///
 /// The client-final-message, with the proof.
-pub fn client_final_message(final: ClientFinal) -> BitArray {
+pub fn format_client_final_message(final: ClientFinal) -> BitArray {
   <<final.message:utf8>>
 }
 
@@ -332,20 +326,15 @@ pub fn client_final_message(final: ClientFinal) -> BitArray {
 ///   password's key
 /// - `Error(ServerFinalError)`: the server sent an error, a signature that is
 ///   wrong, or a message that is not valid
-pub fn verify_server_final(
+pub fn validate_server_final(
   final: ClientFinal,
   server_final_message: BitArray,
 ) -> Result(Nil, ServerFinalError) {
-  let attributes = to_string(server_final_message) |> result.map(split(_, ","))
-  case attributes {
-    Ok(["v=" <> signature, ..]) ->
-      check_signature(final, signature, server_final_message)
-    Ok(["e=" <> error, ..]) -> Error(ServerReportedError(error))
-    _ -> Error(InvalidServerFinalMessage(server_final_message))
-  }
+  let attributes = to_string(server_final_message) |> map(split(_, ","))
+  validate_server_attributes(attributes, final, server_final_message)
 }
 
-fn gs2_header(channel_binding: ChannelBinding) -> String {
+fn get_gs2_header(channel_binding: ChannelBinding) -> String {
   case channel_binding {
     ClientWithoutChannelBinding -> "n,,"
     ServerWithoutChannelBinding -> "y,,"
@@ -355,7 +344,7 @@ fn gs2_header(channel_binding: ChannelBinding) -> String {
 
 /// The input of the `c=` attribute: the gs2-header, then the channel
 /// binding data when the exchange binds to the channel.
-fn channel_binding_input(first: ClientFirst) -> BitArray {
+fn get_channel_binding_input(first: ClientFirst) -> BitArray {
   case first.channel_binding {
     ServerEndPoint(certificate_hash:) -> <<
       first.gs2_header:utf8,
@@ -369,42 +358,44 @@ fn channel_binding_input(first: ClientFirst) -> BitArray {
 
 /// A saslname of RFC 5802 section 7: `=` becomes `=3D` and `,` becomes
 /// `=2C`.
-fn sasl_name(user_name: String) -> String {
+fn format_sasl_name(user_name: String) -> String {
   user_name
   |> replace("=", "=3D")
   |> replace(",", "=2C")
 }
 
-fn read_server_first(
+fn parse_server_first(
   text: String,
   message: BitArray,
 ) -> Result(ServerChallenge, ServerFirstError) {
   case split(text, ",") {
     ["m=" <> _, ..] -> Error(MandatoryExtension(text))
     ["r=" <> nonce, "s=" <> salt, "i=" <> iteration_count, ..] ->
-      server_challenge(nonce, salt, iteration_count)
+      get_server_challenge(nonce, salt, iteration_count)
     _ -> Error(InvalidServerFirstMessage(message))
   }
 }
 
-fn server_challenge(
+fn get_server_challenge(
   nonce: String,
   salt: String,
   iteration_count: String,
 ) -> Result(ServerChallenge, ServerFirstError) {
   use salt_bytes <- try(base64_decode(salt) |> replace_error(InvalidSalt(salt)))
-  use count <- try(read_iteration_count(iteration_count))
+  use count <- try(parse_iteration_count(iteration_count))
   Ok(ServerChallenge(nonce:, salt: salt_bytes, iteration_count: count))
 }
 
-fn read_iteration_count(text: String) -> Result(Int, ServerFirstError) {
+fn parse_iteration_count(text: String) -> Result(Int, ServerFirstError) {
   case parse(text) {
     Ok(count) if count >= 1 -> Ok(count)
-    _ -> Error(InvalidIterationCount(text))
+    Ok(_) | Error(Nil) -> Error(InvalidIterationCount(text))
   }
 }
 
-fn check_nonce_length(server_nonce: String) -> Result(Nil, ServerFirstError) {
+fn validate_nonce_length(
+  server_nonce: String,
+) -> Result(Nil, ServerFirstError) {
   let length = string.byte_size(server_nonce)
   use <- guard(length > longest_server_nonce(), {
     Error(ServerNonceTooLong(length))
@@ -412,7 +403,7 @@ fn check_nonce_length(server_nonce: String) -> Result(Nil, ServerFirstError) {
   Ok(Nil)
 }
 
-fn check_nonce(
+fn validate_nonce(
   server_nonce: String,
   client_nonce: String,
 ) -> Result(Nil, ServerFirstError) {
@@ -424,16 +415,16 @@ fn check_nonce(
 }
 
 /// The keys of RFC 5802 section 3, the proof, and the server signature.
-fn final_message(
+fn format_final_message(
   password: String,
   challenge: ServerChallenge,
   without_proof: String,
   authentication_message: BitArray,
 ) -> ClientFinal {
   let salted_password =
-    pbkdf2_hmac(
+    create_pbkdf2_hmac(
       Sha256,
-      scram_password(password),
+      get_scram_password(password),
       challenge.salt,
       challenge.iteration_count,
       key_length,
@@ -441,7 +432,7 @@ fn final_message(
   let client_key = hmac(Sha256, salted_password, <<"Client Key">>)
   let stored_key = hash(Sha256, client_key)
   let client_signature = hmac(Sha256, stored_key, authentication_message)
-  let proof = exclusive_or(client_key, client_signature)
+  let proof = apply_exclusive_or(client_key, client_signature)
   let server_key = hmac(Sha256, salted_password, <<"Server Key">>)
   ClientFinal(
     message: without_proof <> proof_attribute <> base64_encode(proof, True),
@@ -452,14 +443,16 @@ fn final_message(
 /// The password that SCRAM hashes: the SASLprep form, or the password as
 /// given when SASLprep refuses it, as PostgreSQL does (see
 /// `client_final`). The refusal is not an error of the login.
-fn scram_password(password: String) -> String {
+fn get_scram_password(password: String) -> String {
   case saslprep(password) {
     Ok(prepared) -> prepared
-    Error(_refused) -> password
+    Error(EmptyAfterMapping)
+    | Error(ProhibitedCodePoint(..))
+    | Error(InvalidBidirectionalText) -> password
   }
 }
 
-fn check_signature(
+fn validate_signature(
   final: ClientFinal,
   signature: String,
   message: BitArray,
@@ -476,7 +469,20 @@ fn compare_signature(
 ) -> Result(Nil, ServerFinalError) {
   let same =
     byte_size(received) == byte_size(expected)
-    && equal_in_constant_time(received, expected)
+    && is_equal_in_constant_time(received, expected)
   use <- guard(!same, Error(ServerSignatureMismatch))
   Ok(Nil)
+}
+
+fn validate_server_attributes(
+  attributes: Result(List(String), Nil),
+  final: ClientFinal,
+  server_final_message: BitArray,
+) {
+  case attributes {
+    Ok(["v=" <> signature, ..]) ->
+      validate_signature(final, signature, server_final_message)
+    Ok(["e=" <> error, ..]) -> Error(ServerReportedError(error))
+    _ -> Error(InvalidServerFinalMessage(server_final_message))
+  }
 }

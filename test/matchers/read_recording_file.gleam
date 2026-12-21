@@ -6,8 +6,8 @@ import dream_test/types.{
 }
 import fixtures/recorded_scenarios.{type RecordedRuns}
 import gleam/option.{Some}
-import gleam/string
-import simplifile
+import gleam/string.{inspect}
+import simplifile.{read}
 
 /// Read the file of the recording `recording` of the first run, as text.
 /// The chain goes on with the text, or fails when the file cannot be
@@ -33,14 +33,14 @@ pub fn read_recording_file(
 }
 
 fn read_file(runs: RecordedRuns, recording: String) -> MatchResult(String) {
-  case simplifile.read(runs.directory <> "/first/" <> recording <> ".json") {
+  case read(runs.directory <> "/first/" <> recording <> ".json") {
     Ok(text) -> MatchOk(text)
     Error(reason) ->
       MatchFailed(AssertionFailure(
         operator: "read_recording_file",
         message: "",
         payload: Some(CustomMatcherFailure(
-          actual: string.inspect(reason),
+          actual: inspect(reason),
           description: "expected the file of " <> recording <> " to be read",
         )),
       ))

@@ -1,121 +1,104 @@
-//// Tests for the server-encoded session text of
-//// `dream_postgres/internal/driver/session_text`, and for the report of
-//// such a session made into texts.
+//// Public server-encoded statements, notices, spans and error reports.
 
-import dream_postgres/internal/driver/message.{
-  ServerReport, report_with_string_texts,
-}
-import dream_postgres/internal/driver/replacement_text.{text_with_replacements}
-import dream_postgres/internal/driver/session_text.{
-  client_encoding, read, read_report, server_encoded_text, span_sql, write,
-}
-import dream_test/matchers.{be_equal, or_fail_with, should}
+import dream_postgres/error.{ErrorSeverity, ServerError}
+import dream_postgres/sql_state.{SyntaxError}
+import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
+import fixtures/text_peer.{
+  read_column, read_notice_bytes, read_refusal, read_span, send_bytes,
+}
 import gleam/option.{None, Some}
+import matchers/extract_span_attribute.{extract_span_attribute}
 
-/// The tests of the server-encoded session text.
+/// Check fields that must stay bytes and fields rendered for users.
 pub fn tests() -> TestSuite {
   describe("server-encoded session text", [
     group("the session", [
       it("starts with the client_encoding SQL_ASCII", fn() {
         // Act
-        let encoding = client_encoding(server_encoded_text())
+        let actual = send_bytes(<<"SELECT 1">>)
 
         // Assert
-        encoding
+        actual
         |> should
-        |> be_equal("SQL_ASCII")
-        |> or_fail_with("Expected SQL_ASCII, so the server converts nothing")
+        |> be_ok
+        |> be_equal([])
+        |> or_fail_with("The peer requires SQL_ASCII")
       }),
       it("reads the bytes of a text as they are", fn() {
         // Act
-        let text = read(server_encoded_text(), <<0xC6, 0xFC>>)
+        let actual = read_column()
 
         // Assert
-        text
+        actual
         |> should
-        |> be_equal(Ok(<<0xC6, 0xFC>>))
-        |> or_fail_with("Expected the EUC_JP bytes of 日 as they are")
+        |> be_ok
+        |> be_equal(<<0xC6, 0xFC>>)
+        |> or_fail_with("Expected the EUC_JP bytes of the column")
       }),
       it("writes a text as its bytes", fn() {
         // Act
-        let bytes = write(server_encoded_text(), <<0xC6, 0xFC>>)
+        let actual = send_bytes(<<0xC6, 0xFC>>)
 
         // Assert
-        bytes
+        actual
         |> should
-        |> be_equal(<<0xC6, 0xFC>>)
-        |> or_fail_with("Expected the bytes of the text")
+        |> be_ok
+        |> be_equal([])
+        |> or_fail_with("The peer requires those exact SQL bytes")
       }),
       it("reads a report field with a cut character as it is", fn() {
         // Act
-        let text = read_report(server_encoded_text(), <<"x":utf8, 0xC6>>)
+        let actual = read_notice_bytes()
 
         // Assert
-        text
+        actual
         |> should
-        |> be_equal(<<"x":utf8, 0xC6>>)
-        |> or_fail_with("Expected the cut bytes, with no replacement")
+        |> be_ok
+        |> be_equal(<<"x", 0xC6>>)
+        |> or_fail_with("Expected the original bytes")
       }),
       it("records SQL that is UTF-8 in a span", fn() {
         // Act
-        let recorded = span_sql(server_encoded_text(), <<"SELECT 1":utf8>>)
+        let actual = read_span(<<"SELECT 1">>)
 
         // Assert
-        recorded
+        actual
         |> should
+        |> be_ok
+        |> extract_span_attribute(key: "db.query.text")
         |> be_equal(Some("SELECT 1"))
-        |> or_fail_with("Expected the SQL in the span")
+        |> or_fail_with("Expected SQL in the span")
       }),
       it("records no SQL that is not UTF-8 in a span", fn() {
         // Act
-        let recorded = span_sql(server_encoded_text(), <<"SELECT ":utf8, 0xC6>>)
+        let actual = read_span(<<"SELECT ", 0xC6>>)
 
         // Assert
-        recorded
+        actual
         |> should
+        |> be_ok
+        |> extract_span_attribute(key: "db.query.text")
         |> be_equal(None)
         |> or_fail_with("Expected no SQL in the span")
       }),
     ]),
     group("a report of the session as texts", [
       it("reads every text of the report, an unnamed field too", fn() {
-        // Arrange
-        let report =
-          ServerReport(
-            severity: "ERROR",
-            localized_severity: <<"ERROR":utf8>>,
-            code: "42601",
-            message: <<"syntax error at or near \"x":utf8, 0xC6, "\"":utf8>>,
-            detail: Some(<<"detail":utf8>>),
-            hint: None,
-            position: Some(8),
-            internal_position: None,
-            internal_query: None,
-            context: None,
-            schema: None,
-            table: None,
-            column: None,
-            data_type: None,
-            constraint: None,
-            file: Some(<<"scan.l":utf8>>),
-            line: Some(1244),
-            routine: Some(<<"scanner_yyerror":utf8>>),
-            other_fields: [#(90, <<"new":utf8>>)],
-          )
-
         // Act
-        let texts = report_with_string_texts(report, text_with_replacements)
+        let texts =
+          read_refusal(<<"syntax error at or near \"x":utf8, 0xC6, "\"">>)
 
         // Assert
         texts
         |> should
+        |> be_ok
         |> be_equal(
-          ServerReport(
-            severity: "ERROR",
+          ServerError(
+            severity: ErrorSeverity,
             localized_severity: "ERROR",
-            code: "42601",
+            sql_state: SyntaxError,
             message: "syntax error at or near \"x\u{FFFD}\"",
             detail: Some("detail"),
             hint: None,

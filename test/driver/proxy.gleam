@@ -4,6 +4,64 @@
 //// place of the server, stops listening, sends the client bytes as if
 //// the server sent them, or keeps the client's bytes from the server.
 
+/// Tracks the final application callback in a COPY test.
+pub type WriteWatch
+
+/// An observer of the next COPY through the proxy.
+pub type CopyWatch
+
+/// One request and response on an authenticated connection.
+pub type Exchange {
+  /// Parse, describe the statement and sync, possibly after closing a statement.
+  Prepare(BitArray)
+  /// Close after receiving the complete Parse, Describe and Sync batch.
+  ClosePrepare(named: Bool)
+  /// Bind a portal, execute and sync.
+  Execute(BitArray)
+  /// One simple query.
+  Simple(BitArray)
+  /// Send an error while a COPY is still in progress.
+  CopyReply(BitArray)
+  /// Check one message with no following Sync in the simple protocol.
+  CheckSingle(BitArray, BitArray)
+  /// Send ParseComplete and defer the rest of the response.
+  SplitPrepare(BitArray, BitArray)
+  /// Reject bytes sent before the peer authorizes the next stage.
+  QuietCopy(BitArray)
+  /// Receive the CancelRequest separately before the next COPY reply.
+  CopyCancel(BitArray, BitArray)
+  /// Reply with an error after the first data frame of a blocked write.
+  RejectWrite(WriteWatch, BitArray, BitArray)
+  /// Close an evicted statement before parsing a replacement.
+  Closing(BitArray)
+  /// A statement run through an unnamed portal.
+  Portal(BitArray)
+  /// Close only after receiving the complete unnamed portal request.
+  ClosePortal
+  /// Verify all bytes from the start of the batch through Query or Sync.
+  CheckFrames(expected: BitArray, reply: BitArray)
+  /// Observe the exact simple query of the pool health check.
+  CheckHealth(BitArray)
+  /// Interrupt the health check after receiving the expected SQL.
+  CloseHealth
+  /// Verify parameter formats, bytes and result formats in Bind.
+  Bind(BitArray, BitArray)
+  /// Check the exact process ID and secret sent on a fresh socket.
+  CancelKey(BitArray, BitArray)
+  /// Wait for the separate CancelRequest before returning an error.
+  Cancel(Int, BitArray)
+  /// Verify Parse, Bind, Execute and Sync and return the COPY TO rows.
+  Export(CopyWatch, BitArray)
+  /// Read COPY FROM data until CopyDone and a second Sync.
+  Import(CopyWatch, BitArray, BitArray)
+}
+
+/// A pending sequence of requests.
+pub type Script
+
+/// A pending observation of the next Bind message.
+pub type BindWatch
+
 /// A running proxy.
 pub type Proxy
 
@@ -64,3 +122,35 @@ pub fn client_end(watch: ClientEndWatch) -> BitArray
 /// also after `stop_reading`. A test stops each proxy that it starts.
 @external(erlang, "driver_proxy_ffi", "stop")
 pub fn stop_proxy(proxy: Proxy) -> Nil
+
+/// Observe the next Bind after authentication on a plain connection.
+@external(erlang, "driver_proxy_ffi", "watch_bind")
+pub fn watch_bind(proxy: Proxy) -> BindWatch
+
+/// Read the formats and parameters following the two names in Bind.
+@external(erlang, "driver_proxy_ffi", "read_bind")
+pub fn read_bind(watch: BindWatch) -> Result(BitArray, String)
+
+/// Answer the next requests locally after the real login and catalog warmup.
+@external(erlang, "driver_proxy_ffi", "script")
+pub fn start_script(proxy: Proxy, steps: List(Exchange)) -> Script
+
+/// Require that every request arrived as expected.
+@external(erlang, "driver_proxy_ffi", "finish_script")
+pub fn finish_script(script: Script) -> Result(Nil, String)
+
+/// Capture COPY SQL or data in the process that starts the script.
+@external(erlang, "driver_script_ffi", "watch")
+pub fn watch_copy() -> CopyWatch
+
+/// Wait for the proxy to report the SQL or CopyData.
+@external(erlang, "driver_script_ffi", "read_copy")
+pub fn read_copy(watch: CopyWatch) -> Result(BitArray, String)
+
+/// Start watching the caller of a multi-row COPY.
+@external(erlang, "driver_script_ffi", "watch_write")
+pub fn watch_write() -> WriteWatch
+
+/// Signal that the application has begun its final row.
+@external(erlang, "driver_script_ffi", "mark_last_row")
+pub fn mark_last_row(watch: WriteWatch) -> Nil

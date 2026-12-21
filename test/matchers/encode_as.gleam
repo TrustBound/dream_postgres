@@ -1,11 +1,10 @@
 //// A matcher that writes the value of the chain with a codec, as a value of
 //// a type of the test catalog (`fixtures/type_catalog`).
 
-import dream_postgres/codec.{type Codec, codec_to_hidden}
-import dream_postgres/internal/codec/codec_type
+import dream_postgres/codec.{type Codec}
 import dream_postgres/raw.{type Cell, type TypeDescription}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
-import fixtures/type_catalog
+import fixtures/codec_parameters.{write_cell}
 
 /// Write the value with `codec` as a value of the type `description`. The
 /// chain goes on with the result: the cell, or the reason that the codec
@@ -28,12 +27,6 @@ pub fn encode_as(
 ) -> MatchResult(Result(Cell, String)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(value) ->
-      MatchOk(codec_type.encode(
-        codec_to_hidden(codec),
-        value,
-        description,
-        type_catalog.lookup,
-      ))
+    MatchOk(value) -> MatchOk(write_cell(codec, value, description))
   }
 }

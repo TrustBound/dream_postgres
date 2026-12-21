@@ -1,7 +1,7 @@
 //// A matcher that gives the database error of a transfer error whose
 //// cause is `DatabaseFailed`.
 
-import dream_errors.{type Error, get_cause}
+import dream_errors.{type Error, get_cause, map_cause}
 import dream_postgres/error.{type PostgresError}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
@@ -10,7 +10,7 @@ import fixtures/transfer_error.{
   type TransferError, DatabaseFailed, NotEnough, RollbackFailed,
 }
 import gleam/option.{Some}
-import gleam/string
+import gleam/string.{inspect}
 
 /// Give the database error of a transfer error whose cause is
 /// `DatabaseFailed`: the same kind and message, with the `PostgresError`
@@ -43,13 +43,13 @@ fn database_error_of(
 ) -> MatchResult(Error(PostgresError)) {
   case get_cause(failure) {
     DatabaseFailed(database_error) ->
-      MatchOk(dream_errors.map_cause(failure, fn(_cause) { database_error }))
+      MatchOk(map_cause(failure, fn(_cause) { database_error }))
     NotEnough(..) | RollbackFailed(..) ->
       MatchFailed(AssertionFailure(
         operator: "be_database_failed",
         message: "",
         payload: Some(CustomMatcherFailure(
-          actual: string.inspect(failure),
+          actual: inspect(failure),
           description: "expected the cause DatabaseFailed",
         )),
       ))

@@ -12,10 +12,13 @@ import dream_postgres/internal/driver/message.{
 import dream_postgres/internal/driver/query/step.{
   type AsynchronousMessage, type StatementResult, Notice, ParameterChanged,
 } as query_step
-import dream_postgres/internal/driver/sink.{type Delivery, Delivered, MapFailed}
-import dream_postgres/internal/driver/trace
-import gleam/dict
-import gleam/list.{filter_map, fold, reverse}
+import dream_postgres/internal/driver/sink.{
+  type Delivery, Delivered, DeliveryFailed, deliver,
+}
+import dream_postgres/internal/driver/trace.{get_later_warning_code}
+import gleam/dict.{insert}
+import gleam/erlang/process.{send}
+import gleam/list.{filter_map, fold, map, reverse}
 import gleam/option.{None, Some}
 
 /// Sends a notice to the notices subscriber, if any, and keeps it for the
@@ -24,57 +27,32 @@ import gleam/option.{None, Some}
 /// notification goes at once to the notifications subscriber when there
 /// is one, in the order the server sent it, and is kept for the next
 /// outcome otherwise.
-pub fn keep_asynchronous(
+pub fn add_asynchronous_messages(
   state: State(text),
   message: AsynchronousMessage(text),
 ) -> State(text) {
   case message, state.config.notifications {
     query_step.Notification(process_id:, channel:, payload:), Some(subscriber)
     ->
-      sink.deliver(subscriber, Notification(process_id:, channel:, payload:))
-      |> keep_notifications(state, _)
-    Notice(report:), _subscriber -> {
-      let state = send_notice(state, report)
-      State(
-        ..state,
-        pending: [message, ..state.pending],
-        warning_code: trace.later_warning_code(state.warning_code, report.code),
+      send_notification(
+        state,
+        subscriber,
+        Notification(process_id:, channel:, payload:),
       )
-    }
+    Notice(report:), _subscriber -> handle_notice(state, report, message)
     query_step.Notification(..), None | ParameterChanged(..), _subscriber ->
       State(..state, pending: [message, ..state.pending])
   }
 }
 
 /// Sends a notice through the notices sink, if the process has one.
-pub fn send_notice(
+pub fn run_notice_delivery(
   state: State(text),
   report: ServerReport(text),
 ) -> State(text) {
   case state.config.notices {
-    Some(notices) -> sink.deliver(notices, report) |> keep_notices(state, _)
+    Some(notices) -> deliver(notices, report) |> add_notices(state, _)
     None -> state
-  }
-}
-
-/// A notices sink whose map crashed is dropped.
-fn keep_notices(state: State(text), delivery: Delivery) -> State(text) {
-  case delivery {
-    Delivered -> state
-    MapFailed ->
-      State(..state, config: ConnectionConfig(..state.config, notices: None))
-  }
-}
-
-/// A notifications sink whose map crashed is dropped.
-fn keep_notifications(state: State(text), delivery: Delivery) -> State(text) {
-  case delivery {
-    Delivered -> state
-    MapFailed ->
-      State(
-        ..state,
-        config: ConnectionConfig(..state.config, notifications: None),
-      )
   }
 }
 
@@ -88,16 +66,16 @@ pub fn is_notification(message: AsynchronousMessage(text)) -> Bool {
 /// One outcome for each statement. The last one carries the pending
 /// notices and notifications. With no statement, they stay pending for
 /// the next outcome.
-pub fn outcomes_of(
+pub fn get_outcomes(
   state: State(text),
   statements: List(StatementResult(text)),
   status: TransactionStatus,
 ) -> #(State(text), List(Outcome(text))) {
-  let outcomes = list.map(statements, plain_outcome(_, status))
+  let outcomes = map(statements, plain_outcome(_, status))
   case reverse(outcomes) {
     [] -> #(state, [])
     [last, ..earlier] -> {
-      let #(state, last) = take_pending(state, last)
+      let #(state, last) = get_pending(state, last)
       #(state, reverse([last, ..earlier]))
     }
   }
@@ -105,11 +83,11 @@ pub fn outcomes_of(
 
 /// Gives the outcome the pending notices and notifications, which are
 /// then no longer pending.
-pub fn take_pending(
+pub fn get_pending(
   state: State(text),
   outcome: Outcome(text),
 ) -> #(State(text), Outcome(text)) {
-  #(State(..state, pending: []), with_pending(outcome, state.pending))
+  #(State(..state, pending: []), add_pending(outcome, state.pending))
 }
 
 pub fn plain_outcome(
@@ -125,19 +103,42 @@ pub fn plain_outcome(
   )
 }
 
-fn with_pending(
+/// Keeps the parameter changes, and adds the notices and notifications to
+/// the pending ones.
+pub fn handle_step(
+  state: State(text),
+  messages: List(AsynchronousMessage(text)),
+) -> State(text) {
+  fold(messages, state, handle_message)
+}
+
+fn send_notification(state, subscriber, notification) {
+  send(subscriber, notification)
+  state
+}
+
+/// A notices sink whose delivery failed is dropped.
+fn add_notices(state: State(text), delivery: Delivery) -> State(text) {
+  case delivery {
+    Delivered -> state
+    DeliveryFailed ->
+      State(..state, config: ConnectionConfig(..state.config, notices: None))
+  }
+}
+
+fn add_pending(
   outcome: Outcome(text),
   pending: List(AsynchronousMessage(text)),
 ) -> Outcome(text) {
   let messages = reverse(pending)
   Outcome(
     ..outcome,
-    notices: filter_map(messages, notice_of),
-    notifications: filter_map(messages, notification_of),
+    notices: filter_map(messages, get_notice_of),
+    notifications: filter_map(messages, get_notification_of),
   )
 }
 
-fn notice_of(
+fn get_notice_of(
   message: AsynchronousMessage(text),
 ) -> Result(ServerReport(text), Nil) {
   case message {
@@ -146,7 +147,7 @@ fn notice_of(
   }
 }
 
-fn notification_of(
+fn get_notification_of(
   message: AsynchronousMessage(text),
 ) -> Result(Notification(text), Nil) {
   case message {
@@ -156,22 +157,26 @@ fn notification_of(
   }
 }
 
-/// Keeps the parameter changes, and adds the notices and notifications to
-/// the pending ones.
-pub fn after_step(
-  state: State(text),
-  messages: List(AsynchronousMessage(text)),
-) -> State(text) {
-  fold(messages, state, after_message)
-}
-
-fn after_message(
+fn handle_message(
   state: State(text),
   message: AsynchronousMessage(text),
 ) -> State(text) {
   case message {
     ParameterChanged(name:, value:) ->
-      State(..state, parameters: dict.insert(state.parameters, name, value))
-    _notice_or_notification -> keep_asynchronous(state, message)
+      State(..state, parameters: insert(state.parameters, name, value))
+    _notice_or_notification -> add_asynchronous_messages(state, message)
   }
+}
+
+fn handle_notice(
+  state: State(text),
+  report: ServerReport(text),
+  message: AsynchronousMessage(text),
+) {
+  let state = run_notice_delivery(state, report)
+  State(
+    ..state,
+    pending: [message, ..state.pending],
+    warning_code: get_later_warning_code(state.warning_code, report.code),
+  )
 }

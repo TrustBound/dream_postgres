@@ -5,13 +5,13 @@ import dream_postgres/internal/driver/encode.{
   copy_abandonment, copy_data_messages, copy_done, sync,
 }
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, type ServerReport, type TransactionStatus, Bind, Execute,
+  type BackendEvent, type ServerReport, type TransactionStatus, Bind, Execute,
   Parse, Sync,
 }
 import dream_postgres/internal/driver/query/machine.{
   type Machine, type Transition, BoundFormats, Continue, CopyBeganSignal,
   CopyRowSignal, Ended, ExpectCopy, ExtendedProtocol, Machine, NoCopySignal,
-  Ready, command_result, copy_in_open, new_machine, outcome, step_result,
+  Ready, command_result, copy_in_open, handle_result, new_machine, outcome,
 }
 import dream_postgres/internal/driver/query/receive.{receive}
 import dream_postgres/internal/driver/query/step.{
@@ -22,7 +22,7 @@ import dream_postgres/internal/driver/query/step.{
 }
 import gleam/list.{reverse}
 import gleam/option.{None}
-import gleam/result
+import gleam/result.{map}
 
 /// The state of a copy step.
 pub opaque type CopyState(text) {
@@ -85,9 +85,9 @@ pub fn start_copy(
     )
   Start(
     messages: [
-      Parse(statement: "", query:, parameter_type_ids: []),
-      Bind(portal: "", statement: "", parameters: [], result_formats: []),
-      Execute(portal: "", row_limit: 0),
+      Parse(statement: "", query:),
+      Bind(statement: "", parameters: [], result_formats: []),
+      Execute,
       Sync,
     ],
     state: CopyState(machine),
@@ -108,12 +108,12 @@ pub fn start_copy(
 ///   outcome
 /// - `Error(UnexpectedMessage)`: the protocol does not allow the message
 ///   here
-pub fn step_copy(
+pub fn handle_copy_step(
   state: CopyState(text),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
 ) -> Result(CopyStep(text), UnexpectedMessage(text)) {
   receive(state.machine, message)
-  |> result.map(to_copy_step)
+  |> map(to_copy_step)
 }
 
 /// Whether the server reads CopyData now: the `COPY ... FROM STDIN`
@@ -126,7 +126,7 @@ pub fn step_copy(
 /// ## Returns
 ///
 /// `True` while CopyData may go to the server.
-pub fn accepts_copy_data(state: CopyState(text)) -> Bool {
+pub fn is_copy_data_allowed(state: CopyState(text)) -> Bool {
   copy_in_open(state.machine)
 }
 
@@ -157,13 +157,15 @@ pub fn copy_data(chunk: BitArray) -> BitArray {
 /// ## Returns
 ///
 /// The next state and the bytes to send, which may be none.
-pub fn finish_copy(state: CopyState(text)) -> #(CopyState(text), BitArray) {
-  case accepts_copy_data(state) {
+pub fn handle_copy_completion(
+  state: CopyState(text),
+) -> #(CopyState(text), BitArray) {
+  case is_copy_data_allowed(state) {
     True -> #(CopyState(Machine(..state.machine, copy_in_ended: True)), <<
       copy_done():bits,
       sync():bits,
     >>)
-    False -> abandon_copy(state)
+    False -> stop_copy_exchange(state)
   }
 }
 
@@ -180,9 +182,11 @@ pub fn finish_copy(state: CopyState(text)) -> #(CopyState(text), BitArray) {
 /// ## Returns
 ///
 /// The next state and the bytes to send, which may be none.
-pub fn abandon_copy(state: CopyState(text)) -> #(CopyState(text), BitArray) {
+pub fn stop_copy_exchange(
+  state: CopyState(text),
+) -> #(CopyState(text), BitArray) {
   let machine = Machine(..state.machine, copy_abandoned: True)
-  case accepts_copy_data(state) {
+  case is_copy_data_allowed(state) {
     True -> #(CopyState(Machine(..machine, copy_in_ended: True)), <<
       copy_abandonment():bits,
       sync():bits,
@@ -208,14 +212,14 @@ pub fn stop_at_deadline(
   state: CopyState(text),
 ) -> #(CopyState(text), BitArray) {
   case state.machine.copy_mode {
-    ExpectCopy(CopyTo) -> abandon_copy(state)
+    ExpectCopy(CopyTo) -> stop_copy_exchange(state)
     _ -> #(state, <<>>)
   }
 }
 
 fn to_copy_step(transition: Transition(text)) -> CopyStep(text) {
   case transition {
-    Continue(send:, machine:) -> continued_copy(send, machine)
+    Continue(send:, machine:) -> get_continued_copy(send, machine)
     Ready(status:, machine:) -> CopyFinished(copy_outcome(machine, status))
     Ended(report:, machine:) ->
       CopyConnectionEnded(report, reverse(machine.messages))
@@ -224,14 +228,12 @@ fn to_copy_step(transition: Transition(text)) -> CopyStep(text) {
 
 /// Tells the start of the COPY or a row, if the last message gave one,
 /// else sends or waits.
-fn continued_copy(send: BitArray, machine: Machine(text)) -> CopyStep(text) {
+fn get_continued_copy(
+  send: BitArray,
+  machine: Machine(text),
+) -> CopyStep(text) {
   let state = CopyState(Machine(..machine, copy_signal: NoCopySignal))
-  case machine.copy_signal, send {
-    CopyBeganSignal, _ -> CopyStarted(state)
-    CopyRowSignal(row:), _ -> CopyRow(row, state)
-    NoCopySignal, <<>> -> CopyWait(state)
-    NoCopySignal, _ -> CopySend(send, state)
-  }
+  handle_copy_signal(machine, send, state)
 }
 
 fn copy_outcome(
@@ -244,9 +246,26 @@ fn copy_outcome(
   }
   // A refused COPY that ended with no error is a COPY TO STDOUT that ran
   // to its end: it completed, as a statement that is not a COPY does.
+  create_copy_outcome(machine, copy_result)
+  |> outcome(machine, status, _)
+}
+
+fn handle_copy_signal(
+  machine: Machine(text),
+  send: BitArray,
+  state: CopyState(text),
+) {
+  case machine.copy_signal, send {
+    CopyBeganSignal, _ -> CopyStarted(state)
+    CopyRowSignal(row:), _ -> CopyRow(row, state)
+    NoCopySignal, <<>> -> CopyWait(state)
+    NoCopySignal, _ -> CopySend(send, state)
+  }
+}
+
+fn create_copy_outcome(machine: Machine(text), copy_result: CopyResult) {
   case machine.copy_refused, machine.error {
     True, None -> Ok(copy_result)
-    _, _ -> step_result(machine, copy_result)
+    _, _ -> handle_result(machine, copy_result)
   }
-  |> outcome(machine, status, _)
 }

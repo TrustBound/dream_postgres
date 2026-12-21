@@ -4,44 +4,60 @@
 //// This module is internal to Dream Postgres.
 
 import dream_postgres/internal/codec/value_reading.{
-  type DecodeIssue, type TypeLookup, binary_bytes, is_base, wrong_size,
+  type DecodeIssue, type TypeLookup, create_size_error, is_base,
+  serialize_binary_bytes,
 }
 import dream_postgres/raw.{type Cell, type TypeDescription, Binary}
 import dream_postgres/tid.{type Tid, Tid}
-import gleam/int
-import gleam/result
+import gleam/int.{to_string}
+import gleam/result.{try}
 
-pub fn accepts_tid(description: TypeDescription, _lookup: TypeLookup) -> Bool {
+pub fn is_tid_accepted(
+  description: TypeDescription,
+  _lookup: TypeLookup,
+) -> Bool {
   is_base(description, ["tid"])
 }
 
-pub fn encode_tid(
+pub fn serialize_tid(
   value: Tid,
   _description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Cell, String) {
   let Tid(block:, offset:) = value
-  case block >= 0 && block <= 4_294_967_295 && offset >= 0 && offset <= 65_535 {
+  case is_valid_tid(block, offset) {
     True -> Ok(Binary(<<block:size(32), offset:size(16)>>))
     False ->
       Error(
         "("
-        <> int.to_string(block)
+        <> to_string(block)
         <> ","
-        <> int.to_string(offset)
+        <> to_string(offset)
         <> ") is out of range for tid",
       )
   }
 }
 
-pub fn decode_tid(
+pub fn deserialize_tid(
   value: Cell,
   description: TypeDescription,
   _lookup: TypeLookup,
 ) -> Result(Tid, DecodeIssue) {
-  use bytes <- result.try(binary_bytes(value))
+  use bytes <- try(serialize_binary_bytes(value))
   case bytes {
     <<block:size(32), offset:size(16)>> -> Ok(Tid(block:, offset:))
-    _ -> Error(wrong_size(description, bytes))
+    _ -> Error(create_size_error(description, bytes))
   }
+}
+
+fn is_valid_block(block: Int) -> Bool {
+  block >= 0 && block <= 4_294_967_295
+}
+
+fn has_nonnegative_offset(block: Int, offset: Int) -> Bool {
+  is_valid_block(block) && offset >= 0
+}
+
+fn is_valid_tid(block: Int, offset: Int) -> Bool {
+  has_nonnegative_offset(block, offset) && offset <= 65_535
 }

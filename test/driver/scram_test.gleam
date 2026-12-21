@@ -1,267 +1,138 @@
-//// Tests for `dream_postgres/internal/driver/scram`: the SCRAM-SHA-256 example of
-//// RFC 7677 section 3, the channel binding flags, and each way that a
-//// server message can be wrong.
-////
-//// The values of the channel binding cases come from a separate Python
-//// implementation (`hashlib.pbkdf2_hmac` and `hmac`), which gives the RFC
-//// 7677 example exactly.
+//// Check a complete public login with a fresh client nonce. The
+//// loopback peer checks its own calculations against the RFC 7677
+//// transcript before verifying the application response. The PostgreSQL
+//// user is sent in StartupMessage and the SCRAM user field is empty.
 
-import dream_postgres/internal/driver/scram.{
-  type ServerFinalError, type ServerFirstError, ClientWithoutChannelBinding,
-  InvalidIterationCount, InvalidSalt, InvalidServerFinalMessage,
-  InvalidServerFirstMessage, MandatoryExtension, ServerEndPoint,
-  ServerNonceMismatch, ServerNonceTooLong, ServerReportedError,
-  ServerSignatureMismatch, ServerWithoutChannelBinding, client_final,
-  client_first, client_first_message,
+import dream_postgres/error.{
+  type ScramFault, ConnectFailed, InvalidIterationCount, InvalidSalt,
+  InvalidServerFinalMessage, InvalidServerFirstMessage, MandatoryExtension,
+  ScramFailed, ServerNonceMismatch, ServerNonceTooLong, ServerReportedError,
+  ServerSignatureMismatch,
 }
-import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
+import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
+import fixtures/auth_peer.{
+  Bound, ExtendFinal, ExtendFirst, LongNonce, LongPlain, Plain, Unbound,
+  check_echo, verify_login,
+}
+import fixtures/protocol_peer.{final_failure, frame, login_failure}
 import gleam/list.{map}
 import gleam/string.{repeat}
-import matchers/extract_byte_size.{extract_byte_size}
-import matchers/extract_client_final_message.{extract_client_final_message}
-import matchers/extract_server_final_check.{extract_server_final_check}
 
-/// The tests of SCRAM.
+type ServerMessageCase {
+  ServerMessageCase(name: String, message: BitArray, error: ScramFault)
+}
+
+/// SCRAM over plaintext and TLS, including failures in both server messages.
 pub fn tests() -> TestSuite {
   describe("dream_postgres/internal/driver/scram", [
     group("the example of RFC 7677", [
-      it("gives the client-first-message", fn() {
-        // Arrange
-        let first = client_first("user", rfc_nonce, ClientWithoutChannelBinding)
-
-        // Act
-        let message = client_first_message(first)
-
-        // Assert
-        message
-        |> should
-        |> be_equal(<<"n,,n=user,r=rOprNGfwEbeRWgbNEkqO">>)
-        |> or_fail_with("Expected the client-first-message of RFC 7677")
-      }),
-      it("gives the client-final-message", fn() {
-        // Arrange
-        let first = client_first("user", rfc_nonce, ClientWithoutChannelBinding)
-
-        // Act
-        let final = client_final(first, "pencil", <<rfc_server_first:utf8>>)
-
-        // Assert
-        final
-        |> should
-        |> be_ok
-        |> extract_client_final_message
-        |> be_equal(<<
-          "c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=",
-        >>)
-        |> or_fail_with("Expected the client-final-message of RFC 7677")
-      }),
-      it("accepts the server-final-message", fn() {
-        // Arrange
-        let first = client_first("user", rfc_nonce, ClientWithoutChannelBinding)
-        let server_final = <<"v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=">>
-
-        // Act
-        let final = client_final(first, "pencil", <<rfc_server_first:utf8>>)
-
-        // Assert
-        final
-        |> should
-        |> be_ok
-        |> extract_server_final_check(server_final)
-        |> be_ok
-        |> be_equal(Nil)
-        |> or_fail_with("Expected the server signature of RFC 7677 to verify")
-      }),
-      it("applies SASLprep to the password", fn() {
-        // Arrange
-        let first = client_first("user", rfc_nonce, ClientWithoutChannelBinding)
-
-        // Act
-        let final =
-          client_final(first, "pen\u{00AD}cil", <<rfc_server_first:utf8>>)
-
-        // Assert
-        final
-        |> should
-        |> be_ok
-        |> extract_client_final_message
-        |> be_equal(<<
-          "c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=",
-        >>)
-        |> or_fail_with("Expected SASLprep to remove the SOFT HYPHEN")
-      }),
-    ]),
-    group("the client messages", [
-      it("escapes = and , in the user name", fn() {
-        // Arrange
-        let first =
-          client_first("a=b,c", <<1, 2, 3>>, ClientWithoutChannelBinding)
-
-        // Act
-        let message = client_first_message(first)
-
-        // Assert
-        message
-        |> should
-        |> be_equal(<<"n,,n=a=3Db=2Cc,r=AQID">>)
-        |> or_fail_with("Expected the escaped user name")
-      }),
-      it("gives the y flag in the client-first-message", fn() {
-        // Arrange
-        let first = client_first("", nonce, ServerWithoutChannelBinding)
-
-        // Act
-        let message = client_first_message(first)
-
-        // Assert
-        message
-        |> should
-        |> be_equal(<<"y,,n=,r=AAECAwQFBgcICQoLDA0ODxAR">>)
-        |> or_fail_with("Expected the client-first-message with the y flag")
-      }),
-      it("gives the y flag in the client-final-message", fn() {
-        // Arrange
-        let first = client_first("", nonce, ServerWithoutChannelBinding)
-
-        // Act
-        let final = client_final(first, "pencil", <<server_first:utf8>>)
-
-        // Assert
-        final
-        |> should
-        |> be_ok
-        |> extract_client_final_message
-        |> be_equal(<<
-          "c=eSws,r=AAECAwQFBgcICQoLDA0ODxARserver-nonce,p=msyn1LY0Oxyf+gll/EK7CSRK3qevfV2WO+EnTVvsmtY=",
-        >>)
-        |> or_fail_with("Expected the client-final-message with the y flag")
-      }),
-      it("gives the channel binding data in the client-first-message", fn() {
-        // Arrange
-        let first = client_first("", nonce, ServerEndPoint(certificate_hash))
-
-        // Act
-        let message = client_first_message(first)
-
-        // Assert
-        message
-        |> should
-        |> be_equal(<<"p=tls-server-end-point,,n=,r=AAECAwQFBgcICQoLDA0ODxAR">>)
-        |> or_fail_with(
-          "Expected the client-first-message with tls-server-end-point",
-        )
-      }),
-      it("gives the channel binding data in the client-final-message", fn() {
-        // Arrange
-        let first = client_first("", nonce, ServerEndPoint(certificate_hash))
-
-        // Act
-        let final = client_final(first, "pencil", <<server_first:utf8>>)
-
-        // Assert
-        final
-        |> should
-        |> be_ok
-        |> extract_client_final_message
-        |> be_equal(<<
-          "c=cD10bHMtc2VydmVyLWVuZC1wb2ludCwsGWtpJLD+PZUvUNHkl3nPH9RfsMH6IB1iMsapkzkqGNU=,r=AAECAwQFBgcICQoLDA0ODxARserver-nonce,p=Fx0VuA3kaR3WQ4pqLtQ5uy0fXOuvt6uaMPY0dBUxApk=",
-        >>)
-        |> or_fail_with(
-          "Expected the client-final-message with tls-server-end-point",
-        )
-      }),
-      it("uses a password that SASLprep refuses as given", fn() {
-        // Arrange
-        let first = client_first("", nonce, ClientWithoutChannelBinding)
-
-        // Act
-        let final = client_final(first, "pen\u{0007}cil", <<server_first:utf8>>)
-
-        // Assert
-        final
-        |> should
-        |> be_ok
-        |> extract_client_final_message
-        |> be_equal(<<
-          "c=biws,r=AAECAwQFBgcICQoLDA0ODxARserver-nonce,p=9AArJk5GJUOIRDIF6gJUvBRZKrmbM6JmnoXb02vz+1Y=",
-        >>)
-        |> or_fail_with("Expected the proof of the raw password")
-      }),
-    ]),
-    group("the extensions of RFC 5802 section 7", [
-      it("reads a server-first-message with an extension after it", fn() {
-        // Arrange
-        let first = client_first("user", rfc_nonce, ClientWithoutChannelBinding)
-
-        // Act
-        let final =
-          client_final(first, "pencil", <<
-            rfc_server_first:utf8,
-            ",x=later-extension",
-          >>)
-
-        // Assert
-        final
-        |> should
-        |> be_ok
-        |> extract_client_final_message
-        |> be_equal(<<
-          "c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=Eki7g8gSabXzUcBbHMW0YjX8eKNV2eh2a8/mpS4wvj0=",
-        >>)
-        |> or_fail_with(
-          "Expected the proof over the message with its extension",
-        )
-      }),
-      it("reads a server-final-message with an extension after it", fn() {
-        // Arrange
-        let first = client_first("user", rfc_nonce, ClientWithoutChannelBinding)
-        let server_final = <<
-          "v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=,x=later-extension",
-        >>
-
-        // Act
-        let final = client_final(first, "pencil", <<rfc_server_first:utf8>>)
-
-        // Assert
-        final
-        |> should
-        |> be_ok
-        |> extract_server_final_check(server_final)
-        |> be_ok
-        |> be_equal(Nil)
-        |> or_fail_with("Expected the signature to verify before the extension")
-      }),
-    ]),
-    group("the longest server nonce", [
-      it(
-        "gives a client-final-message of 1020 bytes for a server nonce of 848 bytes and a SHA-512 hash",
-        fn() {
-          // Arrange
-          let first = client_first("", nonce, ServerEndPoint(<<0:size(512)>>))
-          let message = <<
-            "r=AAECAwQFBgcICQoLDA0ODxAR":utf8,
-            repeat("a", 824):utf8,
-            ",s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096",
-          >>
-
-          // Act
-          let final = client_final(first, "pencil", message)
-
-          // Assert
-          final
-          |> should
-          |> be_ok
-          |> extract_client_final_message
-          |> extract_byte_size
-          |> be_equal(1020)
-          |> or_fail_with(
-            "Expected 1020 bytes, 1024 with the length field of the SASLResponse",
-          )
-        },
+      login_test(
+        "verifies the client proof and server signature with fresh nonces",
+        Plain,
+        "pencil",
+        "pencil",
+        110,
+      ),
+      login_test(
+        "applies SASLprep before computing the proof",
+        Plain,
+        "pen\u{00AD}cil",
+        "pencil",
+        110,
       ),
     ]),
+    group("the client messages", [
+      login_test(
+        "keeps commas and equals in the startup user only",
+        Plain,
+        "a=b,c",
+        "a=b,c",
+        110,
+      ),
+      login_test(
+        "uses the y flag when TLS offers no PLUS",
+        Unbound,
+        "pencil",
+        "pencil",
+        110,
+      ),
+      login_test(
+        "includes the peer certificate hash with PLUS",
+        Bound,
+        "pencil",
+        "pencil",
+        182,
+      ),
+      login_test(
+        "preserves the bytes of a refused password",
+        Plain,
+        "pen\u{0007}cil",
+        "pen\u{0007}cil",
+        110,
+      ),
+      login_test(
+        "normalizes a password while using TLS",
+        Unbound,
+        "pen\u{00AD}cil",
+        "pencil",
+        110,
+      ),
+      login_test(
+        "normalizes a password while bound to a certificate",
+        Bound,
+        "pen\u{00AD}cil",
+        "pencil",
+        182,
+      ),
+      login_test(
+        "keeps raw password bytes with a bound channel",
+        Bound,
+        "pen\u{0007}cil",
+        "pen\u{0007}cil",
+        182,
+      ),
+    ]),
+    group("optional extensions", [
+      login_test(
+        "uses an extended challenge in the client proof",
+        ExtendFirst,
+        "pencil",
+        "pencil",
+        110,
+      ),
+      login_test(
+        "verifies a signature with a following extension",
+        ExtendFinal,
+        "pencil",
+        "pencil",
+        110,
+      ),
+    ]),
+    login_test(
+      "sends a 1020 byte response for an 848 byte nonce and SHA-512 certificate",
+      LongNonce,
+      "pencil",
+      "pencil",
+      1020,
+    ),
+    login_test(
+      "accepts an 848 byte nonce without TLS",
+      LongPlain,
+      "pencil",
+      "pencil",
+      904,
+    ),
+    it("rejects a server nonce identical to the client's nonce", fn() {
+      // Act
+      let actual = check_echo()
+      // Assert
+      actual
+      |> should
+      |> be_equal(Ok(True))
+      |> or_fail_with("Expected the original nonce in the refusal")
+    }),
     group(
       "server-first-messages that are wrong",
       map(server_first_cases(), server_first_test),
@@ -273,80 +144,46 @@ pub fn tests() -> TestSuite {
   ])
 }
 
-/// The nonce of the example, as the bytes that give it in base64.
-const rfc_nonce = <<
-  0xAC, 0xEA, 0x6B, 0x34, 0x67, 0xF0, 0x11, 0xB7, 0x91, 0x5A, 0x06, 0xCD, 0x12,
-  0x4A, 0x8E,
->>
-
-const rfc_server_first =
-  "r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096"
-
-/// The nonce of the other cases: the bytes 0 to 17.
-const nonce = <<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17>>
-
-const server_first =
-  "r=AAECAwQFBgcICQoLDA0ODxARserver-nonce,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096"
-
-/// The SHA-256 of `test/fixtures/channel_binding/rsa_sha256.der`:
-/// 196B6924B0FE3D952F50D1E49779CF1FD45FB0C1FA201D6232C6A993392A18D5.
-const certificate_hash = <<
-  0x19,
-  0x6B,
-  0x69,
-  0x24,
-  0xB0,
-  0xFE,
-  0x3D,
-  0x95,
-  0x2F,
-  0x50,
-  0xD1,
-  0xE4,
-  0x97,
-  0x79,
-  0xCF,
-  0x1F,
-  0xD4,
-  0x5F,
-  0xB0,
-  0xC1,
-  0xFA,
-  0x20,
-  0x1D,
-  0x62,
-  0x32,
-  0xC6,
-  0xA9,
-  0x93,
-  0x39,
-  0x2A,
-  0x18,
-  0xD5,
->>
-
-type ServerMessageCase(error) {
-  ServerMessageCase(name: String, message: BitArray, error: error)
-}
-
-fn server_first_test(test_case: ServerMessageCase(ServerFirstError)) {
-  it(test_case.name, fn() {
-    // Arrange
-    let first = client_first("user", rfc_nonce, ClientWithoutChannelBinding)
-
+fn login_test(name, profile, input, expected, size) {
+  it(name, fn() {
     // Act
-    let final = client_final(first, "pencil", test_case.message)
-
+    let actual = verify_login(profile, input, expected)
     // Assert
-    final
+    actual
     |> should
-    |> be_error
-    |> be_equal(test_case.error)
-    |> or_fail_with("Expected an error for " <> test_case.name)
+    |> be_equal(Ok(size))
+    |> or_fail_with("Expected the verified SCRAM exchange and final length")
   })
 }
 
-fn server_first_cases() -> List(ServerMessageCase(ServerFirstError)) {
+fn server_first_test(test_case: ServerMessageCase) {
+  it(test_case.name, fn() {
+    // Arrange
+    let first = frame(82, <<11:32, test_case.message:bits>>)
+    // Act
+    let actual =
+      login_failure(<<"R", 23:32, 10:32, "SCRAM-SHA-256", 0, 0, first:bits>>)
+    // Assert
+    actual
+    |> should
+    |> be_equal(Ok(ConnectFailed(ScramFailed(test_case.error))))
+    |> or_fail_with("Expected a typed challenge failure for " <> test_case.name)
+  })
+}
+
+fn server_final_test(test_case: ServerMessageCase) {
+  it(test_case.name, fn() {
+    // Act
+    let actual = final_failure(test_case.message)
+    // Assert
+    actual
+    |> should
+    |> be_equal(Ok(ConnectFailed(ScramFailed(test_case.error))))
+    |> or_fail_with("Expected a typed signature failure for " <> test_case.name)
+  })
+}
+
+fn server_first_cases() -> List(ServerMessageCase) {
   [
     ServerMessageCase(
       "a server nonce of 849 bytes, one more than longest_server_nonce",
@@ -378,11 +215,6 @@ fn server_first_cases() -> List(ServerMessageCase(ServerFirstError)) {
       ServerNonceMismatch("other"),
     ),
     ServerMessageCase(
-      "a nonce that adds nothing to the client's nonce",
-      <<"r=rOprNGfwEbeRWgbNEkqO,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096">>,
-      ServerNonceMismatch("rOprNGfwEbeRWgbNEkqO"),
-    ),
-    ServerMessageCase(
       "a salt that is not base64",
       <<"r=rOprNGfwEbeRWgbNEkqOabc,s=***,i=4096">>,
       InvalidSalt("***"),
@@ -400,26 +232,7 @@ fn server_first_cases() -> List(ServerMessageCase(ServerFirstError)) {
   ]
 }
 
-fn server_final_test(test_case: ServerMessageCase(ServerFinalError)) {
-  it(test_case.name, fn() {
-    // Arrange
-    let first = client_first("user", rfc_nonce, ClientWithoutChannelBinding)
-
-    // Act
-    let final = client_final(first, "pencil", <<rfc_server_first:utf8>>)
-
-    // Assert
-    final
-    |> should
-    |> be_ok
-    |> extract_server_final_check(test_case.message)
-    |> be_error
-    |> be_equal(test_case.error)
-    |> or_fail_with("Expected an error for " <> test_case.name)
-  })
-}
-
-fn server_final_cases() -> List(ServerMessageCase(ServerFinalError)) {
+fn server_final_cases() -> List(ServerMessageCase) {
   [
     ServerMessageCase(
       "an error of the server",

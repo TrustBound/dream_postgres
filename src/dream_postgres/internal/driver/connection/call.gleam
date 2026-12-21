@@ -9,7 +9,7 @@ import dream_postgres/internal/driver/connection/process_message.{
 }
 import dream_postgres/internal/driver/connection/reply.{
   type CallFailure, type ReplyTo, CallDeadlinePassed, CallProcessDown,
-  call_process,
+  run_process_call,
 }
 import dream_postgres/internal/driver/connection/request_failure.{
   type ConnectionStateError, type PrepareError, type RequestFailure,
@@ -23,9 +23,9 @@ import dream_postgres/internal/driver/message.{type Format}
 import dream_postgres/internal/driver/session_text.{type SessionText}
 import dream_postgres/internal/driver/trace.{type SpanTarget}
 import dream_postgres/raw.{type Cell}
-import gleam/erlang/process.{type Pid, type Subject}
+import gleam/erlang/process.{type Pid, type Subject, send}
 import gleam/option.{None}
-import gleam/result.{map_error}
+import gleam/result.{flatten, map_error}
 
 /// A connection process.
 pub type Connection(text) {
@@ -47,27 +47,31 @@ pub type Connection(text) {
 /// Sends a message and waits for its answer, for the end of the process,
 /// or for the time of `wait`.
 pub fn call(
-  connection: Connection(text),
   make: fn(ReplyTo(reply)) -> Message(text),
   wait: RequestDeadline,
+  connection: Connection(text),
 ) -> Result(reply, RequestFailure(text)) {
-  call_process(connection.pid, send_request(connection, make, _), wait)
-  |> map_error(call_failure)
+  run_process_call(
+    connection.pid,
+    run_process_request(make, _, connection),
+    wait,
+  )
+  |> map_error(handle_call_error)
 }
 
-pub fn call_failure(failure: CallFailure) -> RequestFailure(text) {
+pub fn handle_call_error(failure: CallFailure) -> RequestFailure(text) {
   case failure {
     CallProcessDown -> ConnectionProcessDown
     CallDeadlinePassed -> DeadlinePassed(cancelled: False)
   }
 }
 
-pub fn send_request(
-  connection: Connection(text),
+pub fn run_process_request(
   make: fn(ReplyTo(reply)) -> Message(text),
   reply_to: ReplyTo(reply),
+  connection: Connection(text),
 ) -> Nil {
-  process.send(connection.subject, make(reply_to))
+  send(connection.subject, make(reply_to))
 }
 
 /// Sends a request and waits for its answer: the deadline and the reply
@@ -75,15 +79,15 @@ pub fn send_request(
 /// that fails gives its failure to `failed`, which makes the request's own
 /// error of it.
 pub fn request(
-  connection: Connection(text),
   make: fn(ReplyTo(Result(value, error))) -> Request(text),
   deadline: RequestDeadline,
-  failed: fn(RequestFailure(text)) -> error,
+  connection: Connection(text),
+  run failed: fn(RequestFailure(text)) -> error,
 ) -> Result(value, error) {
   let wait = extend(deadline, by: connection.reply_margin_milliseconds)
-  call(connection, request_message(make, deadline, _), wait)
+  call(request_message(make, deadline, _), wait, connection)
   |> map_error(failed)
-  |> result.flatten
+  |> flatten
 }
 
 pub fn request_message(
@@ -94,13 +98,6 @@ pub fn request_message(
   Request(make(reply_to), deadline)
 }
 
-fn state_error(failure: CallFailure) -> ConnectionStateError {
-  case failure {
-    CallProcessDown -> ProcessGone
-    CallDeadlinePassed -> NoAnswerInTime
-  }
-}
-
 /// Reads the state of the process. Only the process can fail it: it is
 /// gone, or it did not answer in time. The process answers at once, unless
 /// it connects again, which takes up to the setup timeout: the caller waits
@@ -108,9 +105,9 @@ fn state_error(failure: CallFailure) -> ConnectionStateError {
 pub fn snapshot(
   connection: Connection(text),
 ) -> Result(Snapshot(text), ConnectionStateError) {
-  call_process(
+  run_process_call(
     connection.pid,
-    send_request(connection, SnapshotRequest, _),
+    run_process_request(SnapshotRequest, _, connection),
     Within(connection.reply_margin_milliseconds),
   )
   |> map_error(state_error)
@@ -133,4 +130,11 @@ pub fn run_request(
   StatementRequest(
     RunStatement(RunDetails(sql, parameters, result_formats, reply_to, None)),
   )
+}
+
+fn state_error(failure: CallFailure) -> ConnectionStateError {
+  case failure {
+    CallProcessDown -> ProcessGone
+    CallDeadlinePassed -> NoAnswerInTime
+  }
 }

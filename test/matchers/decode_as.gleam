@@ -1,12 +1,11 @@
 //// A matcher that reads the cell of the chain with a codec, as a value of a
 //// type of the test catalog (`fixtures/type_catalog`).
 
-import dream_postgres/codec.{type Codec, codec_to_hidden}
-import dream_postgres/internal/codec/codec_type
-import dream_postgres/internal/codec/value_reading.{type DecodeIssue}
+import dream_postgres/codec.{type Codec}
+import dream_postgres/error.{type Reason}
 import dream_postgres/raw.{type Cell, type TypeDescription}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
-import fixtures/type_catalog
+import fixtures/codec_rows.{read_cell}
 
 /// Read the cell with `codec` as a value of the type `description`. The
 /// chain goes on with the result: the value, or the issue that stops the
@@ -26,15 +25,9 @@ pub fn decode_as(
   result: MatchResult(Cell),
   codec: Codec(a),
   description: TypeDescription,
-) -> MatchResult(Result(a, DecodeIssue)) {
+) -> MatchResult(Result(a, Reason)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(value) ->
-      MatchOk(codec_type.decode(
-        codec_to_hidden(codec),
-        value,
-        description,
-        type_catalog.lookup,
-      ))
+    MatchOk(value) -> MatchOk(read_cell(codec, description, value))
   }
 }

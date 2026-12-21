@@ -5,33 +5,39 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/internal/driver/connection
+import dream_postgres/internal/driver/connection.{supervised}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/connection/event.{
-  type ConnectionEvent, Connected, Disconnected, ReconnectFailed, Reconnected,
-} as connection_event
+  type ConnectionEvent, ConnectFailed, Connected, Disconnected, ReconnectFailed,
+  Reconnected,
+}
 import dream_postgres/internal/driver/connection/outcome.{type Notification}
 import dream_postgres/internal/driver/connection/request_failure.{
   type SimpleQueryError, ConnectionEnded, ConnectionProcessDown, DeadlinePassed,
-  SimpleQueryCopyRefused, SimpleQueryFailed, SimpleQueryNotConnected,
-  SimpleQueryRefused, SimpleQueryRequestFailed, SimpleQueryUnencodable,
+  SimpleQueryCopyRefused, SimpleQueryFailed, SimpleQueryRefused,
+  SimpleQueryRequestFailed, SimpleQueryUnencodable,
 }
 import dream_postgres/internal/driver/connection/settings.{ConnectionConfig}
-import dream_postgres/internal/driver/connection/simple_query as connection_simple_query
+import dream_postgres/internal/driver/connection/simple_query.{
+  run_listener_simple_query,
+}
 import dream_postgres/internal/driver/deadline.{type RequestDeadline}
 import dream_postgres/internal/driver/listener/process_message.{
-  type Listened, type ListenerConfig, type SessionMessage, ChannelHasZeroByte,
-  CloseRequest, ConnectionChanged, ConnectionNotified, ListenAnswerUnexpected,
-  ListenDeadlinePassed, ListenLost, ListenNotDone, ListenRefused, ListenRequest,
-  ListenWorked, ListenerConnectionDown, NotificationReceived,
-  SessionConnectFailed, SessionLost, SessionStarted, SessionUp, UnlistenRequest,
-  reply, send_to_registry,
+  type Listened, type ListenerConfig, type ReplyTo, type SessionMessage,
+  ChannelHasZeroByte, CloseRequest, ConnectionChanged, ConnectionNotified,
+  ListenAnswerUnexpected, ListenDeadlinePassed, ListenLost, ListenNotDone,
+  ListenRefused, ListenRequest, ListenWorked, ListenerConnectionDown,
+  NotificationReceived, SessionConnectFailed, SessionLost, SessionStarted,
+  SessionUp, UnlistenRequest, reply, send_to_registry,
 }
-import dream_postgres/internal/driver/sink
-import gleam/erlang/process.{type Pid, type Subject}
-import gleam/function.{identity}
+import gleam/erlang/process.{
+  type Pid, type Subject, new_selector, new_subject, select, select_map, self,
+}
 import gleam/option.{None, Some}
-import gleam/otp/actor
+import gleam/otp/actor.{
+  type Initialised, type Next, type StartError, type Started, continue,
+  initialised, new_with_initialiser, on_message, returning, selecting,
+}
 import gleam/result.{replace, replace_error}
 import gleam/string.{replace as replace_text}
 
@@ -50,31 +56,31 @@ type SessionState {
 pub fn start(
   config: ListenerConfig,
   registry: Pid,
-) -> Result(actor.Started(Subject(SessionMessage)), actor.StartError) {
+) -> Result(Started(Subject(SessionMessage)), StartError) {
   let timeout = config.connection.setup_timeout_milliseconds
-  actor.new_with_initialiser(timeout, initialise_session(_, config, registry))
-  |> actor.on_message(handle_session_message)
+  new_with_initialiser(timeout, init_session(_, config, registry))
+  |> on_message(handle_session_message)
   |> actor.start
 }
 
-fn initialise_session(
+fn init_session(
   subject: Subject(SessionMessage),
   config: ListenerConfig,
   registry: Pid,
 ) -> Result(
-  actor.Initialised(SessionState, SessionMessage, Subject(SessionMessage)),
+  Initialised(SessionState, SessionMessage, Subject(SessionMessage)),
   String,
 ) {
-  let notifications = process.new_subject()
-  let events = process.new_subject()
+  let notifications = new_subject()
+  let events = new_subject()
   let connection_config =
     ConnectionConfig(
       ..config.connection,
-      events: Some(sink.to(events, identity)),
-      notifications: Some(sink.to(notifications, identity)),
+      events: Some(events),
+      notifications: Some(notifications),
       notices: None,
     )
-  connection.supervised(connection_config).start()
+  supervised(connection_config).start()
   |> result.map(session_initialised(
     subject,
     config,
@@ -92,50 +98,35 @@ fn session_initialised(
   subject: Subject(SessionMessage),
   config: ListenerConfig,
   registry: Pid,
-  started: actor.Started(Connection(String)),
+  started: Started(Connection(String)),
   notifications: Subject(Notification(String)),
   events: Subject(ConnectionEvent(String)),
-) -> actor.Initialised(SessionState, SessionMessage, Subject(SessionMessage)) {
-  send_to_registry(registry, SessionStarted(subject, process.self()))
+) -> Initialised(SessionState, SessionMessage, Subject(SessionMessage)) {
+  send_to_registry(registry, SessionStarted(subject, self()))
   let state =
     SessionState(connection: started.data, registry:, deadline: config.deadline)
   let selector =
-    process.new_selector()
-    |> process.select(subject)
-    |> process.select_map(notifications, ConnectionNotified)
-    |> process.select_map(events, ConnectionChanged)
-  actor.initialised(state)
-  |> actor.selecting(selector)
-  |> actor.returning(subject)
+    new_selector()
+    |> select(subject)
+    |> select_map(notifications, ConnectionNotified)
+    |> select_map(events, ConnectionChanged)
+  initialised(state)
+  |> selecting(selector)
+  |> returning(subject)
 }
 
 fn handle_session_message(
   state: SessionState,
   message: SessionMessage,
-) -> actor.Next(SessionState, SessionMessage) {
+) -> Next(SessionState, SessionMessage) {
   case message {
-    ListenRequest(channel:, reply: reply_to) -> {
-      reply(reply_to, run_listen(state, channel))
-      actor.continue(state)
-    }
-    UnlistenRequest(channel:, reply: reply_to) -> {
-      run_unlisten(state, channel)
-      reply(reply_to, Nil)
-      actor.continue(state)
-    }
-    CloseRequest(reply: reply_to) -> {
-      connection.stop(state.connection)
-      reply(reply_to, Nil)
-      actor.stop()
-    }
-    ConnectionNotified(notification) -> {
-      send_to_registry(state.registry, NotificationReceived(notification))
-      actor.continue(state)
-    }
-    ConnectionChanged(event) -> {
-      report(state, event)
-      actor.continue(state)
-    }
+    ListenRequest(channel:, reply: reply_to) ->
+      handle_listen(reply_to, state, channel)
+    UnlistenRequest(channel:, reply: reply_to) ->
+      handle_unlisten(state, channel, reply_to)
+    CloseRequest(reply: reply_to) -> stop_session(state, reply_to)
+    ConnectionNotified(notification) -> handle_notification(state, notification)
+    ConnectionChanged(event) -> handle_event(state, event)
   }
 }
 
@@ -145,7 +136,7 @@ fn handle_session_message(
 fn report(state: SessionState, event: ConnectionEvent(String)) -> Nil {
   case event {
     Connected | Reconnected -> send_to_registry(state.registry, SessionUp)
-    connection_event.ConnectFailed(error) ->
+    ConnectFailed(error) ->
       send_to_registry(state.registry, SessionConnectFailed(error))
     ReconnectFailed(_error) -> Nil
     Disconnected(_error) -> send_to_registry(state.registry, SessionLost)
@@ -155,7 +146,15 @@ fn report(state: SessionState, event: ConnectionEvent(String)) -> Nil {
 /// Sends `UNLISTEN`. Its result changes nothing (see `unlisten`).
 fn run_unlisten(state: SessionState, channel: String) -> Nil {
   case run(state, "UNLISTEN " <> quoted(channel)) {
-    Ok(Nil) | Error(_loss_or_refusal) -> Nil
+    // The registry has already removed the subscriber. Lost sessions
+    // reconnect with the remaining channels. A refused UNLISTEN can
+    // only produce messages the registry no longer delivers.
+    Ok(Nil)
+    | Error(SimpleQueryRequestFailed(..))
+    | Error(SimpleQueryUnencodable(..))
+    | Error(SimpleQueryRefused(..))
+    | Error(SimpleQueryFailed(..))
+    | Error(SimpleQueryCopyRefused(..)) -> Nil
   }
 }
 
@@ -171,8 +170,7 @@ fn run_listen(state: SessionState, channel: String) -> Listened {
 fn listened(result: Result(Nil, SimpleQueryError(String))) -> Listened {
   case result {
     Ok(Nil) -> ListenWorked
-    Error(SimpleQueryRequestFailed(ConnectionEnded(_)))
-    | Error(SimpleQueryNotConnected(_)) -> ListenLost
+    Error(SimpleQueryRequestFailed(ConnectionEnded(_))) -> ListenLost
     Error(SimpleQueryRequestFailed(ConnectionProcessDown)) ->
       ListenNotDone(ListenerConnectionDown)
     Error(SimpleQueryRequestFailed(DeadlinePassed(cancelled:))) ->
@@ -190,15 +188,49 @@ fn run(
   state: SessionState,
   sql: String,
 ) -> Result(Nil, SimpleQueryError(String)) {
-  connection_simple_query.run_listener_simple_query(
-    state.connection,
-    sql,
-    state.deadline,
-  )
+  run_listener_simple_query(sql, state.deadline, state.connection)
   |> replace(Nil)
 }
 
 /// The channel as a quoted identifier, so its name stays exact.
 fn quoted(channel: String) -> String {
   "\"" <> replace_text(channel, "\"", "\"\"") <> "\""
+}
+
+fn handle_listen(
+  reply_to: ReplyTo(Listened),
+  state: SessionState,
+  channel: String,
+) {
+  reply(reply_to, run_listen(state, channel))
+  continue(state)
+}
+
+fn handle_unlisten(
+  state: SessionState,
+  channel: String,
+  reply_to: ReplyTo(Nil),
+) {
+  run_unlisten(state, channel)
+  reply(reply_to, Nil)
+  continue(state)
+}
+
+fn stop_session(state: SessionState, reply_to: ReplyTo(Nil)) {
+  connection.stop(state.connection)
+  reply(reply_to, Nil)
+  actor.stop()
+}
+
+fn handle_notification(
+  state: SessionState,
+  notification: Notification(String),
+) {
+  send_to_registry(state.registry, NotificationReceived(notification))
+  continue(state)
+}
+
+fn handle_event(state: SessionState, event: ConnectionEvent(String)) {
+  report(state, event)
+  continue(state)
 }

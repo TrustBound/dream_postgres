@@ -2,20 +2,21 @@
 //// one at a time.
 
 import dream_errors.{type Error}
-import dream_postgres/codec.{write_hidden_fields}
+import dream_postgres/codec.{type Field}
 import dream_postgres/error.{type PostgresError}
-import dream_postgres/internal/copy/executor
+import dream_postgres/internal/codec/fields.{serialize_hidden_fields}
+import dream_postgres/internal/copy/executor.{copy_from, copy_from_sql, copy_to}
 import dream_postgres/internal/error/failure.{failure}
 import dream_postgres/internal/pool/connection_state.{
-  chain_of, copy_from_end, copy_to_end, hold, secret_free_error,
+  copy_from_end, copy_to_end, get_chain_of, hold, secret_free_error,
 }
-import dream_postgres/internal/query/definition
+import dream_postgres/internal/query/definition.{name, sql}
 import dream_postgres/pool.{type Connection, connection_to_hidden}
 import dream_postgres/query.{type Query, query_to_hidden}
 import dream_postgres/row.{type Row, row_to_hidden}
 import dream_postgres/table.{type Table, table_to_hidden}
 import gleam/option.{None, Some}
-import gleam/result
+import gleam/result.{flatten, map_error}
 
 /// Stores rows in a table with one binary `COPY ... FROM STDIN`, and gives
 /// the number of rows stored. It is the fastest way to load many rows.
@@ -39,7 +40,7 @@ import gleam/result
 /// ```gleam
 /// import dream_errors.{type Error}
 /// import dream_postgres/codec.{type Field, field, int, nullable, text}
-/// import dream_postgres/copy.{copy_from}
+/// import dream_postgres/copy.{run_copy_from}
 /// import dream_postgres/error.{type PostgresError}
 /// import dream_postgres/pool.{type Connection}
 /// import dream_postgres/row.{type Row, column, row}
@@ -63,10 +64,10 @@ import gleam/result
 /// }
 ///
 /// pub fn load_users(
-///   connection: Connection,
 ///   users: List(User),
+///   connection: Connection,
 /// ) -> Result(Int, Error(PostgresError)) {
-///   copy_from(
+///   run_copy_from(
 ///     connection,
 ///     into: table("users"),
 ///     columns: ["id", "email"],
@@ -75,30 +76,27 @@ import gleam/result
 ///   )
 /// }
 /// ```
-pub fn copy_from(
+pub fn run_copy_from(
   connection: Connection,
   into table: Table,
   columns columns: List(String),
   rows rows: List(a),
-  write write: fn(a) -> List(codec.Field),
+  write write: fn(a) -> List(Field),
 ) -> Result(Int, Error(PostgresError)) {
-  hold(connection_to_hidden(connection), fn(held) {
-    executor.copy_from(
-      chain_of(held),
-      copy_from_end(held),
-      table_to_hidden(table),
-      columns,
-      rows,
-      write_hidden_fields(_, write),
-    )
-  })
-  |> result.flatten
-  |> result.map_error(failure(
+  hold(connection_to_hidden(connection), run: run_copy_writer(
+    _,
+    table,
+    columns,
+    rows,
+    write,
+  ))
+  |> flatten
+  |> map_error(failure(
     None,
-    Some(executor.copy_from_sql(table_to_hidden(table), columns)),
+    Some(copy_from_sql(table_to_hidden(table), columns)),
     _,
   ))
-  |> result.map_error(secret_free_error(connection_to_hidden(connection), _))
+  |> map_error(secret_free_error(_, connection_to_hidden(connection)))
 }
 
 /// Reads the rows of a query with one binary `COPY (...) TO STDOUT`, and
@@ -117,49 +115,68 @@ pub fn copy_from(
 ///
 /// ```gleam
 /// import dream_errors.{type Error}
-/// import dream_postgres/copy.{copy_to}
+/// import dream_postgres/copy.{run_copy_to}
 /// import dream_postgres/error.{type PostgresError}
 /// import dream_postgres/pool.{type Connection}
 /// import dream_postgres/query.{query}
-/// import gleam/list
-/// import gleam/result
+/// import gleam/list.{prepend, reverse}
+/// import gleam/result.{map}
 /// import snippets/copy_users.{type User, user_row}
 ///
 /// pub fn export_users(
 ///   connection: Connection,
 /// ) -> Result(List(User), Error(PostgresError)) {
-///   copy_to(
-///     connection,
+///   run_copy_to(
 ///     query("SELECT id, email FROM users ORDER BY id"),
+///     connection,
 ///     read: user_row(),
 ///     from: [],
-///     with: list.prepend,
+///     with: prepend,
 ///   )
-///   |> result.map(list.reverse)
+///   |> map(reverse)
 /// }
 /// ```
-pub fn copy_to(
-  connection: Connection,
+pub fn run_copy_to(
   query: Query,
+  connection: Connection,
   read reader: Row(a),
   from initial: accumulator,
   with fold: fn(accumulator, a) -> accumulator,
 ) -> Result(accumulator, Error(PostgresError)) {
-  hold(connection_to_hidden(connection), fn(held) {
-    executor.copy_to(
-      chain_of(held),
-      copy_to_end(held),
-      query_to_hidden(query),
-      row_to_hidden(reader),
-      initial,
-      fold,
-    )
-  })
-  |> result.flatten
-  |> result.map_error(failure(
-    definition.name(query_to_hidden(query)),
-    Some(definition.sql(query_to_hidden(query))),
+  hold(connection_to_hidden(connection), run: run_copy_reader(
+    _,
+    query,
+    reader,
+    initial,
+    fold,
+  ))
+  |> flatten
+  |> map_error(failure(
+    name(query_to_hidden(query)),
+    Some(sql(query_to_hidden(query))),
     _,
   ))
-  |> result.map_error(secret_free_error(connection_to_hidden(connection), _))
+  |> map_error(secret_free_error(_, connection_to_hidden(connection)))
+}
+
+fn run_copy_writer(held, table, columns, rows, write) {
+  copy_from(
+    get_chain_of(held),
+    copy_from_end(_, held),
+    table_to_hidden(table),
+    columns,
+    rows,
+    serialize_hidden_fields(_, write),
+  )
+}
+
+fn run_copy_reader(held, query, reader, initial, fold) {
+  copy_to(
+    get_chain_of(held),
+    copy_to_end(_, held),
+    query_to_hidden(query),
+    row_to_hidden(reader),
+    initial,
+    fold,
+  )
 }

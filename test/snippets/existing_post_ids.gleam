@@ -7,8 +7,8 @@ import dream_postgres/row.{single}
 
 /// The ids of the list that a post has.
 pub fn existing_post_ids(
-  connection: Connection,
   ids: List(Int),
+  connection: Connection,
 ) -> Result(List(Int), Error(PostgresError)) {
   "SELECT id FROM posts WHERE id = any($1) ORDER BY id"
   |> query

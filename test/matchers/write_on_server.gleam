@@ -5,7 +5,9 @@ import dream_postgres/codec.{type Codec}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import fixtures/probe_sessions.{type ProbeSession, type ProbeSessions}
+import fixtures/probe_sessions.{
+  type ProbeSession, type ProbeSessions, chosen, write_text,
+}
 import gleam/option.{type Option, Some}
 
 /// Write the value with `codec` as the parameter of
@@ -42,7 +44,7 @@ fn write_on_chosen(
   value: a,
   type_sql: String,
 ) -> MatchResult(Result(Option(String), String)) {
-  case probe_sessions.chosen(sessions) {
+  case chosen(sessions) {
     Ok(session) -> MatchOk(server_text(session, codec, value, type_sql))
     Error(reason) ->
       MatchFailed(AssertionFailure(
@@ -62,10 +64,5 @@ fn server_text(
   value: a,
   type_sql: String,
 ) -> Result(Option(String), String) {
-  probe_sessions.write_text(
-    session,
-    codec,
-    value,
-    "SELECT $1::" <> type_sql <> "::text",
-  )
+  write_text(session, codec, value, "SELECT $1::" <> type_sql <> "::text")
 }

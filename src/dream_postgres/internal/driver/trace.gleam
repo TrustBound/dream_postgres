@@ -19,10 +19,10 @@
 ////
 //// This module is internal to Dream Postgres.
 
-import gleam/int
-import gleam/list
-import gleam/option.{type Option, None, Some}
-import gleam/string
+import gleam/int.{parse}
+import gleam/list.{append, filter, fold}
+import gleam/option.{type Option, None, Some, from_result, is_none, unwrap}
+import gleam/string.{join, split, starts_with}
 
 /// A span that runs.
 pub opaque type Span {
@@ -83,27 +83,21 @@ pub fn start(target: SpanTarget, query: SpanQuery) -> Span {
   // namespace target until `end` knows the operation (semantic
   // conventions at commit 7c8eb86d04, docs/db/database-spans.md lines
   // 56-63 and 69-74).
-  let name = option.unwrap(query.summary, target.database)
+  let name = unwrap(query.summary, target.database)
   let strings =
     [
       #("db.system.name", "postgresql"),
       #("db.namespace", target.database),
       #("server.address", target.host),
     ]
-    |> list.append(optional("db.query.summary", query.summary))
-    |> list.append(optional("db.query.text", query.text))
-  let context = start_client_span(name, strings, port_attributes(target.port))
-  Span(context:, target_without_summary: target_without_summary(query, target))
-}
-
-fn target_without_summary(
-  query: SpanQuery,
-  target: SpanTarget,
-) -> Option(String) {
-  case query.summary {
-    Some(_summary) -> None
-    None -> Some(target.database)
-  }
+    |> append(optional("db.query.summary", query.summary))
+    |> append(optional("db.query.text", query.text))
+  let context =
+    start_client_span(name, strings, get_port_attributes(target.port))
+  Span(
+    context:,
+    target_without_summary: get_target_without_summary(query, target),
+  )
 }
 
 /// Ends the span of a statement with its result.
@@ -120,9 +114,9 @@ pub fn end(span: Span, ending: SpanEnd) -> Nil {
   case ending {
     Worked(operation:, warning_code:) -> {
       rename(span, operation)
-      end_span(
+      stop_span(
         span.context,
-        list.append(
+        append(
           optional("db.operation.name", operation),
           optional("db.response.status_code", warning_code),
         ),
@@ -130,7 +124,7 @@ pub fn end(span: Span, ending: SpanEnd) -> Nil {
       )
     }
     Failed(error_type:, status_code:) ->
-      end_span(
+      stop_span(
         span.context,
         [
           #("error.type", error_type),
@@ -138,22 +132,6 @@ pub fn end(span: Span, ending: SpanEnd) -> Nil {
         ],
         True,
       )
-  }
-}
-
-/// Names a span that has no summary `{db.operation.name} {target}` once
-/// its operation is known (semantic conventions at commit 7c8eb86d04,
-/// docs/db/database-spans.md lines 58-60: "If no summary is available,
-/// the span name SHOULD be `{db.operation.name} {target}` provided that a
-/// (low-cardinality) `db.operation.name` is available"). A span with a
-/// summary, or with no operation, keeps its name.
-fn rename(span: Span, operation: Option(String)) -> Nil {
-  case span.target_without_summary, operation {
-    Some(target), Some(operation_name) if operation_name != "" ->
-      update_name(span.context, operation_name <> " " <> target)
-    Some(_target), Some(_empty_operation) -> Nil
-    Some(_target), None -> Nil
-    None, _operation -> Nil
   }
 }
 
@@ -174,8 +152,8 @@ fn rename(span: Span, operation: Option(String)) -> Nil {
 ///
 /// - `Some(code)`: the last code of class 01
 /// - `None`: no code of class 01
-pub fn last_warning_code(codes: List(String)) -> Option(String) {
-  list.fold(codes, None, later_warning_code)
+pub fn get_last_warning_code(codes: List(String)) -> Option(String) {
+  fold(codes, None, get_later_warning_code)
 }
 
 /// The last warning code after one more notice: `code` when it is of
@@ -189,11 +167,11 @@ pub fn last_warning_code(codes: List(String)) -> Option(String) {
 /// ## Returns
 ///
 /// The last warning code.
-pub fn later_warning_code(
+pub fn get_later_warning_code(
   last: Option(String),
   code: String,
 ) -> Option(String) {
-  case string.starts_with(code, "01") {
+  case starts_with(code, "01") {
     True -> Some(code)
     False -> last
   }
@@ -210,20 +188,46 @@ pub fn later_warning_code(
 /// ## Returns
 ///
 /// The operation.
-pub fn operation_of_tag(tag: String) -> String {
-  string.split(tag, " ")
-  |> list.filter(is_word)
-  |> string.join(" ")
+pub fn get_operation_of_tag(tag: String) -> String {
+  split(tag, " ")
+  |> filter(is_word)
+  |> join(" ")
+}
+
+fn get_target_without_summary(
+  query: SpanQuery,
+  target: SpanTarget,
+) -> Option(String) {
+  case query.summary {
+    Some(_summary) -> None
+    None -> Some(target.database)
+  }
+}
+
+/// Names a span that has no summary `{db.operation.name} {target}` once
+/// its operation is known (semantic conventions at commit 7c8eb86d04,
+/// docs/db/database-spans.md lines 58-60: "If no summary is available,
+/// the span name SHOULD be `{db.operation.name} {target}` provided that a
+/// (low-cardinality) `db.operation.name` is available"). A span with a
+/// summary, or with no operation, keeps its name.
+fn rename(span: Span, operation: Option(String)) -> Nil {
+  case span.target_without_summary, operation {
+    Some(target), Some(operation_name) if operation_name != "" ->
+      set_name(span.context, operation_name <> " " <> target)
+    Some(_target), Some(_empty_operation) -> Nil
+    Some(_target), None -> Nil
+    None, _operation -> Nil
+  }
 }
 
 fn is_word(part: String) -> Bool {
-  int.parse(part) |> option.from_result |> option.is_none
+  parse(part) |> from_result |> is_none
 }
 
 /// `server.port` is conditionally required: when the port is not the
 /// default (semantic conventions at commit 7c8eb86d04, docs/db/postgresql.md,
 /// note 5 on `server.port`).
-fn port_attributes(port: Int) -> List(#(String, Int)) {
+fn get_port_attributes(port: Int) -> List(#(String, Int)) {
   case port == default_port {
     True -> []
     False -> [#("server.port", port)]
@@ -245,10 +249,10 @@ fn start_client_span(
 ) -> SpanContext
 
 @external(erlang, "dream_postgres_trace_ffi", "update_name")
-fn update_name(context: SpanContext, name: String) -> Nil
+fn set_name(context: SpanContext, name: String) -> Nil
 
 @external(erlang, "dream_postgres_trace_ffi", "end_span")
-fn end_span(
+fn stop_span(
   context: SpanContext,
   strings: List(#(String, String)),
   failed: Bool,

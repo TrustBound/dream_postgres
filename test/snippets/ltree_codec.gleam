@@ -1,6 +1,6 @@
 import dream_postgres/codec.{type Codec, custom}
-import gleam/list
-import gleam/string
+import gleam/list.{contains}
+import gleam/string.{join, split}
 
 /// A path of the ltree extension, such as `top.science.physics`.
 pub type Path {
@@ -17,12 +17,12 @@ pub fn ltree_codec() -> Codec(Path) {
 }
 
 fn path_to_string(path: Path) -> String {
-  string.join(path.labels, ".")
+  join(path.labels, ".")
 }
 
 fn path_from_string(text: String) -> Result(Path, String) {
-  let labels = string.split(text, ".")
-  case list.contains(labels, "") {
+  let labels = split(text, ".")
+  case contains(labels, "") {
     True -> Error("an ltree path has an empty label: " <> text)
     False -> Ok(Path(labels))
   }

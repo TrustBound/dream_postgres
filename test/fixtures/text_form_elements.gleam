@@ -6,8 +6,8 @@ import dream_postgres/network.{type IpNetwork, ip_address_to_string}
 import dream_postgres/time.{
   type MaybeInfinite, Finite, NegativeInfinity, PositiveInfinity,
 }
-import gleam/int
-import gleam/string
+import gleam/int.{to_string}
+import gleam/string.{pad_start}
 import gleam/time/calendar.{type Date, month_to_int}
 
 /// The text of a date, as PostgreSQL writes it in the `ISO` date style:
@@ -31,5 +31,5 @@ pub fn network_address_text(value: IpNetwork) -> String {
 }
 
 fn padded(value: Int, width: Int) -> String {
-  string.pad_start(int.to_string(value), to: width, with: "0")
+  pad_start(to_string(value), to: width, with: "0")
 }

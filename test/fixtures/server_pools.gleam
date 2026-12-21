@@ -5,12 +5,12 @@
 //// `before_all`.
 
 import dream_postgres/config.{type Config}
-import dream_postgres/error
+import dream_postgres/error.{format_error}
 import dream_postgres/pool.{type Connection}
-import driver/servers.{type Server, driver_servers}
-import gleam/int
-import gleam/list
-import gleam/result
+import driver/servers.{type Server, database, driver_servers, password}
+import gleam/int.{to_string}
+import gleam/list.{each, find}
+import gleam/result.{all, map_error, replace, replace_error, values}
 
 /// One pool on one driver server.
 pub type ServerPool {
@@ -35,10 +35,10 @@ pub fn config(port: Int) -> Config {
   config.default_config()
   |> config.host("localhost")
   |> config.port(port)
-  |> config.database(servers.database)
+  |> config.database(database)
   |> config.user("dream")
-  |> config.password(servers.password)
-  |> config.pool_size(4)
+  |> config.password(password)
+  |> config.set_pool_size(4)
   |> config.tls(config.TlsOff)
 }
 
@@ -52,10 +52,10 @@ pub fn config(port: Int) -> Config {
 /// ```
 pub fn start() -> Result(ServerPools, String) {
   let started = list.map(driver_servers(), start_pool)
-  case result.all(started) {
+  case all(started) {
     Ok(pools) -> Ok(ServerPools(pools:, version: 0))
     Error(reason) -> {
-      started |> result.values |> list.each(stop_pool)
+      started |> values |> each(stop_pool)
       Error(reason)
     }
   }
@@ -69,7 +69,7 @@ pub fn start() -> Result(ServerPools, String) {
 /// context.setup(server_pools.start, teardown: server_pools.stop)
 /// ```
 pub fn stop(pools: ServerPools) -> Result(Nil, String) {
-  list.each(pools.pools, stop_pool)
+  each(pools.pools, stop_pool)
   Ok(Nil)
 }
 
@@ -86,7 +86,7 @@ pub fn choose_version(
 ) -> fn(ServerPools) -> Result(ServerPools, String) {
   fn(pools: ServerPools) {
     let chosen_pools = ServerPools(..pools, version:)
-    chosen(chosen_pools) |> result.replace(chosen_pools)
+    chosen(chosen_pools) |> replace(chosen_pools)
   }
 }
 
@@ -99,17 +99,15 @@ pub fn choose_version(
 /// // -> Ok(ServerPool(version: 16, ..))
 /// ```
 pub fn chosen(pools: ServerPools) -> Result(ServerPool, String) {
-  list.find(pools.pools, fn(pool) { pool.version == pools.version })
-  |> result.replace_error(
-    "no pool for PostgreSQL " <> int.to_string(pools.version),
-  )
+  find(pools.pools, fn(pool) { pool.version == pools.version })
+  |> replace_error("no pool for PostgreSQL " <> to_string(pools.version))
 }
 
 fn start_pool(server: Server) -> Result(ServerPool, String) {
   config(server.port)
   |> pool.start_pool
   |> result.map(ServerPool(server.version, server.port, _))
-  |> result.map_error(error.describe_error)
+  |> map_error(format_error)
 }
 
 fn stop_pool(pool: ServerPool) -> Nil {

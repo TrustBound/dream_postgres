@@ -8,8 +8,8 @@ import dream_postgres/internal/driver/pool/pool_failure.{
 import dream_postgres/internal/driver/sink.{type Sink}
 import gleam/bool.{guard}
 import gleam/option.{type Option}
-import gleam/otp/actor
-import gleam/string
+import gleam/otp/actor.{InitFailed}
+import gleam/string.{inspect}
 
 /// Everything a pool needs.
 pub type PoolConfig(attachment) {
@@ -51,7 +51,7 @@ pub type Settings(attachment) {
     size: Int,
     health_check_interval_milliseconds: Int,
     shutdown_deadline_milliseconds: Int,
-    /// The events sink, `None` from the time its map crashed.
+    /// The events sink, `None` from the time a delivery failed.
     events: Option(Sink(PoolEvent)),
     attachment: attachment,
     /// `False` for a pool from `supervised_without_database`, which has no
@@ -60,22 +60,22 @@ pub type Settings(attachment) {
   )
 }
 
-pub fn check_settings(
+pub fn validate_settings(
   config: PoolConfig(attachment),
   size: Int,
 ) -> Result(Nil, StartError) {
   use <- guard(size < 1, Error(InvalidSize(size)))
-  check_health_check_interval(config)
+  validate_health_check_interval(config.health_check_interval_milliseconds)
 }
 
-pub fn check_health_check_interval(
-  config: PoolConfig(attachment),
+/// Validate the same millisecond limit for config and supervised pools.
+pub fn validate_health_check_interval(
+  interval: Int,
 ) -> Result(Nil, StartError) {
-  let interval = config.health_check_interval_milliseconds
   use <- guard(interval < 1, Error(InvalidHealthCheckInterval(interval)))
   Ok(Nil)
 }
 
 pub fn setting_refused(error: StartError) -> actor.StartError {
-  actor.InitFailed(string.inspect(error))
+  InitFailed(inspect(error))
 }

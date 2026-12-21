@@ -4,10 +4,13 @@
 //// built with the placeholder of each parameter's codec.
 
 import dream_postgres/boot_check.{type QueryCheck, command_check, query_check}
-import dream_postgres/codec
+import dream_postgres/codec.{
+  type Codec, type Field, array, field, get_codec_placeholder, int, multirange,
+  nullable, text,
+}
 import dream_postgres/query.{named, parameter, query}
 import dream_postgres/range.{type Range, EmptyRange}
-import dream_postgres/row.{column, row}
+import dream_postgres/row.{column, composite, row, single}
 
 /// The columns of the table, as SQL for `CREATE TEMPORARY TABLE`.
 pub const columns = "(id int4, email text, nickname text)"
@@ -45,11 +48,11 @@ pub fn queries() -> List(QueryCheck) {
 pub fn read() -> QueryCheck {
   query("SELECT id, email, nickname FROM checked_users WHERE id = $1")
   |> named("user.read")
-  |> parameter(codec.int, codec.get_codec_placeholder(codec.int))
+  |> parameter(int, get_codec_placeholder(int))
   |> query_check({
-    use id <- column(codec.int)
-    use email <- column(codec.text)
-    use nickname <- column(codec.nullable(codec.text))
+    use id <- column(int)
+    use email <- column(text)
+    use nickname <- column(nullable(text))
     row(#(id, email, nickname))
   })
 }
@@ -64,12 +67,9 @@ pub fn read() -> QueryCheck {
 pub fn create() -> QueryCheck {
   query("INSERT INTO checked_users (id, email, nickname) VALUES ($1, $2, $3)")
   |> named("user.create")
-  |> parameter(codec.int, codec.get_codec_placeholder(codec.int))
-  |> parameter(codec.text, codec.get_codec_placeholder(codec.text))
-  |> parameter(
-    codec.nullable(codec.text),
-    codec.get_codec_placeholder(codec.nullable(codec.text)),
-  )
+  |> parameter(int, get_codec_placeholder(int))
+  |> parameter(text, get_codec_placeholder(text))
+  |> parameter(nullable(text), get_codec_placeholder(nullable(text)))
   |> command_check
 }
 
@@ -83,7 +83,7 @@ pub fn create() -> QueryCheck {
 pub fn delete() -> QueryCheck {
   query("DELETE FROM checked_users WHERE id = $1")
   |> named("user.delete")
-  |> parameter(codec.int, codec.get_codec_placeholder(codec.int))
+  |> parameter(int, get_codec_placeholder(int))
   |> command_check
 }
 
@@ -98,8 +98,8 @@ pub fn delete() -> QueryCheck {
 pub fn find_with_wrong_codec() -> QueryCheck {
   query("SELECT id FROM checked_users WHERE email = $1")
   |> named("user.find_by_email")
-  |> parameter(codec.int, codec.get_codec_placeholder(codec.int))
-  |> query_check(row.single(codec.int))
+  |> parameter(int, get_codec_placeholder(int))
+  |> query_check(single(int))
 }
 
 /// `user.insert_one`: inserts the row with the id 1 into the table
@@ -113,7 +113,7 @@ pub fn find_with_wrong_codec() -> QueryCheck {
 pub fn insert_one() -> QueryCheck {
   query("INSERT INTO checked_rows (id) VALUES ($1)")
   |> named("user.insert_one")
-  |> parameter(codec.int, codec.get_codec_placeholder(codec.int))
+  |> parameter(int, get_codec_placeholder(int))
   |> command_check
 }
 
@@ -127,8 +127,8 @@ pub fn insert_one() -> QueryCheck {
 pub fn add_one() -> QueryCheck {
   query("SELECT $1::int4 + 1")
   |> named("server.add_one")
-  |> parameter(codec.int, codec.get_codec_placeholder(codec.int))
-  |> query_check(row.single(codec.int))
+  |> parameter(int, get_codec_placeholder(int))
+  |> query_check(single(int))
 }
 
 /// `event.tags`: reads an array column of the table `checked_events`.
@@ -141,7 +141,7 @@ pub fn add_one() -> QueryCheck {
 pub fn read_array() -> QueryCheck {
   query("SELECT tags FROM checked_events")
   |> named("event.tags")
-  |> query_check(row.single(codec.array(codec.text)))
+  |> query_check(single(array(text)))
 }
 
 /// `event.during`: reads a range column of the table `checked_events`.
@@ -154,7 +154,7 @@ pub fn read_array() -> QueryCheck {
 pub fn read_range() -> QueryCheck {
   query("SELECT during FROM checked_events")
   |> named("event.during")
-  |> query_check(row.single(codec.range(codec.int)))
+  |> query_check(single(codec.range(int)))
 }
 
 /// `event.spans`: reads a multirange column of the table `checked_events`.
@@ -167,7 +167,7 @@ pub fn read_range() -> QueryCheck {
 pub fn read_multirange() -> QueryCheck {
   query("SELECT spans FROM checked_events")
   |> named("event.spans")
-  |> query_check(row.single(codec.multirange(codec.int)))
+  |> query_check(single(multirange(int)))
 }
 
 /// `event.row`: reads each row of the table `checked_events` as a value of
@@ -181,16 +181,16 @@ pub fn read_multirange() -> QueryCheck {
 pub fn read_composite() -> QueryCheck {
   query("SELECT checked_events FROM checked_events")
   |> named("event.row")
-  |> query_check(row.single(event_codec()))
+  |> query_check(single(event_codec()))
 }
 
-fn event_codec() -> codec.Codec(#(List(String), Range(Int), List(Range(Int)))) {
-  row.composite(
+fn event_codec() -> Codec(#(List(String), Range(Int), List(Range(Int)))) {
+  composite(
     "checked_events",
     read: {
-      use tags <- column(codec.array(codec.text))
-      use during <- column(codec.range(codec.int))
-      use spans <- column(codec.multirange(codec.int))
+      use tags <- column(array(text))
+      use during <- column(codec.range(int))
+      use spans <- column(multirange(int))
       row(#(tags, during, spans))
     },
     write: event_fields,
@@ -200,10 +200,10 @@ fn event_codec() -> codec.Codec(#(List(String), Range(Int), List(Range(Int)))) {
 
 fn event_fields(
   event: #(List(String), Range(Int), List(Range(Int))),
-) -> List(codec.Field) {
+) -> List(Field) {
   [
-    codec.field(codec.array(codec.text), event.0),
-    codec.field(codec.range(codec.int), event.1),
-    codec.field(codec.multirange(codec.int), event.2),
+    field(array(text), event.0),
+    field(codec.range(int), event.1),
+    field(multirange(int), event.2),
   ]
 }

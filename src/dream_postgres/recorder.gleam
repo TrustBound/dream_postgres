@@ -6,10 +6,12 @@
 //// ```gleam
 //// import dream_errors.{type Error}
 //// import dream_postgres/error.{type PostgresError}
-//// import dream_postgres/normalize.{generated_uuids, timestamps_near_now}
+//// import dream_postgres/normalize.{
+////   apply_normalizer, create_timestamp_normalizer, create_uuid_normalizer,
+//// }
 //// import dream_postgres/recorder.{
-////   type Mode, type Recorder, intercept, match_on, mode, recorder,
-////   sql_and_parameters, start_recorder,
+////   type Mode, type Recorder, create_sql_and_parameters_key, intercept, match_on,
+////   mode, recorder, start_recorder,
 //// }
 ////
 //// /// Starts the recorder of the test that creates an API key. The test
@@ -17,11 +19,13 @@
 //// pub fn start_api_key_recorder(
 ////   recorder_mode: Mode,
 //// ) -> Result(Recorder, Error(PostgresError)) {
+////   let ids = create_uuid_normalizer(keep: [])
+////   let times = create_timestamp_normalizer(window_days: 400)
 ////   recorder(file: "test/recordings/api_key_create.json")
 ////   |> mode(recorder_mode)
-////   |> match_on(sql_and_parameters)
-////   |> intercept(generated_uuids(keep: []))
-////   |> intercept(timestamps_near_now(window_days: 400))
+////   |> match_on(create_sql_and_parameters_key)
+////   |> intercept(fn(request, next) { apply_normalizer(request, ids, next) })
+////   |> intercept(fn(request, next) { apply_normalizer(request, times, next) })
 ////   |> start_recorder
 //// }
 //// ```
@@ -53,40 +57,49 @@ import dream_postgres/error.{
   RecordingNotFound, RecordingNotWritten,
 }
 import dream_postgres/interceptor.{
-  type Interceptor, type Outcome, type Request, CopyFrom, CopyFromAnswer, CopyTo,
-  CopyToAnswer, Sql, SqlAnswer, Statement, StatementAnswer, copy_rows_to_hidden,
-  hidden_to_copy_rows, row_feed_to_hidden,
+  type Answer, type Interceptor, type Outcome, type Request, CopyFrom,
+  CopyFromAnswer, CopyTo, CopyToAnswer, Sql, SqlAnswer, Statement,
+  StatementAnswer, copy_rows_to_hidden, hidden_to_copy_rows, row_feed_to_hidden,
 }
 import dream_postgres/internal/copy/request.{
   type RowFeed, type RowWatcher, RecordedRows, RowWatcher, copy_rows,
 }
-import dream_postgres/internal/query/definition.{WrittenCell, WrittenSecret}
+import dream_postgres/internal/query/definition.{
+  type Value, WrittenCell, WrittenSecret, format_codec_name, written,
+}
 import dream_postgres/internal/recorder/recorder_process.{handle_message}
 import dream_postgres/internal/recorder/recorder_state.{
-  type Message, type Session, type State, AbortedBy, OwnerDown, PassingThrough,
-  PlayingBack, Save, Saving, State, Stop, Take, claim, recorder_down,
-  start_failure,
+  type Message, type Session, type State, type WriteSeen, AbortedBy, OwnerDown,
+  PassingThrough, PlayingBack, Save, Saving, State, Stop, Take, claim,
+  handle_recorder_down, start_failure,
 }
 import dream_postgres/internal/recorder/recording_file.{
-  is_file, read_recording, write_recording,
+  is_file, load_recording, save_recording,
 }
 import dream_postgres/internal/recorder/replay.{type Replay, Replay}
+import dream_postgres/internal/recorder/secrets.{type Secrets}
 import dream_postgres/internal/recorder/written_entry.{
-  every_type, receive_all, watched_request, written_request,
+  get_every_type, load_all, watched_request, written_request,
 }
-import dream_postgres/internal/secrets.{type Secrets}
 import dream_postgres/raw.{
   type Cell, type StatementDescription, type TypeDescription, Binary, Null, Text,
 }
 import dream_postgres/recording.{type RecordedEntry}
-import gleam/bit_array
-import gleam/erlang/process.{type Down, type Pid, type Subject}
-import gleam/int
-import gleam/list
+import gleam/bit_array.{base16_encode}
+import gleam/erlang/process.{
+  type Down, type Pid, type Subject, demonitor_process, new_selector,
+  new_subject, select, select_map, select_specific_monitor,
+  selector_receive_forever, self, send,
+}
+import gleam/int.{to_string}
+import gleam/list.{append, index_map, reverse}
 import gleam/option.{None, Some}
-import gleam/otp/actor
-import gleam/result
-import gleam/string
+import gleam/otp/actor.{
+  type Initialised, type Started, new_with_initialiser, on_message, returning,
+  selecting, start,
+}
+import gleam/result.{flatten, map_error, replace, try, unwrap}
+import gleam/string.{join}
 
 /// What a recorder does with the requests of its connection.
 pub type Mode {
@@ -133,17 +146,19 @@ pub type Attachment {
 }
 
 /// A recorder of the recording file at `path`, in `Playback` mode, with
-/// the key `sql_and_parameters` and no interceptor.
+/// the key `create_sql_and_parameters_key` and no interceptor.
 ///
 /// ### Start the recorder of one test <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_api_key_recorder.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
 /// import dream_errors.{type Error}
 /// import dream_postgres/error.{type PostgresError}
-/// import dream_postgres/normalize.{generated_uuids, timestamps_near_now}
+/// import dream_postgres/normalize.{
+///   apply_normalizer, create_timestamp_normalizer, create_uuid_normalizer,
+/// }
 /// import dream_postgres/recorder.{
-///   type Mode, type Recorder, intercept, match_on, mode, recorder,
-///   sql_and_parameters, start_recorder,
+///   type Mode, type Recorder, create_sql_and_parameters_key, intercept, match_on,
+///   mode, recorder, start_recorder,
 /// }
 ///
 /// /// Starts the recorder of the test that creates an API key. The test
@@ -151,11 +166,13 @@ pub type Attachment {
 /// pub fn start_api_key_recorder(
 ///   recorder_mode: Mode,
 /// ) -> Result(Recorder, Error(PostgresError)) {
+///   let ids = create_uuid_normalizer(keep: [])
+///   let times = create_timestamp_normalizer(window_days: 400)
 ///   recorder(file: "test/recordings/api_key_create.json")
 ///   |> mode(recorder_mode)
-///   |> match_on(sql_and_parameters)
-///   |> intercept(generated_uuids(keep: []))
-///   |> intercept(timestamps_near_now(window_days: 400))
+///   |> match_on(create_sql_and_parameters_key)
+///   |> intercept(fn(request, next) { apply_normalizer(request, ids, next) })
+///   |> intercept(fn(request, next) { apply_normalizer(request, times, next) })
 ///   |> start_recorder
 /// }
 /// ```
@@ -163,7 +180,7 @@ pub fn recorder(file path: String) -> RecorderBuilder {
   RecorderBuilder(
     path:,
     mode: Playback,
-    key: sql_and_parameters,
+    key: create_sql_and_parameters_key,
     interceptors: [],
   )
 }
@@ -175,10 +192,12 @@ pub fn recorder(file path: String) -> RecorderBuilder {
 /// ```gleam
 /// import dream_errors.{type Error}
 /// import dream_postgres/error.{type PostgresError}
-/// import dream_postgres/normalize.{generated_uuids, timestamps_near_now}
+/// import dream_postgres/normalize.{
+///   apply_normalizer, create_timestamp_normalizer, create_uuid_normalizer,
+/// }
 /// import dream_postgres/recorder.{
-///   type Mode, type Recorder, intercept, match_on, mode, recorder,
-///   sql_and_parameters, start_recorder,
+///   type Mode, type Recorder, create_sql_and_parameters_key, intercept, match_on,
+///   mode, recorder, start_recorder,
 /// }
 ///
 /// /// Starts the recorder of the test that creates an API key. The test
@@ -186,11 +205,13 @@ pub fn recorder(file path: String) -> RecorderBuilder {
 /// pub fn start_api_key_recorder(
 ///   recorder_mode: Mode,
 /// ) -> Result(Recorder, Error(PostgresError)) {
+///   let ids = create_uuid_normalizer(keep: [])
+///   let times = create_timestamp_normalizer(window_days: 400)
 ///   recorder(file: "test/recordings/api_key_create.json")
 ///   |> mode(recorder_mode)
-///   |> match_on(sql_and_parameters)
-///   |> intercept(generated_uuids(keep: []))
-///   |> intercept(timestamps_near_now(window_days: 400))
+///   |> match_on(create_sql_and_parameters_key)
+///   |> intercept(fn(request, next) { apply_normalizer(request, ids, next) })
+///   |> intercept(fn(request, next) { apply_normalizer(request, times, next) })
 ///   |> start_recorder
 /// }
 /// ```
@@ -198,8 +219,8 @@ pub fn mode(builder: RecorderBuilder, mode: Mode) -> RecorderBuilder {
   RecorderBuilder(..builder, mode:)
 }
 
-/// Sets the key of each request: `sql_and_parameters`,
-/// `match.sql_only`, or a function of the app. The recorder saves the key
+/// Sets the key of each request: `create_sql_and_parameters_key`,
+/// `match.create_sql_key`, or a function of the app. The recorder saves the key
 /// with each request, and playback compares the key of each request with
 /// the key of the next recorded request.
 ///
@@ -209,7 +230,8 @@ pub fn mode(builder: RecorderBuilder, mode: Mode) -> RecorderBuilder {
 /// import dream_errors.{type Error}
 /// import dream_postgres/error.{type PostgresError}
 /// import dream_postgres/recorder.{
-///   type Mode, type Recorder, match_on, mode, recorder, sql_only, start_recorder,
+///   type Mode, type Recorder, create_sql_key, match_on, mode, recorder,
+///   start_recorder,
 /// }
 ///
 /// /// A recorder that takes any parameters of the recorded SQL, for a test
@@ -219,7 +241,7 @@ pub fn mode(builder: RecorderBuilder, mode: Mode) -> RecorderBuilder {
 /// ) -> Result(Recorder, Error(PostgresError)) {
 ///   recorder(file: "test/recordings/api_key_list.json")
 ///   |> mode(recorder_mode)
-///   |> match_on(sql_only)
+///   |> match_on(create_sql_key)
 ///   |> start_recorder
 /// }
 /// ```
@@ -241,10 +263,12 @@ pub fn match_on(
 /// ```gleam
 /// import dream_errors.{type Error}
 /// import dream_postgres/error.{type PostgresError}
-/// import dream_postgres/normalize.{generated_uuids, timestamps_near_now}
+/// import dream_postgres/normalize.{
+///   apply_normalizer, create_timestamp_normalizer, create_uuid_normalizer,
+/// }
 /// import dream_postgres/recorder.{
-///   type Mode, type Recorder, intercept, match_on, mode, recorder,
-///   sql_and_parameters, start_recorder,
+///   type Mode, type Recorder, create_sql_and_parameters_key, intercept, match_on,
+///   mode, recorder, start_recorder,
 /// }
 ///
 /// /// Starts the recorder of the test that creates an API key. The test
@@ -252,11 +276,13 @@ pub fn match_on(
 /// pub fn start_api_key_recorder(
 ///   recorder_mode: Mode,
 /// ) -> Result(Recorder, Error(PostgresError)) {
+///   let ids = create_uuid_normalizer(keep: [])
+///   let times = create_timestamp_normalizer(window_days: 400)
 ///   recorder(file: "test/recordings/api_key_create.json")
 ///   |> mode(recorder_mode)
-///   |> match_on(sql_and_parameters)
-///   |> intercept(generated_uuids(keep: []))
-///   |> intercept(timestamps_near_now(window_days: 400))
+///   |> match_on(create_sql_and_parameters_key)
+///   |> intercept(fn(request, next) { apply_normalizer(request, ids, next) })
+///   |> intercept(fn(request, next) { apply_normalizer(request, times, next) })
 ///   |> start_recorder
 /// }
 /// ```
@@ -266,7 +292,7 @@ pub fn intercept(
 ) -> RecorderBuilder {
   RecorderBuilder(
     ..builder,
-    interceptors: list.append(builder.interceptors, [added_interceptor]),
+    interceptors: append(builder.interceptors, [added_interceptor]),
   )
 }
 
@@ -281,10 +307,12 @@ pub fn intercept(
 /// ```gleam
 /// import dream_errors.{type Error}
 /// import dream_postgres/error.{type PostgresError}
-/// import dream_postgres/normalize.{generated_uuids, timestamps_near_now}
+/// import dream_postgres/normalize.{
+///   apply_normalizer, create_timestamp_normalizer, create_uuid_normalizer,
+/// }
 /// import dream_postgres/recorder.{
-///   type Mode, type Recorder, intercept, match_on, mode, recorder,
-///   sql_and_parameters, start_recorder,
+///   type Mode, type Recorder, create_sql_and_parameters_key, intercept, match_on,
+///   mode, recorder, start_recorder,
 /// }
 ///
 /// /// Starts the recorder of the test that creates an API key. The test
@@ -292,41 +320,26 @@ pub fn intercept(
 /// pub fn start_api_key_recorder(
 ///   recorder_mode: Mode,
 /// ) -> Result(Recorder, Error(PostgresError)) {
+///   let ids = create_uuid_normalizer(keep: [])
+///   let times = create_timestamp_normalizer(window_days: 400)
 ///   recorder(file: "test/recordings/api_key_create.json")
 ///   |> mode(recorder_mode)
-///   |> match_on(sql_and_parameters)
-///   |> intercept(generated_uuids(keep: []))
-///   |> intercept(timestamps_near_now(window_days: 400))
+///   |> match_on(create_sql_and_parameters_key)
+///   |> intercept(fn(request, next) { apply_normalizer(request, ids, next) })
+///   |> intercept(fn(request, next) { apply_normalizer(request, times, next) })
 ///   |> start_recorder
 /// }
 /// ```
 pub fn start_recorder(
   builder: RecorderBuilder,
 ) -> Result(Recorder, Error(PostgresError)) {
-  let owner = process.self()
-  actor.new_with_initialiser(5000, fn(subject) {
-    Ok(initialised(builder, owner, subject))
-  })
-  |> actor.on_message(handle_message)
-  |> actor.start
-  |> result.map_error(RecorderNotStarted)
-  |> result.try(started_recorder)
-  |> result.map_error(start_failure)
-}
-
-fn started_recorder(
-  started: actor.Started(#(Subject(Message), Result(Session, Reason))),
-) -> Result(Recorder, Reason) {
-  let #(subject, loaded) = started.data
-  let new_recorder =
-    Recorder(session: PassingThrough, subject:, pid: started.pid)
-  case loaded {
-    Ok(session) -> Ok(Recorder(..new_recorder, session:))
-    Error(reason) -> {
-      stop(new_recorder)
-      Error(reason)
-    }
-  }
+  let owner = self()
+  new_with_initialiser(5000, start_session(_, builder, owner))
+  |> on_message(handle_message)
+  |> start
+  |> map_error(RecorderNotStarted)
+  |> try(get_started_recorder)
+  |> map_error(start_failure)
 }
 
 /// How `pool.start_pool` uses the recorder, with the secrets of the
@@ -341,9 +354,7 @@ pub fn attachment(active_recorder: Recorder, secrets: Secrets) -> Attachment {
     PlayingBack ->
       NoPool(
         Replay(
-          answer: fn(request) {
-            ask(active_recorder, Take(request, secrets, _)) |> result.flatten
-          },
+          answer: load_request(_, active_recorder, secrets),
           aborted_by: fn() { ask(active_recorder, AbortedBy) },
         ),
         recorder: active_recorder,
@@ -357,10 +368,10 @@ pub fn attachment(active_recorder: Recorder, secrets: Secrets) -> Attachment {
 @internal
 pub fn stop(active_recorder: Recorder) -> Nil {
   let monitor = process.monitor(active_recorder.pid)
-  process.send(active_recorder.subject, Stop)
-  process.new_selector()
-  |> process.select_specific_monitor(monitor, fn(_down: Down) { Nil })
-  |> process.selector_receive_forever
+  send(active_recorder.subject, Stop)
+  new_selector()
+  |> select_specific_monitor(monitor, ignore_down)
+  |> selector_receive_forever
 }
 
 // --- Request keys ----------------------------------------------------------------
@@ -379,10 +390,12 @@ pub fn stop(active_recorder: Recorder) -> Nil {
 /// ```gleam
 /// import dream_errors.{type Error}
 /// import dream_postgres/error.{type PostgresError}
-/// import dream_postgres/normalize.{generated_uuids, timestamps_near_now}
+/// import dream_postgres/normalize.{
+///   apply_normalizer, create_timestamp_normalizer, create_uuid_normalizer,
+/// }
 /// import dream_postgres/recorder.{
-///   type Mode, type Recorder, intercept, match_on, mode, recorder,
-///   sql_and_parameters, start_recorder,
+///   type Mode, type Recorder, create_sql_and_parameters_key, intercept, match_on,
+///   mode, recorder, start_recorder,
 /// }
 ///
 /// /// Starts the recorder of the test that creates an API key. The test
@@ -390,34 +403,25 @@ pub fn stop(active_recorder: Recorder) -> Nil {
 /// pub fn start_api_key_recorder(
 ///   recorder_mode: Mode,
 /// ) -> Result(Recorder, Error(PostgresError)) {
+///   let ids = create_uuid_normalizer(keep: [])
+///   let times = create_timestamp_normalizer(window_days: 400)
 ///   recorder(file: "test/recordings/api_key_create.json")
 ///   |> mode(recorder_mode)
-///   |> match_on(sql_and_parameters)
-///   |> intercept(generated_uuids(keep: []))
-///   |> intercept(timestamps_near_now(window_days: 400))
+///   |> match_on(create_sql_and_parameters_key)
+///   |> intercept(fn(request, next) { apply_normalizer(request, ids, next) })
+///   |> intercept(fn(request, next) { apply_normalizer(request, times, next) })
 ///   |> start_recorder
 /// }
 /// ```
-pub fn sql_and_parameters(request: Request) -> String {
-  let parameter_lines =
-    list.index_map(request.parameters, fn(parameter, position) {
-      "$" <> int.to_string(position + 1) <> " " <> field_text(parameter)
-    })
+pub fn create_sql_and_parameters_key(request: Request) -> String {
+  let parameter_lines = index_map(request.parameters, format_parameter)
   let row_lines = case request.kind {
     CopyFrom(rows:, ..) ->
-      feed_rows(row_feed_to_hidden(rows), [])
-      |> list.index_map(fn(row, number) {
-        "row "
-        <> int.to_string(number + 1)
-        <> " "
-        <> string.join(list.map(row, parameter_text), ", ")
-      })
+      run_row_feed(row_feed_to_hidden(rows), [])
+      |> index_map(format_row)
     Statement | Sql | CopyTo -> []
   }
-  string.join(
-    [sql_only(request), ..list.append(parameter_lines, row_lines)],
-    "\n",
-  )
+  join([create_sql_key(request), ..append(parameter_lines, row_lines)], "\n")
 }
 
 /// The key of the kind and the SQL of the request: the parameters and the
@@ -429,7 +433,8 @@ pub fn sql_and_parameters(request: Request) -> String {
 /// import dream_errors.{type Error}
 /// import dream_postgres/error.{type PostgresError}
 /// import dream_postgres/recorder.{
-///   type Mode, type Recorder, match_on, mode, recorder, sql_only, start_recorder,
+///   type Mode, type Recorder, create_sql_key, match_on, mode, recorder,
+///   start_recorder,
 /// }
 ///
 /// /// A recorder that takes any parameters of the recorded SQL, for a test
@@ -439,15 +444,30 @@ pub fn sql_and_parameters(request: Request) -> String {
 /// ) -> Result(Recorder, Error(PostgresError)) {
 ///   recorder(file: "test/recordings/api_key_list.json")
 ///   |> mode(recorder_mode)
-///   |> match_on(sql_only)
+///   |> match_on(create_sql_key)
 ///   |> start_recorder
 /// }
 /// ```
-pub fn sql_only(request: Request) -> String {
-  kind_name(request) <> "\n" <> request.sql
+pub fn create_sql_key(request: Request) -> String {
+  format_kind_name(request) <> "\n" <> request.sql
 }
 
-fn kind_name(request: Request) -> String {
+fn get_started_recorder(
+  started: Started(#(Subject(Message), Result(Session, Reason))),
+) -> Result(Recorder, Reason) {
+  let #(subject, loaded) = started.data
+  let new_recorder =
+    Recorder(session: PassingThrough, subject:, pid: started.pid)
+  case loaded {
+    Ok(session) -> Ok(Recorder(..new_recorder, session:))
+    Error(reason) -> {
+      stop(new_recorder)
+      Error(reason)
+    }
+  }
+}
+
+fn format_kind_name(request: Request) -> String {
   case request.kind {
     Statement -> "statement"
     Sql -> "sql"
@@ -456,36 +476,33 @@ fn kind_name(request: Request) -> String {
   }
 }
 
-fn field_text(field: Field) -> String {
+fn format_field_text(field: Field) -> String {
   field
   |> field_to_hidden
-  |> parameter_text
+  |> format_parameter_text
 }
 
-fn parameter_text(parameter: definition.Value) -> String {
-  case definition.written(parameter) {
+fn format_parameter_text(parameter: Value) -> String {
+  case written(parameter) {
     Some(WrittenCell(type_description:, cell:)) ->
-      type_description.name <> " " <> cell_text(cell)
-    Some(WrittenSecret(..)) -> "secret " <> definition.codec_name(parameter)
-    None -> "not written " <> definition.codec_name(parameter)
+      type_description.name <> " " <> format_cell_text(cell)
+    Some(WrittenSecret(..)) -> "secret " <> format_codec_name(parameter)
+    None -> "not written " <> format_codec_name(parameter)
   }
 }
 
-fn cell_text(cell: Cell) -> String {
+fn format_cell_text(cell: Cell) -> String {
   case cell {
-    Binary(bytes:) -> "binary " <> bit_array.base16_encode(bytes)
-    Text(bytes:) -> "text " <> bit_array.base16_encode(bytes)
+    Binary(bytes:) -> "binary " <> base16_encode(bytes)
+    Text(bytes:) -> "text " <> base16_encode(bytes)
     Null -> "null"
   }
 }
 
-fn feed_rows(
-  rows: RowFeed,
-  read: List(List(definition.Value)),
-) -> List(List(definition.Value)) {
-  case request.next_row(rows) {
-    Some(#(values, rest)) -> feed_rows(rest, [values, ..read])
-    None -> list.reverse(read)
+fn run_row_feed(rows: RowFeed, read: List(List(Value))) -> List(List(Value)) {
+  case request.get_next_row(rows) {
+    Some(#(values, rest)) -> run_row_feed(rest, [values, ..read])
+    None -> reverse(read)
   }
 }
 
@@ -495,11 +512,7 @@ fn initialised(
   builder: RecorderBuilder,
   owner: Pid,
   subject: Subject(Message),
-) -> actor.Initialised(
-  State,
-  Message,
-  #(Subject(Message), Result(Session, Reason)),
-) {
+) -> Initialised(State, Message, #(Subject(Message), Result(Session, Reason))) {
   let owner_monitor = process.monitor(owner)
   let loaded = load(builder)
   actor.initialised(State(
@@ -507,18 +520,16 @@ fn initialised(
     key: builder.key,
     interceptors: builder.interceptors,
     saved: [],
-    waiting: result.map(loaded, fn(session) { session.1 })
-      |> result.unwrap([]),
+    waiting: result.map(loaded, get_session_entries)
+      |> unwrap([]),
     aborted_by: None,
   ))
-  |> actor.selecting(
-    process.new_selector()
-    |> process.select(subject)
-    |> process.select_specific_monitor(owner_monitor, fn(_down: Down) {
-      OwnerDown
-    }),
+  |> selecting(
+    new_selector()
+    |> select(subject)
+    |> select_specific_monitor(owner_monitor, create_owner_down),
   )
-  |> actor.returning(#(subject, result.map(loaded, fn(session) { session.0 })))
+  |> returning(#(subject, result.map(loaded, get_session_mode)))
 }
 
 // Takes the path for this process, then makes the file or reads it.
@@ -526,21 +537,11 @@ fn load(
   builder: RecorderBuilder,
 ) -> Result(#(Session, List(RecordedEntry)), Reason) {
   let path = builder.path
-  use Nil <- result.try(case claim(path) {
+  use Nil <- try(case claim(path) {
     True -> Ok(Nil)
     False -> Error(RecordingInUse(path:))
   })
-  case builder.mode, is_file(path) {
-    Record, _ | RecordMissing, False ->
-      write_recording(path, [])
-      |> result.replace(#(Saving, []))
-      |> result.map_error(RecordingNotWritten(path, _))
-    Playback, True | RecordMissing, True ->
-      read_recording(path)
-      |> result.map(fn(entries) { #(PlayingBack, entries) })
-    Playback, False -> Error(RecordingNotFound(path:))
-    Passthrough, _ -> Ok(#(PassingThrough, []))
-  }
+  load_by_mode(builder, path)
 }
 
 // Sends a message to the recorder and waits for its answer. A recorder
@@ -549,15 +550,15 @@ fn ask(
   active_recorder: Recorder,
   make: fn(Subject(answer)) -> Message,
 ) -> Result(answer, Reason) {
-  let reply_to = process.new_subject()
+  let reply_to = new_subject()
   let monitor = process.monitor(active_recorder.pid)
-  process.send(active_recorder.subject, make(reply_to))
+  send(active_recorder.subject, make(reply_to))
   let answer =
-    process.new_selector()
-    |> process.select_map(reply_to, Ok)
-    |> process.select_specific_monitor(monitor, recorder_down)
-    |> process.selector_receive_forever
-  process.demonitor_process(monitor)
+    new_selector()
+    |> select_map(reply_to, Ok)
+    |> select_specific_monitor(monitor, handle_recorder_down)
+    |> selector_receive_forever
+  demonitor_process(monitor)
   answer
 }
 
@@ -575,26 +576,11 @@ fn record(
   request: Request,
   next: fn(Request) -> Outcome,
 ) -> Outcome {
-  let seen = process.new_subject()
+  let seen = new_subject()
   let outcome = next(watched_request(request, seen))
-  let events = receive_all(seen, [])
+  let events = load_all(seen, [])
   let copy = written_request(request, events)
-  case outcome {
-    Ok(CopyToAnswer(description:, types:, rows:)) ->
-      Ok(CopyToAnswer(
-        description:,
-        types:,
-        rows: request.watch(
-          copy_rows_to_hidden(rows),
-          stream_watcher(active_recorder, secrets, copy, description, types, []),
-        )
-          |> hidden_to_copy_rows,
-      ))
-    Ok(StatementAnswer(types:, ..)) ->
-      save(active_recorder, secrets, copy, outcome, every_type(events, types))
-    Ok(SqlAnswer(..)) | Ok(CopyFromAnswer(..)) | Error(_) ->
-      save(active_recorder, secrets, copy, outcome, every_type(events, []))
-  }
+  record_outcome(outcome, active_recorder, secrets, copy, events)
 }
 
 fn save(
@@ -605,11 +591,11 @@ fn save(
   types: List(TypeDescription),
 ) -> Outcome {
   ask(active_recorder, Save(copy, outcome, types, secrets, _))
-  |> result.flatten
-  |> result.try(fn(_saved) { outcome })
+  |> flatten
+  |> try(get_saved_outcome(_, outcome))
 }
 
-// Sees each row of a `copy_to`, and saves the stream when it ends.
+// Sees each row of a `run_copy_to`, and saves the stream when it ends.
 fn stream_watcher(
   active_recorder: Recorder,
   secrets: Secrets,
@@ -625,20 +611,127 @@ fn stream_watcher(
         ..rows
       ])
     },
-    finish: fn(ending) {
-      let outcome =
-        Ok(CopyToAnswer(
-          description:,
-          types:,
-          rows: hidden_to_copy_rows(
-            copy_rows(RecordedRows(rows: list.reverse(rows), ending:), []),
-          ),
-        ))
-      save(active_recorder, secrets, copy, outcome, every_type([], types))
-      |> result.replace(Nil)
-    },
+    finish: save_stream(
+      _,
+      rows,
+      active_recorder,
+      secrets,
+      copy,
+      types,
+      description,
+    ),
   )
 }
+
 // --- Saving -------------------------------------------------------------------------
 
 // --- Playback -----------------------------------------------------------------------
+
+fn start_session(subject, builder, owner) {
+  Ok(initialised(builder, owner, subject))
+}
+
+fn load_request(request, active_recorder, secrets) {
+  ask(active_recorder, Take(request, secrets, _)) |> flatten
+}
+
+fn ignore_down(_down: Down) {
+  Nil
+}
+
+fn format_parameter(parameter, position) {
+  "$" <> to_string(position + 1) <> " " <> format_field_text(parameter)
+}
+
+fn format_row(row, number) {
+  "row "
+  <> to_string(number + 1)
+  <> " "
+  <> join(list.map(row, format_parameter_text), ", ")
+}
+
+fn get_session_entries(session: #(Session, List(RecordedEntry))) {
+  session.1
+}
+
+fn create_owner_down(_down: Down) {
+  OwnerDown
+}
+
+fn get_session_mode(session: #(Session, List(RecordedEntry))) {
+  session.0
+}
+
+fn create_playback(entries) {
+  #(PlayingBack, entries)
+}
+
+fn get_saved_outcome(_saved, outcome) {
+  outcome
+}
+
+fn save_stream(
+  ending,
+  rows,
+  active_recorder,
+  secrets,
+  copy,
+  types,
+  description,
+) {
+  let outcome =
+    Ok(CopyToAnswer(
+      description:,
+      types:,
+      rows: hidden_to_copy_rows(
+        copy_rows(RecordedRows(rows: reverse(rows), ending:), []),
+      ),
+    ))
+  save(active_recorder, secrets, copy, outcome, get_every_type([], types))
+  |> replace(Nil)
+}
+
+fn load_by_mode(builder: RecorderBuilder, path: String) {
+  case builder.mode, is_file(path) {
+    Record, _ | RecordMissing, False ->
+      save_recording(path, [])
+      |> replace(#(Saving, []))
+      |> map_error(RecordingNotWritten(path, _))
+    Playback, True | RecordMissing, True ->
+      load_recording(path)
+      |> result.map(create_playback)
+    Playback, False -> Error(RecordingNotFound(path:))
+    Passthrough, _ -> Ok(#(PassingThrough, []))
+  }
+}
+
+fn record_outcome(
+  outcome: Result(Answer, Reason),
+  active_recorder: Recorder,
+  secrets: Secrets,
+  copy: Request,
+  events: List(WriteSeen),
+) {
+  case outcome {
+    Ok(CopyToAnswer(description:, types:, rows:)) ->
+      Ok(CopyToAnswer(
+        description:,
+        types:,
+        rows: request.watch(
+          copy_rows_to_hidden(rows),
+          stream_watcher(active_recorder, secrets, copy, description, types, []),
+        )
+          |> hidden_to_copy_rows,
+      ))
+    Ok(StatementAnswer(types:, ..)) ->
+      save(
+        active_recorder,
+        secrets,
+        copy,
+        outcome,
+        get_every_type(events, types),
+      )
+    Ok(SqlAnswer(..)) | Ok(CopyFromAnswer(..)) | Error(_) ->
+      save(active_recorder, secrets, copy, outcome, get_every_type(events, []))
+  }
+}

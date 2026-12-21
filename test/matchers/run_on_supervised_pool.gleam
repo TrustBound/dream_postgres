@@ -2,16 +2,16 @@
 //// name, and stops the supervisor after it.
 
 import dream_postgres/config.{type Config}
-import dream_postgres/pool.{type PoolName}
+import dream_postgres/pool.{type PoolName, create_pool_child}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import fixtures/supervisors
+import fixtures/supervisors.{stop_supervisor}
 import gleam/erlang/process.{type Pid}
 import gleam/option.{Some}
-import gleam/otp/static_supervisor
+import gleam/otp/static_supervisor.{OneForOne, add, new, start}
 import gleam/result
-import gleam/string
+import gleam/string.{inspect}
 
 /// Start a supervisor with the supervised pool of the config under the
 /// name, run the work with the supervisor's pid, then stop the
@@ -45,19 +45,19 @@ pub fn run_on_supervised_pool(
 
 fn start_supervisor(config: Config, name: PoolName) -> Result(Pid, String) {
   use child <- result.try(
-    pool.supervised_pool(config, name:)
-    |> result.map_error(string.inspect),
+    create_pool_child(config, name:)
+    |> result.map_error(inspect),
   )
-  static_supervisor.new(static_supervisor.OneForOne)
-  |> static_supervisor.add(child)
-  |> static_supervisor.start
+  new(OneForOne)
+  |> add(child)
+  |> start
   |> result.map(fn(started) { started.pid })
-  |> result.map_error(string.inspect)
+  |> result.map_error(inspect)
 }
 
 fn run_and_stop(supervisor: Pid, work: fn(Pid) -> a) -> a {
   let outcome = work(supervisor)
-  supervisors.stop_supervisor(supervisor)
+  stop_supervisor(supervisor)
   outcome
 }
 

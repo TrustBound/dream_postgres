@@ -26,10 +26,10 @@ These functions add to the plan:
 | Function | What it adds |
 |---|---|
 | `step(plan, database_step)` | A function of the connection of the transaction. The cause of its error goes through `database`. |
-| `step_with(plan, database_step)` | A step that also takes the value of the step before it. |
+| `add_dependent_step(plan, database_step)` | A step whose callback takes the previous value first and the connection last. |
 | `check(plan, rule)` | A rule on the value of the step before it. Its error is a `dream_errors.Error(cause)` of the plan. An error rolls the transaction back. |
 | `isolation(plan, level)` | The isolation level. |
-| `read_only(plan)` | A read only transaction. |
+| `set_read_only(plan)` | A read only transaction. |
 
 `commit(plan)` runs the plan: `BEGIN`, each step in order up to the first error, then `COMMIT`. After an error, it sends `ROLLBACK` and gives the error. After success, it gives the value of the last step.
 
@@ -45,7 +45,7 @@ import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{affected, one, parameter, query}
 import dream_postgres/row.{single}
 import dream_postgres/transaction.{check, commit, step, transaction}
-import gleam/result
+import gleam/result.{replace}
 
 /// Why a move of money failed.
 pub type MoveMoneyCause {
@@ -63,27 +63,27 @@ pub type MoveMoneyCause {
 /// Moves money from one account to another in one transaction. Nothing
 /// changes when the first account has too little money.
 pub fn move_money(
-  connection: Connection,
   from: Int,
   to: Int,
   cents: Int,
+  connection: Connection,
 ) -> Result(Nil, Error(MoveMoneyCause)) {
   transaction(
     connection,
     database: Database,
     rollback_also_failed: RollbackAlsoFailed,
   )
-  |> step(debit(_, from, cents))
+  |> step(debit(from, cents, _))
   |> check(require_funds(_, cents))
-  |> step(credit(_, to, cents))
+  |> step(credit(to, cents, _))
   |> commit
 }
 
 /// Takes the cents from the account, and gives the new balance.
 fn debit(
-  connection: Connection,
   account_id: Int,
   cents: Int,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   "UPDATE accounts SET balance = balance - $1 WHERE id = $2 RETURNING balance"
   |> query
@@ -109,26 +109,26 @@ fn require_funds(
 
 /// Adds the cents to the account.
 fn credit(
-  connection: Connection,
   account_id: Int,
   cents: Int,
+  connection: Connection,
 ) -> Result(Nil, Error(PostgresError)) {
   "UPDATE accounts SET balance = balance + $1 WHERE id = $2"
   |> query
   |> parameter(int, cents)
   |> parameter(int, account_id)
   |> affected(connection)
-  |> result.replace(Nil)
+  |> replace(Nil)
 }
 ```
 
 When the first account has 40 and the move takes 1000, `check` gives `Invalid("not enough funds", NotEnoughFunds(balance: 40, wanted: 1000))`, and the rollback undoes the debit. A database error keeps its kind: a deadlock is `Retry` with the cause `Database(postgres_error)`.
 
-A plan where every error is a database error uses `function.identity` and `transaction.keep_both_errors`. Its errors stay `Error(PostgresError)`, as the next examples show.
+A plan where every error is a database error uses `function.identity` and `transaction.create_rollback_failure`. Its errors stay `Error(PostgresError)`, as the next examples show.
 
 ## Pass a value to the next step
 
-`step_with` gives a step the value of the step before it. Here the new user goes to the step that opens the account:
+`add_dependent_step` gives a step the value of the step before it. Here the new user goes to the step that opens the account:
 
 ### Store a user and an account <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/sign_up.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -140,33 +140,33 @@ import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{one, parameter, query}
 import dream_postgres/row.{single}
 import dream_postgres/transaction.{
-  commit, keep_both_errors, step, step_with, transaction,
+  add_dependent_step, commit, create_rollback_failure, step, transaction,
 }
-import gleam/function
+import gleam/function.{identity}
 import snippets/create_user.{create_user}
 import snippets/user_row.{type User}
 
 /// Stores a new user and an account for the user in one transaction, and
 /// gives the id of the account.
 pub fn sign_up(
-  connection: Connection,
   email: String,
   name: String,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   transaction(
     connection,
-    database: function.identity,
-    rollback_also_failed: keep_both_errors,
+    database: identity,
+    rollback_also_failed: create_rollback_failure,
   )
-  |> step(create_user(_, email, name))
-  |> step_with(open_account)
+  |> step(create_user(email, name, _))
+  |> add_dependent_step(open_account)
   |> commit
 }
 
 /// Opens an account for the user that the step before stored.
 fn open_account(
-  connection: Connection,
   user: User,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   "INSERT INTO accounts (user_id) VALUES ($1) RETURNING id"
   |> query
@@ -185,7 +185,7 @@ fn open_account(
 | `RepeatableRead` | The rows that other transactions committed before the first statement of the transaction started. |
 | `Serializable` | The same as `RepeatableRead`, and the commit fails with a serialization failure when no order of the transactions, one after the other, gives the same result. |
 
-`read_only` makes a write in the transaction fail. Both go into the `BEGIN` statement:
+`set_read_only` makes a write in the transaction fail. Both go into the `BEGIN` statement:
 
 ### A report from one snapshot <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/balance_report.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -197,12 +197,12 @@ import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{one, query}
 import dream_postgres/row.{single}
 import dream_postgres/transaction.{
-  RepeatableRead, commit, isolation, keep_both_errors, read_only, step,
-  step_with, transaction,
+  RepeatableRead, add_dependent_step, commit, create_rollback_failure, isolation,
+  set_read_only, step, transaction,
 }
-import gleam/function
-import gleam/pair
-import gleam/result
+import gleam/function.{identity}
+import gleam/pair.{new}
+import gleam/result.{map}
 import snippets/count_users.{count_users}
 
 /// Gives the number of users and the sum of all balances. Both reads see
@@ -212,24 +212,24 @@ pub fn balance_report(
 ) -> Result(#(Int, Int), Error(PostgresError)) {
   transaction(
     connection,
-    database: function.identity,
-    rollback_also_failed: keep_both_errors,
+    database: identity,
+    rollback_also_failed: create_rollback_failure,
   )
   |> isolation(RepeatableRead)
-  |> read_only
+  |> set_read_only
   |> step(count_users)
-  |> step_with(add_total_balance)
+  |> add_dependent_step(add_total_balance)
   |> commit
 }
 
 fn add_total_balance(
-  connection: Connection,
   user_count: Int,
+  connection: Connection,
 ) -> Result(#(Int, Int), Error(PostgresError)) {
   "SELECT coalesce(sum(balance), 0)::bigint FROM accounts"
   |> query
   |> one(single(int), connection)
-  |> result.map(pair.new(user_count, _))
+  |> map(new(user_count, _))
 }
 ```
 
@@ -249,10 +249,10 @@ import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{one, parameter, query}
 import dream_postgres/row.{single}
 import dream_postgres/transaction.{
-  keep_both_errors, run_transaction, transaction,
+  create_rollback_failure, run_transaction, transaction,
 }
-import gleam/function
-import gleam/result
+import gleam/function.{identity}
+import gleam/result.{try}
 
 /// Moves the whole balance of an account to another account, and gives
 /// the amount. `Ok` from the callback commits, and `Error` rolls back.
@@ -263,30 +263,30 @@ pub fn move_balance(
 ) -> Result(Int, Error(PostgresError)) {
   transaction(
     connection,
-    database: function.identity,
-    rollback_also_failed: keep_both_errors,
+    database: identity,
+    rollback_also_failed: create_rollback_failure,
   )
-  |> run_transaction(move_balance_in(_, from_account, to_account))
+  |> run_transaction(move_balance_in(from_account, to_account, _))
 }
 
 fn move_balance_in(
-  transaction_connection: Connection,
   from_account: Int,
   to_account: Int,
+  transaction_connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
-  use amount <- result.try(empty_account(transaction_connection, from_account))
-  use _new_balance <- result.try(add_to_account(
-    transaction_connection,
+  use amount <- try(empty_account(from_account, transaction_connection))
+  use _new_balance <- try(add_to_account(
     to_account,
     amount,
+    transaction_connection,
   ))
   Ok(amount)
 }
 
 /// Sets the balance of the account to 0, and gives the balance before.
 fn empty_account(
-  connection: Connection,
   account_id: Int,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   "WITH before AS (SELECT balance FROM accounts WHERE id = $1 FOR UPDATE)
   UPDATE accounts SET balance = 0 FROM before WHERE accounts.id = $1
@@ -299,9 +299,9 @@ fn empty_account(
 /// Adds the amount to the balance of the account. An account that does
 /// not exist is `NotFound`, which rolls the transaction back.
 fn add_to_account(
-  connection: Connection,
   account_id: Int,
   amount: Int,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   "UPDATE accounts SET balance = balance + $1 WHERE id = $2 RETURNING balance"
   |> query
@@ -324,11 +324,11 @@ import dream_errors.{type Error}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/transaction.{
-  commit, keep_both_errors, run_transaction, step, transaction,
+  commit, create_rollback_failure, run_transaction, step, transaction,
 }
-import gleam/function
-import gleam/list
-import gleam/result
+import gleam/function.{identity}
+import gleam/list.{count, map}
+import gleam/result.{is_ok}
 import snippets/create_user.{create_user}
 import snippets/user_row.{type User}
 
@@ -336,46 +336,46 @@ import snippets/user_row.{type User}
 /// of users stored. A person whose email has a user already fails only
 /// its own savepoint, and the others are stored.
 pub fn import_users(
-  connection: Connection,
   people: List(#(String, String)),
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   transaction(
     connection,
-    database: function.identity,
-    rollback_also_failed: keep_both_errors,
+    database: identity,
+    rollback_also_failed: create_rollback_failure,
   )
-  |> run_transaction(import_each(_, people))
+  |> run_transaction(import_each(people, _))
 }
 
 fn import_each(
-  transaction_connection: Connection,
   people: List(#(String, String)),
+  transaction_connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   people
-  |> list.map(import_one(transaction_connection, _))
-  |> list.count(result.is_ok)
+  |> map(import_one(_, transaction_connection))
+  |> count(is_ok)
   |> Ok
 }
 
 /// A transaction on the connection of a transaction runs as a savepoint.
 fn import_one(
-  transaction_connection: Connection,
   person: #(String, String),
+  transaction_connection: Connection,
 ) -> Result(User, Error(PostgresError)) {
   let #(email, name) = person
   transaction(
     transaction_connection,
-    database: function.identity,
-    rollback_also_failed: keep_both_errors,
+    database: identity,
+    rollback_also_failed: create_rollback_failure,
   )
-  |> step(create_user(_, email, name))
+  |> step(create_user(email, name, _))
   |> commit
 }
 ```
 
-A transaction inside a transaction cannot set `isolation` or `read_only`. Such a plan fails with `OptionsInNestedTransaction`.
+A transaction inside a transaction cannot set `isolation` or `set_read_only`. Such a plan fails with `OptionsInNestedTransaction`.
 
-A plan that runs on the connection of `with_connection` is not inside a transaction. It sends `BEGIN` and `COMMIT`.
+A plan that runs on the connection of `run_with_connection` is not inside a transaction. It sends `BEGIN` and `COMMIT`.
 
 ## A commit that rolls back
 
@@ -387,33 +387,35 @@ After a statement fails, PostgreSQL ignores every statement up to the end of the
 import dream_errors.{type Error}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
-import dream_postgres/transaction.{commit, keep_both_errors, step, transaction}
-import gleam/function
+import dream_postgres/transaction.{
+  commit, create_rollback_failure, step, transaction,
+}
+import gleam/function.{identity}
 import snippets/create_user.{create_user}
 
 /// A wrong transaction: its step drops the error of a failed statement.
 /// PostgreSQL then answers COMMIT with ROLLBACK, and `commit` gives the
 /// error of the failed statement.
 pub fn create_user_and_drop_error(
-  connection: Connection,
   email: String,
   name: String,
+  connection: Connection,
 ) -> Result(Nil, Error(PostgresError)) {
   transaction(
     connection,
-    database: function.identity,
-    rollback_also_failed: keep_both_errors,
+    database: identity,
+    rollback_also_failed: create_rollback_failure,
   )
-  |> step(insert_and_drop_error(_, email, name))
+  |> step(insert_and_drop_error(email, name, _))
   |> commit
 }
 
 fn insert_and_drop_error(
-  connection: Connection,
   email: String,
   name: String,
+  connection: Connection,
 ) -> Result(Nil, Error(PostgresError)) {
-  let _dropped_error = create_user(connection, email, name)
+  let _dropped_error = create_user(email, name, connection)
   Ok(Nil)
 }
 ```
@@ -424,6 +426,6 @@ fn insert_and_drop_error(
 
 After an error of a step, the plan sends `ROLLBACK`. When the rollback also fails, the plan gives `Unavailable("the rollback after a failed step failed", cause)`. The cause is what `rollback_also_failed` makes from the two errors: the error of the step, and the `PostgresError` of the rollback. No error is lost. `Unavailable` says that the connection or the server failed, and the pool rolls back or replaces that connection when the call ends.
 
-`transaction.keep_both_errors` is the `rollback_also_failed` of a plan with the cause `PostgresError`. It gives a `PostgresError` with the reason `RollbackAlsoFailed(step_error:, rollback_error:)`, which holds both errors. `error.sql_state` and `error.server_error` of the result give the server error of the step.
+`transaction.create_rollback_failure` is the `rollback_also_failed` of a plan with the cause `PostgresError`. It gives a `PostgresError` with the reason `RollbackAlsoFailed(step_error:, rollback_error:)`, which holds both errors. `error.sql_state` and `error.create_server_error` of the result give the server error of the step.
 
 The same rule applies to `run_transaction`, and to a savepoint whose `ROLLBACK TO SAVEPOINT` fails.

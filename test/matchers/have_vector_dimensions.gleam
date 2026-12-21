@@ -1,7 +1,7 @@
 //// A matcher that gives the number of dimensions of the pgvector `vector` of
 //// the chain.
 
-import dream_postgres/vector.{type Vector}
+import dream_postgres/vector.{type Vector, get_vector_dimensions}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 
 /// Give the number of dimensions of the vector. The chain goes on with the
@@ -20,6 +20,6 @@ import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
 pub fn have_vector_dimensions(result: MatchResult(Vector)) -> MatchResult(Int) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(value) -> MatchOk(vector.get_vector_dimensions(value))
+    MatchOk(value) -> MatchOk(get_vector_dimensions(value))
   }
 }

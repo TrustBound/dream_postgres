@@ -1,5 +1,5 @@
 -module(driver_test_tracer_ffi).
--export([install/0, record_spans_here/0, record_every_process_here/0,
+-export([install/0, on_next_span_end/1, record_spans_here/0, record_every_process_here/0,
          stop_recording_every_process/0, next_span/0, spans_now/0,
          start_span/4, with_span/5,
          set_attribute/3, set_attributes/2, add_event/3, add_events/2,
@@ -142,7 +142,16 @@ update_name(#span_ctx{span_sdk = {?MODULE, {Id, Destination}}}, Name) ->
 
 end_span(#span_ctx{span_sdk = {?MODULE, {Id, Destination}}} = SpanCtx) ->
     Destination ! {?MODULE, Id, ended},
+    notify(erase({?MODULE, next_end})),
     SpanCtx#span_ctx{is_recording = false}.
 
 end_span(SpanCtx, _Timestamp) ->
     end_span(SpanCtx).
+
+%% Scoped to a single calling process, including the callback itself.
+on_next_span_end(Callback) ->
+    put({?MODULE, next_end}, Callback),
+    nil.
+
+notify(undefined) -> ok;
+notify(Callback) -> Callback().

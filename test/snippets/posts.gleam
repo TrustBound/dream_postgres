@@ -18,9 +18,9 @@ pub fn post_row() -> Row(Post) {
 }
 
 pub fn create(
-  connection: Connection,
   user_id: Int,
   title: String,
+  connection: Connection,
 ) -> Result(Post, Error(PostgresError)) {
   "INSERT INTO posts (user_id, title) VALUES ($1, $2)
 RETURNING id, user_id, title"

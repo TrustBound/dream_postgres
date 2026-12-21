@@ -1,4 +1,6 @@
 -module(driver_reconnect_server_ffi).
+%% Process entry points for this test server.
+-export([serve/3, serve_silent/2, forward_one/1]).
 -export([start/1, wait_for_second_connection/1, start_silent/0,
          wait_for_connection/1, kill_linked_process/1, linked_process/1,
          monitor_count/1, monitored_by_count/1, start_forwarder/2]).
@@ -24,7 +26,7 @@
 start(SecondBehavior) ->
     Caller = self(),
     Reference = make_ref(),
-    case gen_tcp:listen(0, [binary, {active, false}, {reuseaddr, true}]) of
+    case gen_tcp:listen(0, [binary, {ip, {127,0,0,1}}, {active, false}, {reuseaddr, true}]) of
         {ok, Listen} -> started(Caller, Reference, Listen, SecondBehavior);
         {error, Reason} -> {error, reason_text(Reason)}
     end.
@@ -32,7 +34,7 @@ start(SecondBehavior) ->
 started(Caller, Reference, Listen, SecondBehavior) ->
     case inet:port(Listen) of
         {ok, Port} ->
-            Server = spawn(fun() -> serve(Caller, Reference, SecondBehavior) end),
+            Server = spawn(?MODULE, serve, [Caller, Reference, SecondBehavior]),
             handed_over(gen_tcp:controlling_process(Listen, Server), Listen,
                         Server, Reference, Port);
         {error, Reason} ->
@@ -131,7 +133,7 @@ reason_text(Reason) -> unicode:characters_to_binary(io_lib:format("~p", [Reason]
 start_silent() ->
     Caller = self(),
     Reference = make_ref(),
-    case gen_tcp:listen(0, [binary, {active, false}, {reuseaddr, true}]) of
+    case gen_tcp:listen(0, [binary, {ip, {127,0,0,1}}, {active, false}, {reuseaddr, true}]) of
         {ok, Listen} -> started_silent(Caller, Reference, Listen);
         {error, Reason} -> {error, reason_text(Reason)}
     end.
@@ -139,7 +141,7 @@ start_silent() ->
 started_silent(Caller, Reference, Listen) ->
     case inet:port(Listen) of
         {ok, Port} ->
-            Server = spawn(fun() -> serve_silent(Caller, Reference) end),
+            Server = spawn(?MODULE, serve_silent, [Caller, Reference]),
             handed_over(gen_tcp:controlling_process(Listen, Server), Listen,
                         Server, Reference, Port);
         {error, Reason} ->
@@ -204,9 +206,9 @@ monitored_by_count(Pid) ->
 %% localhost, and passes bytes both ways until either side closes. Gives
 %% {ok, nil} once it listens, or {error, Reason}.
 start_forwarder(Port, ServerPort) ->
-    case gen_tcp:listen(Port, [binary, {active, false}, {reuseaddr, true}]) of
+    case gen_tcp:listen(Port, [binary, {ip, {127, 0, 0, 1}}, {active, false}, {reuseaddr, true}]) of
         {ok, Listen} ->
-            Forwarder = spawn(fun() -> forward_one(ServerPort) end),
+            Forwarder = spawn(?MODULE, forward_one, [ServerPort]),
             hand_listen(gen_tcp:controlling_process(Listen, Forwarder), Listen,
                         Forwarder);
         {error, Reason} ->

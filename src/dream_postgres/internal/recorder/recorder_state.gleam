@@ -3,11 +3,11 @@
 import dream_errors.{type Error}
 import dream_postgres/error.{
   type PostgresError, type Reason, type ServerError, PostgresError,
-  RecorderStopped,
+  RecorderStopped, postgres_error_to_dream_error,
 }
 import dream_postgres/interceptor.{type Interceptor, type Outcome, type Request}
 import dream_postgres/internal/query/definition.{type WriteEvent}
-import dream_postgres/internal/secrets.{type Secrets}
+import dream_postgres/internal/recorder/secrets.{type Secrets}
 import dream_postgres/raw.{type TypeDescription}
 import dream_postgres/recording.{type RecordedEntry}
 import gleam/erlang/process.{type Down, type Subject}
@@ -18,11 +18,6 @@ pub type Session {
   Saving
   PlayingBack
   PassingThrough
-}
-
-pub fn start_failure(reason: Reason) -> Error(PostgresError) {
-  PostgresError(query_name: None, sql: None, reason:)
-  |> error.postgres_error_to_dream_error
 }
 
 pub type State {
@@ -54,7 +49,18 @@ pub type Message {
   OwnerDown
 }
 
-pub fn recorder_down(_down: Down) -> Result(answer, Reason) {
+// What a watched value of a request did: the number of its row (0 for the
+// parameters of a statement), its position, and the event.
+pub type WriteSeen {
+  WriteSeen(row_number: Int, position: Int, event: WriteEvent)
+}
+
+pub fn start_failure(reason: Reason) -> Error(PostgresError) {
+  PostgresError(query_name: None, sql: None, reason:)
+  |> postgres_error_to_dream_error
+}
+
+pub fn handle_recorder_down(_down: Down) -> Result(answer, Reason) {
   Error(RecorderStopped)
 }
 
@@ -62,9 +68,3 @@ pub fn recorder_down(_down: Down) -> Result(answer, Reason) {
 /// when another process that runs holds it.
 @external(erlang, "dream_postgres_recorder_ffi", "claim")
 pub fn claim(path: String) -> Bool
-
-// What a watched value of a request did: the number of its row (0 for the
-// parameters of a statement), its position, and the event.
-pub type WriteSeen {
-  WriteSeen(row_number: Int, position: Int, event: WriteEvent)
-}

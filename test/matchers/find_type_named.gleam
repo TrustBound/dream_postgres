@@ -4,9 +4,9 @@ import dream_postgres/raw.{type TypeDescription}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import gleam/list
+import gleam/list.{find}
 import gleam/option.{Some}
-import gleam/string
+import gleam/string.{inspect}
 
 /// Gives the first type description whose name is `name`. A list with no
 /// such type fails, and shows the list.
@@ -33,14 +33,14 @@ fn find_in(
   descriptions: List(TypeDescription),
   name: String,
 ) -> MatchResult(TypeDescription) {
-  case list.find(descriptions, fn(description) { description.name == name }) {
+  case find(descriptions, fn(description) { description.name == name }) {
     Ok(description) -> MatchOk(description)
     Error(Nil) ->
       MatchFailed(AssertionFailure(
         operator: "find_type_named",
         message: "",
         payload: Some(CustomMatcherFailure(
-          actual: string.inspect(descriptions),
+          actual: inspect(descriptions),
           description: "expected a type named " <> name,
         )),
       ))

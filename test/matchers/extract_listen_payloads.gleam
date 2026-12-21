@@ -5,8 +5,8 @@ import dream_postgres/listener.{
   type ListenMessage, ListenFailed, Listening, NotListening, NotificationArrived,
 }
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
-import gleam/list
-import gleam/string
+import gleam/list.{map}
+import gleam/string.{inspect}
 
 /// Read the channel and the payload of each message, in order. A message
 /// that is no notification gives its name, and its error or an empty
@@ -28,7 +28,7 @@ pub fn extract_listen_payloads(
 ) -> MatchResult(List(#(String, String))) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(messages) -> MatchOk(list.map(messages, channel_and_payload))
+    MatchOk(messages) -> MatchOk(map(messages, channel_and_payload))
   }
 }
 
@@ -42,7 +42,7 @@ fn channel_and_payload(message: ListenMessage) -> #(String, String) {
     Listening(channel:) -> #("Listening " <> channel, "")
     ListenFailed(channel:, error:) -> #(
       "ListenFailed " <> channel,
-      string.inspect(error),
+      inspect(error),
     )
   }
 }

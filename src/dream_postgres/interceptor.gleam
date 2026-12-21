@@ -9,11 +9,11 @@
 ////
 //// ```gleam
 //// import dream_postgres/interceptor.{type Outcome, type Request, Request}
-//// import gleam/io
-//// import gleam/option
-//// import gleam/order
-//// import gleam/time/duration
-//// import gleam/time/timestamp
+//// import gleam/io.{println}
+//// import gleam/option.{unwrap}
+//// import gleam/order.{Eq, Gt, Lt}
+//// import gleam/time/duration.{compare, milliseconds}
+//// import gleam/time/timestamp.{difference, system_time}
 ////
 //// /// Puts a comment in front of the SQL, so that `pg_stat_activity` and the
 //// /// server log show which app sent it.
@@ -30,13 +30,12 @@
 ////   request: Request,
 ////   next: fn(Request) -> Outcome,
 //// ) -> Outcome {
-////   let started = timestamp.system_time()
+////   let started = system_time()
 ////   let outcome = next(request)
-////   let elapsed = timestamp.difference(started, timestamp.system_time())
-////   case duration.compare(elapsed, duration.milliseconds(500)) {
-////     order.Gt ->
-////       io.println("slow query: " <> option.unwrap(request.name, request.sql))
-////     order.Lt | order.Eq -> Nil
+////   let elapsed = difference(started, system_time())
+////   case compare(elapsed, milliseconds(500)) {
+////     Gt -> println("slow query: " <> unwrap(request.name, request.sql))
+////     Lt | Eq -> Nil
 ////   }
 ////   outcome
 //// }
@@ -58,10 +57,14 @@ import dream_postgres/error.{
   QueryTimeout, Server, ServerError,
 }
 import dream_postgres/internal/codec/codec_type.{
-  type ReadIssue, NotSameType, SecretValue,
+  type ReadIssue, NamedPart, NotSameType, SecretValue,
 }
-import dream_postgres/internal/copy/request
-import dream_postgres/internal/query/definition
+import dream_postgres/internal/copy/request.{
+  RecordedRows, copy_rows, get_next_row,
+}
+import dream_postgres/internal/query/definition.{
+  type WrittenParameters, format_codec_name, read, serialize_values,
+}
 import dream_postgres/raw.{
   type Cell, type ColumnDescription, type CommandResult,
   type StatementDescription, type TypeDescription, Base, ColumnDescription,
@@ -69,11 +72,11 @@ import dream_postgres/raw.{
 }
 import dream_postgres/sql_state.{type SqlState}
 import dream_postgres/table.{type Table}
-import gleam/int
-import gleam/list
+import gleam/int.{parse, to_string}
+import gleam/list.{index_map, last, length, map2, try_map}
 import gleam/option.{type Option, None, Some}
-import gleam/result
-import gleam/string
+import gleam/result.{map_error, try, unwrap}
+import gleam/string.{split}
 
 /// A function of the request and the rest of the chain.
 pub type Interceptor =
@@ -81,6 +84,7 @@ pub type Interceptor =
 
 /// What the app asked for, before the SQL is prepared.
 pub type Request {
+  /// Carries a statement or COPY operation through the interceptor chain.
   Request(
     /// The SQL text.
     sql: String,
@@ -98,9 +102,9 @@ pub type Request {
 pub type Parameter =
   Field
 
-/// Why `read_parameter` could not read a parameter.
+/// Why `deserialize_parameter` could not read a parameter.
 pub type ParameterReadError {
-  /// The parameter is secret, as `query.secret_parameter` gave it. An
+  /// The parameter is secret, as `query.add_secret_parameter` gave it. An
   /// interceptor never reads a secret value.
   SecretParameter(codec_name: String)
   /// The parameter is not of the codec's type: `field_codec` wrote it, and
@@ -110,91 +114,25 @@ pub type ParameterReadError {
   /// parameter's text could not be written or parsed.
   UnreadableText(read_codec: String, reason: String)
   /// The codec is a composite codec whose reader reads a part with
-  /// `column_named`. A composite parameter's parts have no names before
+  /// `get_column_named`. A composite parameter's parts have no names before
   /// the server describes the type, so read them with `column`.
   NamedPartNotReadable(read_codec: String, name: String)
-}
-
-/// The value of a parameter, read with the codec it was written with, or
-/// with another codec of the same Gleam type. A codec of another type is
-/// an error, never a value of the wrong type. A `custom` or `enum` codec
-/// reads the text form of a parameter of a `custom` or `enum` codec. A
-/// composite codec reads a parameter of its own type through the fields
-/// that its `write` function gives, with `column` or `column_at`.
-///
-/// ### Answer one user without the database <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/answer_user_seven.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_postgres/codec.{type Field, field, int, text}
-/// import dream_postgres/interceptor.{
-///   type Outcome, type Request, column, read_parameter, rows,
-/// }
-/// import gleam/option.{Some}
-///
-/// /// Answers `user.find` for the user 7 without the database. Every other
-/// /// request goes on to the database.
-/// pub fn answer_user_seven(
-///   request: Request,
-///   next: fn(Request) -> Outcome,
-/// ) -> Outcome {
-///   case request.name, request.parameters {
-///     Some("user.find"), [id] -> answer_user(id, request, next)
-///     _, _ -> next(request)
-///   }
-/// }
-///
-/// fn answer_user(
-///   id: Field,
-///   request: Request,
-///   next: fn(Request) -> Outcome,
-/// ) -> Outcome {
-///   case read_parameter(id, int) {
-///     Ok(7) -> rows([column("email", "text")], [[field(text, "ada@example.com")]])
-///     _ -> next(request)
-///   }
-/// }
-/// ```
-pub fn read_parameter(
-  parameter: Parameter,
-  codec: Codec(a),
-) -> Result(a, ParameterReadError) {
-  parameter
-  |> field_to_hidden
-  |> definition.read(codec_to_hidden(codec))
-  |> result.map_error(parameter_read_error(parameter, codec, _))
-}
-
-fn parameter_read_error(
-  parameter: Parameter,
-  codec: Codec(a),
-  issue: ReadIssue,
-) -> ParameterReadError {
-  let field_codec = definition.codec_name(field_to_hidden(parameter))
-  case issue {
-    SecretValue -> SecretParameter(codec_name: field_codec)
-    NotSameType ->
-      DifferentType(field_codec:, read_codec: get_codec_name(codec))
-    codec_type.UnreadableText(reason:) ->
-      UnreadableText(read_codec: get_codec_name(codec), reason:)
-    codec_type.NamedPart(name:) ->
-      NamedPartNotReadable(read_codec: get_codec_name(codec), name:)
-  }
 }
 
 /// How a request runs.
 pub type RequestKind {
   /// One statement, prepared and run with its parameters: the requests of
-  /// `all`, `one`, `maybe_one` and `affected`.
+  /// `all`, `one`, `load_optional_row` and `affected`.
   Statement
   /// SQL that runs with the simple query protocol: the requests of
   /// `query.run_sql`, and the `BEGIN`, `COMMIT`, `ROLLBACK` and
   /// savepoint commands of a transaction.
   Sql
-  /// A binary `COPY ... FROM STDIN` of `copy.copy_from`: the
+  /// A binary `COPY ... FROM STDIN` of `copy.run_copy_from`: the
   /// SQL of the request is the COPY, and the rows are made from the rows
   /// of the app one at a time, when they are sent.
   CopyFrom(table: Table, columns: List(String), rows: RowFeed)
-  /// A binary `COPY (...) TO STDOUT` of `copy.copy_to`: the SQL
+  /// A binary `COPY (...) TO STDOUT` of `copy.run_copy_to`: the SQL
   /// of the request is the query inside the COPY.
   CopyTo
 }
@@ -202,30 +140,6 @@ pub type RequestKind {
 /// The rows of a `CopyFrom` request.
 pub opaque type RowFeed {
   RowFeed(hidden: request.RowFeed)
-}
-
-/// The hidden rows inside the row feed, for the modules of this package.
-@internal
-pub fn row_feed_to_hidden(rows: RowFeed) -> request.RowFeed {
-  rows.hidden
-}
-
-/// The row feed of hidden rows, for the modules of this package.
-@internal
-pub fn hidden_to_row_feed(hidden: request.RowFeed) -> RowFeed {
-  RowFeed(hidden:)
-}
-
-/// The fields of the next row of a `CopyFrom` and the feed of the rows
-/// after it, or `None` after the last row. Each read makes the rows again
-/// from the rows of the app, so reading the rows does not use them up: the
-/// COPY still sends every row.
-pub fn next_copy_row(rows: RowFeed) -> Option(#(List(Field), RowFeed)) {
-  case request.next_row(rows.hidden) {
-    Some(#(values, rest)) ->
-      Some(#(list.map(values, hidden_to_field), RowFeed(hidden: rest)))
-    None -> None
-  }
 }
 
 /// The rows of a `CopyToAnswer`: where they come from, and the watchers
@@ -283,7 +197,125 @@ pub type Answer {
 /// A result column of an answer that `rows` makes: its name and the name
 /// of its PostgreSQL base type, such as `int4` or `text`.
 pub type Column {
+  /// Pairs an answer column's name with the PostgreSQL type used to encode it.
   Column(name: String, type_name: String)
+}
+
+/// The description, the types and the written cells of the rows of an
+/// answer that `rows` or `copy_to_rows` makes.
+type WrittenAnswer {
+  WrittenAnswer(
+    description: StatementDescription(String),
+    types: List(TypeDescription),
+    rows: List(List(Cell)),
+  )
+}
+
+/// The value of a parameter, read with the codec it was written with, or
+/// with another codec of the same Gleam type. A codec of another type is
+/// an error, never a value of the wrong type. A `custom` or `enum` codec
+/// reads the text form of a parameter of a `custom` or `enum` codec. A
+/// composite codec reads a parameter of its own type through the fields
+/// that its `write` function gives, with `column` or `get_column_at`.
+///
+/// ### Answer one user without the database <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/answer_user_seven.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/codec.{type Field, field, int, text}
+/// import dream_postgres/interceptor.{
+///   type Outcome, type Request, DifferentType, NamedPartNotReadable,
+///   SecretParameter, UnreadableText, column, deserialize_parameter, rows,
+/// }
+/// import gleam/option.{Some}
+///
+/// /// Answers `user.find` for the user 7 without the database. Every other
+/// /// request goes on to the database.
+/// pub fn answer_user_seven(
+///   request: Request,
+///   next: fn(Request) -> Outcome,
+/// ) -> Outcome {
+///   case request.name, request.parameters {
+///     Some("user.find"), [id] -> answer_user(id, request, next)
+///     _, _ -> next(request)
+///   }
+/// }
+///
+/// fn answer_user(
+///   id: Field,
+///   request: Request,
+///   next: fn(Request) -> Outcome,
+/// ) -> Outcome {
+///   case deserialize_parameter(id, int) {
+///     Ok(7) -> rows([column("email", "text")], [[field(text, "ada@example.com")]])
+///     // Secret or unreadable parameters must go to the real database.
+///     Ok(_)
+///     | Error(SecretParameter(..))
+///     | Error(DifferentType(..))
+///     | Error(UnreadableText(..))
+///     | Error(NamedPartNotReadable(..)) -> next(request)
+///   }
+/// }
+/// ```
+pub fn deserialize_parameter(
+  parameter: Parameter,
+  codec: Codec(a),
+) -> Result(a, ParameterReadError) {
+  parameter
+  |> field_to_hidden
+  |> read(codec_to_hidden(codec))
+  |> map_error(parameter_read_error(parameter, codec, _))
+}
+
+/// The hidden rows inside the row feed, for the modules of this package.
+@internal
+pub fn row_feed_to_hidden(rows: RowFeed) -> request.RowFeed {
+  rows.hidden
+}
+
+/// The row feed of hidden rows, for the modules of this package.
+@internal
+pub fn hidden_to_row_feed(hidden: request.RowFeed) -> RowFeed {
+  RowFeed(hidden:)
+}
+
+/// The fields of the next row of a `CopyFrom` and the feed of the rows
+/// after it, or `None` after the last row. Each read makes the rows again
+/// from the rows of the app, so reading the rows does not use them up: the
+/// COPY still sends every row.
+///
+/// ### Count the rows of a COPY <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/count_copied_rows.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/interceptor.{
+///   type Outcome, type Request, type RowFeed, CopyFrom, CopyFromAnswer, CopyTo,
+///   Sql, Statement, get_next_copy_row,
+/// }
+/// import gleam/option.{None, Some}
+///
+/// /// Stores nothing: answers each `copy_from` with the number of its rows.
+/// pub fn count_copied_rows(
+///   request: Request,
+///   next: fn(Request) -> Outcome,
+/// ) -> Outcome {
+///   case request.kind {
+///     CopyFrom(rows:, ..) -> Ok(CopyFromAnswer(count: count_rows(rows, 0)))
+///     Statement | Sql | CopyTo -> next(request)
+///   }
+/// }
+///
+/// fn count_rows(rows: RowFeed, counted: Int) -> Int {
+///   case get_next_copy_row(rows) {
+///     Some(#(_fields, rest)) -> count_rows(rest, counted + 1)
+///     None -> counted
+///   }
+/// }
+/// ```
+pub fn get_next_copy_row(rows: RowFeed) -> Option(#(List(Field), RowFeed)) {
+  case get_next_row(rows.hidden) {
+    Some(#(values, rest)) ->
+      Some(#(list.map(values, hidden_to_field), RowFeed(hidden: rest)))
+    None -> None
+  }
 }
 
 /// A result column for `rows`.
@@ -340,14 +372,14 @@ pub fn column(name: String, type_name: String) -> Column {
 /// }
 /// ```
 pub fn rows(columns: List(Column), values: List(List(Field))) -> Outcome {
-  use written <- result.map(write_answer_rows(columns, values))
-  let count = list.length(written.rows)
+  use written <- result.map(serialize_answer_rows(columns, values))
+  let count = length(written.rows)
   StatementAnswer(
     description: written.description,
     types: written.types,
     result: CommandResult(
       rows: written.rows,
-      tag: "SELECT " <> int.to_string(count),
+      tag: "SELECT " <> to_string(count),
       count:,
     ),
   )
@@ -386,83 +418,13 @@ pub fn copy_to_rows(
   columns: List(Column),
   values: List(List(Field)),
 ) -> Outcome {
-  use written <- result.map(write_answer_rows(columns, values))
+  use written <- result.map(serialize_answer_rows(columns, values))
   CopyToAnswer(
     description: written.description,
     types: written.types,
-    rows: request.copy_rows(
-      request.RecordedRows(rows: written.rows, ending: Ok(Nil)),
-      [],
-    )
+    rows: copy_rows(RecordedRows(rows: written.rows, ending: Ok(Nil)), [])
       |> hidden_to_copy_rows,
   )
-}
-
-/// The description, the types and the written cells of the rows of an
-/// answer that `rows` or `copy_to_rows` makes.
-type WrittenAnswer {
-  WrittenAnswer(
-    description: StatementDescription(String),
-    types: List(TypeDescription),
-    rows: List(List(Cell)),
-  )
-}
-
-/// Writes each row of an answer with the codecs of its fields, checked
-/// against the base type of each column.
-fn write_answer_rows(
-  columns: List(Column),
-  values: List(List(Field)),
-) -> Result(WrittenAnswer, Reason) {
-  let types = list.index_map(columns, column_type)
-  use rows <- result.map(
-    list.try_map(values, fn(row_values) { write_answer_row(row_values, types) }),
-  )
-  WrittenAnswer(
-    description: StatementDescription(
-      parameters: [],
-      columns: list.map2(columns, types, column_description),
-    ),
-    types:,
-    rows:,
-  )
-}
-
-/// The base type of the column at `index`, numbered from 1.
-fn column_type(result_column: Column, index: Int) -> TypeDescription {
-  TypeDescription(
-    id: index + 1,
-    schema: "pg_catalog",
-    name: result_column.type_name,
-    kind: Base,
-  )
-}
-
-/// The description of a column of an answer, with its type.
-fn column_description(
-  result_column: Column,
-  description: TypeDescription,
-) -> ColumnDescription(String) {
-  ColumnDescription(
-    name: result_column.name,
-    type_id: description.id,
-    type_modifier: -1,
-    table_id: 0,
-    column_number: 0,
-  )
-}
-
-/// The cells of one row of an answer, each field written for the type of
-/// its column. Each column type is a base type, which has no parts to look
-/// up.
-fn write_answer_row(
-  row_values: List(Field),
-  types: List(TypeDescription),
-) -> Result(List(Cell), Reason) {
-  row_values
-  |> list.map(field_to_hidden)
-  |> definition.write_values(types, fn(_type_id) { Error(Nil) })
-  |> result.map(fn(written) { written.values })
 }
 
 /// An answer of a command with no rows and its tag, with no database. The
@@ -488,10 +450,10 @@ fn write_answer_row(
 /// ```
 pub fn command(tag: String) -> Outcome {
   let count =
-    string.split(tag, " ")
-    |> list.last
-    |> result.try(int.parse)
-    |> result.unwrap(0)
+    split(tag, " ")
+    |> last
+    |> try(parse)
+    |> unwrap(0)
   Ok(StatementAnswer(
     description: StatementDescription(parameters: [], columns: []),
     types: [],
@@ -506,7 +468,9 @@ pub fn command(tag: String) -> Outcome {
 /// ### Simulate a deadlock <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/simulate_deadlock.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_postgres/interceptor.{type Outcome, type Request, server_error}
+/// import dream_postgres/interceptor.{
+///   type Outcome, type Request, create_server_error,
+/// }
 /// import dream_postgres/sql_state.{DeadlockDetected}
 /// import gleam/option.{None, Some}
 ///
@@ -516,12 +480,12 @@ pub fn command(tag: String) -> Outcome {
 /// ) -> Outcome {
 ///   case request.name {
 ///     Some("account.transfer") ->
-///       Error(server_error(DeadlockDetected, "deadlock detected"))
+///       Error(create_server_error(DeadlockDetected, "deadlock detected"))
 ///     Some(_) | None -> next(request)
 ///   }
 /// }
 /// ```
-pub fn server_error(sql_state: SqlState, message: String) -> Reason {
+pub fn create_server_error(sql_state: SqlState, message: String) -> Reason {
   Server(
     ServerError(
       severity: ErrorSeverity,
@@ -614,4 +578,86 @@ pub fn timeout() -> Reason {
 /// ```
 pub fn refuse(reason: String) -> Reason {
   InterceptorFailed(reason:)
+}
+
+fn parameter_read_error(
+  parameter: Parameter,
+  codec: Codec(a),
+  issue: ReadIssue,
+) -> ParameterReadError {
+  let field_codec = format_codec_name(field_to_hidden(parameter))
+  create_read_failure(issue, field_codec, codec)
+}
+
+/// Writes each row of an answer with the codecs of its fields, checked
+/// against the base type of each column.
+fn serialize_answer_rows(
+  columns: List(Column),
+  values: List(List(Field)),
+) -> Result(WrittenAnswer, Reason) {
+  let types = index_map(columns, get_column_type)
+  use rows <- result.map(
+    try_map(values, fn(row_values) { serialize_answer_row(row_values, types) }),
+  )
+  WrittenAnswer(
+    description: StatementDescription(
+      parameters: [],
+      columns: map2(columns, types, column_description),
+    ),
+    types:,
+    rows:,
+  )
+}
+
+/// The base type of the column at `index`, numbered from 1.
+fn get_column_type(result_column: Column, index: Int) -> TypeDescription {
+  TypeDescription(
+    id: index + 1,
+    schema: "pg_catalog",
+    name: result_column.type_name,
+    kind: Base,
+  )
+}
+
+/// The description of a column of an answer, with its type.
+fn column_description(
+  result_column: Column,
+  description: TypeDescription,
+) -> ColumnDescription(String) {
+  ColumnDescription(
+    name: result_column.name,
+    type_id: description.id,
+    type_modifier: -1,
+    table_id: 0,
+    column_number: 0,
+  )
+}
+
+/// The cells of one row of an answer, each field written for the type of
+/// its column. Each column type is a base type, which has no parts to look
+/// up.
+fn serialize_answer_row(
+  row_values: List(Field),
+  types: List(TypeDescription),
+) -> Result(List(Cell), Reason) {
+  row_values
+  |> list.map(field_to_hidden)
+  |> serialize_values(types, fn(_type_id) { Error(Nil) })
+  |> result.map(get_written_values)
+}
+
+fn get_written_values(written: WrittenParameters) {
+  written.values
+}
+
+fn create_read_failure(issue: ReadIssue, field_codec: String, codec: Codec(a)) {
+  case issue {
+    SecretValue -> SecretParameter(codec_name: field_codec)
+    NotSameType ->
+      DifferentType(field_codec:, read_codec: get_codec_name(codec))
+    codec_type.UnreadableText(reason:) ->
+      UnreadableText(read_codec: get_codec_name(codec), reason:)
+    NamedPart(name:) ->
+      NamedPartNotReadable(read_codec: get_codec_name(codec), name:)
+  }
 }

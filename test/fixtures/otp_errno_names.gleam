@@ -1,10 +1,10 @@
 //// The errno names that OTP 28 and OTP 29 know, from the copies of their
 //// lists in test/fixtures/otp.
 
-import gleam/list
-import gleam/result
-import gleam/string
-import simplifile
+import gleam/list.{append, filter, sort, unique}
+import gleam/result.{unwrap}
+import gleam/string.{compare, split, starts_with}
+import simplifile.{read}
 
 /// The errno names of OTP 28 and OTP 29 in sorted order, less "unknown"
 /// (the name for an errno that OTP 28 does not know) and "esuccess"
@@ -17,18 +17,18 @@ import simplifile
 /// // -> ["e2big", "eacces", ...]
 /// ```
 pub fn sorted() -> List(String) {
-  list.append(
+  append(
     names_in("test/fixtures/otp/erl_posix_str-OTP-28.5.0.9.txt"),
     names_in("test/fixtures/otp/erl_errno_str-OTP-29.1.2.txt"),
   )
-  |> list.unique
-  |> list.filter(fn(name) { name != "unknown" && name != "esuccess" })
-  |> list.sort(string.compare)
+  |> unique
+  |> filter(fn(name) { name != "unknown" && name != "esuccess" })
+  |> sort(compare)
 }
 
 fn names_in(path: String) -> List(String) {
-  simplifile.read(path)
-  |> result.unwrap("")
-  |> string.split("\n")
-  |> list.filter(fn(line) { line != "" && !string.starts_with(line, "#") })
+  read(path)
+  |> unwrap("")
+  |> split("\n")
+  |> filter(fn(line) { line != "" && !starts_with(line, "#") })
 }

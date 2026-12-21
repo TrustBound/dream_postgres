@@ -25,24 +25,28 @@
 //// Every failure of the connect is a typed `TransportError`, and every
 //// failed setup step closes the socket before it returns. A call on an
 //// open connection fails with a typed `SendError`, `ReceiveError` or
-//// `SocketError`.
+//// `LostReason`.
 ////
 //// This module is internal to Dream Postgres.
 
-import dream_postgres/internal/driver/deadline.{type Deadline, bounded_wait}
-import dream_postgres/internal/driver/decode.{decode_ssl_answer}
+import dream_postgres/error.{
+  type LostReason, ClosedByServer, OsError, Reset, TlsAlertRaised,
+}
+import dream_postgres/internal/driver/deadline.{type Deadline, get_bounded_wait}
+import dream_postgres/internal/driver/decode.{deserialize_ssl_answer}
 import dream_postgres/internal/driver/encode.{ssl_request}
 import dream_postgres/internal/driver/message.{
   Decoded, EncryptionAccepted, EncryptionErrorResponse, EncryptionRefused,
   NeedMoreBytes, UnknownAnswer,
 }
+import dream_postgres/posix.{type Posix, get_name}
 import gleam/bool.{guard}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
-import gleam/list.{all}
-import gleam/option.{type Option, None}
-import gleam/pair
-import gleam/result.{map, map_error, try}
+import gleam/list.{all, key_find}
+import gleam/option.{type Option, None, from_result}
+import gleam/pair.{new}
+import gleam/result.{map, map_error, try, unwrap}
 import gleam/string.{to_utf_codepoints, utf_codepoint_to_int}
 
 /// A host and a port that a TCP connect can take. Make one with `address`.
@@ -139,12 +143,10 @@ pub type TlsFailure {
 
 /// Why the transport failed.
 pub type TransportError {
-  /// Nothing listens on the port.
-  ConnectRefused
+  /// A failed TCP connection or initial SSLRequest, with the original code.
+  ConnectSocketFailed(reason: Posix)
   /// The TCP connect took longer than the timeout.
   ConnectTimedOut
-  /// The host name has no address.
-  DnsLookupFailed(host: String)
   /// The TLS handshake failed.
   TlsFailed(reason: TlsFailure)
   /// The server answered `N` to the SSLRequest, and the settings require
@@ -161,24 +163,6 @@ pub type TransportError {
   BytesBeforeTls
   /// The server closed the connection during the connect.
   ConnectClosed
-  /// The connection was reset during the connect, for example by a proxy
-  /// or a firewall.
-  ConnectReset
-  /// Any other OS error of the connect: its name, for example
-  /// `ehostunreach`.
-  ConnectUnlisted(reason: String)
-}
-
-/// Why a socket of an open connection failed.
-pub type SocketError {
-  /// The server or the network closed the connection.
-  SocketClosed
-  /// The connection was reset, for example by a proxy or a firewall.
-  ConnectionReset
-  /// The TLS layer sent or got an alert, for example `bad_record_mac`.
-  TlsAlertRaised(alert: String)
-  /// Any other OS error: its name, for example `ehostunreach`.
-  Unlisted(reason: String)
 }
 
 /// Why `send` failed.
@@ -186,7 +170,7 @@ pub type SendError {
   /// The server read nothing for the send timeout. The socket is closed.
   SendTimedOut
   /// The socket failed.
-  SendFailed(error: SocketError)
+  SendFailed(error: LostReason)
 }
 
 /// Why `receive` failed.
@@ -194,7 +178,7 @@ pub type ReceiveError {
   /// No bytes came within the timeout.
   ReceiveTimedOut
   /// The socket failed.
-  ReceiveFailed(error: SocketError)
+  ReceiveFailed(error: LostReason)
 }
 
 /// An open connection, plain or over TLS.
@@ -207,16 +191,10 @@ type TcpSocket
 
 type TlsSocket
 
-/// The reason of a failed socket call, as the FFI reads it.
-pub type SocketFailure {
-  /// A reason atom of `gen_tcp`, `inet` or `ssl`, for example
-  /// `econnreset`, `closed` or `timeout`.
-  ReasonAtom(reason: Atom)
-  /// A TLS alert that the `ssl` application sent or got, for example
-  /// `bad_record_mac`.
-  TlsAlert(alert: Atom)
-  /// A reason of any other shape, as the VM prints it.
-  OtherReason(text: String)
+/// Normalize the operating system reason once at the OTP boundary.
+type SocketFailure {
+  OsReason(reason: Posix)
+  TlsAlert(name: String)
 }
 
 /// What the FFI checks of the certificate.
@@ -248,7 +226,7 @@ pub type SocketEvent {
   /// The server or the network closed the connection.
   SocketEnded
   /// The socket failed, for example with a reset.
-  SocketFailed(error: SocketError)
+  SocketFailed(error: LostReason)
   /// The message is not about this connection: another socket's, or no
   /// socket's.
   NotThisSocket
@@ -260,67 +238,11 @@ type AuthorityList {
   Certificates(List(BitArray))
 }
 
-@external(erlang, "dream_postgres_transport_ffi", "tcp_connect")
-fn tcp_connect(
-  host: String,
-  port: Int,
-  timeout: Int,
-  send_timeout: Int,
-) -> Result(TcpSocket, SocketFailure)
-
-@external(erlang, "dream_postgres_transport_ffi", "tcp_send")
-fn tcp_send(socket: TcpSocket, bytes: BitArray) -> Result(Nil, SocketFailure)
-
-@external(erlang, "dream_postgres_transport_ffi", "tcp_receive")
-fn tcp_receive(
-  socket: TcpSocket,
-  timeout: Int,
-) -> Result(BitArray, SocketFailure)
-
-@external(erlang, "dream_postgres_transport_ffi", "tcp_close")
-fn tcp_close(socket: TcpSocket) -> Nil
-
-@external(erlang, "dream_postgres_transport_ffi", "tls_connect")
-fn tls_connect(
-  socket: TcpSocket,
-  check: PeerCheck,
-  authorities: AuthorityList,
-  server_name: String,
-  timeout: Int,
-) -> Result(TlsSocket, SocketFailure)
-
-@external(erlang, "dream_postgres_transport_ffi", "tls_send")
-fn tls_send(socket: TlsSocket, bytes: BitArray) -> Result(Nil, SocketFailure)
-
-@external(erlang, "dream_postgres_transport_ffi", "tls_receive")
-fn tls_receive(
-  socket: TlsSocket,
-  timeout: Int,
-) -> Result(BitArray, SocketFailure)
-
-@external(erlang, "dream_postgres_transport_ffi", "tls_close")
-fn tls_close(socket: TlsSocket) -> Nil
-
-@external(erlang, "dream_postgres_transport_ffi", "peer_certificate")
-fn tls_peer_certificate(socket: TlsSocket) -> Result(BitArray, Atom)
-
-@external(erlang, "dream_postgres_transport_ffi", "tcp_receive_next")
-fn tcp_receive_next(socket: TcpSocket) -> Result(Nil, SocketFailure)
-
-@external(erlang, "dream_postgres_transport_ffi", "tls_receive_next")
-fn tls_receive_next(socket: TlsSocket) -> Result(Nil, SocketFailure)
-
-@external(erlang, "dream_postgres_transport_ffi", "tcp_received_bytes")
-fn tcp_received_bytes(socket: TcpSocket) -> BitArray
-
-@external(erlang, "dream_postgres_transport_ffi", "tls_received_bytes")
-fn tls_received_bytes(socket: TlsSocket) -> BitArray
-
-@external(erlang, "dream_postgres_transport_ffi", "socket_event")
-fn socket_event_of(message: Dynamic, socket: socket) -> FfiSocketEvent
-
-@external(erlang, "dream_postgres_transport_ffi", "read_authority_file")
-fn read_authority_file(path: String) -> Result(List(BitArray), Atom)
+/// The settings of one `connect`, and the deadline that each of its
+/// blocking steps waits for at most.
+type Opening {
+  Opening(config: TransportConfig, deadline: Deadline)
+}
 
 /// Checks a host and a port before any connect.
 ///
@@ -334,20 +256,9 @@ fn read_authority_file(path: String) -> Result(List(BitArray), Atom)
 /// - `Ok(Address)`: the host and port, ready for `connect`
 /// - `Error(AddressError)`: the first of the two that cannot be used
 pub fn address(host: String, port: Int) -> Result(Address, AddressError) {
-  use <- guard(!valid_host(host), Error(InvalidHost(host)))
+  use <- guard(!is_valid_host(host), Error(InvalidHost(host)))
   use <- guard(port < 1 || port > 65_535, Error(InvalidPort(port)))
   Ok(Address(host:, port:))
-}
-
-fn valid_host(host: String) -> Bool {
-  host != "" && all(to_utf_codepoints(host), printable_ascii)
-}
-
-/// A character from `!` to `~`: ASCII with no space and no control
-/// character.
-fn printable_ascii(character: UtfCodepoint) -> Bool {
-  let code = utf_codepoint_to_int(character)
-  code > 32 && code < 127
 }
 
 /// The host of an address.
@@ -396,196 +307,8 @@ pub fn connect(
   deadline: Deadline,
 ) -> Result(Connection, TransportError) {
   let opening = Opening(config:, deadline:)
-  use socket <- try(open_tcp(opening))
-  case config.tls {
-    NoTls -> Ok(PlainConnection(socket))
-    PreferTls -> prefer_tls(socket, opening)
-    RequireTls(check:, negotiation: PostgresNegotiation) ->
-      require_tls(socket, check, opening)
-    RequireTls(check:, negotiation: DirectNegotiation) ->
-      start_tls(socket, check, opening)
-  }
-}
-
-/// The settings of one `connect`, and the deadline that each of its
-/// blocking steps waits for at most.
-type Opening {
-  Opening(config: TransportConfig, deadline: Deadline)
-}
-
-/// How long one blocking step of the connect may wait: the connect
-/// timeout, or the time left until the deadline when that is shorter.
-fn step_timeout(opening: Opening) -> Int {
-  bounded_wait(opening.deadline, opening.config.connect_timeout_milliseconds)
-}
-
-fn open_tcp(opening: Opening) -> Result(TcpSocket, TransportError) {
-  let Address(host:, port:) = opening.config.address
-  tcp_connect(
-    host,
-    port,
-    step_timeout(opening),
-    opening.config.send_timeout_milliseconds,
-  )
-  |> map_error(connect_error(_, host))
-}
-
-/// libpq's `prefer`: TLS without a check when the server accepts it, and a
-/// new plain connection when the server refuses, answers with an
-/// ErrorResponse, or the handshake fails for any reason. libpq documents
-/// `prefer` as "first try an SSL connection; if that fails, try a non-SSL
-/// connection", so the handshake error is replaced by the plain connection
-/// on purpose.
-fn prefer_tls(
-  socket: TcpSocket,
-  opening: Opening,
-) -> Result(Connection, TransportError) {
-  case request_tls(socket, opening) {
-    Ok(TlsAccepted) -> prefer_handshake(socket, opening)
-    Ok(TlsRefused) -> Ok(PlainConnection(socket))
-    Ok(TlsAnsweredWithError) -> reconnect_plain(socket, opening)
-    Error(error) -> close_with_error(socket, error)
-  }
-}
-
-fn prefer_handshake(
-  socket: TcpSocket,
-  opening: Opening,
-) -> Result(Connection, TransportError) {
-  case start_tls(socket, NoCertificateCheck, opening) {
-    Ok(connection) -> Ok(connection)
-    Error(_handshake_failed) -> open_tcp(opening) |> map(PlainConnection)
-  }
-}
-
-fn reconnect_plain(
-  socket: TcpSocket,
-  opening: Opening,
-) -> Result(Connection, TransportError) {
-  tcp_close(socket)
-  open_tcp(opening) |> map(PlainConnection)
-}
-
-fn require_tls(
-  socket: TcpSocket,
-  check: CertificateCheck,
-  opening: Opening,
-) -> Result(Connection, TransportError) {
-  case request_tls(socket, opening) {
-    Ok(TlsAccepted) -> start_tls(socket, check, opening)
-    Ok(TlsRefused) -> close_with_error(socket, ServerRefusedTls)
-    Ok(TlsAnsweredWithError) ->
-      close_with_error(socket, TlsRequestAnsweredWithError)
-    Error(error) -> close_with_error(socket, error)
-  }
-}
-
-/// Sends an SSLRequest and reads the one-byte answer. Bytes after an `S`
-/// are an error: they came before TLS.
-fn request_tls(
-  socket: TcpSocket,
-  opening: Opening,
-) -> Result(TlsAnswer, TransportError) {
-  // The 8 bytes of the SSLRequest on a new socket fit in its send buffer,
-  // so this send cannot wait for its send timeout.
-  let host = opening.config.address.host
-  use Nil <- try(
-    tcp_send(socket, ssl_request()) |> map_error(connect_error(_, host)),
-  )
-  read_tls_answer(socket, <<>>, opening)
-}
-
-fn read_tls_answer(
-  socket: TcpSocket,
-  bytes: BitArray,
-  opening: Opening,
-) -> Result(TlsAnswer, TransportError) {
-  case decode_ssl_answer(bytes) {
-    NeedMoreBytes -> receive_tls_answer(socket, bytes, opening)
-    Decoded(EncryptionAccepted, <<>>) -> Ok(TlsAccepted)
-    Decoded(EncryptionAccepted, _rest) -> Error(BytesBeforeTls)
-    Decoded(EncryptionRefused, _rest) -> Ok(TlsRefused)
-    Decoded(EncryptionErrorResponse, _rest) -> Ok(TlsAnsweredWithError)
-    Decoded(UnknownAnswer(answer_byte), _rest) ->
-      Error(UnexpectedTlsAnswer(answer_byte))
-  }
-}
-
-fn receive_tls_answer(
-  socket: TcpSocket,
-  bytes: BitArray,
-  opening: Opening,
-) -> Result(TlsAnswer, TransportError) {
-  use more <- try(
-    tcp_receive(socket, step_timeout(opening))
-    |> map_error(connect_error(_, opening.config.address.host)),
-  )
-  read_tls_answer(socket, <<bytes:bits, more:bits>>, opening)
-}
-
-fn start_tls(
-  socket: TcpSocket,
-  check: CertificateCheck,
-  opening: Opening,
-) -> Result(Connection, TransportError) {
-  case tls_settings(check) {
-    Ok(#(peer_check, authorities)) ->
-      handshake(socket, peer_check, authorities, opening)
-    Error(error) -> close_with_error(socket, error)
-  }
-}
-
-fn handshake(
-  socket: TcpSocket,
-  peer_check: PeerCheck,
-  authorities: AuthorityList,
-  opening: Opening,
-) -> Result(Connection, TransportError) {
-  let Address(host:, ..) = opening.config.address
-  let timeout = step_timeout(opening)
-  case tls_connect(socket, peer_check, authorities, host, timeout) {
-    Ok(tls_socket) -> Ok(TlsConnection(tls_socket))
-    Error(reason) -> close_with_error(socket, tls_error(reason))
-  }
-}
-
-fn tls_settings(
-  check: CertificateCheck,
-) -> Result(#(PeerCheck, AuthorityList), TransportError) {
-  case check {
-    NoCertificateCheck -> Ok(#(SkipCheck, Certificates([])))
-    CheckAuthority(authorities:) ->
-      authority_list(authorities) |> map(pair.new(Authority, _))
-    CheckAuthorityAndHost(authorities:) ->
-      authority_list(authorities) |> map(pair.new(AuthorityAndHost, _))
-  }
-}
-
-fn authority_list(
-  authorities: Authorities,
-) -> Result(AuthorityList, TransportError) {
-  case authorities {
-    SystemAuthorities -> Ok(System)
-    AuthorityCertificates(certificates:) -> Ok(Certificates(certificates))
-    AuthorityFile(path:) -> authority_file(path)
-  }
-}
-
-fn authority_file(path: String) -> Result(AuthorityList, TransportError) {
-  case read_authority_file(path) {
-    Ok([]) -> Error(TlsFailed(AuthorityFileEmpty(path)))
-    Ok(certificates) -> Ok(Certificates(certificates))
-    Error(reason) ->
-      Error(TlsFailed(AuthorityFileUnreadable(path, atom.to_string(reason))))
-  }
-}
-
-fn close_with_error(
-  socket: TcpSocket,
-  error: TransportError,
-) -> Result(a, TransportError) {
-  tcp_close(socket)
-  Error(error)
+  use socket <- try(start_tcp(opening))
+  connect_with_tls(config, socket, opening)
 }
 
 /// Sends bytes.
@@ -600,10 +323,11 @@ fn close_with_error(
 /// - `Ok(Nil)`: the bytes went to the socket
 /// - `Error(SendTimedOut)`: the server read nothing for the send timeout
 /// - `Error(SendFailed(error))`: the socket failed
-pub fn send(connection: Connection, bytes: BitArray) -> Result(Nil, SendError) {
+pub fn send(bytes: BitArray, connection: Connection) -> Result(Nil, SendError) {
   case connection {
-    PlainConnection(socket:) -> tcp_send(socket, bytes)
-    TlsConnection(socket:) -> tls_send(socket, bytes)
+    PlainConnection(socket:) ->
+      run_tcp_send(socket, bytes) |> map_error(OsReason)
+    TlsConnection(socket:) -> run_tls_send(socket, bytes)
   }
   |> map_error(send_error)
 }
@@ -621,12 +345,13 @@ pub fn send(connection: Connection, bytes: BitArray) -> Result(Nil, SendError) {
 /// - `Error(ReceiveTimedOut)`: no byte came in time
 /// - `Error(ReceiveFailed(error))`: the socket failed or closed
 pub fn receive(
-  connection: Connection,
   timeout_milliseconds: Int,
+  connection: Connection,
 ) -> Result(BitArray, ReceiveError) {
   case connection {
-    PlainConnection(socket:) -> tcp_receive(socket, timeout_milliseconds)
-    TlsConnection(socket:) -> tls_receive(socket, timeout_milliseconds)
+    PlainConnection(socket:) ->
+      run_tcp_receive(socket, timeout_milliseconds) |> map_error(OsReason)
+    TlsConnection(socket:) -> run_tls_receive(socket, timeout_milliseconds)
   }
   |> map_error(receive_error)
 }
@@ -642,8 +367,8 @@ pub fn receive(
 /// `Nil`.
 pub fn close(connection: Connection) -> Nil {
   case connection {
-    PlainConnection(socket:) -> tcp_close(socket)
-    TlsConnection(socket:) -> tls_close(socket)
+    PlainConnection(socket:) -> run_tcp_close(socket)
+    TlsConnection(socket:) -> run_tls_close(socket)
   }
 }
 
@@ -657,134 +382,10 @@ pub fn close(connection: Connection) -> Nil {
 ///
 /// - `Some(bytes)`: the certificate of a TLS connection
 /// - `None`: a plain connection, which has no certificate
-pub fn server_certificate(connection: Connection) -> Option(BitArray) {
+pub fn get_server_certificate(connection: Connection) -> Option(BitArray) {
   case connection {
     PlainConnection(_) -> None
-    TlsConnection(socket:) -> tls_peer_certificate(socket) |> option.from_result
-  }
-}
-
-/// Turns the reason of a failed step of the connect into a typed error:
-/// the TCP connect, the send of the SSLRequest, or the wait for its
-/// answer.
-///
-/// ## Parameters
-///
-/// - `reason`: the failure of `gen_tcp`
-/// - `host`: the host of the connect, for a failed DNS lookup
-///
-/// ## Returns
-///
-/// The typed error. A timeout is `ConnectTimedOut`, because the connect
-/// timeout bounds each of these steps.
-///
-/// It is public so that its tests can give it each reason directly. No
-/// portable real path gives these fallback cases: `enotconn` and `einval`
-/// (the spellings of `closed` on some systems only), a reason atom with
-/// no case of its own such as `ehostunreach`, a TLS alert (no step of the
-/// connect uses TLS), and a reason of another shape. Each of them is
-/// `ConnectClosed` or `ConnectUnlisted`.
-pub fn connect_error(reason: SocketFailure, host: String) -> TransportError {
-  case reason_name(reason) {
-    "nxdomain" -> DnsLookupFailed(host)
-    "timeout" -> ConnectTimedOut
-    "econnrefused" -> ConnectRefused
-    // A call on a socket that is closed already gives einval or enotconn
-    // on some systems, and closed on others.
-    "closed" | "enotconn" | "einval" -> ConnectClosed
-    "econnreset" -> ConnectReset
-    name -> ConnectUnlisted(name)
-  }
-}
-
-/// The name of a reason: the atom, the TLS alert, or the printed form of
-/// a reason of another shape.
-fn reason_name(reason: SocketFailure) -> String {
-  case reason {
-    ReasonAtom(name) | TlsAlert(name) -> atom.to_string(name)
-    OtherReason(text) -> text
-  }
-}
-
-/// Turns the reason of a failed call on an open socket into a typed
-/// error.
-///
-/// ## Parameters
-///
-/// - `reason`: the failure of `gen_tcp`, `inet` or `ssl`
-///
-/// ## Returns
-///
-/// The typed error. A TLS alert is `TlsAlertRaised` with the alert's
-/// name, and a reason with no variant of its own is `Unlisted`.
-///
-/// It is public so that its tests can give it each reason directly. No
-/// portable real path gives these fallback cases: `enotconn` and `einval`
-/// (the spellings of `closed` on some systems only, `SocketClosed`), a
-/// reason atom with no case of its own such as `ehostunreach` (a route
-/// that goes away), and a reason of another shape (`Unlisted`).
-pub fn socket_error(reason: SocketFailure) -> SocketError {
-  case reason {
-    ReasonAtom(atom) -> socket_error_of_name(atom.to_string(atom))
-    TlsAlert(alert) -> TlsAlertRaised(atom.to_string(alert))
-    OtherReason(text) -> Unlisted(text)
-  }
-}
-
-fn socket_error_of_name(name: String) -> SocketError {
-  case name {
-    // A call on a socket that is closed already gives einval or enotconn
-    // on some systems, and closed on others.
-    "closed" | "enotconn" | "einval" -> SocketClosed
-    "econnreset" -> ConnectionReset
-    name -> Unlisted(name)
-  }
-}
-
-/// Turns the reason of a failed send into a typed error.
-///
-/// ## Parameters
-///
-/// - `reason`: the failure of `gen_tcp:send` or `ssl:send`
-///
-/// ## Returns
-///
-/// `SendTimedOut` for a send timeout, else `SendFailed` with the error of
-/// `socket_error`.
-fn send_error(reason: SocketFailure) -> SendError {
-  case reason_name(reason) {
-    "timeout" -> SendTimedOut
-    _other -> SendFailed(socket_error(reason))
-  }
-}
-
-/// Turns the reason of a failed receive into a typed error: `timeout` is
-/// `ReceiveTimedOut`, else `ReceiveFailed` with the error of
-/// `socket_error`.
-fn receive_error(reason: SocketFailure) -> ReceiveError {
-  case reason_name(reason) {
-    "timeout" -> ReceiveTimedOut
-    _other -> ReceiveFailed(socket_error(reason))
-  }
-}
-
-/// Turns the reason of a failed TLS handshake into a typed error.
-///
-/// ## Parameters
-///
-/// - `reason`: the failed certificate check, or the TLS alert
-///
-/// ## Returns
-///
-/// The typed error.
-fn tls_error(reason: SocketFailure) -> TransportError {
-  case reason_name(reason) {
-    "hostname_check_failed" -> TlsFailed(HostNameMismatch)
-    "unknown_ca" -> TlsFailed(UnknownAuthority)
-    "cert_expired" -> TlsFailed(CertificateExpired)
-    "closed" -> ConnectClosed
-    "timeout" -> ConnectTimedOut
-    name -> TlsFailed(OtherTlsFailure(name))
+    TlsConnection(socket:) -> get_tls_peer_certificate(socket) |> from_result
   }
 }
 
@@ -800,24 +401,24 @@ fn tls_error(reason: SocketFailure) -> TransportError {
 /// ## Returns
 ///
 /// - `Ok(Nil)`: the next bytes, the close or the error comes as a message
-/// - `Error(SocketError)`: the socket failed, for example `SocketClosed`
+/// - `Error(LostReason)`: the socket failed, for example `ClosedByServer`
 ///   when it is closed already
 ///
 /// A reset by the peer is never an error of this call, also when it came
 /// before the call: the socket gives it as a message, which `socket_event`
-/// reads as `SocketFailed(ConnectionReset)`. The call only sets the option
+/// reads as `SocketFailed(Reset)`. The call only sets the option
 /// `{active, once}`. On a socket that is closed already it fails with
 /// `einval` for TCP (`prim_inet:ctl_cmd`, which gives `einval` when the
 /// port is gone) and `closed` for TLS (`ssl_gen_statem:call`), both
-/// `SocketClosed`. The type stays `SocketError` because another reply of
+/// `ClosedByServer`. The type stays `LostReason` because another reply of
 /// the inet driver to the option, which `prim_inet` passes on as an
 /// atom, has no proof that it cannot come.
-pub fn receive_next(connection: Connection) -> Result(Nil, SocketError) {
+pub fn load_next_message(connection: Connection) -> Result(Nil, LostReason) {
   case connection {
-    PlainConnection(socket:) -> tcp_receive_next(socket)
-    TlsConnection(socket:) -> tls_receive_next(socket)
+    PlainConnection(socket:) -> run_tcp_receive_next(socket)
+    TlsConnection(socket:) -> run_tls_receive_next(socket)
   }
-  |> map_error(socket_error)
+  |> map_error(create_socket_error)
 }
 
 /// The bytes that the server sent before a write failed: those that came
@@ -833,10 +434,10 @@ pub fn receive_next(connection: Connection) -> Result(Nil, SocketError) {
 /// ## Returns
 ///
 /// The bytes, or no bytes when nothing came.
-pub fn received_bytes(connection: Connection) -> BitArray {
+pub fn load_received_bytes(connection: Connection) -> BitArray {
   case connection {
-    PlainConnection(socket:) -> tcp_received_bytes(socket)
-    TlsConnection(socket:) -> tls_received_bytes(socket)
+    PlainConnection(socket:) -> run_tcp_received_bytes(socket)
+    TlsConnection(socket:) -> run_tls_received_bytes(socket)
   }
 }
 
@@ -850,15 +451,371 @@ pub fn received_bytes(connection: Connection) -> BitArray {
 /// ## Returns
 ///
 /// The event, or `NotThisSocket` for any other message.
-pub fn socket_event(connection: Connection, message: Dynamic) -> SocketEvent {
+pub fn socket_event(message: Dynamic, connection: Connection) -> SocketEvent {
   let event = case connection {
-    PlainConnection(socket:) -> socket_event_of(message, socket)
-    TlsConnection(socket:) -> socket_event_of(message, socket)
+    PlainConnection(socket:) -> get_socket_event_of(message, socket)
+    TlsConnection(socket:) -> get_socket_event_of(message, socket)
   }
+  create_socket_event(event)
+}
+
+@external(erlang, "dream_postgres_transport_ffi", "tcp_connect")
+fn run_tcp_connect(
+  host: String,
+  port: Int,
+  timeout: Int,
+  send_timeout: Int,
+) -> Result(TcpSocket, Posix)
+
+@external(erlang, "dream_postgres_transport_ffi", "tcp_send")
+fn run_tcp_send(socket: TcpSocket, bytes: BitArray) -> Result(Nil, Posix)
+
+@external(erlang, "dream_postgres_transport_ffi", "tcp_receive")
+fn run_tcp_receive(socket: TcpSocket, timeout: Int) -> Result(BitArray, Posix)
+
+@external(erlang, "dream_postgres_transport_ffi", "tcp_close")
+fn run_tcp_close(socket: TcpSocket) -> Nil
+
+@external(erlang, "dream_postgres_transport_ffi", "tls_connect")
+fn run_tls_connect(
+  socket: TcpSocket,
+  check: PeerCheck,
+  authorities: AuthorityList,
+  server_name: String,
+  timeout: Int,
+) -> Result(TlsSocket, SocketFailure)
+
+@external(erlang, "dream_postgres_transport_ffi", "tls_send")
+fn run_tls_send(
+  socket: TlsSocket,
+  bytes: BitArray,
+) -> Result(Nil, SocketFailure)
+
+@external(erlang, "dream_postgres_transport_ffi", "tls_receive")
+fn run_tls_receive(
+  socket: TlsSocket,
+  timeout: Int,
+) -> Result(BitArray, SocketFailure)
+
+@external(erlang, "dream_postgres_transport_ffi", "tls_close")
+fn run_tls_close(socket: TlsSocket) -> Nil
+
+@external(erlang, "dream_postgres_transport_ffi", "peer_certificate")
+fn get_tls_peer_certificate(socket: TlsSocket) -> Result(BitArray, Atom)
+
+@external(erlang, "dream_postgres_transport_ffi", "tcp_receive_next")
+fn run_tcp_receive_next(socket: TcpSocket) -> Result(Nil, SocketFailure)
+
+@external(erlang, "dream_postgres_transport_ffi", "tls_receive_next")
+fn run_tls_receive_next(socket: TlsSocket) -> Result(Nil, SocketFailure)
+
+@external(erlang, "dream_postgres_transport_ffi", "tcp_received_bytes")
+fn run_tcp_received_bytes(socket: TcpSocket) -> BitArray
+
+@external(erlang, "dream_postgres_transport_ffi", "tls_received_bytes")
+fn run_tls_received_bytes(socket: TlsSocket) -> BitArray
+
+@external(erlang, "dream_postgres_transport_ffi", "socket_event")
+fn get_socket_event_of(message: Dynamic, socket: socket) -> FfiSocketEvent
+
+@external(erlang, "dream_postgres_transport_ffi", "read_authority_file")
+fn load_authority_file(path: String) -> Result(List(BitArray), SocketFailure)
+
+fn is_valid_host(host: String) -> Bool {
+  host != "" && all(to_utf_codepoints(host), is_printable_ascii)
+}
+
+/// A character from `!` to `~`: ASCII with no space and no control
+/// character.
+fn is_printable_ascii(character: UtfCodepoint) -> Bool {
+  let code = utf_codepoint_to_int(character)
+  code > 32 && code < 127
+}
+
+/// How long one blocking step of the connect may wait: the connect
+/// timeout, or the time left until the deadline when that is shorter.
+fn handle_timeout(opening: Opening) -> Int {
+  get_bounded_wait(
+    opening.deadline,
+    opening.config.connect_timeout_milliseconds,
+  )
+}
+
+fn start_tcp(opening: Opening) -> Result(TcpSocket, TransportError) {
+  let Address(host:, port:) = opening.config.address
+  run_tcp_connect(
+    host,
+    port,
+    handle_timeout(opening),
+    opening.config.send_timeout_milliseconds,
+  )
+  |> map_error(connect_error)
+}
+
+/// libpq's `prefer`: TLS without a check when the server accepts it, and a
+/// new plain connection when the server refuses, answers with an
+/// ErrorResponse, or the handshake fails for any reason. libpq documents
+/// `prefer` as "first try an SSL connection; if that fails, try a non-SSL
+/// connection", so the handshake error is replaced by the plain connection
+/// on purpose.
+fn start_preferred_tls(
+  socket: TcpSocket,
+  opening: Opening,
+) -> Result(Connection, TransportError) {
+  case run_tls_request(socket, opening) {
+    Ok(TlsAccepted) -> run_preferred_handshake(socket, opening)
+    Ok(TlsRefused) -> Ok(PlainConnection(socket))
+    Ok(TlsAnsweredWithError) -> start_plain_connection(socket, opening)
+    Error(error) -> stop_with_error(socket, error)
+  }
+}
+
+fn run_preferred_handshake(
+  socket: TcpSocket,
+  opening: Opening,
+) -> Result(Connection, TransportError) {
+  let Address(host:, ..) = opening.config.address
+  let timeout = handle_timeout(opening)
+  case run_tls_connect(socket, SkipCheck, Certificates([]), host, timeout) {
+    Ok(secure) -> Ok(TlsConnection(secure))
+    // Only Prefer retries a failed handshake. Open a new connection
+    // so TLS bytes can never become part of a plaintext session.
+    Error(OsReason(..)) | Error(TlsAlert(..)) ->
+      start_plain_connection(socket, opening)
+  }
+}
+
+fn start_plain_connection(
+  socket: TcpSocket,
+  opening: Opening,
+) -> Result(Connection, TransportError) {
+  run_tcp_close(socket)
+  start_tcp(opening) |> map(PlainConnection)
+}
+
+fn require_tls(
+  socket: TcpSocket,
+  check: CertificateCheck,
+  opening: Opening,
+) -> Result(Connection, TransportError) {
+  case run_tls_request(socket, opening) {
+    Ok(TlsAccepted) -> start_tls(socket, check, opening)
+    Ok(TlsRefused) -> stop_with_error(socket, ServerRefusedTls)
+    Ok(TlsAnsweredWithError) ->
+      stop_with_error(socket, TlsRequestAnsweredWithError)
+    Error(error) -> stop_with_error(socket, error)
+  }
+}
+
+/// Sends an SSLRequest and reads the one-byte answer. Bytes after an `S`
+/// are an error: they came before TLS.
+fn run_tls_request(
+  socket: TcpSocket,
+  opening: Opening,
+) -> Result(TlsAnswer, TransportError) {
+  // The 8 bytes of the SSLRequest on a new socket fit in its send buffer,
+  // so this send cannot wait for its send timeout.
+  use Nil <- try(
+    run_tcp_send(socket, ssl_request()) |> map_error(connect_error),
+  )
+  parse_tls_answer(socket, <<>>, opening)
+}
+
+fn parse_tls_answer(
+  socket: TcpSocket,
+  bytes: BitArray,
+  opening: Opening,
+) -> Result(TlsAnswer, TransportError) {
+  case deserialize_ssl_answer(bytes) {
+    NeedMoreBytes -> load_tls_answer(socket, bytes, opening)
+    Decoded(EncryptionAccepted, <<>>) -> Ok(TlsAccepted)
+    Decoded(EncryptionAccepted, _rest) -> Error(BytesBeforeTls)
+    Decoded(EncryptionRefused, _rest) -> Ok(TlsRefused)
+    Decoded(EncryptionErrorResponse, _rest) -> Ok(TlsAnsweredWithError)
+    Decoded(UnknownAnswer(answer_byte), _rest) ->
+      Error(UnexpectedTlsAnswer(answer_byte))
+  }
+}
+
+fn load_tls_answer(
+  socket: TcpSocket,
+  bytes: BitArray,
+  opening: Opening,
+) -> Result(TlsAnswer, TransportError) {
+  use more <- try(
+    run_tcp_receive(socket, handle_timeout(opening))
+    |> map_error(connect_error),
+  )
+  parse_tls_answer(socket, <<bytes:bits, more:bits>>, opening)
+}
+
+fn start_tls(
+  socket: TcpSocket,
+  check: CertificateCheck,
+  opening: Opening,
+) -> Result(Connection, TransportError) {
+  case get_tls_settings(check) {
+    Ok(#(peer_check, authorities)) ->
+      handshake(socket, peer_check, authorities, opening)
+    Error(error) -> stop_with_error(socket, error)
+  }
+}
+
+fn handshake(
+  socket: TcpSocket,
+  peer_check: PeerCheck,
+  authorities: AuthorityList,
+  opening: Opening,
+) -> Result(Connection, TransportError) {
+  let Address(host:, ..) = opening.config.address
+  let timeout = handle_timeout(opening)
+  case run_tls_connect(socket, peer_check, authorities, host, timeout) {
+    Ok(tls_socket) -> Ok(TlsConnection(tls_socket))
+    Error(reason) -> stop_with_error(socket, tls_error(reason))
+  }
+}
+
+fn get_tls_settings(
+  check: CertificateCheck,
+) -> Result(#(PeerCheck, AuthorityList), TransportError) {
+  case check {
+    NoCertificateCheck -> Ok(#(SkipCheck, Certificates([])))
+    CheckAuthority(authorities:) ->
+      get_authority_list(authorities) |> map(new(Authority, _))
+    CheckAuthorityAndHost(authorities:) ->
+      get_authority_list(authorities) |> map(new(AuthorityAndHost, _))
+  }
+}
+
+fn get_authority_list(
+  authorities: Authorities,
+) -> Result(AuthorityList, TransportError) {
+  case authorities {
+    SystemAuthorities -> Ok(System)
+    AuthorityCertificates(certificates:) -> Ok(Certificates(certificates))
+    AuthorityFile(path:) -> get_authority_file(path)
+  }
+}
+
+fn get_authority_file(path: String) -> Result(AuthorityList, TransportError) {
+  case load_authority_file(path) {
+    Ok([]) -> Error(TlsFailed(AuthorityFileEmpty(path)))
+    Ok(certificates) -> Ok(Certificates(certificates))
+    Error(reason) ->
+      Error(
+        TlsFailed(AuthorityFileUnreadable(path, format_reason_name(reason))),
+      )
+  }
+}
+
+fn stop_with_error(
+  socket: TcpSocket,
+  error: TransportError,
+) -> Result(a, TransportError) {
+  run_tcp_close(socket)
+  Error(error)
+}
+
+fn format_reason_name(reason: SocketFailure) -> String {
+  case reason {
+    OsReason(code) -> get_name(code)
+    TlsAlert(name) -> name
+  }
+}
+
+// The connect and SSLRequest steps are plain TCP. Distinguish their
+// timeout here because a setup deadline can expire during either step.
+fn connect_error(code: Posix) -> TransportError {
+  case get_name(code) {
+    "timeout" -> ConnectTimedOut
+    _ -> ConnectSocketFailed(code)
+  }
+}
+
+// Different systems report a call on an already closed socket as
+// closed, enotconn or einval. Preserve every other code verbatim.
+const socket_errors = [
+  #("closed", ClosedByServer),
+  #("enotconn", ClosedByServer),
+  #("einval", ClosedByServer),
+  #("econnreset", Reset),
+]
+
+fn create_socket_error(reason: SocketFailure) -> LostReason {
+  case reason {
+    OsReason(code) ->
+      key_find(socket_errors, get_name(code)) |> unwrap(OsError(code))
+    TlsAlert(name) -> TlsAlertRaised(name)
+  }
+}
+
+/// Turns the reason of a failed send into a typed error.
+///
+/// ## Parameters
+///
+/// - `reason`: the failure of `gen_tcp:send` or `ssl:send`
+///
+/// ## Returns
+///
+/// `SendTimedOut` for a send timeout, else `SendFailed` with the error of
+/// `socket_error`.
+fn send_error(reason: SocketFailure) -> SendError {
+  case format_reason_name(reason) {
+    "timeout" -> SendTimedOut
+    _other -> SendFailed(create_socket_error(reason))
+  }
+}
+
+/// Turns the reason of a failed receive into a typed error: `timeout` is
+/// `ReceiveTimedOut`, else `ReceiveFailed` with the error of
+/// `socket_error`.
+fn receive_error(reason: SocketFailure) -> ReceiveError {
+  case format_reason_name(reason) {
+    "timeout" -> ReceiveTimedOut
+    _other -> ReceiveFailed(create_socket_error(reason))
+  }
+}
+
+/// Turns the reason of a failed TLS handshake into a typed error.
+///
+/// ## Parameters
+///
+/// - `reason`: the failed certificate check, or the TLS alert
+///
+/// ## Returns
+///
+/// The typed error.
+fn tls_error(reason: SocketFailure) -> TransportError {
+  case format_reason_name(reason) {
+    "hostname_check_failed" -> TlsFailed(HostNameMismatch)
+    "unknown_ca" -> TlsFailed(UnknownAuthority)
+    "cert_expired" -> TlsFailed(CertificateExpired)
+    "closed" -> ConnectClosed
+    "timeout" -> ConnectTimedOut
+    name -> TlsFailed(OtherTlsFailure(name))
+  }
+}
+
+fn connect_with_tls(
+  config: TransportConfig,
+  socket: TcpSocket,
+  opening: Opening,
+) {
+  case config.tls {
+    NoTls -> Ok(PlainConnection(socket))
+    PreferTls -> start_preferred_tls(socket, opening)
+    RequireTls(check:, negotiation: PostgresNegotiation) ->
+      require_tls(socket, check, opening)
+    RequireTls(check:, negotiation: DirectNegotiation) ->
+      start_tls(socket, check, opening)
+  }
+}
+
+fn create_socket_event(event: FfiSocketEvent) {
   case event {
     Received(bytes) -> BytesReceived(bytes)
     Ended -> SocketEnded
-    Failed(reason) -> SocketFailed(socket_error(reason))
+    Failed(reason) -> SocketFailed(create_socket_error(reason))
     Other -> NotThisSocket
   }
 }

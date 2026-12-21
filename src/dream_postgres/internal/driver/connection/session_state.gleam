@@ -1,12 +1,13 @@
 //// The state of a connection process after its login.
 
+import dream_postgres/error.{ClosedByServer}
 import dream_postgres/internal/driver/connection/event.{
   ConnectionLost, SocketFailed,
 }
-import dream_postgres/internal/driver/connection/notices.{send_notice}
+import dream_postgres/internal/driver/connection/notices.{run_notice_delivery}
 import dream_postgres/internal/driver/connection/process_message.{type Message}
 import dream_postgres/internal/driver/connection/request_failure.{
-  ConnectionEnded, RefusedWithFailure,
+  ConnectionEnded,
 }
 import dream_postgres/internal/driver/connection/settings.{
   type ConnectionConfig, CacheStatements, UnnamedStatements,
@@ -17,7 +18,6 @@ import dream_postgres/internal/driver/connection/state.{
 }
 import dream_postgres/internal/driver/statement_cache.{type StatementCache}
 import dream_postgres/internal/driver/transaction.{new_tracker, track}
-import dream_postgres/internal/driver/transport.{SocketClosed}
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/list.{fold}
@@ -30,11 +30,7 @@ pub fn new_state(
   State(
     config:,
     subject:,
-    link: Lost(
-      RefusedWithFailure(
-        ConnectionEnded(ConnectionLost(SocketFailed(SocketClosed))),
-      ),
-    ),
+    link: Lost(ConnectionEnded(ConnectionLost(SocketFailed(ClosedByServer)))),
     parameters: dict.new(),
     tracker: new_tracker(),
     running: None,
@@ -49,13 +45,6 @@ pub fn new_state(
   )
 }
 
-fn new_cache(config: ConnectionConfig(text)) -> StatementCache(text) {
-  case config.statements {
-    CacheStatements(limit:) -> statement_cache.new(limit)
-    UnnamedStatements -> statement_cache.new(1)
-  }
-}
-
 /// The state of a session that just logged in. Bytes that came after the
 /// login's ReadyForQuery wait in the buffer, for `read_messages` after
 /// the process told of the login.
@@ -63,7 +52,7 @@ pub fn connected_state(
   state: State(text),
   session: Session(text),
 ) -> State(text) {
-  let state = fold(session.outcome.notices, state, send_notice)
+  let state = fold(session.outcome.notices, state, run_notice_delivery)
   State(
     ..state,
     link: Open(session.socket, session.bytes),
@@ -73,4 +62,11 @@ pub fn connected_state(
     cancel_key: session.outcome.cancel_key,
     pending: state.pending,
   )
+}
+
+fn new_cache(config: ConnectionConfig(text)) -> StatementCache(text) {
+  case config.statements {
+    CacheStatements(limit:) -> statement_cache.new(limit)
+    UnnamedStatements -> statement_cache.new(1)
+  }
 }

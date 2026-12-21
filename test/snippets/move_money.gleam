@@ -5,7 +5,7 @@ import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{affected, one, parameter, query}
 import dream_postgres/row.{single}
 import dream_postgres/transaction.{check, commit, step, transaction}
-import gleam/result
+import gleam/result.{replace}
 
 /// Why a move of money failed.
 pub type MoveMoneyCause {
@@ -23,27 +23,27 @@ pub type MoveMoneyCause {
 /// Moves money from one account to another in one transaction. Nothing
 /// changes when the first account has too little money.
 pub fn move_money(
-  connection: Connection,
   from: Int,
   to: Int,
   cents: Int,
+  connection: Connection,
 ) -> Result(Nil, Error(MoveMoneyCause)) {
   transaction(
     connection,
     database: Database,
     rollback_also_failed: RollbackAlsoFailed,
   )
-  |> step(debit(_, from, cents))
+  |> step(debit(from, cents, _))
   |> check(require_funds(_, cents))
-  |> step(credit(_, to, cents))
+  |> step(credit(to, cents, _))
   |> commit
 }
 
 /// Takes the cents from the account, and gives the new balance.
 fn debit(
-  connection: Connection,
   account_id: Int,
   cents: Int,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   "UPDATE accounts SET balance = balance - $1 WHERE id = $2 RETURNING balance"
   |> query
@@ -69,14 +69,14 @@ fn require_funds(
 
 /// Adds the cents to the account.
 fn credit(
-  connection: Connection,
   account_id: Int,
   cents: Int,
+  connection: Connection,
 ) -> Result(Nil, Error(PostgresError)) {
   "UPDATE accounts SET balance = balance + $1 WHERE id = $2"
   |> query
   |> parameter(int, cents)
   |> parameter(int, account_id)
   |> affected(connection)
-  |> result.replace(Nil)
+  |> replace(Nil)
 }

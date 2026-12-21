@@ -1,14 +1,12 @@
-//// Proves that `describe_current` gives the server's description now,
+//// A boot check asks the server for the current description,
 //// also for a statement that the cache holds: after a schema change it
 //// shows the new columns, a run after it works, and an unchanged schema
 //// gives the same description. A prepare from the cache gives the stale
-//// description, and the run after it gives `RunStatementChanged`. On each
-//// driver server.
+//// description. The next execution rechecks the changed statement.
+//// Run on every supported driver server.
 
-import dream_postgres/internal/driver/connection/request_failure.{
-  ConnectionProcessDown, PrepareFailed,
-}
-import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
+import dream_postgres/error.{ConnectionProcessDown}
+import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import driver/server_prepare.{
@@ -19,7 +17,6 @@ import driver/servers.{type Server, driver_servers, first_driver_server}
 import gleam/int.{to_string}
 import gleam/list.{append, map}
 import matchers/be_equal_parts.{be_equal_parts}
-import matchers/extract_changed_column_names.{extract_changed_column_names}
 import matchers/extract_column_names.{extract_column_names}
 import matchers/extract_column_type_ids.{extract_column_type_ids}
 import matchers/extract_description_columns.{extract_description_columns}
@@ -41,7 +38,7 @@ fn suite_of(servers: List(Server)) -> TestSuite {
 
 fn stopped_tests() {
   group("of a connection that stopped", [
-    it("gives PrepareFailed with ConnectionProcessDown", fn() {
+    it("reports ConnectionProcessDown", fn() {
       // Act
       let described = describe_on_stopped_connection(first_driver_server.port)
 
@@ -49,8 +46,8 @@ fn stopped_tests() {
       described
       |> should
       |> be_ok
-      |> be_equal(Error(PrepareFailed(ConnectionProcessDown)))
-      |> or_fail_with("Expected PrepareFailed(ConnectionProcessDown)")
+      |> be_equal(ConnectionProcessDown)
+      |> or_fail_with("Expected ConnectionProcessDown")
     }),
   ])
 }
@@ -125,7 +122,7 @@ fn server_tests(server: Server) {
       |> be_equal(["a", "b", "c"])
       |> or_fail_with("Expected the cached columns a, b and c")
     }),
-    it("a run after that prepare gives RunStatementChanged", fn() {
+    it("a run after that prepare sees the replacement columns", fn() {
       // Act
       let outcome =
         prepare_and_run_after_change(
@@ -138,10 +135,10 @@ fn server_tests(server: Server) {
       |> should
       |> be_ok
       |> extract_stale_run
-      |> be_error
-      |> extract_changed_column_names
+      |> extract_description_columns
+      |> extract_column_names
       |> be_equal(["a", "b"])
-      |> or_fail_with("Expected RunStatementChanged with the columns a and b")
+      |> or_fail_with("Expected the changed statement with columns a and b")
     }),
     it("gives the same description for an unchanged schema", fn() {
       // Act

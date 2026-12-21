@@ -4,26 +4,38 @@
 
 import dream_errors.{type Error}
 import dream_postgres/config.{
-  type Config, check_times, connection_count, pool_config, pool_settings,
-  recorder_attachment,
+  type Config, create_pool_config, get_connection_count, pool_settings,
+  recorder_attachment, validate_times,
 }
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/interceptor.{type Interceptor}
-import dream_postgres/internal/driver/pool as driver_pool
-import dream_postgres/internal/driver/pool/pool_message
-import dream_postgres/internal/error/failure.{failure_with_no_query}
-import dream_postgres/internal/pool/connection_state
-import dream_postgres/internal/query/driver_executor
-import dream_postgres/recorder
-import gleam/erlang/process
+import dream_postgres/internal/driver/pool.{
+  create_from_name, start, supervised, supervised_without_database,
+}
+import dream_postgres/internal/driver/pool/pool_message.{
+  type Pool, type PoolMessage,
+}
+import dream_postgres/internal/pool/connection_state.{
+  type Settings, add_interceptor, pooled, replayed, run_with_hold, stop,
+}
+import dream_postgres/internal/query/driver_executor.{create_pool_start_failure}
+import dream_postgres/recorder.{NoPool, PlainPool, RecordingPool}
+import gleam/erlang/process.{type Name, new_name}
 import gleam/option.{None, Some}
-import gleam/otp/supervision.{type ChildSpecification}
-import gleam/result
+import gleam/otp/supervision.{type ChildSpecification, map_data}
+import gleam/result.{map, map_error, try}
 
 /// A connection to PostgreSQL: a pool, or the one connection that a
-/// transaction or `with_connection` holds. Every query function takes it.
+/// transaction or `run_with_connection` holds. Every query function takes it.
 pub opaque type Connection {
   Connection(hidden: connection_state.Connection)
+}
+
+/// The name of a pool that runs under a supervisor. Make it one time when
+/// the program starts, with `create_pool_name("database")`: each name is
+/// an atom.
+pub opaque type PoolName {
+  PoolName(hidden: Name(PoolMessage(Settings)))
 }
 
 /// The hidden connection inside the connection, for the modules of this
@@ -44,60 +56,69 @@ pub fn hidden_to_connection(hidden: connection_state.Connection) -> Connection {
 /// Checks the config and starts the pool, linked to the calling process.
 /// The connections connect in the background: a server that does not
 /// answer shows as an error of the first query. For a pool under a
-/// supervisor, use `supervised_pool`.
+/// supervisor, use `create_pool_child`.
+///
+/// ### Start a pool <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/connect.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/config.{
+///   TlsOff, database, default_config, host, password, port, set_pool_size, tls,
+///   user,
+/// }
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection, start_pool}
+///
+/// /// Starts a pool of 4 connections to the database `dream_test` on this
+/// /// machine. The local test server has no certificate, so TLS is off.
+/// pub fn connect(port_number: Int) -> Result(Connection, Error(PostgresError)) {
+///   default_config()
+///   |> host("localhost")
+///   |> port(port_number)
+///   |> database("dream_test")
+///   |> user("dream")
+///   |> password("dream")
+///   |> set_pool_size(4)
+///   |> tls(TlsOff)
+///   |> start_pool
+/// }
+/// ```
 pub fn start_pool(config: Config) -> Result(Connection, Error(PostgresError)) {
-  use _checked <- result.try(check_times(config))
+  use _checked <- try(validate_times(config))
   let settings = pool_settings(config, [], None)
-  case recorder_attachment(config) {
-    recorder.RecordingPool(interceptor:) ->
-      start_driver_pool(config, [interceptor])
-    recorder.PlainPool -> start_driver_pool(config, [])
-    recorder.NoPool(replay:, recorder: test_recorder) ->
-      Ok(Connection(connection_state.replayed(settings, replay, test_recorder)))
-  }
-}
-
-fn start_driver_pool(
-  config: Config,
-  lowest_interceptors: List(Interceptor),
-) -> Result(Connection, Error(PostgresError)) {
-  use checked <- result.try(pool_config(config, lowest_interceptors, None))
-  driver_pool.start(checked, connection_count(config))
-  |> result.map(connection_state.pooled)
-  |> result.map(Connection)
-  |> result.map_error(fn(start_error) {
-    failure_with_no_query(driver_executor.start_error_reason(start_error))
-  })
-}
-
-/// The name of a pool that runs under a supervisor. Make it one time when
-/// the program starts, with `create_pool_name("database")`: each name is
-/// an atom.
-pub opaque type PoolName {
-  PoolName(
-    hidden: process.Name(pool_message.PoolMessage(connection_state.Settings)),
-  )
+  start_attached_pool(config, settings)
 }
 
 /// A new pool name, made from the prefix and a unique number. Each name is
 /// an atom, and the Erlang VM never frees an atom, so make it one time when
 /// the program starts.
+///
+/// ### Allocate service names once at startup and build the handles clients keep <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/service_handles.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/listener.{
+///   type Listener, create_listener_name, named_listener,
+/// }
+/// import dream_postgres/pool.{
+///   type Connection, create_named_connection, create_pool_name,
+/// }
+///
+/// /// Allocate service names once at startup and build the handles clients keep.
+/// pub fn create_handles() -> #(Connection, Listener) {
+///   #(
+///     create_named_connection(create_pool_name("orders")),
+///     named_listener(create_listener_name("changes")),
+///   )
+/// }
+/// ```
 pub fn create_pool_name(prefix: String) -> PoolName {
-  process.new_name(prefix)
+  new_name(prefix)
   |> PoolName
-}
-
-/// The process name inside the pool name, for the modules of this package.
-@internal
-pub fn pool_name_to_hidden(
-  name: PoolName,
-) -> process.Name(pool_message.PoolMessage(connection_state.Settings)) {
-  name.hidden
 }
 
 /// The child specification of a pool under the app's supervisor, under
 /// the name. After a restart the new pool takes the same name, so a
-/// `named_connection` of it keeps working. The config is checked here,
+/// `create_named_connection` of it keeps working. The config is checked here,
 /// so a wrong config is an error before the supervisor starts.
 ///
 /// ### Start a pool under a supervisor <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/supervised_pool.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
@@ -106,28 +127,30 @@ pub fn pool_name_to_hidden(
 /// import dream_errors.{type Error}
 /// import dream_postgres/codec.{text}
 /// import dream_postgres/config.{type Config}
-/// import dream_postgres/error.{type PostgresError, describe_error}
-/// import dream_postgres/pool.{type PoolName, named_connection, supervised_pool}
+/// import dream_postgres/error.{type PostgresError, format_error}
+/// import dream_postgres/pool.{
+///   type PoolName, create_named_connection, create_pool_child,
+/// }
 /// import dream_postgres/query.{one, query}
 /// import dream_postgres/row.{single}
-/// import gleam/otp/actor
-/// import gleam/otp/static_supervisor.{type Supervisor}
-/// import gleam/result
+/// import gleam/otp/actor.{type Started}
+/// import gleam/otp/static_supervisor.{type Supervisor, OneForOne, add, new, start}
+/// import gleam/result.{map_error, replace_error, try}
 ///
 /// /// Starts the app's supervisor with the pool under it. The pool runs
 /// /// under `pool_name`, also after a restart.
 /// pub fn start_supervisor(
 ///   config: Config,
 ///   pool_name: PoolName,
-/// ) -> Result(actor.Started(Supervisor), String) {
-///   use pool_child <- result.try(
-///     supervised_pool(config, name: pool_name)
-///     |> result.map_error(describe_error),
+/// ) -> Result(Started(Supervisor), String) {
+///   use pool_child <- try(
+///     create_pool_child(config, name: pool_name)
+///     |> map_error(format_error),
 ///   )
-///   static_supervisor.new(static_supervisor.OneForOne)
-///   |> static_supervisor.add(pool_child)
-///   |> static_supervisor.start
-///   |> result.replace_error("the supervisor did not start")
+///   new(OneForOne)
+///   |> add(pool_child)
+///   |> start
+///   |> replace_error("the supervisor did not start")
 /// }
 ///
 /// /// Any process can reach the pool by its name.
@@ -136,60 +159,87 @@ pub fn pool_name_to_hidden(
 /// ) -> Result(String, Error(PostgresError)) {
 ///   "SELECT current_database()"
 ///   |> query
-///   |> one(single(text), named_connection(pool_name))
+///   |> one(single(text), create_named_connection(pool_name))
 /// }
 /// ```
-pub fn supervised_pool(
+pub fn create_pool_child(
   config: Config,
   name name: PoolName,
 ) -> Result(ChildSpecification(Connection), Error(PostgresError)) {
-  use _checked <- result.try(check_times(config))
-  case recorder_attachment(config) {
-    recorder.RecordingPool(interceptor:) ->
-      pool_config(config, [interceptor], None)
-      |> result.map(driver_pool.supervised(
-        _,
-        connection_count(config),
-        name.hidden,
-      ))
-    recorder.PlainPool ->
-      pool_config(config, [], None)
-      |> result.map(driver_pool.supervised(
-        _,
-        connection_count(config),
-        name.hidden,
-      ))
-    recorder.NoPool(replay:, ..) ->
-      pool_config(config, [], Some(replay))
-      |> result.map(driver_pool.supervised_without_database(_, name.hidden))
-  }
-  |> result.map(supervision.map_data(_, pooled_connection))
-}
-
-/// The connection of a pool that the driver started.
-fn pooled_connection(
-  pool: pool_message.Pool(connection_state.Settings),
-) -> Connection {
-  pool
-  |> connection_state.pooled
-  |> Connection
+  use _checked <- try(validate_times(config))
+  create_attached_child(config, name)
+  |> map(map_data(_, create_pooled_connection))
 }
 
 /// The connection of the pool that runs under the name. It holds only the
 /// name, so it stays valid when the supervisor restarts the pool. While
 /// no pool runs under the name, each call fails with `PoolStopped`.
-pub fn named_connection(name: PoolName) -> Connection {
+/// A checkout already using the old settings cannot borrow a session
+/// from a replacement pool. It fails with `PoolStopped` for a live replacement
+/// or `PoolHasNoDatabase` for playback. A fresh call uses the new settings.
+///
+/// ### Allocate service names once at startup and build the handles clients keep <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/service_handles.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/listener.{
+///   type Listener, create_listener_name, named_listener,
+/// }
+/// import dream_postgres/pool.{
+///   type Connection, create_named_connection, create_pool_name,
+/// }
+///
+/// /// Allocate service names once at startup and build the handles clients keep.
+/// pub fn create_handles() -> #(Connection, Listener) {
+///   #(
+///     create_named_connection(create_pool_name("orders")),
+///     named_listener(create_listener_name("changes")),
+///   )
+/// }
+/// ```
+pub fn create_named_connection(name: PoolName) -> Connection {
   name.hidden
-  |> driver_pool.from_name
-  |> pooled_connection
+  |> create_from_name
+  |> create_pooled_connection
 }
 
 /// Stops the pool and closes its connections, then stops the recorder of
 /// the config, if any. The holds that run get at most 5 seconds to
 /// finish. A held connection belongs to its pool, so `stop_pool` of one does
 /// nothing.
+///
+/// ### Connect the code under test to its recording <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/run_create_api_key.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/config.{type Config, record}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{start_pool, stop_pool}
+/// import dream_postgres/recorder.{type Recorder}
+/// import gleam/result.{try}
+/// import snippets/app_config.{app_config}
+/// import snippets/create_api_key.{type ApiKey, create_api_key}
+/// import snippets/with_api_keys_table.{with_api_keys_table}
+///
+/// /// One run of the test: in `Record` mode on the database of the app
+/// /// config, in `Playback` mode on the recording alone.
+/// pub fn run_create_api_key(
+///   config: Config,
+///   test_recorder: Recorder,
+///   owner: Int,
+/// ) -> Result(ApiKey, Error(PostgresError)) {
+///   use connection <- try(
+///     app_config(config)
+///     |> record(test_recorder)
+///     |> start_pool,
+///   )
+///   let created =
+///     with_api_keys_table(connection, run: create_api_key(owner, "s3cret", _))
+///   stop_pool(connection)
+///   created
+/// }
+/// ```
 pub fn stop_pool(connection: Connection) -> Nil {
-  connection_state.stop(connection.hidden)
+  stop(connection.hidden)
 }
 
 /// The connection with an interceptor added after its other interceptors.
@@ -204,7 +254,7 @@ pub fn stop_pool(connection: Connection) -> Nil {
 /// import dream_errors.{type Error}
 /// import dream_postgres/codec.{text}
 /// import dream_postgres/error.{type PostgresError}
-/// import dream_postgres/pool.{type Connection, with_interceptor}
+/// import dream_postgres/pool.{type Connection, add_connection_interceptor}
 /// import dream_postgres/query.{one, query}
 /// import dream_postgres/row.{single}
 /// import snippets/request_tagging.{tag_with_app_name}
@@ -214,14 +264,17 @@ pub fn stop_pool(connection: Connection) -> Nil {
 ///   connection: Connection,
 /// ) -> Result(String, Error(PostgresError)) {
 ///   query("SELECT current_query()")
-///   |> one(single(text), with_interceptor(connection, tag_with_app_name))
+///   |> one(
+///     single(text),
+///     add_connection_interceptor(connection, using: tag_with_app_name),
+///   )
 /// }
 /// ```
-pub fn with_interceptor(
+pub fn add_connection_interceptor(
   connection: Connection,
-  added_interceptor: Interceptor,
+  using added_interceptor: Interceptor,
 ) -> Connection {
-  connection_state.add_interceptor(connection.hidden, added_interceptor)
+  add_interceptor(added_interceptor, connection.hidden)
   |> Connection
 }
 
@@ -230,20 +283,91 @@ pub fn with_interceptor(
 /// the queries on it. On a connection that is held already, the callback
 /// gets that connection. A transaction that the callback leaves open is
 /// rolled back when the hold ends.
-pub fn with_connection(
+///
+/// ### Hold one connection with a temporary table <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/with_api_keys_table.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection, run_with_connection}
+/// import dream_postgres/query.{run_sql}
+/// import gleam/result.{flatten, try}
+///
+/// /// Runs the work on one connection that has a temporary table `api_keys`,
+/// /// so the test leaves no table on the server.
+/// pub fn with_api_keys_table(
+///   connection: Connection,
+///   run work: fn(Connection) -> Result(a, Error(PostgresError)),
+/// ) -> Result(a, Error(PostgresError)) {
+///   {
+///     use held <- run_with_connection(connection)
+///     use Nil <- try(run_sql(
+///       "CREATE TEMPORARY TABLE api_keys (
+///   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+///   owner int4 NOT NULL,
+///   token text NOT NULL,
+///   password_hash text NOT NULL,
+///   created_at timestamptz NOT NULL DEFAULT now()
+/// )",
+///       held,
+///     ))
+///     work(held)
+///   }
+///   |> flatten
+/// }
+/// ```
+pub fn run_with_connection(
   connection: Connection,
-  callback: fn(Connection) -> a,
+  run callback: fn(Connection) -> a,
 ) -> Result(a, Error(PostgresError)) {
-  connection_state.hold_for_callback(connection.hidden, call_with_connection(
-    _,
-    callback,
-  ))
+  run_with_hold(connection.hidden, run: call_with_connection(_, run: callback))
+}
+
+fn start_driver_pool(
+  config: Config,
+  lowest_interceptors: List(Interceptor),
+) -> Result(Connection, Error(PostgresError)) {
+  use checked <- try(create_pool_config(config, lowest_interceptors, None))
+  start(checked, get_connection_count(config))
+  |> map(pooled)
+  |> map(Connection)
+  |> map_error(create_pool_start_failure)
+}
+
+/// The connection of a pool that the driver started.
+fn create_pooled_connection(pool: Pool(Settings)) -> Connection {
+  pool
+  |> pooled
+  |> Connection
 }
 
 /// Calls the callback with the public connection of a hidden one.
 fn call_with_connection(
   hidden: connection_state.Connection,
-  callback: fn(Connection) -> a,
+  run callback: fn(Connection) -> a,
 ) -> a {
   callback(Connection(hidden))
+}
+
+fn start_attached_pool(config: Config, settings: Settings) {
+  case recorder_attachment(config) {
+    RecordingPool(interceptor:) -> start_driver_pool(config, [interceptor])
+    PlainPool -> start_driver_pool(config, [])
+    NoPool(replay:, recorder: test_recorder) ->
+      Ok(Connection(replayed(settings, replay, test_recorder)))
+  }
+}
+
+fn create_attached_child(config: Config, name: PoolName) {
+  case recorder_attachment(config) {
+    RecordingPool(interceptor:) ->
+      create_pool_config(config, [interceptor], None)
+      |> map(supervised(_, get_connection_count(config), name.hidden))
+    PlainPool ->
+      create_pool_config(config, [], None)
+      |> map(supervised(_, get_connection_count(config), name.hidden))
+    NoPool(replay:, ..) ->
+      create_pool_config(config, [], Some(replay))
+      |> map(supervised_without_database(_, name.hidden))
+  }
 }

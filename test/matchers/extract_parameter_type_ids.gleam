@@ -2,7 +2,7 @@
 
 import dream_postgres/raw.{type ParameterDescription, type StatementDescription}
 import dream_test/types.{type MatchResult, MatchFailed, MatchOk}
-import gleam/list
+import gleam/list.{map}
 
 /// Gives the type OID of each parameter of the statement, in order.
 ///
@@ -18,8 +18,7 @@ pub fn extract_parameter_type_ids(
 ) -> MatchResult(List(Int)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
-    MatchOk(description) ->
-      MatchOk(list.map(description.parameters, type_id_of))
+    MatchOk(description) -> MatchOk(map(description.parameters, type_id_of))
   }
 }
 

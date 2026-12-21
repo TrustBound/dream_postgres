@@ -1,13 +1,16 @@
 //// The Simple Query protocol: one Query message, and the results of each of its
 //// statements.
 
-import dream_postgres/internal/driver/fixed_statement.{type FixedStatement}
+import dream_postgres/internal/driver/fixed_statement.{
+  type FixedStatement, format_query_message,
+}
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, type TransactionStatus, Query,
+  type BackendEvent, type TransactionStatus, Query,
 }
 import dream_postgres/internal/driver/query/extended_query.{to_step}
 import dream_postgres/internal/driver/query/machine.{
-  type Machine, ColumnFormats, SimpleProtocol, new_machine, outcome, step_result,
+  type Machine, ColumnFormats, SimpleProtocol, handle_result, new_machine,
+  outcome,
 }
 import dream_postgres/internal/driver/query/receive.{receive}
 import dream_postgres/internal/driver/query/step.{
@@ -16,7 +19,7 @@ import dream_postgres/internal/driver/query/step.{
   AwaitingStatementResult, FixedStatementStart, SimpleQueryFailure, Start,
 }
 import gleam/list.{reverse}
-import gleam/result
+import gleam/result.{map, map_error}
 
 /// The state of a simple query step.
 pub opaque type SimpleQueryState(text) {
@@ -51,14 +54,9 @@ pub fn start_fixed_statement_simple_query(
   sql: FixedStatement,
 ) -> FixedStatementStart(SimpleQueryState(text)) {
   FixedStatementStart(
-    bytes: fixed_statement.query_message(sql),
+    bytes: format_query_message(sql),
     state: simple_query_state(),
   )
-}
-
-fn simple_query_state() -> SimpleQueryState(text) {
-  new_machine(SimpleProtocol, AwaitingStatementResult, [], ColumnFormats([]))
-  |> SimpleQueryState
 }
 
 /// Reads one message from the server in a simple query step. The outcome
@@ -79,9 +77,9 @@ fn simple_query_state() -> SimpleQueryState(text) {
 ///   statement
 /// - `Error(UnexpectedMessage)`: the protocol does not allow the message
 ///   here
-pub fn step_simple_query(
+pub fn handle_simple_query(
   state: SimpleQueryState(text),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
 ) -> Result(
   Step(
     SimpleQueryState(text),
@@ -91,7 +89,12 @@ pub fn step_simple_query(
   UnexpectedMessage(text),
 ) {
   receive(state.machine, message)
-  |> result.map(to_step(_, SimpleQueryState, simple_query_outcome))
+  |> map(to_step(_, SimpleQueryState, simple_query_outcome))
+}
+
+fn simple_query_state() -> SimpleQueryState(text) {
+  new_machine(SimpleProtocol, AwaitingStatementResult, [], ColumnFormats([]))
+  |> SimpleQueryState
 }
 
 fn simple_query_outcome(
@@ -99,7 +102,7 @@ fn simple_query_outcome(
   status: TransactionStatus,
 ) -> Outcome(List(StatementResult(text)), SimpleQueryFailure(text), text) {
   let completed = reverse(machine.results)
-  step_result(machine, completed)
-  |> result.map_error(SimpleQueryFailure(completed, _))
+  handle_result(machine, completed)
+  |> map_error(SimpleQueryFailure(completed, _))
   |> outcome(machine, status, _)
 }

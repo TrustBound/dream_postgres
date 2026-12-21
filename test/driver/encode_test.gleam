@@ -1,289 +1,328 @@
-//// Tests for `dream_postgres/internal/driver/encode`: the exact bytes of every
-//// frontend message, written out from the layouts of the PostgreSQL
-//// documentation ("Message Formats"), and each value that a layout cannot
-//// hold.
+//// Verify the supported frontend frames at the PostgreSQL socket.
+//// Peers require the actual message bytes before returning their reply.
+//// The server supplies cancellation keys, parameter types and result widths.
 
-import dream_postgres/internal/driver/encode.{encode, length_field}
-import dream_postgres/internal/driver/message.{
-  type EncodeError, type FrontendMessage, BinaryFormat, Bind, CancelRequest,
-  Close, CopyData, CopyDone, CopyFail, Describe, Execute, Flush, FunctionCall,
-  GssEncryptionRequest, GssResponse, NumberOutOfRange, Parse, Portal, Query,
-  SecretKeyLengthOutOfRange, SslRequest, Statement, Sync, Terminate, TextFormat,
-  TooManyItems, ZeroByteInString,
+import dream_postgres/error.{
+  ConnectFailed, EncodeFailed, InvalidSecretKeyLength, MessageTooLong,
+  ParameterCountMismatch, RequestNotWritable, TlsFailed, UndecodableLoginMessage,
+  UnexpectedTlsAnswer, UnsupportedLoginMethod, ZeroByteInString,
 }
-import dream_postgres/internal/driver/session_text.{utf8_text}
-import dream_postgres/raw.{Binary, Null, Text}
-import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
+import dream_postgres/raw.{
+  CommandResult, ParameterDescription, StatementDescription,
+}
+import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import gleam/list.{map, repeat}
+import driver/fake_server.{SslReply}
+import fixtures/copy_wire.{read_abandoned_input, read_pieces}
+import fixtures/member_health.{read_shutdown}
+import fixtures/protocol_peer.{
+  invalid_query, invalid_sql, login_failure, tls_failure,
+}
+import fixtures/query_frames.{
+  read_empty_bind, read_eviction, read_mixed_parameters, read_named_prepare,
+  read_simple, read_unnamed,
+}
+import fixtures/recorded_peer.{check_cancel_key}
+import fixtures/statement_outcomes.{
+  check_input_count, check_output_count, read_excess_parameters,
+  read_oversized_binding,
+}
+import gleam/bit_array.{byte_size}
+import gleam/int.{to_string}
+import gleam/list.{map}
 
-/// The tests of the encoder.
+/// Verify the protocol from public calls through a local peer.
 pub fn tests() -> TestSuite {
   describe("dream_postgres/internal/driver/encode", [
+    group("startup negotiation", [
+      it("sends exactly the eight bytes of SSLRequest before startup", fn() {
+        // Act
+        let actual = tls_failure(SslReply(<<"X">>))
+
+        // Assert
+        actual
+        |> should
+        |> be_ok
+        |> be_equal(ConnectFailed(TlsFailed(UnexpectedTlsAnswer(88))))
+        |> or_fail_with("Expected X after the exact SSLRequest")
+      }),
+      it(
+        "rejects GSSAPI authentication instead of sending a GSS response",
+        fn() {
+          // Act
+          let actual = login_failure(<<"R", 8:32, 7:32>>)
+
+          // Assert
+          actual
+          |> should
+          |> be_ok
+          |> be_equal(ConnectFailed(UnsupportedLoginMethod("GSSAPI")))
+          |> or_fail_with("Expected a refusal of GSSAPI")
+        },
+      ),
+      it("rejects SSPI authentication before sending a password", fn() {
+        // Act
+        let actual = login_failure(<<"R", 8:32, 9:32>>)
+
+        // Assert
+        actual
+        |> should
+        |> be_ok
+        |> be_equal(ConnectFailed(UnsupportedLoginMethod("SSPI")))
+        |> or_fail_with("Expected a refusal of SSPI")
+      }),
+    ]),
+
+    group("cancellation requests", [
+      cancel_test("four bytes", 4321, <<1, 2, 3, 4>>),
+      cancel_test("32 bytes", 4321, <<7:256>>),
+      cancel_test("the smallest process ID", 0, <<1, 2, 3, 4>>),
+      cancel_test("the largest process ID", 4_294_967_295, <<1, 2, 3, 4>>),
+      cancel_test("the largest secret", 42, <<1:2048>>),
+      invalid_key_test(3),
+      invalid_key_test(257),
+    ]),
+    group("query frames", query_tests()),
     group(
-      "the bytes of each frontend message",
-      map(message_cases(), bytes_test),
+      "parameter and format counts",
+      map([32_767, 32_768, 65_535], count_tests),
     ),
-    group("values that a layout cannot hold", map(error_cases(), error_test)),
-    group("the 32-bit length field", length_field_tests()),
+    group(
+      "stream framing",
+      map([1, 7, 127, 1024, 32_768, 65_508, 65_511, 65_536], copy_test),
+    ),
+    group("encoding errors", error_tests()),
   ])
 }
 
-type MessageCase {
-  MessageCase(name: String, message: FrontendMessage(String), bytes: BitArray)
-}
-
-type ErrorCase {
-  ErrorCase(name: String, message: FrontendMessage(String), error: EncodeError)
-}
-
-fn bytes_test(test_case: MessageCase) {
-  it(test_case.name, fn() {
+fn cancel_test(name, id, secret) {
+  it("sends a CancelRequest with " <> name, fn() {
+    // Arrange
+    let key = <<id:32, secret:bits>>
+    let login = key_reply(key)
     // Act
-    let bytes = encode(test_case.message, utf8_text())
-
+    let answer = check_cancel_key(login, key)
     // Assert
-    bytes
+    answer
     |> should
-    |> be_ok
-    |> be_equal(test_case.bytes)
-    |> or_fail_with("Expected the bytes of " <> test_case.name)
+    |> be_equal(Ok(byte_size(secret)))
+    |> or_fail_with("Expected exactly the backend PID and key")
   })
 }
 
-fn error_test(test_case: ErrorCase) {
-  it(test_case.name, fn() {
-    // Act
-    let bytes = encode(test_case.message, utf8_text())
-
-    // Assert
-    bytes
-    |> should
-    |> be_error
-    |> be_equal(test_case.error)
-    |> or_fail_with("Expected an error for " <> test_case.name)
-  })
-}
-
-fn message_cases() -> List(MessageCase) {
-  list.flatten([startup_cases(), login_cases(), query_cases(), copy_cases()])
-}
-
-fn startup_cases() -> List(MessageCase) {
-  [
-    MessageCase("an SSLRequest", SslRequest, <<8:32, 1234:16, 5679:16>>),
-    MessageCase("a GSSENCRequest", GssEncryptionRequest, <<
-      8:32,
-      1234:16,
-      5680:16,
-    >>),
-    MessageCase(
-      "a CancelRequest with a 4-byte key",
-      CancelRequest(4321, <<1, 2, 3, 4>>),
-      <<16:32, 1234:16, 5678:16, 4321:32, 1, 2, 3, 4>>,
-    ),
-    MessageCase(
-      "a CancelRequest with a 32-byte key of protocol 3.2",
-      CancelRequest(4321, <<7:256>>),
-      <<44:32, 1234:16, 5678:16, 4321:32, 7:256>>,
-    ),
-    MessageCase("a Terminate", Terminate, <<"X", 4:32>>),
-  ]
-}
-
-fn login_cases() -> List(MessageCase) {
-  [
-    MessageCase("a GSSResponse", GssResponse(<<1, 2, 3>>), <<
-      "p",
-      7:32,
-      1,
-      2,
-      3,
-    >>),
-  ]
-}
-
-fn query_cases() -> List(MessageCase) {
-  [
-    MessageCase(
-      "a Parse with two parameter types",
-      Parse("find_user", "SELECT $1, $2", [23, 0]),
-      <<
-        "P", 38:32, "find_user":utf8, 0, "SELECT $1, $2":utf8, 0, 2:16, 23:32,
-        0:32,
-      >>,
-    ),
-    MessageCase(
-      "a Bind with a binary, a text and a NULL parameter",
-      Bind(
-        "",
-        "find_user",
-        [Binary(<<0, 0, 0, 7>>), Text(<<"ada":utf8>>), Null],
-        [
-          BinaryFormat,
-          TextFormat,
-        ],
-      ),
-      <<
-        "B", 50:32, 0, "find_user":utf8, 0, 3:16, 1:16, 0:16, 0:16, 3:16, 4:32,
-        0, 0, 0, 7, 3:32, "ada":utf8, -1:32, 2:16, 1:16, 0:16,
-      >>,
-    ),
-    MessageCase(
-      "a Bind with no parameters and no result formats",
-      Bind("portal", "", [], []),
-      <<"B", 18:32, "portal":utf8, 0, 0, 0:16, 0:16, 0:16>>,
-    ),
-    MessageCase("a Describe of a statement", Describe(Statement("find_user")), <<
-      "D",
-      15:32,
-      "S",
-      "find_user":utf8,
-      0,
-    >>),
-    MessageCase("a Describe of the unnamed portal", Describe(Portal("")), <<
-      "D",
-      6:32,
-      "P",
-      0,
-    >>),
-    MessageCase("an Execute with a row limit", Execute("", 100), <<
-      "E",
-      9:32,
-      0,
-      100:32,
-    >>),
-    MessageCase("a Sync", Sync, <<"S", 4:32>>),
-    MessageCase("a Flush", Flush, <<"H", 4:32>>),
-    MessageCase("a Close of a statement", Close(Statement("find_user")), <<
-      "C",
-      15:32,
-      "S",
-      "find_user":utf8,
-      0,
-    >>),
-    MessageCase("a Close of a portal", Close(Portal("p1")), <<
-      "C",
-      8:32,
-      "P",
-      "p1":utf8,
-      0,
-    >>),
-    MessageCase("a Query", Query("SELECT 1"), <<"Q", 13:32, "SELECT 1":utf8, 0>>),
-    MessageCase(
-      "a FunctionCall with a text argument and a binary result",
-      FunctionCall(1598, [Text(<<"x":utf8>>)], BinaryFormat),
-      <<"F", 21:32, 1598:32, 1:16, 0:16, 1:16, 1:32, "x":utf8, 1:16>>,
-    ),
-  ]
-}
-
-fn copy_cases() -> List(MessageCase) {
-  [
-    MessageCase("a CopyData", CopyData(<<"1\tada\n":utf8>>), <<
-      "d",
-      10:32,
-      "1\tada\n":utf8,
-    >>),
-    MessageCase("a CopyDone", CopyDone, <<"c", 4:32>>),
-    MessageCase("a CopyFail", CopyFail("stopped"), <<
-      "f",
-      12:32,
-      "stopped":utf8,
-      0,
-    >>),
-  ]
-}
-
-fn error_cases() -> List(ErrorCase) {
-  [
-    ErrorCase(
-      "a zero byte in a Query",
-      Query("SELECT 1\u{0000}"),
-      ZeroByteInString("query"),
-    ),
-    ErrorCase(
-      "a CancelRequest key of 3 bytes",
-      CancelRequest(1, <<1, 2, 3>>),
-      SecretKeyLengthOutOfRange(3),
-    ),
-    ErrorCase(
-      "a CancelRequest key of 257 bytes",
-      CancelRequest(1, <<0:size(2056)>>),
-      SecretKeyLengthOutOfRange(257),
-    ),
-    ErrorCase(
-      "a negative process ID",
-      CancelRequest(-1, <<1, 2, 3, 4>>),
-      NumberOutOfRange("process_id", -1),
-    ),
-    ErrorCase(
-      "a process ID above 32 bits",
-      CancelRequest(4_294_967_296, <<1, 2, 3, 4>>),
-      NumberOutOfRange("process_id", 4_294_967_296),
-    ),
-    ErrorCase(
-      "a negative type OID in a Parse",
-      Parse("", "SELECT $1", [-1]),
-      NumberOutOfRange("object id", -1),
-    ),
-    ErrorCase(
-      "65536 parameter types in a Parse",
-      Parse("", "SELECT 1", repeat(0, 65_536)),
-      TooManyItems("parameter_type_ids", 65_536),
-    ),
-    ErrorCase(
-      "65536 parameters in a Bind",
-      Bind("", "", repeat(Null, 65_536), []),
-      TooManyItems("parameters", 65_536),
-    ),
-    ErrorCase(
-      "65536 result formats in a Bind",
-      Bind("", "", [], repeat(TextFormat, 65_536)),
-      TooManyItems("result_formats", 65_536),
-    ),
-    ErrorCase(
-      "a negative row limit",
-      Execute("", -1),
-      NumberOutOfRange("row_limit", -1),
-    ),
-    ErrorCase(
-      "a row limit above 31 bits",
-      Execute("", 2_147_483_648),
-      NumberOutOfRange("row_limit", 2_147_483_648),
-    ),
-    ErrorCase(
-      "a negative function OID",
-      FunctionCall(-5, [], TextFormat),
-      NumberOutOfRange("object id", -5),
-    ),
-  ]
-}
-
-fn length_field_tests() {
-  [
-    it("writes the largest length, 2147483647", fn() {
+fn invalid_key_test(size) {
+  it(
+    "rejects a " <> to_string(size) <> "-byte secret before cancellation",
+    fn() {
+      // Arrange
+      let key = <<1:32, 0:size(size * 8)>>
       // Act
-      let bytes = length_field(2_147_483_647)
-
+      let answer = login_failure(key_reply(key))
       // Assert
-      bytes
+      answer
       |> should
-      |> be_ok
-      |> be_equal(<<127, 255, 255, 255>>)
-      |> or_fail_with("Expected the bytes 127, 255, 255, 255")
+      |> be_equal(
+        Ok(ConnectFailed(UndecodableLoginMessage(InvalidSecretKeyLength(size)))),
+      )
+      |> or_fail_with("Expected a rejected backend key")
+    },
+  )
+}
+
+fn key_reply(key) {
+  <<"R", 8:32, 0:32, "K", { byte_size(key) + 4 }:32, key:bits, "Z", 5:32, "I">>
+}
+
+fn copy_test(size) {
+  it(
+    "writes a " <> to_string(size) <> "-byte field through CopyDone and Sync",
+    fn() {
+      // Act
+      let answer = read_pieces(size)
+      // Assert
+      answer
+      |> should
+      |> be_equal(Ok(Ok(1)))
+      |> or_fail_with("Expected complete binary COPY frames")
+    },
+  )
+}
+
+fn count_tests(count) {
+  group(to_string(count), [
+    it("sends the exact number of binary parameters", fn() {
+      // Act
+      let actual = check_input_count(count)
+      // Assert
+      actual
+      |> should
+      |> be_equal(Ok(0))
+      |> or_fail_with("Expected matching value and format counts")
     }),
-    it("refuses one more than the largest length", fn() {
+    it("requests a text format for each column", fn() {
       // Act
-      let bytes = length_field(2_147_483_648)
-
+      let actual = check_output_count(count)
       // Assert
-      bytes
+      actual
       |> should
-      |> be_error
-      |> be_equal(2_147_483_648)
-      |> or_fail_with("Expected the length 2147483648")
+      |> be_equal(Ok(0))
+      |> or_fail_with("Expected the exact output count")
+    }),
+  ])
+}
+
+fn query_tests() {
+  [
+    it(
+      "sends a named Parse without type hints and describe the statement",
+      fn() {
+        // Act
+        let answer = read_named_prepare()
+        // Assert
+        answer
+        |> should
+        |> be_equal(Ok(StatementDescription([ParameterDescription(23)], [])))
+        |> or_fail_with(
+          "Expected the client to send a named Parse without type hints and describe the statement",
+        )
+      },
+    ),
+    it("binds binary, text and NULL values in order", fn() {
+      // Act
+      let answer = read_mixed_parameters()
+      // Assert
+      answer
+      |> should
+      |> be_equal(
+        Ok(#(
+          #(
+            StatementDescription(
+              [
+                ParameterDescription(23),
+                ParameterDescription(25),
+                ParameterDescription(23),
+              ],
+              [],
+            ),
+            CommandResult([], "DELETE 1", 1),
+          ),
+          1,
+        )),
+      )
+      |> or_fail_with(
+        "Expected the client to bind binary, text and NULL values in order",
+      )
+    }),
+    it("writes zero counts for an empty Bind then Execute and Sync", fn() {
+      // Act
+      let answer = read_empty_bind()
+      // Assert
+      answer
+      |> should
+      |> be_equal(Ok(1))
+      |> or_fail_with(
+        "Expected the client to write zero counts for an empty Bind then Execute and Sync",
+      )
+    }),
+    it("describes the unnamed portal with no row limit", fn() {
+      // Act
+      let answer = read_unnamed()
+      // Assert
+      answer
+      |> should
+      |> be_equal(Ok([5]))
+      |> or_fail_with(
+        "Expected the client to describe the unnamed portal with no row limit",
+      )
+    }),
+    it("closes the evicted statement before the next Parse", fn() {
+      // Act
+      let answer = read_eviction()
+      // Assert
+      answer
+      |> should
+      |> be_equal(Ok(1))
+      |> or_fail_with(
+        "Expected the client to close the evicted statement before the next Parse",
+      )
+    }),
+    it("sends a zero-terminated Query", fn() {
+      // Act
+      let answer =
+        read_simple("SELECT 1", <<"C", 13:32, "SELECT 1", 0, "Z", 5:32, "I">>)
+      // Assert
+      answer
+      |> should
+      |> be_equal(Ok([CommandResult([], "SELECT 1", 1)]))
+      |> or_fail_with("Expected the client to send a zero-terminated Query")
+    }),
+    it("ends the connection with exactly one Terminate", fn() {
+      // Act
+      let answer = read_shutdown()
+      // Assert
+      answer
+      |> should
+      |> be_equal(Ok(<<"X", 4:32>>))
+      |> or_fail_with(
+        "Expected the client to end the connection with exactly one Terminate",
+      )
+    }),
+  ]
+}
+
+fn error_tests() {
+  [
+    it("refuses 65536 values without truncating the Bind count", fn() {
+      // Act
+      let answer = read_excess_parameters()
+      // Assert
+      answer
+      |> should
+      |> be_equal(Ok(ParameterCountMismatch(0, 65_536)))
+      |> or_fail_with("Expected the original number of values")
+    }),
+    it("refuses a zero byte in simple SQL", fn() {
+      // Act
+      let answer = invalid_sql()
+      // Assert
+      answer
+      |> should
+      |> be_equal(Ok(RequestNotWritable(ZeroByteInString("query"))))
+      |> or_fail_with("Expected the client to refuse a zero byte in simple SQL")
+    }),
+    it("refuses a zero byte in Parse", fn() {
+      // Act
+      let answer = invalid_query()
+      // Assert
+      answer
+      |> should
+      |> be_equal(Ok(RequestNotWritable(ZeroByteInString("query"))))
+      |> or_fail_with("Expected the client to refuse a zero byte in Parse")
+    }),
+    it("rejects a frame one byte above the 32-bit length limit", fn() {
+      // Act
+      let answer = read_oversized_binding(False)
+      // Assert
+      answer
+      |> should
+      |> be_equal(Ok(RequestNotWritable(MessageTooLong(2_147_483_648))))
+      |> or_fail_with(
+        "Expected the client to reject a frame one byte above the 32-bit length limit",
+      )
+    }),
+    it("sends CopyFail and Sync after a row cannot be encoded", fn() {
+      // Act
+      let answer = read_abandoned_input()
+      // Assert
+      answer
+      |> should
+      |> be_equal(
+        Ok(Error(EncodeFailed(1, "3000000000 is out of range for int4"))),
+      )
+      |> or_fail_with(
+        "Expected the client to send CopyFail and Sync after a row cannot be encoded",
+      )
     }),
   ]
 }

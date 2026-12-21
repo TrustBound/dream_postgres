@@ -1,4 +1,6 @@
 -module(driver_proxy_ffi).
+%% Process entry points for this test server.
+-export([listen/3, replace_bind/2, watch_bind/1, read_bind/1, script/2, finish_script/1]).
 -export([start/1, inject/2, close_client/1, reset_client/1, stop_reading/1,
          stop_listening/1, answer_next_request/2, freeze/1, next_kept/1,
          watch_client_end/1, client_end/1, stop/1]).
@@ -42,7 +44,7 @@
 start(ServerPort) ->
     Caller = self(),
     Ready = make_ref(),
-    Proxy = spawn(fun() -> listen(Caller, Ready, ServerPort) end),
+    Proxy = spawn(?MODULE, listen, [Caller, Ready, ServerPort]),
     receive
         {Ready, {ok, Port}} -> {ok, {Port, Proxy}};
         {Ready, {error, Reason}} -> {error, describe(Reason)}
@@ -88,7 +90,7 @@ command(Proxy, Command) ->
     end.
 
 listen(Caller, Ready, ServerPort) ->
-    Options = [binary, {active, false}, {reuseaddr, true}],
+    Options = [binary, {ip, {127,0,0,1}}, {active, false}, {reuseaddr, true}],
     case gen_tcp:listen(0, Options) of
         {ok, Listen} ->
             listening(Caller, Ready, ServerPort, Listen, inet:port(Listen));
@@ -121,6 +123,7 @@ connect_server(Listen, ServerPort, Watch, Client) ->
         {ok, Server} ->
             put(listen_socket, Listen),
             erase(frozen),
+            erase(replace_bind),
             NextWatch = read_client(Client, Server, <<>>, Watch),
             accept(Listen, ServerPort, NextWatch);
         {error, _Reason} ->
@@ -131,6 +134,7 @@ connect_server(Listen, ServerPort, Watch, Client) ->
 loop(Client, Server, Last, Watch) ->
     receive
         {tcp, Client, Bytes} ->
+            record_bind(get(bind_watch), Bytes),
             client_bytes(get(answer_next_request), Client, Server, Bytes, Watch);
         {tcp, Server, Bytes} ->
             gen_tcp:send(Client, Bytes),
@@ -155,7 +159,7 @@ loop(Client, Server, Last, Watch) ->
 %% from the client. A failed send ends the session as a close of the
 %% other side does.
 client_bytes(undefined, Client, Server, Bytes, Watch) ->
-    case pass_or_keep(get(frozen), Server, Bytes) of
+    case pass_or_keep(get(frozen), Server, transform(get(replace_bind), Bytes)) of
         ok -> read_client(Client, Server, Bytes, Watch);
         {error, _Reason} -> server_closed(Client, Watch)
     end;
@@ -191,6 +195,10 @@ describe(Reason) ->
 
 %% After a close or a reset the session is over, and the proxy waits for
 %% the next client.
+after_command({script, Owner, Reference, Exchanges}, Client, Server, Last, Watch) ->
+    Result = driver_script_ffi:respond(Client, get(listen_socket), Exchanges),
+    Owner ! {Reference, Result},
+    read_client(Client, Server, Last, Watch);
 after_command(continue, Client, Server, Last, Watch) ->
     loop(Client, Server, Last, Watch);
 after_command(ended, _Client, Server, _Last, Watch) ->
@@ -206,6 +214,15 @@ pass_or_keep({Keeper, Reference}, _Server, Bytes) ->
 report_end({From, Reference}, Last) -> From ! {Reference, Last};
 report_end(none, _Last) -> ok.
 
+run({script, _, _, _} = Script, Client) ->
+    inet:setopts(Client, [{active, false}]),
+    Script;
+run({replace_bind, Fields}, _Client) ->
+    put(replace_bind, {Fields, <<>>}),
+    continue;
+run({bind_watch, Observer, Reference}, _Client) ->
+    put(bind_watch, {Observer, Reference, <<>>}),
+    continue;
 run({inject, Bytes}, Client) ->
     gen_tcp:send(Client, Bytes),
     continue;
@@ -228,3 +245,71 @@ run(stop_listening, _Client) ->
 run(stop_reading, Client) ->
     inet:setopts(Client, [{active, false}, {recbuf, 1024}]),
     continue.
+
+%% Begin between queries on an established plain connection. Accumulate
+%% complete frames across TCP reads. Ignore statement and portal names.
+%% Arm between runs of the same prepared statement. Preserve its name
+%% and any following messages even across fragmented TCP packets.
+replace_bind(Proxy, Fields) ->
+    command(Proxy, {replace_bind, Fields}).
+
+transform(undefined, Bytes) -> Bytes;
+transform({Fields, Prefix}, Bytes) ->
+    next_frame(Fields, <<Prefix/binary, Bytes/binary>>).
+
+next_frame(Fields, <<Tag, Size:32, Payload:(Size - 4)/binary, More/binary>>) ->
+    replace_fields(Tag, Size, Fields, Payload, More);
+next_frame(Fields, Partial) ->
+    put(replace_bind, {Fields, Partial}),
+    <<>>.
+
+replace_fields($B, _Size, Fields, Payload, More) ->
+    erase(replace_bind),
+    [Portal, Statement] = binary:split(Payload, <<0>>),
+    [Name, _Values] = binary:split(Statement, <<0>>),
+    Body = <<Portal/binary, 0, Name/binary, 0, Fields/binary>>,
+    <<$B, (byte_size(Body) + 4):32, Body/binary, More/binary>>;
+replace_fields(Tag, Size, Fields, Payload, More) ->
+    Rest = next_frame(Fields, More),
+    <<Tag, Size:32, Payload/binary, Rest/binary>>.
+
+watch_bind(Proxy) ->
+    Reference = make_ref(),
+    command(Proxy, {bind_watch, self(), Reference}),
+    Reference.
+
+read_bind(Reference) ->
+    receive
+        {Reference, Payload} -> {ok, Payload}
+    after 2000 -> {error, <<"No Bind arrived from the client">>}
+    end.
+
+record_bind(undefined, _Bytes) -> ok;
+record_bind({Observer, Reference, Prefix}, Bytes) ->
+    read_frame(Observer, Reference, <<Prefix/binary, Bytes/binary>>).
+
+read_frame(Observer, Reference, <<Tag, Size:32, Payload:(Size - 4)/binary, More/binary>>) ->
+    check_frame(Tag, Observer, Reference, Payload, More);
+read_frame(Observer, Reference, Partial) ->
+    put(bind_watch, {Observer, Reference, Partial}).
+
+check_frame($B, Observer, Reference, Payload, _More) ->
+    erase(bind_watch),
+    [_Portal, Statement] = binary:split(Payload, <<0>>),
+    [_Name, Parameters] = binary:split(Statement, <<0>>),
+    Observer ! {Reference, Parameters};
+check_frame(_Tag, Observer, Reference, _Payload, More) ->
+    read_frame(Observer, Reference, More).
+
+%% Arm only between queries. The proxy owns the client socket throughout.
+script(Proxy, Exchanges) ->
+    Reference = make_ref(),
+    command(Proxy, {script, self(), Reference, Exchanges}),
+    Reference.
+
+finish_script(Reference) ->
+    receive
+        {Reference, ok} -> {ok, nil};
+        {Reference, {error, Reason}} -> {error, describe(Reason)}
+    after 3000 -> {error, <<"No script completion">>}
+    end.

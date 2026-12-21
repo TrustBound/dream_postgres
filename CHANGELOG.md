@@ -9,10 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The 3.0 driver uses client-last boot checks, named pool and listener operations, and explicit recording policies. The [migration table](docs/guides/upgrading-to-3.md#update-an-earlier-30-checkout) covers the 46 revised calls for early adopters.
+- A dependent transaction step receives the preceding value before the connection. Existing deployments on 2.x should follow the full upgrade guide.
 - Dream Postgres depends on `dream_errors` 2.0.0 (`>= 2.0.0 and < 3.0.0`). In that version `NotFound` carries a cause, like every other kind.
 - An app that also uses Dream Errors 1.x elsewhere reads the shared error with the new readers of Dream Errors 2.0.0: `get_message`, `get_cause` and `get_kind_name`.
 - `one` gives `NotFound` with a `PostgresError` cause, whose reason is the new `NoRows`. The cause also holds the query name and the SQL text.
 - A function that reads a property of one value starts with `get_`: `codec.get_codec_name`, `codec.get_codec_placeholder`, `config.get_connection_settings`, `error.get_server_error`, `error.get_sql_state`, `error.get_constraint_name`, `error.get_table_name`, `error.get_column_name`, `listener.get_subscription_channel`, `network.get_full_prefix_length`, `query.get_statement_sql`, `query.get_statement_name`, `query.get_statement_parameters`, `recording.get_failure_reason`, `sql_state.get_sql_state_name`, `sql_state.get_sql_state_class`, `table.get_table_name`, `table.get_table_schema`, `vector.get_vector_dimensions`, `vector.get_half_vector_dimensions` and `vector.get_sparse_vector_dimensions`. None of these functions was public in 2.0.0.
+
+### Fixed
+
+- A completed COPY now retains the original backend when the caller still holds the result after cancellation. A late timer cannot close that settled session.
+- Standalone server-text sessions and listeners report invalid timeouts as typed configuration errors before starting. A negative setup timeout could previously raise an Erlang exception.
 
 ### Documentation
 

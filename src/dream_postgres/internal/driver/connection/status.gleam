@@ -1,5 +1,5 @@
 //// What a caller reads of the connection without a request to the server: its
-//// transaction status and its server parameters.
+//// settled transaction status and the report that aborted a transaction.
 
 import dream_postgres/internal/driver/connection/call.{
   type Connection, request, snapshot,
@@ -14,32 +14,8 @@ import dream_postgres/internal/driver/deadline.{type RequestDeadline}
 import dream_postgres/internal/driver/message.{
   type ServerReport, type TransactionStatus,
 }
-import gleam/dict
 import gleam/option.{type Option}
-import gleam/result
-
-/// The transaction status after the last request.
-///
-/// The caller waits at most the reply margin of the connection: its cancel
-/// timeout plus its setup timeout. The process reads its own state, so it
-/// answers at once, except while it reconnects: a reconnect blocks it for
-/// at most the setup timeout.
-///
-/// ## Parameters
-///
-/// - `connection`: the connection
-///
-/// ## Returns
-///
-/// - `Ok(TransactionStatus)`: idle, in a transaction, or in a failed one
-/// - `Error(ProcessGone)`: the process is gone
-/// - `Error(NoAnswerInTime)`: the process did not answer within the reply
-///   margin
-pub fn transaction_status(
-  connection: Connection(text),
-) -> Result(TransactionStatus, ConnectionStateError) {
-  snapshot(connection) |> result.map(snapshot_status)
-}
+import gleam/result.{map}
 
 /// The transaction status after the running request and every request
 /// that waits before this one finished, for example the requests of a
@@ -55,19 +31,13 @@ pub fn transaction_status(
 /// ## Returns
 ///
 /// - `Ok(TransactionStatus)`: idle, in a transaction, or in a failed one
-/// - `Error(SettleNotConnected(error))`: a supervised process has not
-///   connected yet
 /// - `Error(SettleFailed(failure))`: the connection is lost, the process
 ///   is gone, or the deadline passed
-pub fn settled_transaction_status(
-  connection: Connection(text),
+pub fn get_settled_transaction_status(
   deadline: RequestDeadline,
+  connection: Connection(text),
 ) -> Result(TransactionStatus, SettleError(text)) {
-  request(connection, SettledStatusRequest, deadline, SettleFailed)
-}
-
-fn snapshot_status(snapshot: Snapshot(text)) -> TransactionStatus {
-  snapshot.transaction_status
+  request(SettledStatusRequest, deadline, connection, run: SettleFailed)
 }
 
 /// The report of the statement that failed the transaction.
@@ -90,43 +60,14 @@ fn snapshot_status(snapshot: Snapshot(text)) -> TransactionStatus {
 /// - `Error(ProcessGone)`: the process is gone
 /// - `Error(NoAnswerInTime)`: the process did not answer within the reply
 ///   margin
-pub fn aborted_by(
+pub fn get_abort_reason(
   connection: Connection(text),
 ) -> Result(Option(ServerReport(text)), ConnectionStateError) {
-  snapshot(connection) |> result.map(snapshot_aborted_by)
+  snapshot(connection) |> map(get_snapshot_aborted_by)
 }
 
-fn snapshot_aborted_by(snapshot: Snapshot(text)) -> Option(ServerReport(text)) {
+fn get_snapshot_aborted_by(
+  snapshot: Snapshot(text),
+) -> Option(ServerReport(text)) {
   snapshot.aborted_by
-}
-
-/// A run-time parameter that the server reported, for example
-/// `server_version` or `TimeZone`, with its latest value.
-///
-/// The caller waits at most the reply margin of the connection: its cancel
-/// timeout plus its setup timeout. The process reads its own state, so it
-/// answers at once, except while it reconnects: a reconnect blocks it for
-/// at most the setup timeout.
-///
-/// ## Parameters
-///
-/// - `connection`: the connection
-/// - `name`: the parameter's name
-///
-/// ## Returns
-///
-/// - `Ok(Some(value))`: the latest value
-/// - `Ok(None)`: the server reported no parameter of that name
-/// - `Error(ProcessGone)`: the process is gone
-/// - `Error(NoAnswerInTime)`: the process did not answer within the reply
-///   margin
-pub fn server_parameter(
-  connection: Connection(text),
-  name: String,
-) -> Result(Option(text), ConnectionStateError) {
-  snapshot(connection) |> result.map(parameter_of(_, name))
-}
-
-fn parameter_of(snapshot: Snapshot(text), name: String) -> Option(text) {
-  dict.get(snapshot.parameters, name) |> option.from_result
 }

@@ -17,6 +17,9 @@ jobs:
   test:
     name: Build & Test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       coverage_message: ${{ steps.coverage_badge.outputs.message }}
       coverage_color: ${{ steps.coverage_badge.outputs.color }}
@@ -28,6 +31,17 @@ jobs:
           # The upgrade guide compares its 2.x code blocks with the files at
           # tag 2.0.0, so the snippet check needs the tags.
           fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Read current review metadata
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          mkdir -p build
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '{title, body, labels}' > build/pull_request.json
 
       # Keep downloaded packages between runs, so gleam does not ask the Hex
       # API to resolve versions on every run. The key is unique per run; the
@@ -62,10 +76,10 @@ jobs:
           end.'
 
       - name: Check code format
-        run: gleam format --check src test
+        run: gleam format --check src test dev
 
       - name: Build project
-        run: gleam build
+        run: gleam build --warnings-as-errors
 
       - name: Check that no public item names a hidden type
         # A public function, constant or constructor that names a type of
@@ -110,6 +124,25 @@ jobs:
 
       - name: Check docs code blocks against tested snippets
         run: gleam run -m dream_snippets
+
+      - name: Run the rules of the package on its own code
+        # Git checked out a commit and no branch, so the run gets the name
+        # of the branch from --branch. The rules of commits read the commits
+        # from where the branch began on the base branch, which --base gives:
+        # the base of the pull request, such as release/0.1.0. On a push, the
+        # base is the pushed branch, so the run reads no commit: they were
+        # checked in their pull request. The names come from the person who
+        # opened the pull request, so they go in variables and never into
+        # the script.
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          BASE: ${{ github.base_ref || github.ref_name }}
+        run: |
+          set -- --all --exceptions --branch="$BRANCH" --base="origin/$BASE"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            set -- "$@" --pull-request=build/pull_request.json
+          fi
+          gleam run -m our_standards -- check "$@"
 
       - name: Read coverage for the badge
         # Runs on every event, so a pull request also shows that the JSON

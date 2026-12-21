@@ -8,8 +8,8 @@ import dream_postgres/internal/driver/connection/process_message.{
 import dream_postgres/internal/driver/deadline.{
   type RequestDeadline, Unbounded, Within,
 }
-import gleam/erlang/process.{type Subject, type Timer}
-import gleam/option.{type Option, None, Some}
+import gleam/erlang/process.{type Subject, type Timer, cancel_timer, send_after}
+import gleam/option.{type Option, None, Some, map}
 
 /// Starts the timer that tells the process when the deadline of the
 /// request `id` passes.
@@ -20,13 +20,13 @@ pub fn start_timer(
 ) -> Option(Timer) {
   case deadline {
     Within(milliseconds:) ->
-      Some(process.send_after(subject, milliseconds, DeadlineReached(id)))
+      Some(send_after(subject, milliseconds, DeadlineReached(id)))
     Unbounded -> None
   }
 }
 
 /// Stops the timer of a request, when it has one.
 pub fn stop_timer(timer: Option(Timer)) -> Nil {
-  option.map(timer, process.cancel_timer)
+  map(timer, cancel_timer)
   Nil
 }

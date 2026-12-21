@@ -4,10 +4,10 @@
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import gleam/bit_array
-import gleam/list
+import gleam/bit_array.{starts_with}
+import gleam/list.{any}
 import gleam/option.{Some}
-import gleam/string
+import gleam/string.{inspect}
 
 /// Pass when one of the byte strings holds `expected` somewhere in it. The
 /// chain goes on with the byte strings.
@@ -35,22 +35,22 @@ fn check_bytes(
   byte_strings: List(BitArray),
   expected: BitArray,
 ) -> MatchResult(List(BitArray)) {
-  case list.any(byte_strings, holds(_, expected)) {
+  case any(byte_strings, holds(_, expected)) {
     True -> MatchOk(byte_strings)
     False ->
       MatchFailed(AssertionFailure(
         operator: "contain_bytes",
         message: "",
         payload: Some(CustomMatcherFailure(
-          actual: string.inspect(byte_strings),
-          description: "expected bytes holding " <> string.inspect(expected),
+          actual: inspect(byte_strings),
+          description: "expected bytes holding " <> inspect(expected),
         )),
       ))
   }
 }
 
 fn holds(bytes: BitArray, expected: BitArray) -> Bool {
-  case bit_array.starts_with(bytes, expected), bytes {
+  case starts_with(bytes, expected), bytes {
     True, _ -> True
     False, <<_, rest:bytes>> -> holds(rest, expected)
     False, _ -> False

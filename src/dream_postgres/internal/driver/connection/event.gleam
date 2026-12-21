@@ -1,13 +1,14 @@
 //// What a connection process tells its subscriber: that it connected, lost its
 //// connection, or could not connect.
 
+import dream_postgres/error.{type LostReason}
 import dream_postgres/internal/driver/connection/outcome.{type Violation}
 import dream_postgres/internal/driver/login.{type LoginError}
 import dream_postgres/internal/driver/message.{
   type ProtocolError, type ServerReport,
 }
 import dream_postgres/internal/driver/transport.{
-  type SendError, type SocketError, type TransportError,
+  type SendError, type TransportError,
 }
 
 /// What the process tells its subscriber about the connection.
@@ -40,7 +41,7 @@ pub type ConnectionEvent(text) {
 /// Why a connection was lost.
 pub type LossReason {
   /// The socket closed or failed.
-  SocketFailed(error: SocketError)
+  SocketFailed(error: LostReason)
   /// The server read nothing for the send timeout, so the socket closed.
   ServerStoppedReading
   /// The deadline of the running request passed and its cancel did not
@@ -68,14 +69,10 @@ pub type ConnectError(text) {
   TransportRefused(error: TransportError)
   /// The socket failed during the login, for example because the server
   /// closed it.
-  LoginSocketFailed(error: SocketError)
+  LoginSocketFailed(error: LostReason)
   /// A login message could not be sent, for example because the server
   /// read nothing of it for the send timeout.
   LoginSendFailed(error: SendError)
-  /// The login settings require channel binding, and the connection has
-  /// no TLS: its transport has `NoTls`, or `PreferTls` and a server that
-  /// refused TLS. No login message went to the server.
-  LoginRequiresTls
   /// The login failed, for example with the server's 28P01.
   LoginRefused(error: LoginError(text))
   /// The server sent bytes during the login that are not a valid message.

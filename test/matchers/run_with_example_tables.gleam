@@ -3,15 +3,15 @@
 //// own, for some work.
 
 import dream_postgres/codec
-import dream_postgres/error
-import dream_postgres/pool.{type Connection, with_connection}
+import dream_postgres/error.{format_error}
+import dream_postgres/pool.{type Connection, run_with_connection}
 import dream_postgres/query.{one, query, run_sql}
 import dream_postgres/row.{single}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
-import fixtures/server_pools.{type ServerPools}
-import gleam/int
+import fixtures/server_pools.{type ServerPools, chosen}
+import gleam/int.{to_string}
 import gleam/option.{Some}
 import gleam/result
 import snippets/create_tables
@@ -49,9 +49,9 @@ fn run_on_chosen(
   work: fn(Connection) -> a,
 ) -> MatchResult(a) {
   let ran = {
-    use pool <- result.try(server_pools.chosen(pools))
-    with_connection(pool.connection, run_in_schema(_, work))
-    |> result.map_error(error.describe_error)
+    use pool <- result.try(chosen(pools))
+    run_with_connection(pool.connection, run: run_in_schema(_, run: work))
+    |> result.map_error(format_error)
     |> result.flatten
   }
   case ran {
@@ -70,14 +70,14 @@ fn run_on_chosen(
 
 fn run_in_schema(
   held: Connection,
-  work: fn(Connection) -> a,
+  run work: fn(Connection) -> a,
 ) -> Result(a, String) {
   use process_id <- result.try(
     query("SELECT pg_backend_pid()")
     |> one(single(codec.int), held)
-    |> result.map_error(error.describe_error),
+    |> result.map_error(format_error),
   )
-  let schema = "examples_" <> int.to_string(process_id)
+  let schema = "examples_" <> to_string(process_id)
   use Nil <- result.try(
     run_sql(
       "CREATE SCHEMA "
@@ -87,14 +87,13 @@ fn run_in_schema(
         <> ", public",
       held,
     )
-    |> result.map_error(error.describe_error),
+    |> result.map_error(format_error),
   )
-  let made =
-    create_tables.create_tables(held) |> result.map_error(error.describe_error)
+  let made = create_tables.create_tables(held) |> result.map_error(format_error)
   let outcome = result.map(made, fn(_made) { work(held) })
   let dropped =
     run_sql("DROP SCHEMA " <> schema <> " CASCADE; RESET search_path", held)
-    |> result.map_error(error.describe_error)
+    |> result.map_error(format_error)
   use Nil <- result.try(dropped)
   outcome
 }

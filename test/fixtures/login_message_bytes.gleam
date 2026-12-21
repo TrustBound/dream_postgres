@@ -3,7 +3,7 @@
 //// Protocol", section "Message Formats", for the tests to compare with
 //// `login.encode_login_message`.
 
-import gleam/bit_array.{byte_size}
+import gleam/bit_array.{byte_size, concat}
 import gleam/list.{map}
 
 /// The bytes of a StartupMessage of protocol 3.`minor_version`: the
@@ -14,15 +14,10 @@ pub fn startup_message_bytes(
   user: String,
   parameters: List(#(String, String)),
 ) -> BitArray {
-  let pairs =
-    bit_array.concat(map([#("user", user), ..parameters], parameter_bytes))
+  let pairs = concat(map([#("user", user), ..parameters], parameter_bytes))
   let body = <<3:16, minor_version:16, pairs:bits, 0>>
   let length = byte_size(body) + 4
   <<length:32, body:bits>>
-}
-
-fn parameter_bytes(parameter: #(String, String)) -> BitArray {
-  <<parameter.0:utf8, 0, parameter.1:utf8, 0>>
 }
 
 /// The bytes of a PasswordMessage: `p`, the length, the password and its
@@ -49,4 +44,8 @@ pub fn sasl_initial_response_bytes(
 pub fn sasl_response_bytes(data: BitArray) -> BitArray {
   let length = byte_size(data) + 4
   <<"p", length:32, data:bits>>
+}
+
+fn parameter_bytes(parameter: #(String, String)) -> BitArray {
+  <<parameter.0:utf8, 0, parameter.1:utf8, 0>>
 }

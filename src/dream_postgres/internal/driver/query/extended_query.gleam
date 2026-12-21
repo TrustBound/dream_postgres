@@ -1,15 +1,17 @@
 //// The Extended Query protocol: Parse and Describe to prepare a statement, Bind
 //// and Execute to run it, and both in one round trip.
 
-import dream_postgres/internal/driver/fixed_statement.{type FixedStatement}
+import dream_postgres/internal/driver/fixed_statement.{
+  type FixedStatement, get_prepare_and_run_messages,
+}
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, type Format, type FrontendMessage, type ServerReport,
+  type BackendEvent, type Format, type FrontendMessage, type ServerReport,
   type TransactionStatus, Bind, Close, Describe, Execute, Parse, Portal,
   Statement, Sync,
 }
 import dream_postgres/internal/driver/query/machine.{
   type Machine, type Transition, BoundFormats, Continue, Ended, ExtendedProtocol,
-  Ready, command_result, new_machine, outcome, step_result,
+  Ready, command_result, handle_result, new_machine, outcome,
 }
 import dream_postgres/internal/driver/query/receive.{receive}
 import dream_postgres/internal/driver/query/step.{
@@ -22,7 +24,7 @@ import dream_postgres/internal/driver/query/step.{
 import dream_postgres/raw.{
   type Cell, type CommandResult, type StatementDescription, StatementDescription,
 }
-import gleam/list.{map, reverse}
+import gleam/list.{append, map, reverse}
 import gleam/option.{None, Some}
 import gleam/result
 
@@ -50,8 +52,6 @@ pub opaque type PrepareAndRunState(text) {
 /// - `statement`: the name of the statement, or the empty name for the
 ///   unnamed statement
 /// - `query`: the SQL of one statement
-/// - `parameter_type_ids`: the type OIDs of the first parameters, where 0
-///   leaves a type for the server to choose
 ///
 /// ## Returns
 ///
@@ -59,9 +59,8 @@ pub opaque type PrepareAndRunState(text) {
 pub fn start_prepare(
   statement: String,
   query: text,
-  parameter_type_ids: List(Int),
 ) -> Start(PrepareState(text), text) {
-  start_prepare_closing([], statement, query, parameter_type_ids)
+  start_prepare_closing([], statement, query)
 }
 
 /// Starts to prepare a statement, after a Close of each named statement
@@ -74,8 +73,6 @@ pub fn start_prepare(
 /// - `closing`: the names of the statements to close first
 /// - `statement`: the name of the statement to prepare
 /// - `query`: the SQL of one statement
-/// - `parameter_type_ids`: the type OIDs of the first parameters, where 0
-///   leaves a type for the server to choose
 ///
 /// ## Returns
 ///
@@ -84,7 +81,6 @@ pub fn start_prepare_closing(
   closing: List(String),
   statement: String,
   query: text,
-  parameter_type_ids: List(Int),
 ) -> Start(PrepareState(text), text) {
   let #(first_phase, next_phases) = case closing {
     [] -> #(AwaitingParseComplete, [
@@ -93,7 +89,7 @@ pub fn start_prepare_closing(
     ])
     [_first, ..others] -> #(
       AwaitingCloseComplete,
-      list.append(map(others, close_phase), [
+      append(map(others, close_phase), [
         AwaitingParseComplete,
         AwaitingParameterDescription,
         AwaitingStatementColumns,
@@ -104,21 +100,13 @@ pub fn start_prepare_closing(
   let machine =
     new_machine(ExtendedProtocol, first_phase, next_phases, BoundFormats([]))
   Start(
-    messages: list.append(closes, [
-      Parse(statement:, query:, parameter_type_ids:),
+    messages: append(closes, [
+      Parse(statement:, query:),
       Describe(Statement(statement)),
       Sync,
     ]),
     state: PrepareState(machine),
   )
-}
-
-fn close_phase(_name: String) -> Phase {
-  AwaitingCloseComplete
-}
-
-fn close_message(name: String) -> FrontendMessage(text) {
-  Close(Statement(name))
 }
 
 /// Reads one message from the server in a prepare step.
@@ -134,9 +122,9 @@ fn close_message(name: String) -> FrontendMessage(text) {
 ///   the statement
 /// - `Error(UnexpectedMessage)`: the protocol does not allow the message
 ///   here
-pub fn step_prepare(
+pub fn handle_prepare_step(
   state: PrepareState(text),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
 ) -> Result(
   Step(
     PrepareState(text),
@@ -178,8 +166,8 @@ pub fn start_run(
     )
   Start(
     messages: [
-      Bind(portal: "", statement:, parameters:, result_formats:),
-      Execute(portal: "", row_limit: 0),
+      Bind(statement:, parameters:, result_formats:),
+      Execute,
       Sync,
     ],
     state: RunState(machine),
@@ -199,9 +187,9 @@ pub fn start_run(
 /// - `Ok(step)`: what to do next, or the outcome with the command result
 /// - `Error(UnexpectedMessage)`: the protocol does not allow the message
 ///   here
-pub fn step_run(
+pub fn handle_run(
   state: RunState(text),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
 ) -> Result(
   Step(RunState(text), Outcome(CommandResult, Failure(text), text), text),
   UnexpectedMessage(text),
@@ -218,8 +206,6 @@ pub fn step_run(
 /// ## Parameters
 ///
 /// - `query`: the SQL of one statement
-/// - `parameter_type_ids`: the type OIDs of the first parameters, where 0
-///   leaves a type for the server to choose
 /// - `parameters`: each parameter's cell; its form gives its format
 /// - `result_formats`: the result formats, by the rule of Bind
 ///
@@ -228,16 +214,15 @@ pub fn step_run(
 /// The messages to send and the state for `step_prepare_and_run`.
 pub fn start_prepare_and_run(
   query: text,
-  parameter_type_ids: List(Int),
   parameters: List(Cell),
   result_formats: List(Format),
 ) -> Start(PrepareAndRunState(text), text) {
   Start(
     messages: [
-      Parse(statement: "", query:, parameter_type_ids:),
-      Bind(portal: "", statement: "", parameters:, result_formats:),
+      Parse(statement: "", query:),
+      Bind(statement: "", parameters:, result_formats:),
       Describe(Portal("")),
-      Execute(portal: "", row_limit: 0),
+      Execute,
       Sync,
     ],
     state: prepare_and_run_state(result_formats),
@@ -260,26 +245,9 @@ pub fn start_fixed_statement_run(
   parameters: List(Int),
 ) -> FixedStatementStart(PrepareAndRunState(text)) {
   FixedStatementStart(
-    bytes: fixed_statement.prepare_and_run_messages(sql, parameters),
+    bytes: get_prepare_and_run_messages(sql, parameters),
     state: prepare_and_run_state([]),
   )
-}
-
-fn prepare_and_run_state(
-  result_formats: List(Format),
-) -> PrepareAndRunState(text) {
-  let next_phases = [
-    AwaitingBindComplete,
-    AwaitingPortalColumns,
-    ReadingExecuteRows,
-  ]
-  new_machine(
-    ExtendedProtocol,
-    AwaitingParseComplete,
-    next_phases,
-    BoundFormats(result_formats),
-  )
-  |> PrepareAndRunState
 }
 
 /// Reads one message from the server in a step that prepares and runs in
@@ -297,9 +265,9 @@ fn prepare_and_run_state(
 ///   portal and the command result
 /// - `Error(UnexpectedMessage)`: the protocol does not allow the message
 ///   here
-pub fn step_prepare_and_run(
+pub fn handle_prepare_and_run(
   state: PrepareAndRunState(text),
-  message: BackendMessage(text),
+  message: BackendEvent(text),
 ) -> Result(
   Step(
     PrepareAndRunState(text),
@@ -326,6 +294,31 @@ pub fn to_step(
   }
 }
 
+fn close_phase(_name: String) -> Phase {
+  AwaitingCloseComplete
+}
+
+fn close_message(name: String) -> FrontendMessage(text) {
+  Close(name)
+}
+
+fn prepare_and_run_state(
+  result_formats: List(Format),
+) -> PrepareAndRunState(text) {
+  let next_phases = [
+    AwaitingBindComplete,
+    AwaitingPortalColumns,
+    ReadingExecuteRows,
+  ]
+  new_machine(
+    ExtendedProtocol,
+    AwaitingParseComplete,
+    next_phases,
+    BoundFormats(result_formats),
+  )
+  |> PrepareAndRunState
+}
+
 /// A prepare step fails only with the server's error: none of its phases
 /// takes the start of a COPY, so it never refuses one.
 fn prepare_outcome(
@@ -349,7 +342,7 @@ fn run_outcome(
   status: TransactionStatus,
 ) -> Outcome(CommandResult, Failure(text), text) {
   command_result(machine)
-  |> step_result(machine, _)
+  |> handle_result(machine, _)
   |> outcome(machine, status, _)
 }
 
@@ -358,6 +351,6 @@ fn prepare_and_run_outcome(
   status: TransactionStatus,
 ) -> Outcome(StatementResult(text), Failure(text), text) {
   StatementResult(columns: machine.columns, result: command_result(machine))
-  |> step_result(machine, _)
+  |> handle_result(machine, _)
   |> outcome(machine, status, _)
 }

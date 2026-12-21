@@ -1,11 +1,10 @@
 //// Why a request to a connection process failed, for each kind of request.
 
-import dream_postgres/internal/driver/connection/event.{
-  type ConnectError, type ConnectionEnd,
-}
+import dream_postgres/error.{type RequestFault}
+import dream_postgres/internal/driver/connection/event.{type ConnectionEnd}
 import dream_postgres/internal/driver/connection/outcome.{type Outcome}
 import dream_postgres/internal/driver/message.{
-  type EncodeError, type ServerReport, type TransactionStatus,
+  type ServerReport, type TransactionStatus,
 }
 import dream_postgres/raw.{type StatementDescription}
 import gleam/option.{type Option}
@@ -38,21 +37,15 @@ pub type ConnectionStateError {
 pub type SettleError(text) {
   /// The request failed on its connection.
   SettleFailed(failure: RequestFailure(text))
-  /// A supervised process has not connected yet. `error` is why its last
-  /// attempt failed. It tries again after the reconnect backoff.
-  SettleNotConnected(error: ConnectError(text))
 }
 
 /// Why `prepare` failed.
 pub type PrepareError(text) {
   /// The request failed on its connection.
   PrepareFailed(failure: RequestFailure(text))
-  /// A supervised process has not connected yet. `error` is why its last
-  /// attempt failed. It tries again after the reconnect backoff.
-  PrepareNotConnected(error: ConnectError(text))
   /// The statement cannot be written, for example SQL with a zero byte.
   /// No byte went to the server.
-  PrepareUnencodable(error: EncodeError)
+  PrepareUnencodable(error: RequestFault)
   /// The server refused the statement. The connection stays usable.
   PrepareRefused(
     report: ServerReport(text),
@@ -64,12 +57,9 @@ pub type PrepareError(text) {
 pub type RunError(text) {
   /// The request failed on its connection.
   RunFailed(failure: RequestFailure(text))
-  /// A supervised process has not connected yet. `error` is why its last
-  /// attempt failed. It tries again after the reconnect backoff.
-  RunNotConnected(error: ConnectError(text))
   /// The statement cannot be written, for example SQL with a zero byte.
   /// No byte went to the server.
-  RunUnencodable(error: EncodeError)
+  RunUnencodable(error: RequestFault)
   /// The server refused the statement. The connection stays usable.
   RunRefused(report: ServerReport(text), transaction_status: TransactionStatus)
   /// The statement is a COPY. COPY goes through `copy_from` and `copy_to`.
@@ -87,12 +77,9 @@ pub type RunError(text) {
 pub type SimpleQueryError(text) {
   /// The request failed on its connection.
   SimpleQueryRequestFailed(failure: RequestFailure(text))
-  /// A supervised process has not connected yet. `error` is why its last
-  /// attempt failed. It tries again after the reconnect backoff.
-  SimpleQueryNotConnected(error: ConnectError(text))
   /// The simple query cannot be written, for example SQL with a zero byte. No
   /// byte went to the server.
-  SimpleQueryUnencodable(error: EncodeError)
+  SimpleQueryUnencodable(error: RequestFault)
   /// The server refused the first statement of the simple query, so no
   /// statement ran. The connection stays usable.
   SimpleQueryRefused(
@@ -119,9 +106,6 @@ pub type SimpleQueryError(text) {
 pub type FixedStatementError(text) {
   /// The request failed on its connection.
   FixedStatementFailed(failure: RequestFailure(text))
-  /// A supervised process has not connected yet. `error` is why its last
-  /// attempt failed. It tries again after the reconnect backoff.
-  FixedStatementNotConnected(error: ConnectError(text))
   /// The server refused the statement. The connection stays usable.
   FixedStatementRefused(
     report: ServerReport(text),
@@ -142,12 +126,9 @@ pub type CopyError(reason, text) {
   AppFailed(reason: reason)
   /// The request failed on its connection.
   CopyFailed(failure: RequestFailure(text))
-  /// A supervised process has not connected yet. `error` is why its last
-  /// attempt failed. It tries again after the reconnect backoff.
-  CopyNotConnected(error: ConnectError(text))
   /// The statement cannot be written, for example SQL with a zero byte.
   /// No byte went to the server.
-  CopyUnencodable(error: EncodeError)
+  CopyUnencodable(error: RequestFault)
   /// The server refused the COPY or a row of it, for example a row that
   /// is not valid. The connection stays usable.
   CopyRefused(report: ServerReport(text), transaction_status: TransactionStatus)
@@ -180,11 +161,4 @@ pub type ChunkError(text) {
     report: ServerReport(text),
     transaction_status: TransactionStatus,
   )
-}
-
-/// Why the process refuses a request that it does not run: the link is
-/// down, or the deadline of the request passed while it waited.
-pub type Refusal(text) {
-  RefusedWithFailure(failure: RequestFailure(text))
-  RefusedNotConnected(error: ConnectError(text))
 }

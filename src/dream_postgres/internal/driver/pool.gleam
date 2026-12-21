@@ -53,11 +53,11 @@ import dream_postgres/internal/driver/pool/pool_failure.{
 }
 import dream_postgres/internal/driver/pool/pool_message.{
   type Pool, type PoolMessage, ExitReceived, HealthCheckDue, MemberReported,
-  MonitorFired, Pool, StopRequest, request_of,
+  MonitorFired, Pool, StopRequest, get_request_of,
 }
 import dream_postgres/internal/driver/pool/pool_settings.{
-  type PoolConfig, type Settings, Settings, check_health_check_interval,
-  check_settings, setting_refused,
+  type PoolConfig, type Settings, Settings, setting_refused,
+  validate_health_check_interval, validate_settings,
 }
 import dream_postgres/internal/driver/pool/pool_state.{
   type State, Serving, State,
@@ -66,14 +66,23 @@ import dream_postgres/internal/driver/pool_member.{
   type MemberReport, MemberConfig,
 }
 import gleam/dict
-import gleam/erlang/atom
-import gleam/erlang/process.{type Down, type Name, type Pid, type Subject}
+import gleam/erlang/atom.{create}
+import gleam/erlang/process.{
+  type Down, type Name, type Pid, type Subject, named_subject, new_selector,
+  new_subject, select, select_map, select_monitors, select_record,
+  select_trapped_exits, send_after, trap_exits,
+}
 import gleam/int.{range}
 import gleam/option.{type Option, None, Some}
-import gleam/otp/actor
-import gleam/otp/static_supervisor.{OneForOne}
-import gleam/otp/supervision.{type ChildSpecification, Transient}
-import gleam/result.{map_error, try}
+import gleam/otp/actor.{
+  type Initialised, type Started, Started, named, new_with_initialiser,
+  on_message, returning, selecting,
+}
+import gleam/otp/static_supervisor.{type Supervisor, OneForOne, add}
+import gleam/otp/supervision.{
+  type ChildSpecification, Transient, restart, timeout, worker,
+}
+import gleam/result.{map, map_error, replace_error, try, unwrap}
 
 // Starting and stopping -------------------------------------------------------
 
@@ -98,10 +107,10 @@ pub fn start(
   config: PoolConfig(attachment),
   size: Int,
 ) -> Result(Pool(attachment), StartError) {
-  use Nil <- try(check_settings(config, size))
+  use Nil <- try(validate_settings(config, size))
   start_manager(config, size, None)
   |> map_error(PoolProcessStartFailed)
-  |> result.map(started_pool)
+  |> map(started_pool)
 }
 
 /// The pool as a child of a gleam_otp supervisor, with its manager
@@ -129,18 +138,9 @@ pub fn supervised(
   size: Int,
   name: Name(PoolMessage(attachment)),
 ) -> ChildSpecification(Pool(attachment)) {
-  supervision.worker(fn() { start_child(config, size, name) })
-  |> supervision.restart(Transient)
-  |> supervision.timeout(config.shutdown_deadline_milliseconds + 10_000)
-}
-
-fn start_child(
-  config: PoolConfig(attachment),
-  size: Int,
-  name: Name(PoolMessage(attachment)),
-) -> Result(actor.Started(Pool(attachment)), actor.StartError) {
-  use Nil <- try(check_settings(config, size) |> map_error(setting_refused))
-  start_manager(config, size, Some(name)) |> result.map(started_child)
+  worker(fn() { start_child(config, size, name) })
+  |> restart(Transient)
+  |> timeout(config.shutdown_deadline_milliseconds + 10_000)
 }
 
 /// A pool under a name that has no database, as a child of a gleam_otp
@@ -168,26 +168,9 @@ pub fn supervised_without_database(
   config: PoolConfig(attachment),
   name: Name(PoolMessage(attachment)),
 ) -> ChildSpecification(Pool(attachment)) {
-  supervision.worker(fn() { start_child_without_database(config, name) })
-  |> supervision.restart(Transient)
-  |> supervision.timeout(config.shutdown_deadline_milliseconds + 10_000)
-}
-
-fn start_child_without_database(
-  config: PoolConfig(attachment),
-  name: Name(PoolMessage(attachment)),
-) -> Result(actor.Started(Pool(attachment)), actor.StartError) {
-  use Nil <- try(
-    check_health_check_interval(config) |> map_error(setting_refused),
-  )
-  start_manager_with(config, 0, Some(name), False)
-  |> result.map(started_child)
-}
-
-fn started_child(
-  started: actor.Started(Subject(PoolMessage(attachment))),
-) -> actor.Started(Pool(attachment)) {
-  actor.Started(pid: started.pid, data: started_pool(started))
+  worker(fn() { start_child_without_database(config, name) })
+  |> restart(Transient)
+  |> timeout(config.shutdown_deadline_milliseconds + 10_000)
 }
 
 /// The pool that runs, or will run, under a name. It makes the handle
@@ -202,172 +185,10 @@ fn started_child(
 ///
 /// A handle of the pool. While no pool has the name, each call with it
 /// gives `PoolStopped`.
-pub fn from_name(name: Name(PoolMessage(attachment))) -> Pool(attachment) {
-  Pool(subject: process.named_subject(name))
-}
-
-fn started_pool(
-  started: actor.Started(Subject(PoolMessage(attachment))),
+pub fn create_from_name(
+  name: Name(PoolMessage(attachment)),
 ) -> Pool(attachment) {
-  Pool(subject: started.data)
-}
-
-fn start_manager(
-  config: PoolConfig(attachment),
-  size: Int,
-  name: Option(Name(PoolMessage(attachment))),
-) -> Result(actor.Started(Subject(PoolMessage(attachment))), actor.StartError) {
-  start_manager_with(config, size, name, True)
-}
-
-/// Starts the manager. A manager with no database has `size` 0: it starts
-/// no member and dials nothing.
-fn start_manager_with(
-  config: PoolConfig(attachment),
-  size: Int,
-  name: Option(Name(PoolMessage(attachment))),
-  has_database: Bool,
-) -> Result(actor.Started(Subject(PoolMessage(attachment))), actor.StartError) {
-  let settings =
-    Settings(
-      has_database:,
-      size:,
-      health_check_interval_milliseconds: config.health_check_interval_milliseconds,
-      shutdown_deadline_milliseconds: config.shutdown_deadline_milliseconds,
-      events: config.events,
-      attachment: config.attachment,
-    )
-  let member_config =
-    MemberConfig(
-      connection: config.connection,
-      health_check_deadline_milliseconds: config.health_check_deadline_milliseconds,
-      rollback_deadline_milliseconds: config.rollback_deadline_milliseconds,
-    )
-  actor.new_with_initialiser(5000, initialise(_, settings, member_config))
-  |> actor.on_message(handle_message)
-  |> with_name(name)
-  |> actor.start
-}
-
-fn with_name(
-  builder: actor.Builder(
-    State(attachment),
-    PoolMessage(attachment),
-    Subject(PoolMessage(attachment)),
-  ),
-  name: Option(Name(PoolMessage(attachment))),
-) -> actor.Builder(
-  State(attachment),
-  PoolMessage(attachment),
-  Subject(PoolMessage(attachment)),
-) {
-  case name {
-    Some(name) -> actor.named(builder, name)
-    None -> builder
-  }
-}
-
-/// Starts the pool's catalog, linked to the manager, and the supervisor of
-/// the members, with one member for each slot. The catalog starts from its
-/// child specification, because its start gives the process ID that the
-/// manager needs to know the catalog's exit.
-fn initialise(
-  subject: Subject(PoolMessage(attachment)),
-  settings: Settings(attachment),
-  member_config: pool_member.MemberConfig,
-) -> Result(
-  actor.Initialised(
-    State(attachment),
-    PoolMessage(attachment),
-    Subject(PoolMessage(attachment)),
-  ),
-  String,
-) {
-  process.trap_exits(True)
-  use catalog <- try(
-    catalog.supervised(None).start()
-    |> result.replace_error("the catalog did not start"),
-  )
-  let reports = process.new_subject()
-  let supervisor =
-    range(0, settings.size, static_supervisor.new(OneForOne), fn(builder, slot) {
-      add_member(builder, slot, member_config, reports)
-    })
-    |> static_supervisor.start
-  supervisor
-  |> result.map(initialised(_, catalog, subject, settings, reports))
-  |> result.replace_error("the supervisor of the members did not start")
-}
-
-fn add_member(
-  builder: static_supervisor.Builder,
-  slot: Int,
-  member_config: pool_member.MemberConfig,
-  reports: Subject(MemberReport),
-) -> static_supervisor.Builder {
-  static_supervisor.add(
-    builder,
-    pool_member.supervised(slot, member_config, reports),
-  )
-}
-
-fn initialised(
-  supervisor: actor.Started(static_supervisor.Supervisor),
-  catalog: actor.Started(Catalog),
-  subject: Subject(PoolMessage(attachment)),
-  settings: Settings(attachment),
-  reports: Subject(MemberReport),
-) -> actor.Initialised(
-  State(attachment),
-  PoolMessage(attachment),
-  Subject(PoolMessage(attachment)),
-) {
-  let selector =
-    process.new_selector()
-    |> process.select(subject)
-    |> process.select_record(
-      atom.create("dream_postgres_pool_request"),
-      1,
-      request_of,
-    )
-    |> process.select_map(reports, MemberReported)
-    |> process.select_monitors(monitor_fired)
-    |> process.select_trapped_exits(ExitReceived)
-  process.send_after(
-    subject,
-    settings.health_check_interval_milliseconds,
-    HealthCheckDue,
-  )
-  new_state(subject, settings, supervisor.pid, catalog)
-  |> actor.initialised
-  |> actor.selecting(selector)
-  |> actor.returning(subject)
-}
-
-fn new_state(
-  subject: Subject(PoolMessage(attachment)),
-  settings: Settings(attachment),
-  supervisor: Pid,
-  catalog: actor.Started(Catalog),
-) -> State(attachment) {
-  State(
-    subject:,
-    settings:,
-    supervisor:,
-    catalog: catalog.data,
-    catalog_pid: catalog.pid,
-    slots: dict.new(),
-    holders: dict.new(),
-    waiters: [],
-    last_connect_error: None,
-    next_id: 0,
-    phase: Serving,
-    stop_replies: [],
-  )
-}
-
-fn monitor_fired(down: Down) -> PoolMessage(attachment) {
-  MonitorFired(down.monitor)
+  Pool(subject: named_subject(name))
 }
 
 /// Stops the pool. It hands out nothing more, and each checkout that
@@ -385,5 +206,189 @@ fn monitor_fired(down: Down) -> PoolMessage(attachment) {
 /// `Nil` when every connection is closed, also when the pool is gone
 /// already.
 pub fn stop(pool: Pool(attachment), deadline_milliseconds: Int) -> Nil {
-  ask(pool, StopRequest(deadline_milliseconds, _)) |> result.unwrap(Nil)
+  ask(pool, StopRequest(deadline_milliseconds, _)) |> unwrap(Nil)
+}
+
+fn start_child(
+  config: PoolConfig(attachment),
+  size: Int,
+  name: Name(PoolMessage(attachment)),
+) -> Result(Started(Pool(attachment)), actor.StartError) {
+  use Nil <- try(validate_settings(config, size) |> map_error(setting_refused))
+  start_manager(config, size, Some(name)) |> map(started_child)
+}
+
+fn start_child_without_database(
+  config: PoolConfig(attachment),
+  name: Name(PoolMessage(attachment)),
+) -> Result(Started(Pool(attachment)), actor.StartError) {
+  use Nil <- try(
+    validate_health_check_interval(config.health_check_interval_milliseconds)
+    |> map_error(setting_refused),
+  )
+  start_manager_with(config, 0, Some(name), False)
+  |> map(started_child)
+}
+
+fn started_child(
+  started: Started(Subject(PoolMessage(attachment))),
+) -> Started(Pool(attachment)) {
+  Started(pid: started.pid, data: started_pool(started))
+}
+
+fn started_pool(
+  started: Started(Subject(PoolMessage(attachment))),
+) -> Pool(attachment) {
+  Pool(subject: started.data)
+}
+
+fn start_manager(
+  config: PoolConfig(attachment),
+  size: Int,
+  name: Option(Name(PoolMessage(attachment))),
+) -> Result(Started(Subject(PoolMessage(attachment))), actor.StartError) {
+  start_manager_with(config, size, name, True)
+}
+
+/// Starts the manager. A manager with no database has `size` 0: it starts
+/// no member and dials nothing.
+fn start_manager_with(
+  config: PoolConfig(attachment),
+  size: Int,
+  name: Option(Name(PoolMessage(attachment))),
+  has_database: Bool,
+) -> Result(Started(Subject(PoolMessage(attachment))), actor.StartError) {
+  let settings =
+    Settings(
+      has_database:,
+      size:,
+      health_check_interval_milliseconds: config.health_check_interval_milliseconds,
+      shutdown_deadline_milliseconds: config.shutdown_deadline_milliseconds,
+      events: config.events,
+      attachment: config.attachment,
+    )
+  let member_config =
+    MemberConfig(
+      connection: config.connection,
+      health_check_deadline_milliseconds: config.health_check_deadline_milliseconds,
+      rollback_deadline_milliseconds: config.rollback_deadline_milliseconds,
+    )
+  new_with_initialiser(5000, initialise(_, settings, member_config))
+  |> on_message(handle_message)
+  |> with_name(name)
+  |> actor.start
+}
+
+fn with_name(
+  builder: actor.Builder(
+    State(attachment),
+    PoolMessage(attachment),
+    Subject(PoolMessage(attachment)),
+  ),
+  name: Option(Name(PoolMessage(attachment))),
+) -> actor.Builder(
+  State(attachment),
+  PoolMessage(attachment),
+  Subject(PoolMessage(attachment)),
+) {
+  case name {
+    Some(name) -> named(builder, name)
+    None -> builder
+  }
+}
+
+/// Starts the pool's catalog, linked to the manager, and the supervisor of
+/// the members, with one member for each slot. The catalog starts from its
+/// child specification, because its start gives the process ID that the
+/// manager needs to know the catalog's exit.
+fn initialise(
+  subject: Subject(PoolMessage(attachment)),
+  settings: Settings(attachment),
+  member_config: pool_member.MemberConfig,
+) -> Result(
+  Initialised(
+    State(attachment),
+    PoolMessage(attachment),
+    Subject(PoolMessage(attachment)),
+  ),
+  String,
+) {
+  trap_exits(True)
+  use catalog <- try(
+    catalog.supervised().start()
+    |> replace_error("the catalog did not start"),
+  )
+  let reports = new_subject()
+  let supervisor =
+    range(0, settings.size, static_supervisor.new(OneForOne), fn(builder, slot) {
+      add_member(builder, slot, member_config, reports)
+    })
+    |> static_supervisor.start
+  supervisor
+  |> map(initialised(_, catalog, subject, settings, reports))
+  |> replace_error("the supervisor of the members did not start")
+}
+
+fn add_member(
+  builder: static_supervisor.Builder,
+  slot: Int,
+  member_config: pool_member.MemberConfig,
+  reports: Subject(MemberReport),
+) -> static_supervisor.Builder {
+  add(builder, pool_member.supervised(slot, member_config, reports))
+}
+
+fn initialised(
+  supervisor: Started(Supervisor),
+  catalog: Started(Catalog),
+  subject: Subject(PoolMessage(attachment)),
+  settings: Settings(attachment),
+  reports: Subject(MemberReport),
+) -> Initialised(
+  State(attachment),
+  PoolMessage(attachment),
+  Subject(PoolMessage(attachment)),
+) {
+  let selector =
+    new_selector()
+    |> select(subject)
+    |> select_record(create("dream_postgres_pool_request"), 1, get_request_of)
+    |> select_map(reports, MemberReported)
+    |> select_monitors(handle_monitor)
+    |> select_trapped_exits(ExitReceived)
+  send_after(
+    subject,
+    settings.health_check_interval_milliseconds,
+    HealthCheckDue,
+  )
+  new_state(subject, settings, supervisor.pid, catalog)
+  |> actor.initialised
+  |> selecting(selector)
+  |> returning(subject)
+}
+
+fn new_state(
+  subject: Subject(PoolMessage(attachment)),
+  settings: Settings(attachment),
+  supervisor: Pid,
+  catalog: Started(Catalog),
+) -> State(attachment) {
+  State(
+    subject:,
+    settings:,
+    supervisor:,
+    catalog: catalog.data,
+    catalog_pid: catalog.pid,
+    slots: dict.new(),
+    holders: dict.new(),
+    waiters: [],
+    last_connect_error: None,
+    next_id: 0,
+    phase: Serving,
+    stop_replies: [],
+  )
+}
+
+fn handle_monitor(down: Down) -> PoolMessage(attachment) {
+  MonitorFired(down.monitor)
 }

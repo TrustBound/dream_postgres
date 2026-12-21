@@ -38,3 +38,47 @@ The driver tests (`test/driver`) also use:
   openssl x509 -req -in ue.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out unknown_extension.crt -days 36500 -extfile ue.ext
   rm ue.csr ue.ext ca.srl
   ```
+
+## Certificate purpose
+
+The client.crt fixture shares the public test server key. Its only extended key usage is client authentication. A server presenting it must fail the TLS handshake even with a trusted issuer and matching DNS name. This checks the reason OTP reports for a certificate with the wrong purpose.
+
+```sh
+openssl req -new -key server.key -subj /CN=localhost -out fixture.csr
+printf 'basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=clientAuth\nsubjectAltName=DNS:localhost\n' > client.ext
+openssl x509 -req -in fixture.csr -CA ca.crt -CAkey ca.key -set_serial 801302 -out client.crt -not_before 20261124000000Z -not_after 21261030000000Z -extfile client.ext
+```
+
+## SHA-512 channel binding
+
+The loopback SCRAM peer uses `endpoint_sha512.crt` for the longest channel
+binding. It reuses the existing public test key. Recreate the certificate
+from this directory with OpenSSL.
+
+```sh
+openssl req -new -x509 -key server.key -days 36500 -sha512 -subj /CN=localhost \
+  -addext "basicConstraints=critical,CA:FALSE" -addext "extendedKeyUsage=serverAuth" \
+  -addext "subjectAltName=DNS:localhost" -out endpoint_sha512.crt
+```
+
+## Other channel binding certificates
+
+All endpoint certificates use the same existing test server key and a
+localhost subject. The issuer determines the signature algorithm. The
+loopback peer requires a full authenticated exchange with the independently
+computed certificate digest. No new signing key is stored.
+
+| Fixture | Issuer signature | Expected result |
+| --- | --- | --- |
+| endpoint_rsa_sha1.crt | RSA with SHA-1 | SHA-256 per RFC 5929 |
+| endpoint_rsa_pss_sha384.crt | RSA-PSS with SHA-384 | SHA-384 |
+| endpoint_rsa_sha224.crt | Self-signed RSA with SHA-224 | SHA-224 |
+| endpoint_ecdsa_sha224.crt | ECDSA with SHA-224 | SHA-224 if accepted, TLS illegal_parameter on OTP 29 |
+| endpoint_ecdsa_sha384.crt | ECDSA with SHA-384 | SHA-384 |
+| endpoint_ed25519.crt | Ed25519 | Reject the signature identifier |
+
+OpenSSL 4.1.0 signed a request for the test server key with the test RSA CA
+or an ephemeral P-256 or Ed25519 issuer. The RSA-PSS fixture uses the digest
+length for the salt length. These peers serve only on an IPv4 loopback port.
+
+The malformed authority lists exercise local configuration errors. `broken_entry.pem` contains the existing public test CA followed by a certificate block with three invalid DER bytes. `broken_base64.pem` contains an invalid base64 block. Neither contains a private key.
