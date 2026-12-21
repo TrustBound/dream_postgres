@@ -104,10 +104,10 @@ import fixtures/protocol_peer.{
   authority_failure, challenge_failure, close_failure, closed_login,
   config_failure, copy_failure, copy_reply, duplicate_reply, execute_failure,
   failed_checkout, final_failure, frame, full_checkout, insert_reply,
-  invalid_query, invalid_sql, login_failure, long_password, mismatched_host,
-  missing_password, observe_connection, portal_failure, prepare_failure,
-  read_notice, refusal, refused_connection, shutdown_reply, sql_failure,
-  stalled_login, stopped_checkout, tls_failure, tls_refusal,
+  interrupted_checkout, invalid_query, invalid_sql, login_failure, long_password,
+  mismatched_host, missing_password, observe_connection, portal_failure,
+  prepare_failure, read_notice, refusal, refused_connection, shutdown_reply,
+  sql_failure, stalled_login, stopped_checkout, tls_failure, tls_refusal,
   untrusted_connection, write_failure,
 }
 import fixtures/query_peer.{catalog_rows}
@@ -2268,6 +2268,19 @@ pub fn mapping_tests() -> TestSuite {
       }),
     ]),
     unit.group("catalog errors", [
+      unit.it(
+        "a nonfatal catalog refusal preserves the complete server report",
+        fn() {
+          // Act
+          let result = rejected_lookup(90_000, Portal(duplicate_reply()))
+          // Assert
+          result
+          |> should
+          |> be_ok
+          |> be_equal(Server(duplicate_error(ErrorSeverity)))
+          |> or_fail_with("Expected every field of the catalog error")
+        },
+      ),
       unit.it("UnknownType(90000) maps", fn() {
         // Act
         let actual_value =
@@ -2404,6 +2417,18 @@ pub fn mapping_tests() -> TestSuite {
       }),
     ]),
     unit.group("checkout errors", [
+      unit.it("a waiting checkout is refused when the pool stops", fn() {
+        // Act
+        let result = interrupted_checkout()
+        // Assert
+        result
+        |> should
+        |> be_ok
+        |> be_equal(error.PoolStopped)
+        |> or_fail_with(
+          "Expected the waiting caller to hear that the pool stopped",
+        )
+      }),
       unit.it("a checkout timeout", fn() {
         // Act
         let actual_value = full_checkout() |> should |> be_ok()

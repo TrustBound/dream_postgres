@@ -5,9 +5,9 @@ import dream_errors.{type Error, get_cause}
 import dream_postgres/codec.{field, int}
 import dream_postgres/config.{
   AuthorityFile, CacheStatements, CheckAuthority, CheckAuthorityAndHost,
-  NoStatementCache, SystemAuthorities, TlsRequired, host, notices, password,
-  set_checkout_timeout, set_connect_timeout, set_pool_size, set_setup_timeout,
-  tls,
+  NoStatementCache, SystemAuthorities, TlsRequired, Waiting, host, notices,
+  password, set_checkout_timeout, set_connect_timeout, set_pool_events,
+  set_pool_size, set_setup_timeout, tls,
 }
 import dream_postgres/copy.{run_copy_from}
 import dream_postgres/error.{
@@ -30,7 +30,7 @@ import fixtures/query_peer.{
 }
 import fixtures/server_pools.{config}
 import gleam/bit_array.{byte_size}
-import gleam/erlang/process.{new_subject, receive}
+import gleam/erlang/process.{new_subject, receive, send, spawn}
 import gleam/result.{map_error, replace_error, try}
 import gleam/string.{inspect, repeat}
 
@@ -388,6 +388,38 @@ pub fn stopped_checkout() {
   )
   stop_pool(pool)
   read_failure(Ok(run_sql("SELECT 1", pool)))
+}
+
+/// Stop during a pending checkout. A later query would fail before
+/// the checkout, when it asks the pool for its settings.
+pub fn interrupted_checkout() {
+  use port <- try(start_silent_server())
+  let events = new_subject()
+  let replies = new_subject()
+  use pool <- try(
+    config(port)
+    |> set_pool_size(1)
+    |> set_setup_timeout(500)
+    |> set_pool_events(events)
+    |> start_pool
+    |> map_error(inspect),
+  )
+  let _worker = spawn(fn() { send(replies, run_sql("SELECT 1", pool)) })
+  let waiting = wait_for_checkout(events, 10)
+  stop_pool(pool)
+  use Nil <- try(waiting)
+  read_failure(
+    receive(replies, 5000)
+    |> replace_error("The waiting caller received no answer"),
+  )
+}
+
+fn wait_for_checkout(events, attempts) {
+  case receive(events, 2000) {
+    Ok(Waiting(1)) -> Ok(Nil)
+    Ok(_) if attempts > 0 -> wait_for_checkout(events, attempts - 1)
+    other -> Error("No checkout waited: " <> inspect(other))
+  }
 }
 
 fn secure_settings(port) {
