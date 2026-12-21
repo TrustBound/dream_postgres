@@ -256,15 +256,18 @@ fn own_session(port, started) {
   send(started, answer)
   case answer {
     Error(_) -> Nil
-    Ok(_) ->
-      case receive(finish, 5000) {
-        Ok(Nil) -> Nil
-        Error(Nil) ->
-          send(
-            started,
-            Error("Timeout waiting for the caller to release the pool owner"),
-          )
-      }
+    Ok(_) -> wait_for_finish(finish, started)
+  }
+}
+
+fn wait_for_finish(finish, started) {
+  case receive(finish, 5000) {
+    Ok(Nil) -> Nil
+    Error(Nil) ->
+      send(
+        started,
+        Error("Timeout waiting for the caller to release the pool owner"),
+      )
   }
 }
 

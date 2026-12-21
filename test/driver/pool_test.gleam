@@ -18,9 +18,6 @@ import dream_postgres/internal/driver/connection/outcome.{type Outcome}
 import dream_postgres/internal/driver/connection/request_failure.{
   type SimpleQueryError, ConnectionProcessDown, SimpleQueryRequestFailed,
 }
-import dream_postgres/internal/driver/message.{
-  type TransactionStatus, Idle, InTransaction,
-}
 import dream_postgres/internal/driver/pool.{stop}
 import dream_postgres/internal/driver/pool/holds.{hold}
 import dream_postgres/internal/driver/pool/pool_event.{
@@ -42,6 +39,7 @@ import dream_test/unit_context.{
 }
 import driver/pool_capacity_test
 import driver/pool_lifetime_test
+import driver/pool_rollback_test
 import driver/proxy.{
   client_end, close_client, freeze, next_kept, watch_client_end,
 }
@@ -50,35 +48,26 @@ import driver/server_connection.{
   start_caller, terminate_backend, wait_for_lock_waiter,
 }
 import driver/server_pool.{
-  type PoolSession, type ProxiedPool, backend_pid_and_time, begin_on_backend,
-  begin_transaction, connection_events_until_connected,
-  connection_events_until_disconnected, dream_pool_config,
-  exit_after_supervisor_kill, exit_holder_in_transaction, health_check_config,
-  held_backend_pid, held_transaction_status, hold_connection, hold_pool_lock,
-  kill_and_hold_again, kill_holder, kill_member, leave_transaction_open,
-  next_pool_event, pool_act_setup, pool_events_until_free, pool_session_setup,
-  proxied_pool_act_setup, proxied_pool_setup, release_holder, release_pool_lock,
-  rollback_deadline_config, simple_query_in_hold, slow_reconnect_config,
-  start_holder, start_idle_holder, start_test_pool, start_test_pool_configured,
+  type PoolSession, type ProxiedPool, backend_pid_and_time,
+  connection_events_until_connected, connection_events_until_disconnected,
+  dream_pool_config, exit_after_supervisor_kill, health_check_config,
+  held_backend_pid, hold_connection, hold_pool_lock, kill_and_hold_again,
+  kill_member, next_pool_event, pool_act_setup, pool_events_until_free,
+  pool_session_setup, proxied_pool_act_setup, proxied_pool_setup, release_holder,
+  release_pool_lock, simple_query_in_hold, slow_reconnect_config,
+  start_idle_holder, start_test_pool, start_test_pool_configured,
   start_test_proxied_pool, start_test_proxied_pool_configured, stop_on_backend,
   stop_pool_session, stop_proxied_pool, wait_for_disconnect, wait_for_last_query,
   wait_for_pool_event,
 }
-import driver/servers.{type Server, driver_servers, first_driver_server}
+import driver/servers.{first_driver_server}
 import gleam/dynamic
-import gleam/erlang/process.{Abnormal, kill}
-import gleam/int.{to_string}
-import gleam/list.{append, map}
+import gleam/erlang/process.{Abnormal}
+import gleam/list.{append}
 import gleam/result.{flatten, map_error, try}
 import gleam/string.{inspect}
 import matchers/be_different_parts.{be_different_parts}
 import matchers/be_equal_parts.{be_equal_parts}
-
-// A rollback past its deadline: one act for two tests -------------------------
-
-type LateRollback {
-  LateRollback(status: TransactionStatus, backends: #(String, String))
-}
 
 // A drain: one act for three tests --------------------------------------------
 
@@ -133,10 +122,10 @@ pub fn tests() -> TestSuite {
   suite.group("dream_postgres/internal/driver/pool", [
     pool_capacity_test.tests(),
     pool_lifetime_test.tests(),
+    pool_rollback_test.tests(),
     pool_tests(),
     proxied_tests(),
     start_tests(),
-    late_rollback_tests(),
     drain_tests(),
     replacement_tests(),
     hold_event_tests(),
@@ -148,126 +137,9 @@ pub fn tests() -> TestSuite {
 fn pool_tests() -> TestSuite {
   describe("with a pool of its own", pool_session_setup(first_driver_server), [
     after_each(stop_pool_session),
-    group("on each driver server", map(driver_servers(), server_tests)),
     replace_tests(),
     health_check_tests(),
     stop_tests(),
-  ])
-}
-
-fn server_tests(server: Server) -> ContextNode(PoolSession) {
-  group("PostgreSQL " <> to_string(server.version), [
-    group("with one connection", [
-      before_each(start_test_pool(1, server)),
-      group("after a hold that leaves a transaction open", [
-        before_each(leave_transaction_open),
-        it(
-          "rolls back a transaction that a hold leaves open",
-          fn(session: PoolSession) {
-            // Act
-            let actual_value = held_transaction_status(session.pool)
-
-            // Assert
-            actual_value
-            |> should
-            |> be_ok
-            |> be_equal(Idle)
-            |> or_fail_with("Expected the connection outside any transaction")
-          },
-        ),
-      ]),
-      it(
-        "hands out the same backend after the rollback",
-        fn(session: PoolSession) {
-          // Act
-          let backends = {
-            use began <- try(hold_connection(session.pool, begin_on_backend))
-            use after <- try(held_backend_pid(session.pool))
-            Ok(#(began, after))
-          }
-
-          // Assert
-          backends
-          |> should
-          |> be_ok
-          |> be_equal_parts
-          |> or_fail_with("Expected the same backend after the rollback")
-        },
-      ),
-      group("after a caller that exits in a transaction", [
-        before_each(exit_holder_in_transaction),
-        it(
-          "rolls back the transaction of a caller that exits",
-          fn(session: PoolSession) {
-            // Act
-            let actual_value = held_transaction_status(session.pool)
-
-            // Assert
-            actual_value
-            |> should
-            |> be_ok
-            |> be_equal(Idle)
-            |> or_fail_with("Expected the transaction to be rolled back")
-          },
-        ),
-      ]),
-      it(
-        "has the transaction of the caller open before it exits",
-        fn(session: PoolSession) {
-          // Act
-          let began = {
-            use holder <- try(start_holder(session.pool, begin_transaction))
-            Ok(kill_holder(holder))
-          }
-
-          // Assert
-          began
-          |> should
-          |> be_ok
-          |> be_ok
-          |> be_equal(InTransaction)
-          |> or_fail_with("Expected the caller's transaction to be open")
-        },
-      ),
-      group("while the control connection holds the lock", [
-        before_each(hold_pool_lock),
-        it(
-          "waits for the request of a caller that exits before the reset",
-          fn(session: PoolSession) {
-            // Act
-            let status = {
-              let caller =
-                start_caller(simple_query_in_hold(
-                  session.pool,
-                  "BEGIN; SELECT pg_advisory_xact_lock("
-                    <> to_string(session.lock_key)
-                    <> ")",
-                ))
-              use _waited <- try(wait_for_lock_waiter(
-                session.lock_key,
-                session.control,
-              ))
-              kill(caller.pid)
-              use Nil <- try(wait_for_pool_event(
-                session.pool_events,
-                MemberReturned(0),
-              ))
-              use _unlocked <- try(release_pool_lock(session))
-              held_transaction_status(session.pool)
-            }
-
-            // Assert
-            status
-            |> should
-            |> be_ok
-            |> be_equal(Idle)
-            |> or_fail_with(
-              "Expected the next holder outside the caller's transaction",
-            )
-          },
-        ),
-      ]),
-    ]),
   ])
 }
 
@@ -590,63 +462,6 @@ fn start_tests() -> TestSuite {
           |> be_ok
           |> be_equal(Abnormal(dynamic.string("a process of the pool stopped")))
           |> or_fail_with("Expected the pool to stop with an error")
-        },
-      ),
-    ],
-  )
-}
-
-/// The hold leaves a transaction open, and the proxy keeps the ROLLBACK,
-/// so it passes its deadline of 50 milliseconds. A hold after it gets a
-/// new connection.
-fn hold_after_late_rollback(
-  proxied: ProxiedPool,
-) -> Result(LateRollback, String) {
-  use #(first, kept) <- try(
-    hold_connection(proxied.pool, fn(connection) {
-      use pid <- try(begin_on_backend(connection))
-      Ok(#(pid, freeze(proxied.proxy)))
-    }),
-  )
-  use _rollback <- try(next_kept(kept))
-  use status <- try(held_transaction_status(proxied.pool))
-  use second <- try(held_backend_pid(proxied.pool))
-  Ok(LateRollback(status:, backends: #(first, second)))
-}
-
-fn late_rollback_tests() -> TestSuite {
-  describe(
-    "a rollback past its deadline",
-    proxied_pool_act_setup(
-      rollback_deadline_config(_, 50),
-      first_driver_server,
-      run: hold_after_late_rollback,
-    ),
-    [
-      it(
-        "replaces a connection whose rollback passes its deadline",
-        fn(shared: ActOutcome(ProxiedPool, LateRollback)) {
-          // Act
-          let actual_value = shared.outcome.backends
-
-          // Assert
-          actual_value
-          |> should
-          |> be_different_parts
-          |> or_fail_with("Expected a new backend after the late rollback")
-        },
-      ),
-      it(
-        "hands out the new connection outside any transaction",
-        fn(shared: ActOutcome(ProxiedPool, LateRollback)) {
-          // Act
-          let actual_value = shared.outcome.status
-
-          // Assert
-          actual_value
-          |> should
-          |> be_equal(Idle)
-          |> or_fail_with("Expected the new connection outside any transaction")
         },
       ),
     ],

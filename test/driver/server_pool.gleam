@@ -25,9 +25,7 @@ import dream_postgres/internal/driver/connection/request_failure.{
 import dream_postgres/internal/driver/connection/settings.{ConnectionConfig} as connection_settings
 import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
 import dream_postgres/internal/driver/connection/statement.{statement}
-import dream_postgres/internal/driver/connection/status.{get_transaction_status}
 import dream_postgres/internal/driver/deadline.{Within}
-import dream_postgres/internal/driver/message.{type TransactionStatus}
 import dream_postgres/internal/driver/pool
 import dream_postgres/internal/driver/pool/holds.{hold}
 import dream_postgres/internal/driver/pool/pool_event.{
@@ -100,7 +98,7 @@ pub type ProxiedPool {
 // A caller that holds a connection --------------------------------------------
 
 /// A process, not linked to the test, that holds a connection of a pool
-/// until `release_holder` or `kill_holder`, or 10 seconds at most, with
+/// until `release_holder`, or 10 seconds at most, with
 /// what `prepare` gave on the connection.
 pub type Holder(prepared) {
   Holder(
@@ -164,14 +162,6 @@ pub fn health_check_config(
     health_check_interval_milliseconds: interval,
     health_check_deadline_milliseconds: deadline,
   )
-}
-
-/// The config with a rollback deadline of `deadline` milliseconds.
-pub fn rollback_deadline_config(
-  config: PoolConfig(attachment),
-  deadline: Int,
-) -> PoolConfig(attachment) {
-  PoolConfig(..config, rollback_deadline_milliseconds: deadline)
 }
 
 /// The config of connections that connect again only after a test.
@@ -413,39 +403,6 @@ pub fn held_backend_pid(pool: Pool(attachment)) -> Result(String, String) {
   hold_connection(pool, backend_pid)
 }
 
-/// The transaction status of a connection that the pool hands out.
-pub fn held_transaction_status(
-  pool: Pool(attachment),
-) -> Result(TransactionStatus, String) {
-  hold_connection(pool, connection_status)
-}
-
-/// The transaction status of the connection.
-pub fn connection_status(
-  connection: Connection(String),
-) -> Result(TransactionStatus, String) {
-  get_transaction_status(connection)
-  |> map_error(fn(error) {
-    "could not ask for the transaction status: " <> inspect(error)
-  })
-}
-
-/// Begins a transaction, and gives the transaction status after it.
-pub fn begin_transaction(
-  connection: Connection(String),
-) -> Result(TransactionStatus, String) {
-  use _begun <- try(run_control_simple_query("BEGIN", connection))
-  connection_status(connection)
-}
-
-/// Begins a transaction, and gives the backend process ID.
-pub fn begin_on_backend(
-  connection: Connection(String),
-) -> Result(String, String) {
-  use _begun <- try(run_control_simple_query("BEGIN", connection))
-  backend_pid(connection)
-}
-
 /// Gives the backend process ID, and stops the connection.
 pub fn stop_on_backend(
   connection: Connection(String),
@@ -527,30 +484,6 @@ pub fn release_holder(holder: Holder(prepared)) -> Result(Nil, String) {
       Error("the holder did not end its hold: " <> inspect(other))
     }
   }
-}
-
-/// Kills the holder, as a caller that exits during its hold, and gives
-/// what `prepare` gave.
-pub fn kill_holder(holder: Holder(prepared)) -> prepared {
-  kill(holder.pid)
-  holder.prepared
-}
-
-/// Holds a connection in a holder, begins a transaction on it, and kills
-/// the holder. A hook; it fails when the transaction did not begin.
-pub fn exit_holder_in_transaction(
-  session: PoolSession,
-) -> Result(PoolSession, String) {
-  use holder <- try(start_holder(session.pool, begin_transaction))
-  kill_holder(holder) |> replace(session)
-}
-
-/// A hook that holds a connection, begins a transaction, and ends the hold
-/// with the transaction open.
-pub fn leave_transaction_open(
-  session: PoolSession,
-) -> Result(PoolSession, String) {
-  hold_connection(session.pool, begin_on_backend) |> replace(session)
 }
 
 /// A hook that takes the advisory lock `session.lock_key` on the control
