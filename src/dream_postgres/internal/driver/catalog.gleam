@@ -30,7 +30,7 @@
 //// process ends.
 ////
 //// How a pool uses the catalog: each pool starts one catalog when it
-//// starts, with `start` or as a child of its supervisor with `supervised`,
+//// starts, as a supervised child of that pool,
 //// and gives it to each caller with the connection that the caller
 //// checked out. A new pool always starts with an empty catalog and never
 //// uses the types of an earlier pool.
@@ -69,14 +69,6 @@ import gleam/result.{map_error, try, unwrap}
 /// A catalog process.
 pub opaque type Catalog {
   Catalog(subject: Subject(Message), pid: Pid)
-}
-
-/// What the catalog tells its subscriber.
-pub type CatalogEvent {
-  /// A lookup did not find its type, and its caller loads it: the
-  /// built-in types, or the one type and its parts. Each load has the next
-  /// number, from 1.
-  LoadStarted(load_number: Int)
 }
 
 /// Why a lookup gave no description.
@@ -137,7 +129,6 @@ type State {
     user_types: Dict(Pid, CatalogTable),
     /// The watch of each connection that has user types.
     watches: Dict(Monitor, Pid),
-    events: Option(Subject(CatalogEvent)),
   )
 }
 
@@ -159,37 +150,15 @@ type TypeLookup {
 
 // Starting and stopping -------------------------------------------------------
 
-/// Starts an empty catalog process, linked to the caller.
-///
-/// ## Parameters
-///
-/// - `events`: where the catalog tells of each load, or `None`
-///
-/// ## Returns
-///
-/// - `Ok(Catalog)`: the catalog, with no type yet
-/// - `Error(actor.StartError)`: the process did not start
-pub fn start(
-  events: Option(Subject(CatalogEvent)),
-) -> Result(Catalog, StartError) {
-  start_process(events) |> result.map(started_catalog)
-}
-
 /// The catalog as a child of a gleam_otp supervisor, for example the
 /// supervisor of a pool.
-///
-/// ## Parameters
-///
-/// - `events`: where the catalog tells of each load, or `None`
 ///
 /// ## Returns
 ///
 /// A worker child that starts an empty catalog. A restart starts an empty
 /// catalog too.
-pub fn supervised(
-  events: Option(Subject(CatalogEvent)),
-) -> ChildSpecification(Catalog) {
-  worker(fn() { start_process(events) })
+pub fn supervised() -> ChildSpecification(Catalog) {
+  worker(start_process)
 }
 
 /// Stops the catalog process.
@@ -234,10 +203,8 @@ pub fn describe(
   handle_resolved_type(answer, catalog, lookup)
 }
 
-fn start_process(
-  events: Option(Subject(CatalogEvent)),
-) -> Result(Started(Catalog), StartError) {
-  new_with_initialiser(start_timeout_milliseconds, initialise(_, events))
+fn start_process() -> Result(Started(Catalog), StartError) {
+  new_with_initialiser(start_timeout_milliseconds, initialise)
   |> on_message(handle_message)
   |> actor.start
   |> result.map(with_catalog)
@@ -245,7 +212,6 @@ fn start_process(
 
 fn initialise(
   subject: Subject(Message),
-  events: Option(Subject(CatalogEvent)),
 ) -> Result(Initialised(State, Message, Subject(Message)), String) {
   let state =
     State(
@@ -254,7 +220,6 @@ fn initialise(
       started_load: 0,
       user_types: new(),
       watches: new(),
-      events:,
     )
   let selector =
     new_selector()
@@ -275,10 +240,6 @@ fn with_catalog(started: Started(Subject(Message))) -> Started(Catalog) {
     pid: started.pid,
     data: Catalog(subject: started.data, pid: started.pid),
   )
-}
-
-fn started_catalog(started: Started(Catalog)) -> Catalog {
-  started.data
 }
 
 /// Runs the load of the built-in types, gives the table to the catalog, and
@@ -372,7 +333,6 @@ fn find_catalog_type(
     }
     None -> {
       let load_number = state.started_load + 1
-      option.map(state.events, send(_, LoadStarted(load_number)))
       send(reply, LoadNeeded(load, load_number))
       State(..state, started_load: load_number)
     }

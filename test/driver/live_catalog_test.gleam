@@ -91,8 +91,8 @@ fn server_tests(server: Server) {
     it("follows a domain over a domain to the underlying range", fn() {
       // Act
       let descriptions =
-        in_schema(port, chain, fn(schema, conn) {
-          read_array("outer_range", schema, conn)
+        in_schema(port, chain, fn(schema, connection) {
+          read_array("outer_range", schema, connection)
         })
       // Assert
       descriptions
@@ -151,8 +151,8 @@ fn check_type(port, name, setup, type_name, kind) {
   it(name, fn() {
     // Act
     let result =
-      in_schema(port, setup, fn(schema, conn) {
-        read_type(type_name, kind, schema, conn)
+      in_schema(port, setup, fn(schema, connection) {
+        read_type(type_name, kind, schema, connection)
       })
     // Assert
     result

@@ -45,7 +45,6 @@ import dream_postgres/error.{
   UnknownTypeKind, UnreadableCatalog, UnreadableRow, UnsupportedProtocolVersion,
   ZeroByteInParameter, ZeroByteInPassword,
 }
-import dream_postgres/internal/driver/catalog.{LoadFailed}
 import dream_postgres/internal/driver/channel_binding
 import dream_postgres/internal/driver/connection/event.{
   LoginRequiresTls, ProtocolViolation, ServerStoppedReading, SetupExited,
@@ -54,8 +53,8 @@ import dream_postgres/internal/driver/connection/event.{
 import dream_postgres/internal/driver/connection/outcome as connection_outcome
 import dream_postgres/internal/driver/connection/request_failure.{
   AppFailed, ChunkCopyNotRunning, ChunkFailed, ConnectionEnded, CopyFailed,
-  CopyUnencodable, DeadlinePassed, FixedStatementFailed, NoAnswerInTime,
-  ProcessGone, RunStatementChanged, RunUnencodable, SimpleQueryRequestFailed,
+  CopyUnencodable, DeadlinePassed, NoAnswerInTime, ProcessGone,
+  RunStatementChanged, RunUnencodable, SimpleQueryRequestFailed,
 } as connection_request_failure
 
 import dream_postgres/internal/driver/deadline.{Unbounded}
@@ -98,6 +97,8 @@ import driver/servers.{first_driver_server}
 import fixtures/catalog_peer.{
   circular_domain, invalid_kind, missing_part, rejected_lookup,
 }
+import fixtures/catalog_race.{BuiltIns, expire_lookup}
+import fixtures/catalog_restart.{restart_catalog}
 import fixtures/postgres_failure.{run_refused_query}
 import fixtures/protocol_peer.{
   authority_failure, challenge_failure, close_failure, closed_login,
@@ -129,7 +130,6 @@ import matchers/have_cause.{have_cause}
 import matchers/have_kind_and_sql_state.{have_kind_and_sql_state}
 import matchers/have_reason.{have_reason}
 import matchers/have_sql_state_message_position.{have_sql_state_message_position}
-import matchers/map_catalog_error.{map_catalog_error}
 import matchers/map_checkout_error.{map_checkout_error}
 import matchers/map_chunk_error.{map_chunk_error}
 import matchers/map_connect_failure.{map_connect_failure}
@@ -2258,21 +2258,18 @@ pub fn mapping_tests() -> TestSuite {
         |> be_equal(UnknownType(90_000))
         |> or_fail_with("Expected UnknownType(90000)")
       }),
-      unit.it(
-        "LoadFailed(FixedStatementFailed(DeadlinePassed(False))) maps",
-        fn() {
-          // Act
-          let actual_value =
-            LoadFailed(FixedStatementFailed(DeadlinePassed(False)))
-            |> should
-            |> map_catalog_error()
+      unit.it("maps a catalog deadline without server confirmation", fn() {
+        // Act
+        let actual_value =
+          expire_lookup()
+          |> should
+          |> be_ok()
 
-          // Assert
-          actual_value
-          |> be_equal(QueryTimeout(stopped_on_server: False))
-          |> or_fail_with("Expected QueryTimeout(stopped_on_server: False)")
-        },
-      ),
+        // Assert
+        actual_value
+        |> be_equal(#(QueryTimeout(stopped_on_server: False), [BuiltIns]))
+        |> or_fail_with("Expected QueryTimeout(stopped_on_server: False)")
+      }),
       unit.it("reports a refused endpoint before InspectTypes", fn() {
         // Act
         let actual = read_refused_endpoint(InspectTypes)
@@ -2311,13 +2308,13 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("CatalogProcessDown maps", fn() {
         // Act
         let actual_value =
-          catalog.CatalogProcessDown
+          restart_catalog()
           |> should
-          |> map_catalog_error()
+          |> be_ok()
 
         // Assert
         actual_value
-        |> be_equal(error.CatalogProcessDown)
+        |> be_equal(#(error.CatalogProcessDown, 42))
         |> or_fail_with("Expected CatalogProcessDown")
       }),
       unit.it("UnreadableCatalog(UnreadableRow([Text(\"x\")])) maps", fn() {

@@ -24,6 +24,10 @@ pub fn install_test_tracer() -> Nil
 @external(erlang, "driver_test_tracer_ffi", "record_spans_here")
 pub fn record_spans_here() -> Nil
 
+/// Run one action when the next span ends in this caller.
+@external(erlang, "driver_test_tracer_ffi", "on_next_span_end")
+pub fn on_next_span_end(callback: fn() -> Nil) -> Nil
+
 /// The next span that the calling process ended.
 @external(erlang, "driver_test_tracer_ffi", "next_span")
 pub fn next_span() -> Result(RecordedSpan, String)

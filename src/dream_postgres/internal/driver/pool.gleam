@@ -315,7 +315,7 @@ fn initialise(
 ) {
   trap_exits(True)
   use catalog <- try(
-    catalog.supervised(None).start()
+    catalog.supervised().start()
     |> replace_error("the catalog did not start"),
   )
   let reports = new_subject()
