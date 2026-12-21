@@ -11,8 +11,8 @@ import dream_postgres/internal/driver/connection/process_message.{
 }
 import dream_postgres/internal/driver/connection/reply.{type ReplyTo}
 import dream_postgres/internal/driver/connection/request_failure.{
-  type FixedStatementError, type PrepareError, type Refusal, type RunError,
-  type SimpleQueryError,
+  type FixedStatementError, type PrepareError, type RequestFailure,
+  type RunError, type SimpleQueryError,
 }
 import dream_postgres/internal/driver/connection/settings.{type ConnectionConfig}
 import dream_postgres/internal/driver/login.{type CancelKey}
@@ -106,7 +106,7 @@ pub type Link(text) {
   Open(socket: Connection, bytes: BitArray)
   /// Lost. Requests are refused with `refusal` until the process connects
   /// again.
-  Lost(refusal: Refusal(text))
+  Lost(refusal: RequestFailure(text))
 }
 
 /// A request that waits, with its number and its deadline timer. A

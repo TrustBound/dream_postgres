@@ -67,7 +67,7 @@ import dream_postgres/internal/driver/replacement_text.{
 }
 import dream_postgres/internal/error/failure.{create_queryless_failure, failure}
 import dream_postgres/internal/query/driver_executor.{
-  type Endpoint, Endpoint, create_prepare_error_reason, get_connect_failure_of,
+  create_prepare_error_reason, get_connect_failure_of,
 }
 import dream_postgres/raw.{type StatementDescription}
 import gleam/erlang/process.{type Subject, new_subject, receive}
@@ -81,7 +81,6 @@ pub opaque type ServerTextConnection {
   ServerTextConnection(
     connection: Connection(BitArray),
     notices: Subject(ServerNotice(BitArray)),
-    endpoint: Endpoint,
     deadline: RequestDeadline,
   )
 }
@@ -149,7 +148,6 @@ pub fn start_connection(
 ) -> Result(ServerTextConnection, Error(PostgresError)) {
   let notices = new_subject()
   let settings = get_connection_settings(config)
-  let endpoint = Endpoint(host: settings.host, port: settings.port)
   use connection_config <- try(create_server_text_connection_config(
     config,
     options,
@@ -157,12 +155,11 @@ pub fn start_connection(
   ))
   use started <- try(
     connection.start(connection_config)
-    |> map_error(start_failure(_, endpoint)),
+    |> map_error(start_failure(_, settings.host, settings.port)),
   )
   Ok(ServerTextConnection(
     connection: started,
     notices:,
-    endpoint:,
     deadline: create_request_deadline(settings.query_timeout),
   ))
 }
@@ -222,7 +219,7 @@ pub fn describe(
       connection.deadline,
       connection.connection,
     )
-    |> map_error(describe_failure(_, connection.endpoint, sql)),
+    |> map_error(describe_failure(_, sql)),
   )
   Ok(Described(
     description:,
@@ -285,30 +282,21 @@ fn get_received_notices(
 
 fn start_failure(
   connect_error: ConnectError(BitArray),
-  endpoint: Endpoint,
+  host: String,
+  port: Int,
 ) -> Error(PostgresError) {
-  get_connect_failure_of(
-    connect_error,
-    endpoint.host,
-    endpoint.port,
-    get_text_with_replacements,
-  )
+  get_connect_failure_of(connect_error, host, port, get_text_with_replacements)
   |> ConnectFailed
   |> create_queryless_failure
 }
 
 fn describe_failure(
   prepare_error: PrepareError(BitArray),
-  endpoint: Endpoint,
   sql: BitArray,
 ) -> Error(PostgresError) {
   failure(
     None,
     Some(get_text_with_replacements(sql)),
-    create_prepare_error_reason(
-      prepare_error,
-      endpoint,
-      get_text_with_replacements,
-    ),
+    create_prepare_error_reason(prepare_error, get_text_with_replacements),
   )
 }

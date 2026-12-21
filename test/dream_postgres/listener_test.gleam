@@ -124,6 +124,61 @@ pub fn tests() -> TestSuite {
           |> or_fail_with("Expected no notification after unlisten")
         }),
         it(
+          "unlisten before the first login removes a pending subscription",
+          fn(pools) {
+            // Arrange
+            let messages = new_subject()
+            let name = create_listener_name("pending_subscriptions")
+            let handle = named_listener(name)
+
+            // Act
+            let observed =
+              pools
+              |> should
+              |> run_with_supervised_listener(name, fn(gate, connection) {
+                use pending <- try(
+                  listen(handle, "removed_jobs", messages)
+                  |> map_error(format_error),
+                )
+                use Nil <- try(
+                  unlisten(handle, pending) |> map_error(format_error),
+                )
+                use _active <- try(
+                  listen(handle, "active_jobs", messages)
+                  |> map_error(format_error),
+                )
+                open_gate(gate)
+                use states <- try(receive_messages(
+                  messages,
+                  count: 3,
+                  within: 5000,
+                ))
+                use Nil <- try(
+                  run_sql(
+                    "NOTIFY removed_jobs, 'old'; NOTIFY active_jobs, 'new'",
+                    connection,
+                  )
+                  |> map_error(format_error),
+                )
+                receive_messages(messages, count: 1, within: 5000)
+                |> result.map(append(states, _))
+              })
+
+            // Assert
+            observed
+            |> extract_listen_payloads()
+            |> be_equal([
+              #("NotListening", ""),
+              #("NotListening", ""),
+              #("Listening active_jobs", ""),
+              #("active_jobs", "new"),
+            ])
+            |> or_fail_with(
+              "Only the channel still registered should be restored",
+            )
+          },
+        ),
+        it(
           "a supervised listener answers through its name, after NotListening and Listening",
           fn(pools) {
             // Arrange

@@ -46,8 +46,6 @@ import gleam/result.{map}
 /// - `Ok(StatementDescription)`: the parameter types and the result columns
 /// - `Error(PrepareRefused(report, status))`: the server refused it
 /// - `Error(PrepareUnencodable(error))`: the SQL cannot be written
-/// - `Error(PrepareNotConnected(error))`: a supervised process has not
-///   connected yet
 /// - `Error(PrepareFailed(failure))`: the request failed on its connection
 pub fn prepare(
   statement: Statement(text),
@@ -94,8 +92,6 @@ pub fn prepare(
 ///   columns, as the server describes them now
 /// - `Error(PrepareRefused(report, status))`: the server refused it
 /// - `Error(PrepareUnencodable(error))`: the SQL cannot be written
-/// - `Error(PrepareNotConnected(error))`: a supervised process has not
-///   connected yet
 /// - `Error(PrepareFailed(failure))`: the request failed on its connection
 pub fn load_current_type(
   statement: Statement(text),
@@ -142,8 +138,6 @@ pub fn load_current_type(
 ///   the server since the driver cached it, and did not run
 /// - `Error(RunUnencodable(error))`: the SQL or a parameter cannot be
 ///   written
-/// - `Error(RunNotConnected(error))`: a supervised process has not
-///   connected yet
 /// - `Error(RunFailed(failure))`: the request failed on its connection
 pub fn run(
   statement: Statement(text),
@@ -188,8 +182,6 @@ pub fn run(
 /// - `Error(FixedStatementRefused(report, status))`: the server refused it
 /// - `Error(FixedStatementAnswerUnexpected)`: the server answered with a
 ///   COPY
-/// - `Error(FixedStatementNotConnected(error))`: a supervised process has
-///   not connected yet
 /// - `Error(FixedStatementFailed(failure))`: the request failed on its
 ///   connection
 pub fn load_built_in_types(
@@ -217,8 +209,6 @@ pub fn load_built_in_types(
 /// - `Error(FixedStatementRefused(report, status))`: the server refused it
 /// - `Error(FixedStatementAnswerUnexpected)`: the server answered with a
 ///   COPY
-/// - `Error(FixedStatementNotConnected(error))`: a supervised process has
-///   not connected yet
 /// - `Error(FixedStatementFailed(failure))`: the request failed on its
 ///   connection
 pub fn find_type(

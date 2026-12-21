@@ -10,11 +10,10 @@ import dream_postgres/internal/driver/connection/process_message.{type Prepared}
 import dream_postgres/internal/driver/connection/request_failure.{
   type CopyError, type PrepareError, type RequestFailure, type RunError,
   type SimpleQueryError, AppFailed, ConnectionEnded, ConnectionProcessDown,
-  CopyFailed, CopyNotConnected, CopyNotStarted, CopyRefused, CopyUnencodable,
-  DeadlinePassed, PrepareFailed, PrepareNotConnected, PrepareRefused,
-  PrepareUnencodable, RunCopyRefused, RunFailed, RunNotConnected, RunRefused,
-  RunStatementChanged, RunUnencodable, SimpleQueryCopyRefused, SimpleQueryFailed,
-  SimpleQueryNotConnected, SimpleQueryRefused, SimpleQueryRequestFailed,
+  CopyFailed, CopyNotStarted, CopyRefused, CopyUnencodable, DeadlinePassed,
+  PrepareFailed, PrepareRefused, PrepareUnencodable, RunCopyRefused, RunFailed,
+  RunRefused, RunStatementChanged, RunUnencodable, SimpleQueryCopyRefused,
+  SimpleQueryFailed, SimpleQueryRefused, SimpleQueryRequestFailed,
   SimpleQueryUnencodable,
 }
 import dream_postgres/internal/driver/connection/settings.{type ConnectionConfig}
@@ -167,7 +166,6 @@ fn create_failure_report(
 fn format_prepare_error_name(error: PrepareError(text)) -> String {
   case error {
     PrepareFailed(failure) -> format_failure_name(failure)
-    PrepareNotConnected(..) -> "PrepareNotConnected"
     PrepareUnencodable(..) -> "PrepareUnencodable"
     PrepareRefused(..) -> "PrepareRefused"
   }
@@ -179,7 +177,7 @@ fn create_prepare_report(
   case error {
     PrepareFailed(failure) -> create_failure_report(failure)
     PrepareRefused(report:, ..) -> Some(report)
-    PrepareNotConnected(..) | PrepareUnencodable(..) -> None
+    PrepareUnencodable(..) -> None
   }
 }
 
@@ -188,7 +186,6 @@ fn create_prepare_report(
 fn run_error_name(error: RunError(text)) -> String {
   case error {
     RunFailed(failure) -> format_failure_name(failure)
-    RunNotConnected(..) -> "RunNotConnected"
     RunUnencodable(..) -> "RunUnencodable"
     RunRefused(..) -> "RunRefused"
     RunCopyRefused -> "RunCopyRefused"
@@ -200,10 +197,7 @@ fn run_report(error: RunError(text)) -> Option(ServerReport(text)) {
   case error {
     RunFailed(failure) -> create_failure_report(failure)
     RunRefused(report:, ..) -> Some(report)
-    RunNotConnected(..)
-    | RunUnencodable(..)
-    | RunCopyRefused
-    | RunStatementChanged(..) -> None
+    RunUnencodable(..) | RunCopyRefused | RunStatementChanged(..) -> None
   }
 }
 
@@ -212,7 +206,6 @@ fn run_report(error: RunError(text)) -> Option(ServerReport(text)) {
 fn format_simple_query_error_name(error: SimpleQueryError(text)) -> String {
   case error {
     SimpleQueryRequestFailed(failure) -> format_failure_name(failure)
-    SimpleQueryNotConnected(..) -> "SimpleQueryNotConnected"
     SimpleQueryUnencodable(..) -> "SimpleQueryUnencodable"
     SimpleQueryRefused(..) -> "SimpleQueryRefused"
     SimpleQueryFailed(..) -> "SimpleQueryFailed"
@@ -227,9 +220,7 @@ fn create_simple_query_report(
     SimpleQueryRequestFailed(failure) -> create_failure_report(failure)
     SimpleQueryRefused(report:, ..) | SimpleQueryFailed(report:, ..) ->
       Some(report)
-    SimpleQueryNotConnected(..)
-    | SimpleQueryUnencodable(..)
-    | SimpleQueryCopyRefused(..) -> None
+    SimpleQueryUnencodable(..) | SimpleQueryCopyRefused(..) -> None
   }
 }
 
@@ -239,7 +230,6 @@ fn copy_error_name(error: CopyError(reason, text)) -> String {
   case error {
     AppFailed(..) -> "AppFailed"
     CopyFailed(failure) -> format_failure_name(failure)
-    CopyNotConnected(..) -> "CopyNotConnected"
     CopyUnencodable(..) -> "CopyUnencodable"
     CopyRefused(..) -> "CopyRefused"
     CopyNotStarted(..) -> "CopyNotStarted"
@@ -250,10 +240,7 @@ fn copy_report(error: CopyError(reason, text)) -> Option(ServerReport(text)) {
   case error {
     CopyFailed(failure) -> create_failure_report(failure)
     CopyRefused(report:, ..) -> Some(report)
-    AppFailed(..)
-    | CopyNotConnected(..)
-    | CopyUnencodable(..)
-    | CopyNotStarted(..) -> None
+    AppFailed(..) | CopyUnencodable(..) | CopyNotStarted(..) -> None
   }
 }
 

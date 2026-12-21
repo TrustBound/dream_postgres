@@ -35,7 +35,7 @@ import dream_postgres/internal/query/definition.{
   serialize_values,
 }
 import dream_postgres/internal/query/driver_executor.{
-  type Endpoint, Endpoint, copy_error_reason, create_chunk_error_reason,
+  copy_error_reason, create_chunk_error_reason,
 }
 import dream_postgres/internal/query/query_end.{
   type QueryEnd, get_from_deadline, get_next_call_deadline,
@@ -142,12 +142,11 @@ pub fn copy_from(
 pub fn copy_from_database(
   request: Request,
   catalog: Catalog,
-  endpoint: Endpoint,
   secrets: Secrets,
   deadline: RequestDeadline,
   connection: Connection(String),
 ) -> Outcome {
-  run_copy_request(request, catalog, endpoint, secrets, deadline, connection)
+  run_copy_request(request, catalog, secrets, deadline, connection)
 }
 
 /// Checks and writes the fields of a row of a binary COPY against the
@@ -211,11 +210,10 @@ pub fn copy_to(
   let reading = Reading(checked:, lookup:, fold:)
   let start = CopyOut(new_reader(), initial, get_rows_watchers(rows))
   let streamed = case rows_source(rows) {
-    DatabaseRows(connection:, sql:, name:, query_end:, host:, port:, secrets:) ->
+    DatabaseRows(connection:, sql:, name:, query_end:, secrets:) ->
       run_row_stream(
         driver_executor.statement(copy_to_sql(sql), name, secrets),
         query_end,
-        Endpoint(host:, port:),
         start,
         reading,
         connection,
@@ -236,17 +234,15 @@ pub fn copy_to(
 pub fn copy_to_database(
   request: Request,
   catalog: Catalog,
-  endpoint: Endpoint,
   secrets: Secrets,
   deadline: RequestDeadline,
   connection: Connection(String),
 ) -> Outcome {
-  run_copy_query(request, deadline, catalog, endpoint, secrets, connection)
+  run_copy_query(request, deadline, catalog, secrets, connection)
 }
 
 fn store_rows(
   catalog: Catalog,
-  endpoint: Endpoint,
   secrets: Secrets,
   deadline: RequestDeadline,
   sql: String,
@@ -257,7 +253,7 @@ fn store_rows(
 ) -> Result(Int, Reason) {
   let query_end = get_from_deadline(deadline)
   let executor =
-    driver_executor.executor(catalog, endpoint, secrets, deadline, connection)
+    driver_executor.executor(catalog, secrets, deadline, connection)
   use target <- try(target(executor, table, columns))
   use #(first_chunk, rest) <- try(start_stream(rows, target))
   use copy_deadline <- try(get_next_call_deadline(query_end))
@@ -267,7 +263,7 @@ fn store_rows(
     connection,
     run: get_send_rows(_, rest, target, first_chunk),
   )
-  |> map_error(copy_error_reason(_, endpoint))
+  |> map_error(copy_error_reason)
 }
 
 fn target(
@@ -397,7 +393,6 @@ fn validate_no_parameters(count: Int) -> Result(Nil, Reason) {
 fn run_row_stream(
   statement: connection_statement.Statement(String),
   query_end: QueryEnd,
-  endpoint: Endpoint,
   start: CopyOut(accumulator),
   reading: Reading(a, accumulator),
   connection: Connection(String),
@@ -411,7 +406,7 @@ fn run_row_stream(
       connection,
       run: fn(copy_out, chunk) { parse_chunk(copy_out, chunk, reading) },
     )
-    |> map_error(copy_error_reason(_, endpoint)),
+    |> map_error(copy_error_reason),
   )
   finish(copied.reader)
   |> map_error(MalformedCopyStream)
@@ -450,19 +445,11 @@ fn parse_row(
   )
 }
 
-fn run_copy_request(
-  request: Request,
-  catalog,
-  endpoint,
-  secrets,
-  deadline,
-  connection,
-) {
+fn run_copy_request(request: Request, catalog, secrets, deadline, connection) {
   case request.kind {
     CopyFrom(table:, columns:, rows:) ->
       store_rows(
         catalog,
-        endpoint,
         secrets,
         deadline,
         request.sql,
@@ -487,17 +474,10 @@ fn get_column_type_id(column: ColumnDescription(String)) {
   column.type_id
 }
 
-fn run_copy_query(
-  request: Request,
-  deadline,
-  catalog,
-  endpoint: Endpoint,
-  secrets,
-  connection,
-) {
+fn run_copy_query(request: Request, deadline, catalog, secrets, connection) {
   let query_end = get_from_deadline(deadline)
   let executor =
-    driver_executor.executor(catalog, endpoint, secrets, deadline, connection)
+    driver_executor.executor(catalog, secrets, deadline, connection)
   use description <- try(executor.prepare(request.sql, request.name))
   use types <- try(get_describe_every_type(
     executor,
@@ -513,8 +493,6 @@ fn run_copy_query(
           sql: request.sql,
           name: request.name,
           query_end:,
-          host: endpoint.host,
-          port: endpoint.port,
           secrets:,
         ),
         [],

@@ -14,8 +14,8 @@ import dream_postgres/internal/driver/connection/event.{
 import dream_postgres/internal/driver/connection/outcome.{type Notification}
 import dream_postgres/internal/driver/connection/request_failure.{
   type SimpleQueryError, ConnectionEnded, ConnectionProcessDown, DeadlinePassed,
-  SimpleQueryCopyRefused, SimpleQueryFailed, SimpleQueryNotConnected,
-  SimpleQueryRefused, SimpleQueryRequestFailed, SimpleQueryUnencodable,
+  SimpleQueryCopyRefused, SimpleQueryFailed, SimpleQueryRefused,
+  SimpleQueryRequestFailed, SimpleQueryUnencodable,
 }
 import dream_postgres/internal/driver/connection/settings.{ConnectionConfig}
 import dream_postgres/internal/driver/connection/simple_query.{
@@ -153,7 +153,6 @@ fn run_unlisten(state: SessionState, channel: String) -> Nil {
     // only produce messages the registry no longer delivers.
     Ok(Nil)
     | Error(SimpleQueryRequestFailed(..))
-    | Error(SimpleQueryNotConnected(..))
     | Error(SimpleQueryUnencodable(..))
     | Error(SimpleQueryRefused(..))
     | Error(SimpleQueryFailed(..))
@@ -173,8 +172,7 @@ fn run_listen(state: SessionState, channel: String) -> Listened {
 fn listened(result: Result(Nil, SimpleQueryError(String))) -> Listened {
   case result {
     Ok(Nil) -> ListenWorked
-    Error(SimpleQueryRequestFailed(ConnectionEnded(_)))
-    | Error(SimpleQueryNotConnected(_)) -> ListenLost
+    Error(SimpleQueryRequestFailed(ConnectionEnded(_))) -> ListenLost
     Error(SimpleQueryRequestFailed(ConnectionProcessDown)) ->
       ListenNotDone(ListenerConnectionDown)
     Error(SimpleQueryRequestFailed(DeadlinePassed(cancelled:))) ->

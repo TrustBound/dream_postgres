@@ -47,8 +47,9 @@ import dream_postgres/internal/driver/connection/request_deadline.{
   handle_deadline, has_deadline_passed, stop_current,
 }
 import dream_postgres/internal/driver/connection/request_failure.{
-  type FixedStatementError, type PrepareError, type Refusal, type RunError,
-  type SettleError, type SimpleQueryError, RunRefused, RunStatementChanged,
+  type FixedStatementError, type PrepareError, type RequestFailure,
+  type RunError, type SettleError, type SimpleQueryError, RunRefused,
+  RunStatementChanged,
 }
 import dream_postgres/internal/driver/connection/settings.{
   CacheStatements, UnnamedStatements,
@@ -915,7 +916,7 @@ fn start_request(ticket: Ticket(text), state: State(text), socket: Connection) {
 
 fn handle_refusal(
   ticket: Ticket(text),
-  refusal: Refusal(text),
+  refusal: RequestFailure(text),
   state: State(text),
 ) {
   handle_ticket_refusal(ticket, refusal)

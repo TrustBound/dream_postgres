@@ -74,11 +74,16 @@ pub fn returning(description, rows) {
 
 /// Parse and describe a statement using PostgreSQL protocol v3.
 pub fn describe_statement(description: StatementDescription(String)) {
+  Prepare(encode_description(description))
+}
+
+/// Return the description frames, including the final ReadyForQuery.
+pub fn encode_description(description: StatementDescription(String)) {
   let types = concat(map(description.parameters, parameter_type))
   let parameters =
     frame(116, <<{ length(description.parameters) }:16, types:bits>>)
   let columns = describe_columns(description.columns)
-  Prepare(<<"1", 4:32, parameters:bits, columns:bits, "Z", 5:32, "I">>)
+  <<"1", 4:32, parameters:bits, columns:bits, "Z", 5:32, "I">>
 }
 
 /// Bind and execute with specific input and output formats.

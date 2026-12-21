@@ -31,9 +31,8 @@ import dream_postgres/internal/driver/pool/pool_message.{type Pool}
 import dream_postgres/internal/error/failure.{failure}
 import dream_postgres/internal/error/report.{report_to_server_error}
 import dream_postgres/internal/query/driver_executor.{
-  type Endpoint, Endpoint, create_checkout_error_reason,
-  create_connection_state_error_reason, create_simple_query_error_reason,
-  statement,
+  create_checkout_error_reason, create_connection_state_error_reason,
+  create_simple_query_error_reason, statement,
 }
 import dream_postgres/internal/query/runner.{
   type LowestLayer, AnsweringLayer, DatabaseLayer, intercept,
@@ -152,7 +151,6 @@ pub fn lowest_layer(held: HeldConnection) -> LowestLayer {
     DatabaseSession(connection:, catalog:, settings:) ->
       DatabaseLayer(driver_executor.executor(
         catalog,
-        get_endpoint_of(settings),
         settings.secrets,
         settings.query_deadline,
         connection,
@@ -167,7 +165,6 @@ pub fn copy_from_end(request: Request, held: HeldConnection) -> Outcome {
       copy_from_database(
         request,
         catalog,
-        get_endpoint_of(settings),
         settings.secrets,
         settings.query_deadline,
         connection,
@@ -182,7 +179,6 @@ pub fn copy_to_end(request: Request, held: HeldConnection) -> Outcome {
       copy_to_database(
         request,
         catalog,
-        get_endpoint_of(settings),
         settings.secrets,
         settings.query_deadline,
         connection,
@@ -409,10 +405,6 @@ fn session_secrets(session: Session) -> Secrets {
   }
 }
 
-fn get_endpoint_of(settings: Settings) -> Endpoint {
-  Endpoint(host: settings.host, port: settings.port)
-}
-
 // The settings and the catalog are read from the pool one time for each
 // call. Both fail only when no pool runs. The interceptors that were added
 // to the connection run after the interceptors of the config.
@@ -471,10 +463,7 @@ fn sql_answer_from_session(session: Session, request: Request) -> Outcome {
         connection,
       )
       |> result.map(create_session_answer)
-      |> map_error(create_simple_query_error_reason(
-        _,
-        get_endpoint_of(settings),
-      ))
+      |> map_error(create_simple_query_error_reason)
     ReplaySession(replay:, ..) -> replay.answer(request)
   }
 }

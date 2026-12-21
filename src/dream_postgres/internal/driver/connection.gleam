@@ -122,9 +122,9 @@ pub fn start_failure(error: StartError) -> ConnectError(text) {
 /// A worker child that starts the process with `config`. The start does
 /// not wait for the server: the process connects after it, and a failed
 /// attempt is tried again after the reconnect backoff, so a server that is
-/// down never fails the supervisor. Until the first login, requests fail
-/// as not connected, for example with `RunNotConnected`, and the
-/// subscriber gets `ConnectFailed` for each failed attempt. The supervisor's shutdown makes the process send
+/// down never fails the supervisor. The listener waits for the first login.
+/// Each failed attempt sends the original connect error to its subscriber.
+/// During shutdown the supervisor makes the process send
 /// Terminate before it stops.
 ///
 /// db_connection does the same: its `init` returns at once and connects

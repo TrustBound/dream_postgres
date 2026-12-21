@@ -279,7 +279,12 @@ fn removed(
 /// channel, because the channel has no subscriber to listen again for, and
 /// after a refusal the notifications of the channel reach no subscriber.
 fn unlisten(state: RegistryState, channel: String) -> RegistryState {
-  run_session_call(state, UnlistenRequest(channel, _)) |> unwrap(Nil)
+  // The registry never sends LISTEN before SessionUp. A new session
+  // starts empty and restores only the channels still in the registry.
+  case state.up {
+    False -> Nil
+    True -> run_session_call(state, UnlistenRequest(channel, _)) |> unwrap(Nil)
+  }
   state
 }
 

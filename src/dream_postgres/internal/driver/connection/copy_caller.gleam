@@ -17,9 +17,9 @@ import dream_postgres/internal/driver/connection/process_message.{
 import dream_postgres/internal/driver/connection/reply.{type ReplyTo}
 import dream_postgres/internal/driver/connection/request_failure.{
   type ChunkError, type CopyError, type RequestFailure, AppFailed, ChunkFailed,
-  CopyFailed, CopyNotConnected, CopyNotStarted, CopyRefused, CopyUnencodable,
-  RefusedNotConnected, RefusedWithFailure,
+  CopyFailed, CopyNotStarted, CopyRefused, CopyUnencodable,
 }
+
 import dream_postgres/internal/driver/connection/statement.{
   type Statement, set_recorded_text,
 }
@@ -81,8 +81,6 @@ pub opaque type CopySender(text) {
 /// - `Error(CopyRefused(report, status))`: the server refused the COPY or
 ///   a row
 /// - `Error(CopyUnencodable(error))`: the SQL cannot be written
-/// - `Error(CopyNotConnected(error))`: a supervised process has not
-///   connected yet
 /// - `Error(CopyFailed(failure))`: the deadline passed, or the request
 ///   failed on its connection
 pub fn copy_from(
@@ -173,8 +171,6 @@ pub fn run_chunk_write(
 ///   `COPY ... TO STDOUT`; `completed` holds what ran instead
 /// - `Error(CopyRefused(report, status))`: the server refused the COPY
 /// - `Error(CopyUnencodable(error))`: the SQL cannot be written
-/// - `Error(CopyNotConnected(error))`: a supervised process has not
-///   connected yet
 /// - `Error(CopyFailed(failure))`: the deadline passed, or the request
 ///   failed on its connection
 pub fn copy_to(
@@ -250,8 +246,7 @@ fn copy_started(
 
 fn copy_start_error(error: CopyStartError(text)) -> CopyError(reason, text) {
   case error {
-    StartRefused(RefusedWithFailure(failure)) -> CopyFailed(failure)
-    StartRefused(RefusedNotConnected(error)) -> CopyNotConnected(error)
+    StartRefused(failure) -> CopyFailed(failure)
     StartUnencodable(error) -> CopyUnencodable(error)
     StartEnded(fault) -> copy_fault_error(fault)
   }
@@ -344,7 +339,6 @@ fn abandoned(
     Ok(_count) | Error(CopyRefused(..)) -> Error(AppFailed(reason))
     Error(AppFailed(..) as error)
     | Error(CopyFailed(..) as error)
-    | Error(CopyNotConnected(..) as error)
     | Error(CopyUnencodable(..) as error)
     | Error(CopyNotStarted(..) as error) -> Error(error)
   }

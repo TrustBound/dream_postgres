@@ -1,277 +1,210 @@
-//// Proves a supervised connection whose server is down when it starts: it
-//// stays up, refuses each kind of request as not connected, and connects
-//// once the server listens.
+//// A single-member public pool starts before its server. Inspect each
+//// operation while the endpoint refuses connections, then start a
+//// loopback forwarder and observe the query on that same pool.
 
-import dream_postgres/internal/driver/connection.{supervised}
-import dream_postgres/internal/driver/connection/backoff.{Backoff}
-import dream_postgres/internal/driver/connection/call.{type Connection}
-import dream_postgres/internal/driver/connection/copy_caller.{copy_from}
-import dream_postgres/internal/driver/connection/event.{
-  type ConnectionEvent, ConnectFailed, Connected, TransportRefused,
+import dream_errors.{type Error, get_cause}
+import dream_postgres/boot_check.{
+  command_check, load_schema_fingerprint, validate_queries,
 }
-import dream_postgres/internal/driver/connection/extended_query.{
-  load_built_in_types, prepare, run,
+import dream_postgres/codec.{field, int}
+import dream_postgres/config.{
+  type PoolEvent, ConnectFailed, Connected, set_pool_events, set_pool_size,
+  set_reconnect_delays,
 }
-import dream_postgres/internal/driver/connection/outcome.{type Outcome}
-import dream_postgres/internal/driver/connection/request_failure.{
-  type ChunkError, type CopyError, type FixedStatementError, type PrepareError,
-  type RunError, type SettleError, type SimpleQueryError, CopyNotConnected,
-  FixedStatementNotConnected, PrepareNotConnected, RunNotConnected,
-  SettleNotConnected, SimpleQueryNotConnected,
+import dream_postgres/copy.{run_copy_from}
+import dream_postgres/error.{type PostgresError, type Reason, ConnectionRefused}
+import dream_postgres/pool.{
+  type Connection, run_with_connection, start_pool, stop_pool,
 }
-import dream_postgres/internal/driver/connection/settings.{ConnectionConfig}
-import dream_postgres/internal/driver/connection/simple_query.{
-  run_simple_query, run_transaction_rollback,
-}
-import dream_postgres/internal/driver/connection/statement.{statement}
-import dream_postgres/internal/driver/connection/status.{
-  get_settled_transaction_status,
-}
-import dream_postgres/internal/driver/deadline.{Within}
-import dream_postgres/internal/driver/message.{type TransactionStatus}
-import dream_postgres/internal/driver/transport.{ConnectRefused}
-import dream_postgres/raw.{type StatementDescription}
+import dream_postgres/query.{affected, one, query, run_sql}
+import dream_postgres/row.{single}
+import dream_postgres/table.{table}
 import dream_test/context.{type Context, setup}
-import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
+import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit_context.{describe, it}
 import driver/fake_server.{free_port}
-import driver/reconnect_server.{
-  next_event_after_failed_connects, start_forwarder,
-}
-import driver/server_connection.{connection_config, next_event, stop_connection}
+import driver/reconnect_server.{start_forwarder}
 import driver/servers.{first_driver_server}
-import fixtures/backoff_strategies.{capped_delay}
-import fixtures/copy_callbacks.{send_nothing}
-import fixtures/identity_sink.{identity_sink}
-import gleam/erlang/process.{type Subject, new_subject}
-import gleam/option.{Some}
-import gleam/result.{map_error, try}
+import fixtures/server_pools.{config}
+import gleam/erlang/process.{new_subject, receive}
+import gleam/result.{map_error, replace_error, try}
 import gleam/string.{inspect}
 
-/// What a supervised connection did before and after its server listened.
-type LateServer {
-  LateServer(
-    connection: Connection(String),
-    first_event: Result(ConnectionEvent(String), Nil),
-    early_simple_query: Result(List(Outcome(String)), SimpleQueryError(String)),
-    early_prepare: Result(StatementDescription(String), PrepareError(String)),
-    early_run: Result(Outcome(String), RunError(String)),
-    early_settle: Result(TransactionStatus, SettleError(String)),
-    early_copy: Result(Int, CopyError(ChunkError(String), String)),
-    early_fixed_statement_run: Result(
-      Outcome(String),
-      FixedStatementError(String),
-    ),
-    early_fixed_statement_simple_query: Result(
-      List(Outcome(String)),
-      FixedStatementError(String),
-    ),
-    connected_event: Result(ConnectionEvent(String), Nil),
-    late_request: Result(List(Outcome(String)), SimpleQueryError(String)),
+type Refusals {
+  Refusals(
+    initial: Result(Reason, String),
+    simple: Result(Reason, String),
+    prepare: Result(Reason, String),
+    extended: Result(Reason, String),
+    hold: Result(Reason, String),
+    copy: Result(Reason, String),
+    schema: Result(Reason, String),
+    rollback: Result(Reason, String),
   )
 }
 
-/// The tests of a supervised connection that starts with its server down.
+type LateServer {
+  LateServer(
+    pool: Connection,
+    expected: Reason,
+    early: Refusals,
+    connected: PoolEvent,
+    answer: Int,
+  )
+}
+
+/// Every operation must retain the exact host and port of the refusal.
 pub fn tests() -> TestSuite {
   describe("a supervised connection whose server is down", late_server_setup(), [
-    it("tells ConnectFailed for its first attempt", fn(outcome: LateServer) {
-      // Act
-      let actual_value = outcome.first_event
-
-      // Assert
-      actual_value
-      |> should
-      |> be_equal(Ok(ConnectFailed(TransportRefused(ConnectRefused))))
-      |> or_fail_with("Expected ConnectFailed")
+    check_failure(
+      "tells ConnectFailed for its first attempt",
+      fn(early: Refusals) { early.initial },
+    ),
+    check_failure("refuses a simple query before login", fn(early: Refusals) {
+      early.simple
     }),
-    it(
-      "refuses a simple query with SimpleQueryNotConnected before its first login",
-      fn(outcome: LateServer) {
-        // Act
-        let actual_value = outcome.early_simple_query
-
-        // Assert
-        actual_value
-        |> should
-        |> be_error
-        |> be_equal(SimpleQueryNotConnected(TransportRefused(ConnectRefused)))
-        |> or_fail_with("Expected SimpleQueryNotConnected")
-      },
-    ),
-    it(
-      "refuses a prepare with PrepareNotConnected before its first login",
-      fn(outcome: LateServer) {
-        // Act
-        let actual_value = outcome.early_prepare
-
-        // Assert
-        actual_value
-        |> should
-        |> be_error
-        |> be_equal(PrepareNotConnected(TransportRefused(ConnectRefused)))
-        |> or_fail_with("Expected PrepareNotConnected")
-      },
-    ),
-    it(
-      "refuses a run with RunNotConnected before its first login",
-      fn(outcome: LateServer) {
-        // Act
-        let actual_value = outcome.early_run
-
-        // Assert
-        actual_value
-        |> should
-        |> be_error
-        |> be_equal(RunNotConnected(TransportRefused(ConnectRefused)))
-        |> or_fail_with("Expected RunNotConnected")
-      },
-    ),
-    it(
-      "refuses a settled status with SettleNotConnected before its first login",
-      fn(outcome: LateServer) {
-        // Act
-        let actual_value = outcome.early_settle
-
-        // Assert
-        actual_value
-        |> should
-        |> be_error
-        |> be_equal(SettleNotConnected(TransportRefused(ConnectRefused)))
-        |> or_fail_with("Expected SettleNotConnected")
-      },
-    ),
-    it(
-      "refuses a COPY with CopyNotConnected before its first login",
-      fn(outcome: LateServer) {
-        // Act
-        let actual_value = outcome.early_copy
-
-        // Assert
-        actual_value
-        |> should
-        |> be_error
-        |> be_equal(CopyNotConnected(TransportRefused(ConnectRefused)))
-        |> or_fail_with("Expected CopyNotConnected")
-      },
-    ),
-    it(
-      "refuses a fixed statement run with FixedStatementNotConnected before its first login",
-      fn(outcome: LateServer) {
-        // Act
-        let actual_value = outcome.early_fixed_statement_run
-
-        // Assert
-        actual_value
-        |> should
-        |> be_error
-        |> be_equal(
-          FixedStatementNotConnected(TransportRefused(ConnectRefused)),
-        )
-        |> or_fail_with("Expected FixedStatementNotConnected")
-      },
-    ),
-    it(
-      "refuses a fixed statement simple query with FixedStatementNotConnected before its first login",
-      fn(outcome: LateServer) {
-        // Act
-        let actual_value = outcome.early_fixed_statement_simple_query
-
-        // Assert
-        actual_value
-        |> should
-        |> be_error
-        |> be_equal(
-          FixedStatementNotConnected(TransportRefused(ConnectRefused)),
-        )
-        |> or_fail_with("Expected FixedStatementNotConnected")
-      },
-    ),
-    it("tells Connected once the server listens", fn(outcome: LateServer) {
-      // Act
-      let actual_value = outcome.connected_event
-
-      // Assert
-      actual_value
-      |> should
-      |> be_equal(Ok(Connected))
-      |> or_fail_with("Expected Connected")
+    check_failure("refuses a fresh prepare before login", fn(early: Refusals) {
+      early.prepare
     }),
-    it("runs a request after its first login", fn(outcome: LateServer) {
+    check_failure("refuses an extended query before login", fn(early: Refusals) {
+      early.extended
+    }),
+    check_failure(
+      "cannot hold a settled session before login",
+      fn(early: Refusals) { early.hold },
+    ),
+    check_failure("refuses a COPY before login", fn(early: Refusals) {
+      early.copy
+    }),
+    check_failure("cannot read the schema before login", fn(early: Refusals) {
+      early.schema
+    }),
+    check_failure("cannot issue a rollback before login", fn(early: Refusals) {
+      early.rollback
+    }),
+    it("tells Connected once the server listens", fn(observed: LateServer) {
       // Act
-      let actual_value = outcome.late_request
-
+      let event = observed.connected
       // Assert
-      actual_value
+      event
       |> should
-      |> be_ok
-      |> or_fail_with("Expected the request to run")
+      |> be_equal(Connected(0))
+      |> or_fail_with("Expected the first successful connection")
+    }),
+    it("runs a request after its first login", fn(observed: LateServer) {
+      // Act
+      let value = observed.answer
+      // Assert
+      value
+      |> should
+      |> be_equal(17)
+      |> or_fail_with("Expected a result from the server that just started")
     }),
   ])
+}
+
+fn check_failure(name, read) {
+  it(name, fn(observed: LateServer) {
+    // Act
+    let failure = read(observed.early)
+    // Assert
+    failure
+    |> should
+    |> be_equal(Ok(observed.expected))
+    |> or_fail_with("Expected the exact refused endpoint")
+  })
 }
 
 fn late_server_setup() -> Context(LateServer) {
   setup(setup: start_before_server, teardown: stop_late_server)
 }
 
-fn start_before_server() -> Result(LateServer, String) {
+fn start_before_server() {
   let port = free_port()
   let events = new_subject()
-  use config <- try(connection_config(port))
-  let config =
-    ConnectionConfig(
-      ..config,
-      reconnect: Backoff(10, 100, capped_delay),
-      events: Some(identity_sink(events)),
+  use pool <- try(
+    config(port)
+    |> set_pool_size(1)
+    |> set_pool_events(events)
+    |> set_reconnect_delays(
+      first_delay_milliseconds: 20,
+      longest_delay_milliseconds: 100,
     )
-  use started <- try(supervised(config).start() |> map_error(inspect))
-  watch_late_server(port, events, started.data)
-  |> map_error(fn(error) {
-    connection.stop(started.data)
-    error
+    |> start_pool
+    |> map_error(inspect),
+  )
+  watch_late_server(port, events, pool)
+  |> map_error(fn(failure) {
+    stop_pool(pool)
+    failure
   })
 }
 
-fn watch_late_server(
-  port: Int,
-  events: Subject(ConnectionEvent(String)),
-  connection: Connection(String),
-) -> Result(LateServer, String) {
-  let first_event = next_event(events)
-  let early_simple_query =
-    run_simple_query(statement("SELECT 1"), Within(5000), connection)
-  let early_prepare = prepare(statement("SELECT 1"), Within(5000), connection)
-  let early_run = run(statement("SELECT 1"), [], [], Within(5000), connection)
-  let early_settle = get_settled_transaction_status(Within(5000), connection)
-  let early_copy =
-    copy_from(
-      statement("COPY items FROM STDIN"),
-      Within(5000),
-      connection,
-      run: send_nothing,
+fn watch_late_server(port, events, pool) {
+  use first <- try(
+    receive(events, 2000) |> replace_error("No initial pool event"),
+  )
+  let early =
+    Refusals(
+      first_error(first),
+      read_failure(run_sql("SELECT 1", pool)),
+      prepare_failure(pool),
+      read_failure(affected(query("SELECT 1"), pool)),
+      read_failure(run_with_connection(pool, run: run_sql("SELECT 1", _))),
+      read_failure(run_copy_from(
+        pool,
+        into: table("items"),
+        columns: ["n"],
+        rows: [1],
+        write: write_value,
+      )),
+      read_failure(load_schema_fingerprint(["items"], [], pool)),
+      read_failure(run_sql("ROLLBACK", pool)),
     )
-  let early_fixed_statement_run = load_built_in_types(Within(5000), connection)
-  let early_fixed_statement_simple_query =
-    run_transaction_rollback(Within(5000), connection)
   use Nil <- try(start_forwarder(port, first_driver_server.port))
-  let connected_event = next_event_after_failed_connects(events)
-  let late_request =
-    run_simple_query(statement("SELECT 1"), Within(5000), connection)
-  Ok(LateServer(
-    connection:,
-    first_event:,
-    early_simple_query:,
-    early_prepare:,
-    early_run:,
-    early_settle:,
-    early_copy:,
-    early_fixed_statement_run:,
-    early_fixed_statement_simple_query:,
-    connected_event:,
-    late_request:,
-  ))
+  use connected <- try(await_connection(events, 80))
+  use answer <- try(
+    one(query("SELECT 17"), single(int), pool) |> map_error(inspect),
+  )
+  let expected = error.ConnectFailed(ConnectionRefused("localhost", port))
+  Ok(LateServer(pool:, expected:, early:, connected:, answer:))
 }
 
-fn stop_late_server(outcome: LateServer) -> Result(Nil, String) {
-  stop_connection(outcome.connection)
+fn first_error(event) {
+  case event {
+    ConnectFailed(0, failure) -> Ok(get_cause(failure).reason)
+    other -> Error("Expected the first failure: " <> inspect(other))
+  }
+}
+
+fn write_value(value) {
+  [field(int, value)]
+}
+
+fn prepare_failure(pool) {
+  case validate_queries([[command_check(query("SELECT 1"))]], pool) {
+    Error([failure]) -> Ok(get_cause(failure).reason)
+    other -> Error("Expected a single validation failure: " <> inspect(other))
+  }
+}
+
+fn read_failure(result: Result(a, Error(PostgresError))) {
+  case result {
+    Error(failure) -> Ok(get_cause(failure).reason)
+    Ok(_) -> Error("Operation succeeded without a server")
+  }
+}
+
+fn await_connection(events, remaining) {
+  case receive(events, 2000) {
+    Ok(Connected(_) as event) -> Ok(event)
+    Ok(_) if remaining > 0 -> await_connection(events, remaining - 1)
+    other -> Error("No login event: " <> inspect(other))
+  }
+}
+
+fn stop_late_server(outcome: LateServer) {
+  stop_pool(outcome.pool)
+  Ok(Nil)
 }

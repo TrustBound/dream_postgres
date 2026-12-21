@@ -55,8 +55,6 @@ pub fn get_transaction_status(
 /// ## Returns
 ///
 /// - `Ok(TransactionStatus)`: idle, in a transaction, or in a failed one
-/// - `Error(SettleNotConnected(error))`: a supervised process has not
-///   connected yet
 /// - `Error(SettleFailed(failure))`: the connection is lost, the process
 ///   is gone, or the deadline passed
 pub fn get_settled_transaction_status(

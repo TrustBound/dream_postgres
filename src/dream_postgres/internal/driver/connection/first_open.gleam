@@ -9,21 +9,17 @@ import dream_postgres/internal/driver/connection/process_message.{
 }
 import dream_postgres/internal/driver/connection/reconnection.{tell}
 import dream_postgres/internal/driver/connection/reply.{type ReplyTo, reply}
-import dream_postgres/internal/driver/connection/request_failure.{
-  RefusedNotConnected,
-}
 import dream_postgres/internal/driver/connection/running_request.{
   handle_messages,
 }
 import dream_postgres/internal/driver/connection/session_state.{connected_state}
 import dream_postgres/internal/driver/connection/startup.{start_session}
-import dream_postgres/internal/driver/connection/state.{type State, Lost, State}
+import dream_postgres/internal/driver/connection/state.{type State}
 import gleam/erlang/process.{send_after}
 import gleam/otp/actor.{type Next, continue, stop}
 
-/// A first open of a supervised process. A failed one leaves the process
-/// up, refusing requests as not connected, and tries again after the
-/// reconnect backoff.
+/// Only a listener opens asynchronously. Report the original failure
+/// and retry. The registry waits for SessionUp before sending SQL.
 pub fn start_first_connection(
   state: State(text),
   attempt: Int,
@@ -41,7 +37,7 @@ pub fn start_first_connection(
           previous_wait_milliseconds,
         )
       send_after(state.subject, wait, OpenAttempt(attempt + 1, wait))
-      State(..state, link: Lost(RefusedNotConnected(error)))
+      state
     }
   }
 }

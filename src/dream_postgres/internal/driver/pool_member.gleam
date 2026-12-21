@@ -27,9 +27,8 @@ import dream_postgres/internal/driver/connection/event.{
   Connected, Disconnected, ReconnectFailed, Reconnected,
 }
 import dream_postgres/internal/driver/connection/request_failure.{
-  FixedStatementAnswerUnexpected, FixedStatementFailed,
-  FixedStatementNotConnected, FixedStatementRefused, SettleFailed,
-  SettleNotConnected,
+  FixedStatementAnswerUnexpected, FixedStatementFailed, FixedStatementRefused,
+  SettleFailed,
 }
 import dream_postgres/internal/driver/connection/settings.{
   type ConnectionConfig, ConnectionConfig,
@@ -294,10 +293,8 @@ fn restore_connection(state: State, held: Connection(String)) -> State {
   let deadline = Within(state.config.rollback_deadline_milliseconds)
   case get_settled_transaction_status(deadline, held) {
     Ok(Idle) -> ready(state)
-    Ok(InTransaction)
-    | Ok(InFailedTransaction)
-    | Error(SettleFailed(..))
-    | Error(SettleNotConnected(..)) -> run_rollback(state, held)
+    Ok(InTransaction) | Ok(InFailedTransaction) | Error(SettleFailed(..)) ->
+      run_rollback(state, held)
   }
 }
 
@@ -307,7 +304,6 @@ fn run_rollback(state: State, held: Connection(String)) -> State {
     Ok(_outcomes) -> ready(state)
     // A failed check or rollback makes the session unsafe to reuse.
     Error(FixedStatementFailed(..))
-    | Error(FixedStatementNotConnected(..))
     | Error(FixedStatementRefused(..))
     | Error(FixedStatementAnswerUnexpected) -> replace(state, held)
   }
@@ -319,7 +315,6 @@ fn validate_connection(state: State, idle: Connection(String)) -> State {
     Ok(_outcomes) -> ready(state)
     // A failed check or rollback makes the session unsafe to reuse.
     Error(FixedStatementFailed(..))
-    | Error(FixedStatementNotConnected(..))
     | Error(FixedStatementRefused(..))
     | Error(FixedStatementAnswerUnexpected) -> replace(state, idle)
   }

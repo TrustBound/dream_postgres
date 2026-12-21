@@ -42,14 +42,11 @@ pub type RowSource {
   /// A binary `COPY (sql) TO STDOUT` on the connection, which starts when
   /// the reader of the COPY is checked. It must end by `query_end`, the
   /// end of the `copy_to` that started when its query was prepared.
-  /// `host` and `port` name the server in errors.
   DatabaseRows(
     connection: Connection(String),
     sql: String,
     name: Option(String),
     query_end: QueryEnd,
-    host: String,
-    port: Int,
     /// The secrets of the config, for the text of the span of the COPY.
     secrets: Secrets,
   )

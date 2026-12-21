@@ -12,11 +12,13 @@ import dream_postgres/raw.{
 }
 import dream_postgres/row.{single}
 import driver/proxy.{
-  type Exchange, finish_script, start_proxy, start_script, stop_proxy,
+  type Exchange, Prepare, finish_script, start_proxy, start_script, stop_proxy,
 }
 import driver/servers.{first_driver_server}
 import fixtures/column_description.{new}
-import fixtures/query_peer.{catalog_rows, describe_statement, empty_result}
+import fixtures/query_peer.{
+  catalog_rows, describe_statement, empty_result, encode_description,
+}
 import fixtures/server_pools.{config}
 import gleam/erlang/process.{new_subject, receive, send}
 import gleam/result.{map_error, try}
@@ -41,6 +43,14 @@ pub fn rejected_lookup(
   reply: Exchange,
 ) -> Result(Reason, String) {
   run_peer(type_id, [reply], read_failure)
+}
+
+/// A stray BindComplete after ReadyForQuery breaks the connection
+/// between preparing the statement and loading its result type.
+pub fn interrupt_lookup() -> Result(Reason, String) {
+  let description = StatementDescription([], [new("value", 23)])
+  let bytes = encode_description(description)
+  run_exchanges([Prepare(<<bytes:bits, "2", 4:32>>)], read_failure)
 }
 
 /// An OID with an unknown PostgreSQL type kind.
@@ -75,25 +85,29 @@ fn type_row(kind, base) {
 }
 
 fn run_peer(type_id, replies, run) {
+  let description = StatementDescription([], [new("value", type_id)])
+  run_exchanges([describe_statement(description), ..replies], run)
+}
+
+fn run_exchanges(replies, run) {
   use #(port, proxy) <- try(start_proxy(first_driver_server.port))
-  let result = run_session(port, proxy, type_id, replies, run)
+  let result = run_session(port, proxy, replies, run)
   stop_proxy(proxy)
   result
 }
 
-fn run_session(port, proxy, type_id, replies, run) {
+fn run_session(port, proxy, replies, run) {
   use pool <- try(
     config(port) |> set_pool_size(1) |> start_pool |> map_error(inspect),
   )
-  let result = after_login(pool, proxy, type_id, replies, run)
+  let result = after_login(pool, proxy, replies, run)
   stop_pool(pool)
   result
 }
 
-fn after_login(pool, proxy, type_id, replies, run) {
+fn after_login(pool, proxy, replies, run) {
   use Nil <- try(run_sql("SELECT 1", pool) |> map_error(inspect))
-  let description = StatementDescription([], [new("value", type_id)])
-  let script = start_script(proxy, [describe_statement(description), ..replies])
+  let script = start_script(proxy, replies)
   let answer = run(pool)
   use Nil <- try(finish_script(script))
   answer

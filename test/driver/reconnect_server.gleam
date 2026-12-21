@@ -6,9 +6,7 @@
 import dream_postgres/internal/driver/connection
 import dream_postgres/internal/driver/connection/backoff.{Backoff}
 import dream_postgres/internal/driver/connection/call.{type Connection}
-import dream_postgres/internal/driver/connection/event.{
-  type ConnectionEvent, ConnectFailed,
-}
+import dream_postgres/internal/driver/connection/event.{type ConnectionEvent}
 import dream_postgres/internal/driver/connection/request_failure.{
   type SimpleQueryError,
 }
@@ -82,16 +80,6 @@ pub fn monitored_by_count(pid: Pid) -> Result(Int, String)
 /// on localhost and back.
 @external(erlang, "driver_reconnect_server_ffi", "start_forwarder")
 pub fn start_forwarder(port: Int, server_port: Int) -> Result(Nil, String)
-
-/// The next event that is not a `ConnectFailed`.
-pub fn next_event_after_failed_connects(
-  events: Subject(ConnectionEvent(String)),
-) -> Result(ConnectionEvent(String), Nil) {
-  case next_event(events) {
-    Ok(ConnectFailed(_error)) -> next_event_after_failed_connects(events)
-    other -> other
-  }
-}
 
 /// A context setup whose act starts a connection with a setup timeout of
 /// `setup_timeout` milliseconds against the fake server, waits until the

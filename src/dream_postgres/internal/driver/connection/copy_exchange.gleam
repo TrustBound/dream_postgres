@@ -6,7 +6,7 @@ import dream_postgres/internal/driver/connection/reply.{
   type CallFailure, type ReplyTo,
 }
 import dream_postgres/internal/driver/connection/request_failure.{
-  type ChunkError, type Refusal, type RequestFailure,
+  type ChunkError, type RequestFailure,
 }
 import dream_postgres/internal/driver/deadline.{type RequestDeadline}
 import dream_postgres/internal/driver/message.{
@@ -30,7 +30,7 @@ pub type CopyFault(text) {
 /// Why the start of a COPY failed.
 pub type CopyStartError(text) {
   /// The process refused the request before it ran.
-  StartRefused(refusal: Refusal(text))
+  StartRefused(refusal: RequestFailure(text))
   /// The statement cannot be written.
   StartUnencodable(error: EncodeError)
   /// The COPY ended before it started.

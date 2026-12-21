@@ -15,12 +15,9 @@ import dream_postgres/internal/driver/connection/process_message.{
 }
 import dream_postgres/internal/driver/connection/reply.{type ReplyTo, reply}
 import dream_postgres/internal/driver/connection/request_failure.{
-  type FixedStatementError, type PrepareError, type Refusal, type RequestFailure,
-  type RunError, type SettleError, type SimpleQueryError, FixedStatementFailed,
-  FixedStatementNotConnected, PrepareFailed, PrepareNotConnected,
-  PrepareUnencodable, RefusedNotConnected, RefusedWithFailure, RunFailed,
-  RunNotConnected, RunUnencodable, SettleFailed, SettleNotConnected,
-  SimpleQueryNotConnected, SimpleQueryRequestFailed, SimpleQueryUnencodable,
+  type RequestFailure, type SimpleQueryError, FixedStatementFailed,
+  PrepareFailed, PrepareUnencodable, RunFailed, RunUnencodable, SettleFailed,
+  SimpleQueryRequestFailed, SimpleQueryUnencodable,
 }
 import dream_postgres/internal/driver/connection/state.{
   type Running, type Ticket, RunningCachedRun, RunningCopy,
@@ -39,7 +36,7 @@ import gleam/result.{map}
 
 pub fn handle_ticket_refusal(
   ticket: Ticket(text),
-  refusal: Refusal(text),
+  refusal: RequestFailure(text),
 ) -> Nil {
   stop_timer(ticket.timer)
   refuse(ticket.request, refusal)
@@ -63,7 +60,7 @@ pub fn handle_running_refusal(
     RunningFixedStatementSimpleQuery(reply: reply_to, ..) ->
       reply(reply_to, Error(FixedStatementFailed(failure)))
     RunningNamedPrepare(request:, ..) ->
-      handle_statement_refusal(request, RefusedWithFailure(failure))
+      handle_statement_refusal(request, failure)
     RunningCachedRun(details:, ..) ->
       reply(details.reply, Error(RunFailed(failure)))
     RunningCopy(session:, ..) ->
@@ -105,17 +102,17 @@ pub fn statement_sql(statement: StatementRequest(text)) -> text {
 
 /// Refuses a request that the process does not run, with the request's
 /// own error.
-fn refuse(request: Request(text), refusal: Refusal(text)) -> Nil {
+fn refuse(request: Request(text), refusal: RequestFailure(text)) -> Nil {
   case request {
     StatementRequest(statement) -> handle_statement_refusal(statement, refusal)
     SettledStatusRequest(reply: reply_to) ->
-      reply(reply_to, Error(handle_refusal(refusal)))
+      reply(reply_to, Error(SettleFailed(refusal)))
     SimpleQueryRequest(reply: reply_to, ..) ->
-      reply(reply_to, Error(create_simple_query_refusal(refusal)))
+      reply(reply_to, Error(SimpleQueryRequestFailed(refusal)))
     FixedStatementRunRequest(reply: reply_to, ..) ->
-      reply(reply_to, Error(create_fixed_statement_refusal(refusal)))
+      reply(reply_to, Error(FixedStatementFailed(refusal)))
     FixedStatementSimpleQueryRequest(reply: reply_to, ..) ->
-      reply(reply_to, Error(create_fixed_statement_refusal(refusal)))
+      reply(reply_to, Error(FixedStatementFailed(refusal)))
     CopyRequest(reply: reply_to, ..) ->
       reply(reply_to, Error(StartRefused(refusal)))
   }
@@ -123,50 +120,11 @@ fn refuse(request: Request(text), refusal: Refusal(text)) -> Nil {
 
 fn handle_statement_refusal(
   statement: StatementRequest(text),
-  refusal: Refusal(text),
+  refusal: RequestFailure(text),
 ) -> Nil {
   case statement {
     PrepareStatement(reply: reply_to, ..) ->
-      reply(reply_to, Error(create_prepare_refusal(refusal)))
-    RunStatement(details) -> reply(details.reply, Error(run_refusal(refusal)))
-  }
-}
-
-fn handle_refusal(refusal: Refusal(text)) -> SettleError(text) {
-  case refusal {
-    RefusedWithFailure(failure) -> SettleFailed(failure)
-    RefusedNotConnected(error) -> SettleNotConnected(error)
-  }
-}
-
-fn create_simple_query_refusal(
-  refusal: Refusal(text),
-) -> SimpleQueryError(text) {
-  case refusal {
-    RefusedWithFailure(failure) -> SimpleQueryRequestFailed(failure)
-    RefusedNotConnected(error) -> SimpleQueryNotConnected(error)
-  }
-}
-
-fn create_fixed_statement_refusal(
-  refusal: Refusal(text),
-) -> FixedStatementError(text) {
-  case refusal {
-    RefusedWithFailure(failure) -> FixedStatementFailed(failure)
-    RefusedNotConnected(error) -> FixedStatementNotConnected(error)
-  }
-}
-
-fn create_prepare_refusal(refusal: Refusal(text)) -> PrepareError(text) {
-  case refusal {
-    RefusedWithFailure(failure) -> PrepareFailed(failure)
-    RefusedNotConnected(error) -> PrepareNotConnected(error)
-  }
-}
-
-fn run_refusal(refusal: Refusal(text)) -> RunError(text) {
-  case refusal {
-    RefusedWithFailure(failure) -> RunFailed(failure)
-    RefusedNotConnected(error) -> RunNotConnected(error)
+      reply(reply_to, Error(PrepareFailed(refusal)))
+    RunStatement(details) -> reply(details.reply, Error(RunFailed(refusal)))
   }
 }

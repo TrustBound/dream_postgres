@@ -12,7 +12,7 @@ import dream_postgres/internal/driver/connection/refusal.{
 }
 import dream_postgres/internal/driver/connection/request_deadline.{stop_current}
 import dream_postgres/internal/driver/connection/request_failure.{
-  type RequestFailure, ConnectionEnded, RefusedWithFailure,
+  type RequestFailure, ConnectionEnded,
 }
 import dream_postgres/internal/driver/connection/settings.{ConnectionConfig}
 import dream_postgres/internal/driver/connection/state.{
@@ -50,7 +50,7 @@ pub fn stop_link(
   running_error running_error: RequestFailure(text),
   end end: ConnectionEnd(text),
 ) -> State(text) {
-  let refusal = RefusedWithFailure(ConnectionEnded(end))
+  let refusal = ConnectionEnded(end)
   close(socket)
   map(state.running, handle_running_refusal(_, running_error))
   each(reverse(state.waiting), handle_ticket_refusal(_, refusal))

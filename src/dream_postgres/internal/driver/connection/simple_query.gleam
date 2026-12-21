@@ -37,8 +37,6 @@ import dream_postgres/internal/driver/fixed_statement.{
 ///   failed, after the ones in `completed` ran
 /// - `Error(SimpleQueryCopyRefused(completed))`: a statement is a COPY
 /// - `Error(SimpleQueryUnencodable(error))`: the simple query cannot be written
-/// - `Error(SimpleQueryNotConnected(error))`: a supervised process has not
-///   connected yet
 /// - `Error(SimpleQueryRequestFailed(failure))`: the request failed on its
 ///   connection
 pub fn run_simple_query(
@@ -78,8 +76,6 @@ pub fn run_simple_query(
 /// - `Error(FixedStatementRefused(report, status))`: the server refused it
 /// - `Error(FixedStatementAnswerUnexpected)`: the server answered with a
 ///   COPY, or with an error after a result
-/// - `Error(FixedStatementNotConnected(error))`: a supervised process has
-///   not connected yet
 /// - `Error(FixedStatementFailed(failure))`: the request failed on its
 ///   connection
 pub fn run_transaction_rollback(
@@ -105,8 +101,6 @@ pub fn run_transaction_rollback(
 /// - `Error(FixedStatementRefused(report, status))`: the server refused it
 /// - `Error(FixedStatementAnswerUnexpected)`: the server answered with a
 ///   COPY, or with an error after a result
-/// - `Error(FixedStatementNotConnected(error))`: a supervised process has
-///   not connected yet
 /// - `Error(FixedStatementFailed(failure))`: the request failed on its
 ///   connection
 pub fn validate_connection_health(

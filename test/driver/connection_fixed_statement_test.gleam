@@ -7,7 +7,8 @@ import dream_postgres/config.{
   set_pool_size,
 }
 import dream_postgres/error.{
-  ClosedByServer, ConnectionLost, UnexpectedCatalogAnswer, UnreadableCatalog,
+  BindComplete, ClosedByServer, ConnectionLost, UnexpectedCatalogAnswer,
+  UnexpectedIdleMessage, UnreadableCatalog,
 }
 import dream_postgres/pool.{start_pool, stop_pool}
 import dream_postgres/query.{one, query, run_sql}
@@ -20,7 +21,7 @@ import driver/proxy.{
   start_script, stop_proxy,
 }
 import driver/servers.{first_driver_server}
-import fixtures/catalog_peer.{rejected_lookup}
+import fixtures/catalog_peer.{interrupt_lookup, rejected_lookup}
 import fixtures/protocol_peer.{refusal}
 import fixtures/server_pools.{config}
 import gleam/erlang/process.{new_subject, receive}
@@ -85,6 +86,16 @@ pub fn tests() -> TestSuite {
       |> or_fail_with(
         "Expected a new member after a result followed by refusal",
       )
+    }),
+    it("retains the idle protocol failure before a catalog lookup", fn() {
+      // Act
+      let result = interrupt_lookup()
+      // Assert
+      result
+      |> should
+      |> be_ok
+      |> be_equal(UnexpectedIdleMessage(BindComplete))
+      |> or_fail_with("Expected the first failure before the catalog request")
     }),
     it("reports a socket close during a built-in type lookup", fn() {
       // Act

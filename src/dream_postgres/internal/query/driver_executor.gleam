@@ -51,14 +51,12 @@ import dream_postgres/internal/driver/connection/request_failure.{
   type ChunkError, type ConnectionStateError, type CopyError,
   type FixedStatementError, type PrepareError, type RequestFailure,
   type RunError, type SimpleQueryError, AppFailed, ChunkCopyNotRunning,
-  ChunkFailed, ChunkRefused, ConnectionEnded, CopyFailed, CopyNotConnected,
-  CopyRefused, CopyUnencodable, DeadlinePassed, FixedStatementAnswerUnexpected,
-  FixedStatementFailed, FixedStatementNotConnected, FixedStatementRefused,
-  NoAnswerInTime, PrepareFailed, PrepareNotConnected, PrepareRefused,
-  PrepareUnencodable, ProcessGone, RunCopyRefused, RunNotConnected, RunRefused,
+  ChunkFailed, ChunkRefused, ConnectionEnded, CopyFailed, CopyRefused,
+  CopyUnencodable, DeadlinePassed, FixedStatementAnswerUnexpected,
+  FixedStatementFailed, FixedStatementRefused, NoAnswerInTime, PrepareFailed,
+  PrepareRefused, PrepareUnencodable, ProcessGone, RunCopyRefused, RunRefused,
   RunStatementChanged, RunUnencodable, SimpleQueryCopyRefused, SimpleQueryFailed,
-  SimpleQueryNotConnected, SimpleQueryRefused, SimpleQueryRequestFailed,
-  SimpleQueryUnencodable,
+  SimpleQueryRefused, SimpleQueryRequestFailed, SimpleQueryUnencodable,
 } as connection_request_failure
 import dream_postgres/internal/driver/connection/statement.{
   type Statement, named, set_span_text,
@@ -117,12 +115,6 @@ import gleam/otp/actor.{InitExited, InitFailed, InitTimeout}
 import gleam/result.{map, map_error, try, unwrap}
 import gleam/string.{inspect, join}
 
-/// The server a connection talks to, for the connect failures of a
-/// connection that has not logged in yet.
-pub type Endpoint {
-  Endpoint(host: String, port: Int)
-}
-
 /// The executor that runs each call on the connection, and describes each
 /// type with the catalog. All the calls of the executor share one
 /// deadline, which starts here: each call gets the time that is left, and
@@ -131,7 +123,6 @@ pub type Endpoint {
 /// its SQL, so the span of the statement carries it.
 pub fn executor(
   catalog: Catalog,
-  endpoint: Endpoint,
   secrets: Secrets,
   deadline: RequestDeadline,
   connection: Connection(String),
@@ -139,12 +130,12 @@ pub fn executor(
   let query_end = get_from_deadline(deadline)
   Executor(
     prepare: fn(sql, name) {
-      prepare_statement(sql, name, query_end, secrets, connection, endpoint)
+      prepare_statement(sql, name, query_end, secrets, connection)
     },
     describe_current: fn(sql, name) {
-      load_statement_type(sql, name, query_end, secrets, connection, endpoint)
+      load_statement_type(sql, name, query_end, secrets, connection)
     },
-    describe_type: load_description(_, query_end, catalog, connection, endpoint),
+    describe_type: load_description(_, query_end, catalog, connection),
     run: fn(sql, name, parameters, result_formats) {
       run_statement(
         sql,
@@ -154,7 +145,6 @@ pub fn executor(
         query_end,
         secrets,
         connection,
-        endpoint,
       )
     },
   )
@@ -179,17 +169,13 @@ pub fn statement(
 }
 
 // A changed statement goes back to the runner, which checks it again.
-pub fn run_failure(
-  run_error: RunError(String),
-  endpoint: Endpoint,
-) -> RunFailure {
+pub fn run_failure(run_error: RunError(String)) -> RunFailure {
   case run_error {
     RunStatementChanged(description:) -> StatementChanged(description:)
     connection_request_failure.RunFailed(..)
-    | RunNotConnected(..)
     | RunUnencodable(..)
     | RunRefused(..)
-    | RunCopyRefused -> RunFailed(run_error_reason(run_error, endpoint))
+    | RunCopyRefused -> RunFailed(run_error_reason(run_error))
   }
 }
 
@@ -223,13 +209,10 @@ pub fn create_connection_end_reason(
 /// The client reason of a failed `prepare`.
 pub fn create_prepare_error_reason(
   prepare_error: PrepareError(text),
-  endpoint: Endpoint,
   read_text: fn(text) -> String,
 ) -> Reason {
   case prepare_error {
     PrepareFailed(failure:) -> create_request_failure_reason(failure, read_text)
-    PrepareNotConnected(error: connect_error) ->
-      create_not_connected_reason(connect_error, endpoint, read_text)
     PrepareUnencodable(error: encode_error) ->
       RequestNotWritable(request_fault(encode_error))
     PrepareRefused(report:, transaction_status: _) ->
@@ -238,15 +221,10 @@ pub fn create_prepare_error_reason(
 }
 
 /// The client reason of a failed `run`.
-pub fn run_error_reason(
-  run_error: RunError(String),
-  endpoint: Endpoint,
-) -> Reason {
+pub fn run_error_reason(run_error: RunError(String)) -> Reason {
   case run_error {
     connection_request_failure.RunFailed(failure:) ->
       create_request_failure_reason(failure, identity)
-    RunNotConnected(error: connect_error) ->
-      create_not_connected_reason(connect_error, endpoint, identity)
     RunUnencodable(error: encode_error) ->
       RequestNotWritable(request_fault(encode_error))
     RunRefused(report:, transaction_status: _) ->
@@ -259,13 +237,10 @@ pub fn run_error_reason(
 /// The client reason of a failed `run_simple_query`.
 pub fn create_simple_query_error_reason(
   simple_query_error: SimpleQueryError(String),
-  endpoint: Endpoint,
 ) -> Reason {
   case simple_query_error {
     SimpleQueryRequestFailed(failure:) ->
       create_request_failure_reason(failure, identity)
-    SimpleQueryNotConnected(error: connect_error) ->
-      create_not_connected_reason(connect_error, endpoint, identity)
     SimpleQueryUnencodable(error: encode_error) ->
       RequestNotWritable(request_fault(encode_error))
     SimpleQueryRefused(report:, transaction_status: _) ->
@@ -283,15 +258,10 @@ pub fn create_simple_query_error_reason(
 /// The client reason of a failed COPY. The function of the COPY fails
 /// with a client reason already, and a driver error gives the reason that
 /// says the same thing.
-pub fn copy_error_reason(
-  copy_error: CopyError(Reason, String),
-  endpoint: Endpoint,
-) -> Reason {
+pub fn copy_error_reason(copy_error: CopyError(Reason, String)) -> Reason {
   case copy_error {
     AppFailed(reason:) -> reason
     CopyFailed(failure:) -> create_request_failure_reason(failure, identity)
-    CopyNotConnected(error: connect_error) ->
-      create_not_connected_reason(connect_error, endpoint, identity)
     CopyUnencodable(error: encode_error) ->
       RequestNotWritable(request_fault(encode_error))
     CopyRefused(report:, transaction_status: _) ->
@@ -325,13 +295,10 @@ pub fn create_connection_state_error_reason(
 /// The client reason of a failed catalog query.
 pub fn create_fixed_statement_error_reason(
   fixed_statement_error: FixedStatementError(String),
-  endpoint: Endpoint,
 ) -> Reason {
   case fixed_statement_error {
     FixedStatementFailed(failure:) ->
       create_request_failure_reason(failure, identity)
-    FixedStatementNotConnected(error: connect_error) ->
-      create_not_connected_reason(connect_error, endpoint, identity)
     FixedStatementRefused(report:, transaction_status: _) ->
       Server(report_to_server_error(report))
     FixedStatementAnswerUnexpected -> UnreadableCatalog(UnexpectedCatalogAnswer)
@@ -340,14 +307,11 @@ pub fn create_fixed_statement_error_reason(
 
 /// The client reason of a catalog error. A catalog query that failed on
 /// the connection gives the reason of its run error.
-pub fn create_catalog_error_reason(
-  catalog_error: CatalogError,
-  endpoint: Endpoint,
-) -> Reason {
+pub fn create_catalog_error_reason(catalog_error: CatalogError) -> Reason {
   case catalog_error {
     catalog.UnknownType(type_id:) -> UnknownType(type_id:)
     catalog.LoadFailed(error: fixed_statement_error) ->
-      create_fixed_statement_error_reason(fixed_statement_error, endpoint)
+      create_fixed_statement_error_reason(fixed_statement_error)
     catalog.UnreadableCatalog(error: row_error) ->
       UnreadableCatalog(catalog_fault(row_error))
     catalog.CatalogProcessDown -> CatalogProcessDown
@@ -504,19 +468,6 @@ fn create_server_error(
 ) -> ServerError {
   get_report_with_string_texts(report, read_text)
   |> report_to_server_error
-}
-
-fn create_not_connected_reason(
-  connect_error: ConnectError(text),
-  endpoint: Endpoint,
-  read_text: fn(text) -> String,
-) -> Reason {
-  error.ConnectFailed(get_connect_failure_of(
-    connect_error,
-    endpoint.host,
-    endpoint.port,
-    read_text,
-  ))
 }
 
 fn loss_reason(loss: LossReason) -> LostReason {
@@ -808,22 +759,22 @@ fn server_final_fault(server_final_error: ServerFinalError) -> ScramFault {
   }
 }
 
-fn prepare_statement(sql, name, query_end, secrets, connection, endpoint) {
+fn prepare_statement(sql, name, query_end, secrets, connection) {
   use call_deadline <- try(get_next_call_deadline(query_end))
   prepare(statement(sql, name, secrets), call_deadline, connection)
-  |> map_error(create_prepare_error_reason(_, endpoint, identity))
+  |> map_error(create_prepare_error_reason(_, identity))
 }
 
-fn load_statement_type(sql, name, query_end, secrets, connection, endpoint) {
+fn load_statement_type(sql, name, query_end, secrets, connection) {
   use call_deadline <- try(get_next_call_deadline(query_end))
   load_current_type(statement(sql, name, secrets), call_deadline, connection)
-  |> map_error(create_prepare_error_reason(_, endpoint, identity))
+  |> map_error(create_prepare_error_reason(_, identity))
 }
 
-fn load_description(type_id, query_end, catalog, connection, endpoint) {
+fn load_description(type_id, query_end, catalog, connection) {
   use call_deadline <- try(get_next_call_deadline(query_end))
   catalog.describe(catalog, type_id, call_deadline, connection)
-  |> map_error(create_catalog_error_reason(_, endpoint))
+  |> map_error(create_catalog_error_reason)
 }
 
 fn get_statement_result(outcome: Outcome(String)) {
@@ -838,7 +789,6 @@ fn run_statement(
   query_end,
   secrets,
   connection,
-  endpoint,
 ) {
   use call_deadline <- try(
     get_next_call_deadline(query_end) |> map_error(RunFailed),
@@ -851,7 +801,7 @@ fn run_statement(
     connection,
   )
   |> map(get_statement_result)
-  |> map_error(run_failure(_, endpoint))
+  |> map_error(run_failure)
 }
 
 fn has_posix_name(code, name) -> Bool {

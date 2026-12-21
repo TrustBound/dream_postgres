@@ -206,7 +206,7 @@ monitored_by_count(Pid) ->
 %% localhost, and passes bytes both ways until either side closes. Gives
 %% {ok, nil} once it listens, or {error, Reason}.
 start_forwarder(Port, ServerPort) ->
-    case gen_tcp:listen(Port, [binary, {active, false}, {reuseaddr, true}]) of
+    case gen_tcp:listen(Port, [binary, {ip, {127, 0, 0, 1}}, {active, false}, {reuseaddr, true}]) of
         {ok, Listen} ->
             Forwarder = spawn(?MODULE, forward_one, [ServerPort]),
             hand_listen(gen_tcp:controlling_process(Listen, Forwarder), Listen,

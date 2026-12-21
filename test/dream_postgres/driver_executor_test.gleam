@@ -19,20 +19,20 @@ import dream_postgres/error.{
   ChannelBindingOfferedWithoutTls, ChannelBindingRequiresTls, CircularDomain,
   CloseComplete, ClosedByServer, ColumnCountMismatch, ColumnTypeMismatch,
   CommandComplete, ConnectClosed, ConnectFailed, ConnectReset, ConnectTimedOut,
-  ConnectionBroke, ConnectionRefused, CopyBothResponse, CopyData, CopyDone,
-  CopyInResponse, CopyNotRunning, CopyNotStarted, CopyOutResponse,
-  CopyQueryHasParameters, CopyStatementRefused, CopyingIn, DataRow,
-  EmptyQueryResponse, EmptyUser, ErrorResponse, ErrorSeverity,
-  FunctionCallResponse, HostNotFound, InvalidConfig, InvalidHealthCheckInterval,
-  InvalidHost, InvalidIterationCount, InvalidMessageBody, InvalidMessageLength,
-  InvalidPoolSize, InvalidPort, InvalidReportNumber, InvalidSalt,
-  InvalidSecretKeyLength, InvalidServerFinalMessage, InvalidServerFirstMessage,
-  InvalidUtf8, MandatoryExtension, MissingPart, MissingReportField,
-  NegotiateProtocolVersion, NoConnection, NoData, NotificationResponse, OsError,
-  OsRefused, ParameterDescription, ParameterStatus, ParameterTypeMismatch,
-  ParseComplete, PasswordRequired, PasswordTooLong, PoolHasNoDatabase,
-  PoolInitFailed, PoolProcessExited, PoolStartFailed, PoolStartTimedOut,
-  PoolStopped, PortalSuspended, PostgresError, QueryTimeout, ReadingCopyOut,
+  ConnectionBroke, CopyBothResponse, CopyData, CopyDone, CopyInResponse,
+  CopyNotRunning, CopyNotStarted, CopyOutResponse, CopyQueryHasParameters,
+  CopyStatementRefused, CopyingIn, DataRow, EmptyQueryResponse, EmptyUser,
+  ErrorResponse, ErrorSeverity, FunctionCallResponse, HostNotFound,
+  InvalidConfig, InvalidHealthCheckInterval, InvalidHost, InvalidIterationCount,
+  InvalidMessageBody, InvalidMessageLength, InvalidPoolSize, InvalidPort,
+  InvalidReportNumber, InvalidSalt, InvalidSecretKeyLength,
+  InvalidServerFinalMessage, InvalidServerFirstMessage, InvalidUtf8,
+  MandatoryExtension, MissingPart, MissingReportField, NegotiateProtocolVersion,
+  NoConnection, NoData, NotificationResponse, OsError, OsRefused,
+  ParameterDescription, ParameterStatus, ParameterTypeMismatch, ParseComplete,
+  PasswordRequired, PasswordTooLong, PoolHasNoDatabase, PoolInitFailed,
+  PoolProcessExited, PoolStartFailed, PoolStartTimedOut, PoolStopped,
+  PortalSuspended, PostgresError, QueryTimeout, ReadingCopyOut,
   ReadingExecuteRows, ReadingSqlRows, ReadyForQuery, RequestNotWritable, Reset,
   RowDescription, ScramFailed, Server, ServerHasNoTls, ServerNonceMismatch,
   ServerNonceTooLong, ServerReportedError, ServerSignatureMismatch,
@@ -54,10 +54,8 @@ import dream_postgres/internal/driver/connection/event.{
 import dream_postgres/internal/driver/connection/outcome as connection_outcome
 import dream_postgres/internal/driver/connection/request_failure.{
   AppFailed, ChunkCopyNotRunning, ChunkFailed, ConnectionEnded, CopyFailed,
-  CopyNotConnected, CopyUnencodable, DeadlinePassed, FixedStatementFailed,
-  FixedStatementNotConnected, NoAnswerInTime, PrepareNotConnected, ProcessGone,
-  RunNotConnected, RunStatementChanged, RunUnencodable, SimpleQueryNotConnected,
-  SimpleQueryRequestFailed,
+  CopyUnencodable, DeadlinePassed, FixedStatementFailed, NoAnswerInTime,
+  ProcessGone, RunStatementChanged, RunUnencodable, SimpleQueryRequestFailed,
 } as connection_request_failure
 
 import dream_postgres/internal/driver/deadline.{Unbounded}
@@ -71,8 +69,7 @@ import dream_postgres/internal/driver/pool/pool_failure.{
   NoDatabase, PoolProcessStartFailed,
 }
 import dream_postgres/internal/driver/transport.{
-  ConnectRefused, ConnectUnlisted, ConnectionReset, OtherTlsFailure, SendFailed,
-  SocketClosed,
+  ConnectUnlisted, ConnectionReset, OtherTlsFailure, SendFailed, SocketClosed,
 }
 import dream_postgres/internal/query/query_end.{
   EndsAt, NoEnd, get_next_call_deadline, monotonic_milliseconds,
@@ -113,6 +110,10 @@ import fixtures/protocol_peer.{
   untrusted_connection, write_failure,
 }
 import fixtures/query_peer.{catalog_rows}
+import fixtures/refused_endpoint.{
+  CopyRows, ExecuteQuery, FetchRow, InspectTypes, PrepareQuery, SimpleStatement,
+  read_refused_endpoint,
+}
 import fixtures/reported_errors.{duplicate_error, shutdown_error}
 import fixtures/server_pools.{choose_version, config, start, stop}
 import fixtures/server_versions.{group_name}
@@ -136,7 +137,6 @@ import matchers/map_connection_state_error.{map_connection_state_error}
 import matchers/map_copy_error.{map_copy_error}
 import matchers/map_login_config_fault.{map_login_config_fault}
 import matchers/map_pool_start_error.{map_pool_start_error}
-import matchers/map_prepare_error.{map_prepare_error}
 import matchers/map_request_failure.{map_request_failure}
 import matchers/map_run_error.{map_run_error}
 import matchers/map_run_failure.{map_run_failure}
@@ -927,21 +927,15 @@ pub fn mapping_tests() -> TestSuite {
         |> be_equal(error.ConnectionProcessDown)
         |> or_fail_with("Expected ConnectionProcessDown")
       }),
-      unit.it("a connection that has not logged in yet is ConnectFailed", fn() {
+      unit.it("reports a refused endpoint before PrepareQuery", fn() {
         // Act
-        let actual_value =
-          PrepareNotConnected(TransportRefused(ConnectRefused))
-          |> should
-          |> map_prepare_error()
-
+        let actual = read_refused_endpoint(PrepareQuery)
         // Assert
-        actual_value
-        |> be_equal(
-          ConnectFailed(ConnectionRefused(host: "db.example", port: 5432)),
-        )
-        |> or_fail_with(
-          "Expected ConnectFailed(ConnectionRefused) for db.example on port 5432",
-        )
+        actual
+        |> should
+        |> be_ok
+        |> be_equal_parts
+        |> or_fail_with("Expected the original host, port and refusal")
       }),
       unit.it("an unwritable statement is RequestNotWritable", fn() {
         // Act
@@ -988,21 +982,15 @@ pub fn mapping_tests() -> TestSuite {
         |> be_equal(QueryTimeout(stopped_on_server: True))
         |> or_fail_with("Expected QueryTimeout")
       }),
-      unit.it("a connection that has not logged in yet is ConnectFailed", fn() {
+      unit.it("reports a refused endpoint before ExecuteQuery", fn() {
         // Act
-        let actual_value =
-          RunNotConnected(TransportRefused(ConnectRefused))
-          |> should
-          |> map_run_error()
-
+        let actual = read_refused_endpoint(ExecuteQuery)
         // Assert
-        actual_value
-        |> be_equal(
-          ConnectFailed(ConnectionRefused(host: "db.example", port: 5432)),
-        )
-        |> or_fail_with(
-          "Expected ConnectFailed(ConnectionRefused) for db.example on port 5432",
-        )
+        actual
+        |> should
+        |> be_ok
+        |> be_equal_parts
+        |> or_fail_with("Expected the original host, port and refusal")
       }),
       unit.it("a COPY statement is CopyStatementRefused", fn() {
         // Act
@@ -1044,21 +1032,15 @@ pub fn mapping_tests() -> TestSuite {
         |> be_equal(runner.RunFailed(error.ConnectionProcessDown))
         |> or_fail_with("Expected RunFailed(ConnectionProcessDown)")
       }),
-      unit.it("a connection that has not logged in yet is RunFailed", fn() {
+      unit.it("reports a refused endpoint before FetchRow", fn() {
         // Act
-        let actual_value =
-          RunNotConnected(TransportRefused(ConnectRefused))
-          |> should
-          |> map_run_failure()
-
+        let actual = read_refused_endpoint(FetchRow)
         // Assert
-        actual_value
-        |> be_equal(
-          runner.RunFailed(
-            ConnectFailed(ConnectionRefused(host: "db.example", port: 5432)),
-          ),
-        )
-        |> or_fail_with("Expected RunFailed(ConnectFailed(ConnectionRefused))")
+        actual
+        |> should
+        |> be_ok
+        |> be_equal_parts
+        |> or_fail_with("Expected the original host, port and refusal")
       }),
       unit.it("an unwritable statement is RunFailed", fn() {
         // Act
@@ -1116,21 +1098,15 @@ pub fn mapping_tests() -> TestSuite {
         |> be_equal(error.ConnectionProcessDown)
         |> or_fail_with("Expected ConnectionProcessDown")
       }),
-      unit.it("a connection that has not logged in yet is ConnectFailed", fn() {
+      unit.it("reports a refused endpoint before SimpleStatement", fn() {
         // Act
-        let actual_value =
-          SimpleQueryNotConnected(TransportRefused(ConnectRefused))
-          |> should
-          |> map_simple_query_error()
-
+        let actual = read_refused_endpoint(SimpleStatement)
         // Assert
-        actual_value
-        |> be_equal(
-          ConnectFailed(ConnectionRefused(host: "db.example", port: 5432)),
-        )
-        |> or_fail_with(
-          "Expected ConnectFailed(ConnectionRefused) for db.example on port 5432",
-        )
+        actual
+        |> should
+        |> be_ok
+        |> be_equal_parts
+        |> or_fail_with("Expected the original host, port and refusal")
       }),
       unit.it("an unwritable simple query is RequestNotWritable", fn() {
         // Act
@@ -1182,21 +1158,15 @@ pub fn mapping_tests() -> TestSuite {
       }),
     ]),
     unit.group("copy errors", [
-      unit.it("a connection that has not logged in yet is ConnectFailed", fn() {
+      unit.it("reports a refused endpoint before CopyRows", fn() {
         // Act
-        let actual_value =
-          CopyNotConnected(TransportRefused(ConnectRefused))
-          |> should
-          |> map_copy_error()
-
+        let actual = read_refused_endpoint(CopyRows)
         // Assert
-        actual_value
-        |> be_equal(
-          ConnectFailed(ConnectionRefused(host: "db.example", port: 5432)),
-        )
-        |> or_fail_with(
-          "Expected ConnectFailed(ConnectionRefused) for db.example on port 5432",
-        )
+        actual
+        |> should
+        |> be_ok
+        |> be_equal_parts
+        |> or_fail_with("Expected the original host, port and refusal")
       }),
       unit.it("an unwritable COPY is RequestNotWritable", fn() {
         // Act
@@ -2303,27 +2273,16 @@ pub fn mapping_tests() -> TestSuite {
           |> or_fail_with("Expected QueryTimeout(stopped_on_server: False)")
         },
       ),
-      unit.it(
-        "LoadFailed(FixedStatementNotConnected(TransportRefused(ConnectRefused))) maps",
-        fn() {
-          // Act
-          let actual_value =
-            LoadFailed(
-              FixedStatementNotConnected(TransportRefused(ConnectRefused)),
-            )
-            |> should
-            |> map_catalog_error()
-
-          // Assert
-          actual_value
-          |> be_equal(
-            ConnectFailed(ConnectionRefused(host: "db.example", port: 5432)),
-          )
-          |> or_fail_with(
-            "Expected ConnectFailed(ConnectionRefused) for db.example on port 5432",
-          )
-        },
-      ),
+      unit.it("reports a refused endpoint before InspectTypes", fn() {
+        // Act
+        let actual = read_refused_endpoint(InspectTypes)
+        // Assert
+        actual
+        |> should
+        |> be_ok
+        |> be_equal_parts
+        |> or_fail_with("Expected the original host, port and refusal")
+      }),
       unit.it("LoadFailed(FixedStatementRefused(report, Idle)) maps", fn() {
         // Act
         let actual_value =

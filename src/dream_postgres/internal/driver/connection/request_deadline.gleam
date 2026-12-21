@@ -5,9 +5,7 @@ import dream_postgres/internal/driver/connection/deadline_timer.{stop_timer}
 import dream_postgres/internal/driver/connection/refusal.{
   handle_running_refusal, handle_ticket_refusal,
 }
-import dream_postgres/internal/driver/connection/request_failure.{
-  DeadlinePassed, RefusedWithFailure,
-}
+import dream_postgres/internal/driver/connection/request_failure.{DeadlinePassed}
 import dream_postgres/internal/driver/connection/state.{
   type Current, type Running, type State, type Ticket, Current, State,
 }
@@ -39,10 +37,7 @@ pub fn handle_deadline(
 
 pub fn stop_waiting(state: State(text), id: Int) -> State(text) {
   let #(ended, waiting) = partition(state.waiting, has_id(_, id))
-  each(ended, handle_ticket_refusal(
-    _,
-    RefusedWithFailure(DeadlinePassed(cancelled: False)),
-  ))
+  each(ended, handle_ticket_refusal(_, DeadlinePassed(cancelled: False)))
   State(..state, waiting:)
 }
 

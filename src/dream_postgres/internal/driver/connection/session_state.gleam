@@ -6,7 +6,7 @@ import dream_postgres/internal/driver/connection/event.{
 import dream_postgres/internal/driver/connection/notices.{run_notice_delivery}
 import dream_postgres/internal/driver/connection/process_message.{type Message}
 import dream_postgres/internal/driver/connection/request_failure.{
-  ConnectionEnded, RefusedWithFailure,
+  ConnectionEnded,
 }
 import dream_postgres/internal/driver/connection/settings.{
   type ConnectionConfig, CacheStatements, UnnamedStatements,
@@ -30,11 +30,7 @@ pub fn new_state(
   State(
     config:,
     subject:,
-    link: Lost(
-      RefusedWithFailure(
-        ConnectionEnded(ConnectionLost(SocketFailed(SocketClosed))),
-      ),
-    ),
+    link: Lost(ConnectionEnded(ConnectionLost(SocketFailed(SocketClosed)))),
     parameters: dict.new(),
     tracker: new_tracker(),
     running: None,
