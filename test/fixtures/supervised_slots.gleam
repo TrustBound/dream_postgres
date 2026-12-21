@@ -10,7 +10,6 @@ import dream_postgres/pool.{
   run_with_connection, stop_pool,
 }
 import dream_postgres/query.{query, run_sql}
-import dream_postgres/recorder.{stop}
 import driver/fake_server.{free_port}
 import driver/server_supervisor.{first_child_restart_type, restart_first_child}
 import driver/servers.{first_driver_server}
@@ -40,12 +39,11 @@ pub fn read_playback() {
   let events = new_subject()
   let client =
     config(free_port()) |> record(recorder) |> set_pool_events(events)
-  let result =
-    supervised(client, fn(supervisor, pool) {
-      inspect_playback(events, supervisor, pool)
-    })
-  stop(recorder)
-  result
+  supervised(client, fn(supervisor, pool) {
+    let result = inspect_playback(events, supervisor, pool)
+    stop_pool(pool)
+    result
+  })
 }
 
 /// Kill the pool while its callback is running. The result must survive

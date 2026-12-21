@@ -6,7 +6,7 @@ import dream_postgres/codec.{int, text}
 import dream_postgres/config.{
   Connected, Free, Held, Returned, Waiting, password, set_checkout_timeout,
   set_pool_events, set_pool_size, set_reconnect_delays,
-} as db_config
+} as pool_config
 import dream_postgres/error.{ConnectFailed, ConnectionRefused, get_sql_state}
 import dream_postgres/pool.{run_with_connection, start_pool, stop_pool}
 import dream_postgres/query.{one, query, run_sql}
@@ -271,7 +271,7 @@ fn lose_server(proxy, port, events, pool) {
 
 fn read_reconnect(events, left) {
   case receive(events, 2000) {
-    Ok(db_config.ConnectFailed(0, failure)) -> Ok(get_cause(failure).reason)
+    Ok(pool_config.ConnectFailed(0, failure)) -> Ok(get_cause(failure).reason)
     Ok(_) if left > 0 -> read_reconnect(events, left - 1)
     other -> Error("No failed reconnect: " <> inspect(other))
   }

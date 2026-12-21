@@ -24,7 +24,7 @@ import dream_postgres/internal/driver/message.{
   type TransactionStatus, Idle, InTransaction,
 }
 import dream_postgres/internal/driver/pool.{create_from_name, start, stop}
-import dream_postgres/internal/driver/pool/holds as pool_holds
+import dream_postgres/internal/driver/pool/holds.{hold} as pool_holds
 import dream_postgres/internal/driver/pool/pool_event.{
   type PoolEvent, HoldRefused, HoldWaiting, MemberConnected, MemberDisconnected,
   MemberFree, MemberHeld, MemberReplacing, MemberReturned, PoolStopping,
@@ -320,7 +320,7 @@ fn server_tests(server: Server) -> ContextNode(PoolSession) {
             use types <- try(
               pool_holds.catalog(session.pool) |> map_error(inspect),
             )
-            pool_holds.hold(session.pool, 5000, catalog.describe(
+            hold(session.pool, 5000, catalog.describe(
               types,
               23,
               Within(5000),
@@ -773,7 +773,7 @@ fn start_tests() -> TestSuite {
         let handle = create_from_name(new_name("pool_test_unused"))
 
         // Act
-        let answer = pool_holds.hold(handle, 5000, backend_pid)
+        let answer = hold(handle, 5000, backend_pid)
 
         // Assert
         answer
@@ -981,7 +981,7 @@ fn restarted_tests() -> TestSuite {
             use types <- try(
               pool_holds.catalog(restarted.named.handle) |> map_error(inspect),
             )
-            pool_holds.hold(restarted.named.handle, 5000, catalog.describe(
+            hold(restarted.named.handle, 5000, catalog.describe(
               types,
               23,
               Within(5000),
@@ -1074,7 +1074,7 @@ fn drain_running_hold(session: PoolSession) -> Result(Drain, String) {
   use _waited <- try(wait_for_lock_waiter(session.lock_key, session.control))
   let stopper = start_caller(fn() { stop(session.pool, 5000) })
   use Nil <- try(wait_for_pool_event(session.pool_events, PoolStopping))
-  let refused = pool_holds.hold(session.pool, 5000, backend_pid)
+  let refused = hold(session.pool, 5000, backend_pid)
   use _unlocked <- try(release_pool_lock(session))
   let finished = caller_answer(running)
   Ok(Drain(refused:, finished:, stopped: caller_answer(stopper)))
@@ -1139,7 +1139,7 @@ fn replace_lost_connection(
   let start_events = pool_events_until_free(proxied.pool_events, 0)
   use _first_connected <- try(connection_events_until_connected(proxied.events))
   use lost <- try(
-    pool_holds.hold(proxied.pool, 5000, fn(connection) {
+    hold(proxied.pool, 5000, fn(connection) {
       use backend <- try(backend_pid(connection))
       close_client(proxied.proxy)
       connection_events_until_disconnected(proxied.events)
@@ -1243,12 +1243,12 @@ fn walk_holds_and_stop(session: PoolSession) -> Result(HoldsAndStop, String) {
   use Nil <- try(wait_for_pool_event(session.pool_events, MemberFree(0)))
   use holder <- try(start_idle_holder(session.pool))
   use held <- try(next_pool_event(session.pool_events))
-  let timed_out = pool_holds.hold(session.pool, 50, backend_pid)
+  let timed_out = hold(session.pool, 50, backend_pid)
   use waiting <- try(next_pool_event(session.pool_events))
   use refused <- try(next_pool_event(session.pool_events))
   let stopper = start_caller(fn() { stop(session.pool, 5000) })
   use stopping <- try(next_pool_event(session.pool_events))
-  let after_stop = pool_holds.hold(session.pool, 5000, backend_pid)
+  let after_stop = hold(session.pool, 5000, backend_pid)
   use late_refused <- try(next_pool_event(session.pool_events))
   use Nil <- try(release_holder(holder))
   use returned <- try(next_pool_event(session.pool_events))
