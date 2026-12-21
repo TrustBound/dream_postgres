@@ -14,7 +14,7 @@ import dream_test/unit.{describe, group, it}
 import fixtures/copy_peer.{
   read_export_sql, read_insert_sql, read_stream, write_empty_row, write_rows,
 }
-import fixtures/copy_streams.{one_byte_chunks, stream, tuples}
+import fixtures/copy_streams.{header, one_byte_chunks, stream, tuples}
 
 pub fn tests() -> TestSuite {
   describe("the binary COPY format", [
@@ -95,7 +95,7 @@ pub fn tests() -> TestSuite {
         |> should
         |> be_ok()
         |> be_equal(<<
-          { copy_streams.header(flags: 0, extension: <<>>) }:bits,
+          { header(flags: 0, extension: <<>>) }:bits,
           0:16,
           -1:16,
         >>)
@@ -127,7 +127,7 @@ pub fn tests() -> TestSuite {
         let actual_value =
           read_stream(
             [
-              copy_streams.header(flags: 0, extension: <<1, 2, 3>>),
+              header(flags: 0, extension: <<1, 2, 3>>),
               <<1:size(16), 1:size(32), 9, -1:size(16)>>,
             ],
             False,
@@ -145,7 +145,7 @@ pub fn tests() -> TestSuite {
         let actual_value =
           read_stream(
             [
-              copy_streams.header(flags: 0x20000, extension: <<>>),
+              header(flags: 0x20000, extension: <<>>),
               <<-1:size(16)>>,
             ],
             True,
@@ -161,10 +161,7 @@ pub fn tests() -> TestSuite {
       it("refuses the flag of OID columns", fn() {
         // Act
         let actual_value =
-          read_stream(
-            [copy_streams.header(flags: 0x10000, extension: <<>>)],
-            True,
-          )
+          read_stream([header(flags: 0x10000, extension: <<>>)], True)
           |> should
           |> be_ok()
 
@@ -178,7 +175,7 @@ pub fn tests() -> TestSuite {
       it("refuses a critical flag of bits 0 to 15", fn() {
         // Act
         let actual_value =
-          read_stream([copy_streams.header(flags: 1, extension: <<>>)], True)
+          read_stream([header(flags: 1, extension: <<>>)], True)
           |> should
           |> be_ok()
 
@@ -201,7 +198,7 @@ pub fn tests() -> TestSuite {
         // Act
         let actual_value =
           read_stream(
-            [copy_streams.header(flags: 0, extension: <<>>), <<-2:size(16)>>],
+            [header(flags: 0, extension: <<>>), <<-2:size(16)>>],
             True,
           )
           |> should
@@ -219,7 +216,7 @@ pub fn tests() -> TestSuite {
         let actual_value =
           read_stream(
             [
-              copy_streams.header(flags: 0, extension: <<>>),
+              header(flags: 0, extension: <<>>),
               <<1:size(16), -2:size(32)>>,
             ],
             True,
@@ -237,10 +234,7 @@ pub fn tests() -> TestSuite {
       it("refuses a stream with no trailer", fn() {
         // Act
         let actual_value =
-          read_stream(
-            [copy_streams.header(flags: 0, extension: <<>>), <<1:size(16)>>],
-            True,
-          )
+          read_stream([header(flags: 0, extension: <<>>), <<1:size(16)>>], True)
           |> should
           |> be_ok()
 

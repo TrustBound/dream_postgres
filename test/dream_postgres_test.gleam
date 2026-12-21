@@ -110,7 +110,7 @@ pub fn main() {
     table_test.tests(),
     reader_snippets_test.tests(),
     recording_test.tests(),
-    secrets_test.unit_tests(),
+    secrets_test.recording_tests(),
     secrets_test.tests(),
     match_test.tests(),
     normalize_test.tests(),

@@ -18,7 +18,7 @@ import fixtures/no_database.{connection}
 import fixtures/query_peer.{describe_statement, run_script}
 import gleam/bit_array.{byte_size, concat, to_string}
 import gleam/list.{length, map, repeat, reverse}
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result.{map_error, replace_error, try}
 import gleam/string.{inspect}
 
@@ -101,7 +101,7 @@ fn refuse_with_sql(request: Request, _next) {
   Error(InterceptorFailed(request.sql))
 }
 
-fn fields(person: #(Int, option.Option(String))) {
+fn fields(person: #(Int, Option(String))) {
   [field(int, person.0), field(nullable(text), person.1)]
 }
 
