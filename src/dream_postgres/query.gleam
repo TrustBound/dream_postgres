@@ -23,9 +23,9 @@
 //// }
 ////
 //// pub fn create(
-////   connection: Connection,
 ////   user_id: Int,
 ////   title: String,
+////   connection: Connection,
 //// ) -> Result(Post, Error(PostgresError)) {
 ////   "INSERT INTO posts (user_id, title) VALUES ($1, $2)
 //// RETURNING id, user_id, title"
@@ -129,12 +129,53 @@ pub fn query_to_hidden(query: Query) -> definition.Query {
 }
 
 /// A query of the SQL, with no parameters yet.
+///
+/// ### List every user <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/list_users.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection}
+/// import dream_postgres/query.{all, query}
+/// import snippets/user_row.{type User, user_row}
+///
+/// /// Gives every user, in the order of their ids.
+/// pub fn list_users(
+///   connection: Connection,
+/// ) -> Result(List(User), Error(PostgresError)) {
+///   "SELECT id, email, name FROM users ORDER BY id"
+///   |> query
+///   |> all(user_row(), connection)
+/// }
+/// ```
 pub fn query(sql: String) -> Query {
   definition.query(sql)
   |> Query
 }
 
 /// Adds the next parameter: the first call gives `$1`, the next `$2`.
+///
+/// ### Give an array parameter <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/existing_post_ids.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/codec.{array, int}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection}
+/// import dream_postgres/query.{all, parameter, query}
+/// import dream_postgres/row.{single}
+///
+/// /// The ids of the list that a post has.
+/// pub fn existing_post_ids(
+///   ids: List(Int),
+///   connection: Connection,
+/// ) -> Result(List(Int), Error(PostgresError)) {
+///   "SELECT id FROM posts WHERE id = any($1) ORDER BY id"
+///   |> query
+///   |> parameter(array(int), ids)
+///   |> all(single(int), connection)
+/// }
+/// ```
 pub fn parameter(query: Query, codec: Codec(a), value: a) -> Query {
   query.hidden
   |> definition.parameter(codec_to_hidden(codec), value)
@@ -155,20 +196,20 @@ pub fn parameter(query: Query, codec: Codec(a), value: a) -> Query {
 /// import dream_postgres/codec.{bool, text}
 /// import dream_postgres/error.{type PostgresError}
 /// import dream_postgres/pool.{type Connection}
-/// import dream_postgres/query.{named, one, parameter, query, secret_parameter}
+/// import dream_postgres/query.{add_secret_parameter, named, one, parameter, query}
 /// import dream_postgres/row.{single}
 ///
 /// /// Checks a password against its stored SHA-256 hash in hex. The password
 /// /// is a secret parameter, so a recording of this query never holds it.
 /// pub fn password_matches(
-///   connection: Connection,
 ///   password: String,
 ///   stored_hash: String,
+///   connection: Connection,
 /// ) -> Result(Bool, Error(PostgresError)) {
 ///   "SELECT encode(sha256(convert_to($1, 'UTF8')), 'hex') = $2"
 ///   |> query
 ///   |> named("password.matches")
-///   |> secret_parameter(text, password)
+///   |> add_secret_parameter(text, password)
 ///   |> parameter(text, stored_hash)
 ///   |> one(single(bool), connection)
 /// }
@@ -180,6 +221,28 @@ pub fn add_secret_parameter(query: Query, codec: Codec(a), value: a) -> Query {
 }
 
 /// Gives the query a name, which errors and logs show with the SQL.
+///
+/// ### A named query <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/named_query.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/codec.{int, text}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection}
+/// import dream_postgres/query.{named, one, parameter, query}
+/// import dream_postgres/row.{single}
+///
+/// /// The span of this query is named `user.find_by_email`.
+/// pub fn find_user_id(
+///   email: String,
+///   connection: Connection,
+/// ) -> Result(Int, Error(PostgresError)) {
+///   query("SELECT id FROM users WHERE email = $1")
+///   |> named("user.find_by_email")
+///   |> parameter(text, email)
+///   |> one(single(int), connection)
+/// }
+/// ```
 pub fn named(query: Query, name: String) -> Query {
   query.hidden
   |> definition.named(name)
@@ -187,6 +250,25 @@ pub fn named(query: Query, name: String) -> Query {
 }
 
 /// Runs a query and reads every row.
+///
+/// ### List every user <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/list_users.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection}
+/// import dream_postgres/query.{all, query}
+/// import snippets/user_row.{type User, user_row}
+///
+/// /// Gives every user, in the order of their ids.
+/// pub fn list_users(
+///   connection: Connection,
+/// ) -> Result(List(User), Error(PostgresError)) {
+///   "SELECT id, email, name FROM users ORDER BY id"
+///   |> query
+///   |> all(user_row(), connection)
+/// }
+/// ```
 pub fn all(
   query: Query,
   reader: Row(a),
@@ -199,6 +281,26 @@ pub fn all(
 /// Runs a query that gives exactly one row, and reads it. No row is
 /// `NotFound` with the reason `NoRows` in its cause, and more than one row
 /// is `Failed`.
+///
+/// ### A query with no name <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/unnamed_query.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/codec.{int}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection}
+/// import dream_postgres/query.{one, query}
+/// import dream_postgres/row.{single}
+///
+/// /// This query has no name, so its span is named after the operation and
+/// /// the database, for example `SELECT app`.
+/// pub fn count_users(
+///   connection: Connection,
+/// ) -> Result(Int, Error(PostgresError)) {
+///   query("SELECT count(*) FROM users")
+///   |> one(single(int), connection)
+/// }
+/// ```
 pub fn one(
   query: Query,
   reader: Row(a),
@@ -210,6 +312,30 @@ pub fn one(
 
 /// Runs a query that gives at most one row, and reads it. More than one
 /// row is `Failed`.
+///
+/// ### Find a user by email <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/find_user.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/codec.{text}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection}
+/// import dream_postgres/query.{load_optional_row, named, parameter, query}
+/// import gleam/option.{type Option}
+/// import snippets/user_row.{type User, user_row}
+///
+/// /// Finds the user with an email, if there is one.
+/// pub fn find_user(
+///   email: String,
+///   connection: Connection,
+/// ) -> Result(Option(User), Error(PostgresError)) {
+///   "SELECT id, email, name FROM users WHERE email = $1"
+///   |> query
+///   |> named("user.find")
+///   |> parameter(text, email)
+///   |> load_optional_row(user_row(), connection)
+/// }
+/// ```
 pub fn load_optional_row(
   query: Query,
   reader: Row(a),
@@ -226,6 +352,30 @@ pub fn load_optional_row(
 
 /// Runs a command and gives the row count of its tag, for example 3 for
 /// `UPDATE 3`.
+///
+/// ### Rename a user <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/rename_user.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/codec.{int, text}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection}
+/// import dream_postgres/query.{affected, parameter, query}
+///
+/// /// Gives the user a new name, and gives the number of rows that changed:
+/// /// 0 when no user has the id.
+/// pub fn rename_user(
+///   user_id: Int,
+///   name: String,
+///   connection: Connection,
+/// ) -> Result(Int, Error(PostgresError)) {
+///   "UPDATE users SET name = $1 WHERE id = $2"
+///   |> query
+///   |> parameter(text, name)
+///   |> parameter(int, user_id)
+///   |> affected(connection)
+/// }
+/// ```
 pub fn affected(
   query: Query,
   connection: Connection,
@@ -239,6 +389,34 @@ pub fn affected(
 /// result to read. The rows of the statements are not read. Outside a
 /// transaction, the statements of one call run as one transaction, unless
 /// the SQL has its own `BEGIN` or `COMMIT`.
+///
+/// ### Make the tables <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/create_tables.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection}
+/// import dream_postgres/query.{run_sql}
+///
+/// /// Makes the tables of the examples: users, and the accounts of users.
+/// pub fn create_tables(
+///   connection: Connection,
+/// ) -> Result(Nil, Error(PostgresError)) {
+///   "
+///   CREATE TABLE users (
+///     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+///     email text NOT NULL UNIQUE,
+///     name text NOT NULL
+///   );
+///   CREATE TABLE accounts (
+///     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+///     user_id bigint NOT NULL REFERENCES users (id),
+///     balance bigint NOT NULL DEFAULT 0
+///   );
+///   "
+///   |> run_sql(connection)
+/// }
+/// ```
 pub fn run_sql(
   sql: String,
   connection: Connection,

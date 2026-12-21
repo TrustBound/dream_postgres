@@ -9,11 +9,11 @@
 ////
 //// ```gleam
 //// import dream_postgres/interceptor.{type Outcome, type Request, Request}
-//// import gleam/io
-//// import gleam/option
-//// import gleam/order
-//// import gleam/time/duration
-//// import gleam/time/timestamp
+//// import gleam/io.{println}
+//// import gleam/option.{unwrap}
+//// import gleam/order.{Eq, Gt, Lt}
+//// import gleam/time/duration.{compare, milliseconds}
+//// import gleam/time/timestamp.{difference, system_time}
 ////
 //// /// Puts a comment in front of the SQL, so that `pg_stat_activity` and the
 //// /// server log show which app sent it.
@@ -30,13 +30,12 @@
 ////   request: Request,
 ////   next: fn(Request) -> Outcome,
 //// ) -> Outcome {
-////   let started = timestamp.system_time()
+////   let started = system_time()
 ////   let outcome = next(request)
-////   let elapsed = timestamp.difference(started, timestamp.system_time())
-////   case duration.compare(elapsed, duration.milliseconds(500)) {
-////     order.Gt ->
-////       io.println("slow query: " <> option.unwrap(request.name, request.sql))
-////     order.Lt | order.Eq -> Nil
+////   let elapsed = difference(started, system_time())
+////   case compare(elapsed, milliseconds(500)) {
+////     Gt -> println("slow query: " <> unwrap(request.name, request.sql))
+////     Lt | Eq -> Nil
 ////   }
 ////   outcome
 //// }
@@ -85,6 +84,7 @@ pub type Interceptor =
 
 /// What the app asked for, before the SQL is prepared.
 pub type Request {
+  /// Carries a statement or COPY operation through the interceptor chain.
   Request(
     /// The SQL text.
     sql: String,
@@ -197,6 +197,7 @@ pub type Answer {
 /// A result column of an answer that `rows` makes: its name and the name
 /// of its PostgreSQL base type, such as `int4` or `text`.
 pub type Column {
+  /// Pairs an answer column's name with the PostgreSQL type used to encode it.
   Column(name: String, type_name: String)
 }
 
@@ -222,7 +223,7 @@ type WrittenAnswer {
 /// ```gleam
 /// import dream_postgres/codec.{type Field, field, int, text}
 /// import dream_postgres/interceptor.{
-///   type Outcome, type Request, column, read_parameter, rows,
+///   type Outcome, type Request, column, deserialize_parameter, rows,
 /// }
 /// import gleam/option.{Some}
 ///
@@ -243,7 +244,7 @@ type WrittenAnswer {
 ///   request: Request,
 ///   next: fn(Request) -> Outcome,
 /// ) -> Outcome {
-///   case read_parameter(id, int) {
+///   case deserialize_parameter(id, int) {
 ///     Ok(7) -> rows([column("email", "text")], [[field(text, "ada@example.com")]])
 ///     _ -> next(request)
 ///   }
@@ -275,6 +276,34 @@ pub fn hidden_to_row_feed(hidden: request.RowFeed) -> RowFeed {
 /// after it, or `None` after the last row. Each read makes the rows again
 /// from the rows of the app, so reading the rows does not use them up: the
 /// COPY still sends every row.
+///
+/// ### Count the rows of a COPY <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/count_copied_rows.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/interceptor.{
+///   type Outcome, type Request, type RowFeed, CopyFrom, CopyFromAnswer, CopyTo,
+///   Sql, Statement, get_next_copy_row,
+/// }
+/// import gleam/option.{None, Some}
+///
+/// /// Stores nothing: answers each `copy_from` with the number of its rows.
+/// pub fn count_copied_rows(
+///   request: Request,
+///   next: fn(Request) -> Outcome,
+/// ) -> Outcome {
+///   case request.kind {
+///     CopyFrom(rows:, ..) -> Ok(CopyFromAnswer(count: count_rows(rows, 0)))
+///     Statement | Sql | CopyTo -> next(request)
+///   }
+/// }
+///
+/// fn count_rows(rows: RowFeed, counted: Int) -> Int {
+///   case get_next_copy_row(rows) {
+///     Some(#(_fields, rest)) -> count_rows(rest, counted + 1)
+///     None -> counted
+///   }
+/// }
+/// ```
 pub fn get_next_copy_row(rows: RowFeed) -> Option(#(List(Field), RowFeed)) {
   case get_next_row(rows.hidden) {
     Some(#(values, rest)) ->
@@ -433,7 +462,9 @@ pub fn command(tag: String) -> Outcome {
 /// ### Simulate a deadlock <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/simulate_deadlock.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_postgres/interceptor.{type Outcome, type Request, server_error}
+/// import dream_postgres/interceptor.{
+///   type Outcome, type Request, create_server_error,
+/// }
 /// import dream_postgres/sql_state.{DeadlockDetected}
 /// import gleam/option.{None, Some}
 ///
@@ -443,7 +474,7 @@ pub fn command(tag: String) -> Outcome {
 /// ) -> Outcome {
 ///   case request.name {
 ///     Some("account.transfer") ->
-///       Error(server_error(DeadlockDetected, "deadlock detected"))
+///       Error(create_server_error(DeadlockDetected, "deadlock detected"))
 ///     Some(_) | None -> next(request)
 ///   }
 /// }

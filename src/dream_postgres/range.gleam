@@ -17,7 +17,9 @@ pub type Bound(a) {
 
 /// A range: empty, or the values between two bounds.
 pub type Range(a) {
+  /// Represents a PostgreSQL range containing no values.
   EmptyRange
+  /// Stores the lower and upper bounds of a nonempty range.
   Range(lower: Bound(a), upper: Bound(a))
 }
 
@@ -29,6 +31,18 @@ pub type Range(a) {
 /// PostgreSQL keeps a range of integers or dates in one form: `[1,11)`
 /// for `[1,10]`. The text is that of the range as given, so a range read
 /// from PostgreSQL has the server's text.
+///
+/// ### Format a half-open week <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/week.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/range.{Exclusive, Inclusive, Range, range_to_string}
+/// import gleam/int.{to_string}
+///
+/// /// Format a half-open week.
+/// pub fn format_week() -> String {
+///   range_to_string(Range(Inclusive(1), Exclusive(8)), to_string)
+/// }
+/// ```
 pub fn range_to_string(
   range: Range(a),
   element_to_string: fn(a) -> String,

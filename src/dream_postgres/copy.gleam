@@ -39,7 +39,7 @@ import gleam/result.{flatten, map_error}
 /// ```gleam
 /// import dream_errors.{type Error}
 /// import dream_postgres/codec.{type Field, field, int, nullable, text}
-/// import dream_postgres/copy.{copy_from}
+/// import dream_postgres/copy.{run_copy_from}
 /// import dream_postgres/error.{type PostgresError}
 /// import dream_postgres/pool.{type Connection}
 /// import dream_postgres/row.{type Row, column, row}
@@ -63,10 +63,10 @@ import gleam/result.{flatten, map_error}
 /// }
 ///
 /// pub fn load_users(
-///   connection: Connection,
 ///   users: List(User),
+///   connection: Connection,
 /// ) -> Result(Int, Error(PostgresError)) {
-///   copy_from(
+///   run_copy_from(
 ///     connection,
 ///     into: table("users"),
 ///     columns: ["id", "email"],
@@ -114,25 +114,25 @@ pub fn run_copy_from(
 ///
 /// ```gleam
 /// import dream_errors.{type Error}
-/// import dream_postgres/copy.{copy_to}
+/// import dream_postgres/copy.{run_copy_to}
 /// import dream_postgres/error.{type PostgresError}
 /// import dream_postgres/pool.{type Connection}
 /// import dream_postgres/query.{query}
-/// import gleam/list
-/// import gleam/result
+/// import gleam/list.{prepend, reverse}
+/// import gleam/result.{map}
 /// import snippets/copy_users.{type User, user_row}
 ///
 /// pub fn export_users(
 ///   connection: Connection,
 /// ) -> Result(List(User), Error(PostgresError)) {
-///   copy_to(
-///     connection,
+///   run_copy_to(
 ///     query("SELECT id, email FROM users ORDER BY id"),
+///     connection,
 ///     read: user_row(),
 ///     from: [],
-///     with: list.prepend,
+///     with: prepend,
 ///   )
-///   |> result.map(list.reverse)
+///   |> map(reverse)
 /// }
 /// ```
 pub fn run_copy_to(

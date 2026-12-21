@@ -9,9 +9,20 @@ import dream_test/unit.{describe, it}
 import gleam/dynamic/decode
 import gleam/json.{UnexpectedEndOfInput, object} as gleam_json
 import gleam/result.{map}
+import snippets/preserve_json.{validate_json_text}
 
 pub fn tests() -> TestSuite {
   describe("json", [
+    it("unchanged JSON spacing", fn() {
+      // Act
+      let value = validate_json_text("[1, 2]")
+
+      // Assert
+      value
+      |> should
+      |> be_equal(Ok("[1, 2]"))
+      |> or_fail_with("Expected unchanged JSON spacing")
+    }),
     it("makes a document from a gleam/json value", fn() {
       // Arrange
       let value = object([#("a", gleam_json.int(1))])

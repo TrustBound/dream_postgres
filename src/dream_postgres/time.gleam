@@ -10,20 +10,25 @@ import gleam/time/calendar.{type TimeOfDay}
 /// fixed number of seconds (time zones), so the three parts do not fold
 /// into one duration.
 pub type Interval {
+  /// Preserves months, days and microseconds separately for calendar arithmetic.
   Interval(months: Int, days: Int, microseconds: Int)
 }
 
 /// A `timetz`: a time of day and its offset from UTC, in seconds east of
 /// UTC. `+02:00` is an offset of 7200.
 pub type TimeWithOffset {
+  /// Pairs a time of day with its offset in seconds east of UTC.
   TimeWithOffset(time: TimeOfDay, offset_seconds: Int)
 }
 
 /// A date or a timestamp that can be infinite. PostgreSQL stores
 /// `infinity` and `-infinity` in `date`, `timestamp` and `timestamptz`.
 pub type MaybeInfinite(a) {
+  /// Wraps a value that falls between the two PostgreSQL infinities.
   Finite(value: a)
+  /// Sorts after every finite value.
   PositiveInfinity
+  /// Sorts before every finite value.
   NegativeInfinity
 }
 
@@ -31,6 +36,17 @@ pub type MaybeInfinite(a) {
 /// `IntervalStyle`, `postgres`: `1 year 2 mons 3 days 01:02:03.000004`.
 /// Twelve months are a year. A part after a negative part has its own
 /// sign, so `-1 days +03:00:00` is a day back and three hours on.
+///
+/// ### Format calendar months separately from days and seconds <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/billing_interval.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/time.{Interval, interval_to_string}
+///
+/// /// Format calendar months separately from days and seconds.
+/// pub fn format_billing_interval() -> String {
+///   interval_to_string(Interval(months: 14, days: 3, microseconds: 3_723_000_004))
+/// }
+/// ```
 pub fn interval_to_string(interval: Interval) -> String {
   let Interval(months:, days:, microseconds:) = interval
   let #(text, after_negative) =

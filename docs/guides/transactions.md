@@ -45,7 +45,7 @@ import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{affected, one, parameter, query}
 import dream_postgres/row.{single}
 import dream_postgres/transaction.{check, commit, step, transaction}
-import gleam/result
+import gleam/result.{replace}
 
 /// Why a move of money failed.
 pub type MoveMoneyCause {
@@ -63,27 +63,27 @@ pub type MoveMoneyCause {
 /// Moves money from one account to another in one transaction. Nothing
 /// changes when the first account has too little money.
 pub fn move_money(
-  connection: Connection,
   from: Int,
   to: Int,
   cents: Int,
+  connection: Connection,
 ) -> Result(Nil, Error(MoveMoneyCause)) {
   transaction(
     connection,
     database: Database,
     rollback_also_failed: RollbackAlsoFailed,
   )
-  |> step(debit(_, from, cents))
+  |> step(debit(from, cents, _))
   |> check(require_funds(_, cents))
-  |> step(credit(_, to, cents))
+  |> step(credit(to, cents, _))
   |> commit
 }
 
 /// Takes the cents from the account, and gives the new balance.
 fn debit(
-  connection: Connection,
   account_id: Int,
   cents: Int,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   "UPDATE accounts SET balance = balance - $1 WHERE id = $2 RETURNING balance"
   |> query
@@ -109,16 +109,16 @@ fn require_funds(
 
 /// Adds the cents to the account.
 fn credit(
-  connection: Connection,
   account_id: Int,
   cents: Int,
+  connection: Connection,
 ) -> Result(Nil, Error(PostgresError)) {
   "UPDATE accounts SET balance = balance + $1 WHERE id = $2"
   |> query
   |> parameter(int, cents)
   |> parameter(int, account_id)
   |> affected(connection)
-  |> result.replace(Nil)
+  |> replace(Nil)
 }
 ```
 
@@ -140,33 +140,33 @@ import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{one, parameter, query}
 import dream_postgres/row.{single}
 import dream_postgres/transaction.{
-  commit, keep_both_errors, step, step_with, transaction,
+  add_dependent_step, commit, create_rollback_failure, step, transaction,
 }
-import gleam/function
+import gleam/function.{identity}
 import snippets/create_user.{create_user}
 import snippets/user_row.{type User}
 
 /// Stores a new user and an account for the user in one transaction, and
 /// gives the id of the account.
 pub fn sign_up(
-  connection: Connection,
   email: String,
   name: String,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   transaction(
     connection,
-    database: function.identity,
-    rollback_also_failed: keep_both_errors,
+    database: identity,
+    rollback_also_failed: create_rollback_failure,
   )
-  |> step(create_user(_, email, name))
-  |> step_with(open_account)
+  |> step(create_user(email, name, _))
+  |> add_dependent_step(open_account)
   |> commit
 }
 
 /// Opens an account for the user that the step before stored.
 fn open_account(
-  connection: Connection,
   user: User,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   "INSERT INTO accounts (user_id) VALUES ($1) RETURNING id"
   |> query
@@ -197,12 +197,12 @@ import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{one, query}
 import dream_postgres/row.{single}
 import dream_postgres/transaction.{
-  RepeatableRead, commit, isolation, keep_both_errors, read_only, step,
-  step_with, transaction,
+  RepeatableRead, add_dependent_step, commit, create_rollback_failure, isolation,
+  set_read_only, step, transaction,
 }
-import gleam/function
-import gleam/pair
-import gleam/result
+import gleam/function.{identity}
+import gleam/pair.{new}
+import gleam/result.{map}
 import snippets/count_users.{count_users}
 
 /// Gives the number of users and the sum of all balances. Both reads see
@@ -212,24 +212,24 @@ pub fn balance_report(
 ) -> Result(#(Int, Int), Error(PostgresError)) {
   transaction(
     connection,
-    database: function.identity,
-    rollback_also_failed: keep_both_errors,
+    database: identity,
+    rollback_also_failed: create_rollback_failure,
   )
   |> isolation(RepeatableRead)
-  |> read_only
+  |> set_read_only
   |> step(count_users)
-  |> step_with(add_total_balance)
+  |> add_dependent_step(add_total_balance)
   |> commit
 }
 
 fn add_total_balance(
-  connection: Connection,
   user_count: Int,
+  connection: Connection,
 ) -> Result(#(Int, Int), Error(PostgresError)) {
   "SELECT coalesce(sum(balance), 0)::bigint FROM accounts"
   |> query
   |> one(single(int), connection)
-  |> result.map(pair.new(user_count, _))
+  |> map(new(user_count, _))
 }
 ```
 
@@ -249,10 +249,10 @@ import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{one, parameter, query}
 import dream_postgres/row.{single}
 import dream_postgres/transaction.{
-  keep_both_errors, run_transaction, transaction,
+  create_rollback_failure, run_transaction, transaction,
 }
-import gleam/function
-import gleam/result
+import gleam/function.{identity}
+import gleam/result.{try}
 
 /// Moves the whole balance of an account to another account, and gives
 /// the amount. `Ok` from the callback commits, and `Error` rolls back.
@@ -263,30 +263,30 @@ pub fn move_balance(
 ) -> Result(Int, Error(PostgresError)) {
   transaction(
     connection,
-    database: function.identity,
-    rollback_also_failed: keep_both_errors,
+    database: identity,
+    rollback_also_failed: create_rollback_failure,
   )
-  |> run_transaction(move_balance_in(_, from_account, to_account))
+  |> run_transaction(move_balance_in(from_account, to_account, _))
 }
 
 fn move_balance_in(
-  transaction_connection: Connection,
   from_account: Int,
   to_account: Int,
+  transaction_connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
-  use amount <- result.try(empty_account(transaction_connection, from_account))
-  use _new_balance <- result.try(add_to_account(
-    transaction_connection,
+  use amount <- try(empty_account(from_account, transaction_connection))
+  use _new_balance <- try(add_to_account(
     to_account,
     amount,
+    transaction_connection,
   ))
   Ok(amount)
 }
 
 /// Sets the balance of the account to 0, and gives the balance before.
 fn empty_account(
-  connection: Connection,
   account_id: Int,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   "WITH before AS (SELECT balance FROM accounts WHERE id = $1 FOR UPDATE)
   UPDATE accounts SET balance = 0 FROM before WHERE accounts.id = $1
@@ -299,9 +299,9 @@ fn empty_account(
 /// Adds the amount to the balance of the account. An account that does
 /// not exist is `NotFound`, which rolls the transaction back.
 fn add_to_account(
-  connection: Connection,
   account_id: Int,
   amount: Int,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   "UPDATE accounts SET balance = balance + $1 WHERE id = $2 RETURNING balance"
   |> query
@@ -324,11 +324,11 @@ import dream_errors.{type Error}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/transaction.{
-  commit, keep_both_errors, run_transaction, step, transaction,
+  commit, create_rollback_failure, run_transaction, step, transaction,
 }
-import gleam/function
-import gleam/list
-import gleam/result
+import gleam/function.{identity}
+import gleam/list.{count, map}
+import gleam/result.{is_ok}
 import snippets/create_user.{create_user}
 import snippets/user_row.{type User}
 
@@ -336,39 +336,39 @@ import snippets/user_row.{type User}
 /// of users stored. A person whose email has a user already fails only
 /// its own savepoint, and the others are stored.
 pub fn import_users(
-  connection: Connection,
   people: List(#(String, String)),
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   transaction(
     connection,
-    database: function.identity,
-    rollback_also_failed: keep_both_errors,
+    database: identity,
+    rollback_also_failed: create_rollback_failure,
   )
-  |> run_transaction(import_each(_, people))
+  |> run_transaction(import_each(people, _))
 }
 
 fn import_each(
-  transaction_connection: Connection,
   people: List(#(String, String)),
+  transaction_connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   people
-  |> list.map(import_one(transaction_connection, _))
-  |> list.count(result.is_ok)
+  |> map(import_one(_, transaction_connection))
+  |> count(is_ok)
   |> Ok
 }
 
 /// A transaction on the connection of a transaction runs as a savepoint.
 fn import_one(
-  transaction_connection: Connection,
   person: #(String, String),
+  transaction_connection: Connection,
 ) -> Result(User, Error(PostgresError)) {
   let #(email, name) = person
   transaction(
     transaction_connection,
-    database: function.identity,
-    rollback_also_failed: keep_both_errors,
+    database: identity,
+    rollback_also_failed: create_rollback_failure,
   )
-  |> step(create_user(_, email, name))
+  |> step(create_user(email, name, _))
   |> commit
 }
 ```
@@ -387,33 +387,35 @@ After a statement fails, PostgreSQL ignores every statement up to the end of the
 import dream_errors.{type Error}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
-import dream_postgres/transaction.{commit, keep_both_errors, step, transaction}
-import gleam/function
+import dream_postgres/transaction.{
+  commit, create_rollback_failure, step, transaction,
+}
+import gleam/function.{identity}
 import snippets/create_user.{create_user}
 
 /// A wrong transaction: its step drops the error of a failed statement.
 /// PostgreSQL then answers COMMIT with ROLLBACK, and `commit` gives the
 /// error of the failed statement.
 pub fn create_user_and_drop_error(
-  connection: Connection,
   email: String,
   name: String,
+  connection: Connection,
 ) -> Result(Nil, Error(PostgresError)) {
   transaction(
     connection,
-    database: function.identity,
-    rollback_also_failed: keep_both_errors,
+    database: identity,
+    rollback_also_failed: create_rollback_failure,
   )
-  |> step(insert_and_drop_error(_, email, name))
+  |> step(insert_and_drop_error(email, name, _))
   |> commit
 }
 
 fn insert_and_drop_error(
-  connection: Connection,
   email: String,
   name: String,
+  connection: Connection,
 ) -> Result(Nil, Error(PostgresError)) {
-  let _dropped_error = create_user(connection, email, name)
+  let _dropped_error = create_user(email, name, connection)
   Ok(Nil)
 }
 ```

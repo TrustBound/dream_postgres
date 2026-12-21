@@ -27,7 +27,8 @@ When no connection is free, the call waits in a queue, oldest first. It gets the
 
 ```gleam
 import dream_postgres/config.{
-  type Config, TimeoutAfter, checkout_timeout, pool_size, query_timeout,
+  type Config, TimeoutAfter, set_checkout_timeout, set_pool_size,
+  set_query_timeout,
 }
 
 /// A pool for a service with many short queries: 20 connections, at most
@@ -35,9 +36,9 @@ import dream_postgres/config.{
 /// connection.
 pub fn busy_service(config: Config) -> Config {
   config
-  |> pool_size(20)
-  |> query_timeout(TimeoutAfter(milliseconds: 2000))
-  |> checkout_timeout(500)
+  |> set_pool_size(20)
+  |> set_query_timeout(TimeoutAfter(milliseconds: 2000))
+  |> set_checkout_timeout(500)
 }
 ```
 
@@ -68,14 +69,14 @@ With `NoTimeout`, the client sets no deadline and sends no cancel. The call wait
 ### Let migrations run with no query timeout <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/migration_config.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-import dream_postgres/config.{type Config, NoTimeout, query_timeout}
+import dream_postgres/config.{type Config, NoTimeout, set_query_timeout}
 
 /// The config of the pool that runs the migrations: a migration such as
 /// `CREATE INDEX CONCURRENTLY` can take far longer than a query of the
 /// app.
 pub fn migration_config(config: Config) -> Config {
   config
-  |> query_timeout(NoTimeout)
+  |> set_query_timeout(NoTimeout)
 }
 ```
 
@@ -109,8 +110,8 @@ A value below 1 is an `InvalidConfig` error at `start_pool` and at `supervised_p
 
 ```gleam
 import dream_postgres/config.{
-  type Config, cancel_timeout, connect_timeout, health_check_interval, host,
-  return_rollback_timeout, setup_timeout,
+  type Config, host, set_cancel_timeout, set_connect_timeout,
+  set_health_check_interval, set_return_rollback_timeout, set_setup_timeout,
 }
 
 /// A pool on a server in another region: more time to connect and to log
@@ -119,11 +120,11 @@ import dream_postgres/config.{
 pub fn distant_server(config: Config) -> Config {
   config
   |> host("db.eu-west.example.com")
-  |> connect_timeout(3000)
-  |> setup_timeout(15_000)
-  |> cancel_timeout(1000)
-  |> health_check_interval(60_000)
-  |> return_rollback_timeout(5000)
+  |> set_connect_timeout(3000)
+  |> set_setup_timeout(15_000)
+  |> set_cancel_timeout(1000)
+  |> set_health_check_interval(60_000)
+  |> set_return_rollback_timeout(5000)
 }
 ```
 

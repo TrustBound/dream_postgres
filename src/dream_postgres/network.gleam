@@ -9,18 +9,22 @@ import gleam/string.{contains, join, lowercase, pad_start, split, split_once}
 /// An IP address. Each part of `Ipv4` is from 0 to 255, and each part of
 /// `Ipv6` is from 0 to 65535.
 pub type IpAddress {
+  /// Holds the four octets of an IPv4 address in network order.
   Ipv4(Int, Int, Int, Int)
+  /// Holds the eight 16-bit groups of an IPv6 address in network order.
   Ipv6(Int, Int, Int, Int, Int, Int, Int, Int)
 }
 
 /// An `inet` or a `cidr` value: an address and the length of its network
 /// prefix. A plain address has the full length, 32 or 128.
 pub type IpNetwork {
+  /// Couples an address with its network prefix length.
   IpNetwork(address: IpAddress, prefix_length: Int)
 }
 
 /// A text that is not an IP address or network.
 pub type NotAnIpNetwork {
+  /// The address or prefix could not be read as an IP network.
   NotAnIpNetwork(text: String)
 }
 
@@ -38,22 +42,92 @@ pub const placeholder_mac_address = MacAddress6(0, 0, 0, 0, 0, 0)
 
 /// A value that is not a MAC address.
 pub type NotAMacAddress {
+  /// The supplied text or bytes could not be read as a MAC address.
   NotAMacAddress
 }
 
 /// Whether each part of a network is in range: the address parts, and a
 /// prefix length of at most 32 (IPv4) or 128 (IPv6).
+///
+/// ### Format an address with and without its network prefix <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/network_address.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/network.{
+///   type NotAnIpNetwork, ip_address_to_string, ip_network_to_string, is_valid,
+///   parse_ip_network,
+/// }
+/// import gleam/result.{map}
+///
+/// /// Format an address with and without its network prefix.
+/// pub fn format_network_address() -> Result(
+///   #(Bool, String, String),
+///   NotAnIpNetwork,
+/// ) {
+///   use network <- map(parse_ip_network("192.0.2.8/24"))
+///   #(
+///     is_valid(network),
+///     ip_address_to_string(network.address),
+///     ip_network_to_string(network),
+///   )
+/// }
+/// ```
 pub fn is_valid(network: IpNetwork) -> Bool {
   is_valid_ip_network(network)
 }
 
 /// The network of a text such as `10.0.0.0/8`, `::1` or `192.168.0.1`.
+///
+/// ### Format an address with and without its network prefix <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/network_address.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/network.{
+///   type NotAnIpNetwork, ip_address_to_string, ip_network_to_string, is_valid,
+///   parse_ip_network,
+/// }
+/// import gleam/result.{map}
+///
+/// /// Format an address with and without its network prefix.
+/// pub fn format_network_address() -> Result(
+///   #(Bool, String, String),
+///   NotAnIpNetwork,
+/// ) {
+///   use network <- map(parse_ip_network("192.0.2.8/24"))
+///   #(
+///     is_valid(network),
+///     ip_address_to_string(network.address),
+///     ip_network_to_string(network),
+///   )
+/// }
+/// ```
 pub fn parse_ip_network(text: String) -> Result(IpNetwork, NotAnIpNetwork) {
   parse_network(text) |> replace_error(NotAnIpNetwork(text))
 }
 
 /// The text of a network, as PostgreSQL writes an `inet` value: the
 /// address alone when the prefix is the full length.
+///
+/// ### Format an address with and without its network prefix <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/network_address.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/network.{
+///   type NotAnIpNetwork, ip_address_to_string, ip_network_to_string, is_valid,
+///   parse_ip_network,
+/// }
+/// import gleam/result.{map}
+///
+/// /// Format an address with and without its network prefix.
+/// pub fn format_network_address() -> Result(
+///   #(Bool, String, String),
+///   NotAnIpNetwork,
+/// ) {
+///   use network <- map(parse_ip_network("192.0.2.8/24"))
+///   #(
+///     is_valid(network),
+///     ip_address_to_string(network.address),
+///     ip_network_to_string(network),
+///   )
+/// }
+/// ```
 pub fn ip_network_to_string(value: IpNetwork) -> String {
   let address = ip_address_to_string(value.address)
   case value.prefix_length == get_full_prefix_length(value.address) {
@@ -66,6 +140,29 @@ pub fn ip_network_to_string(value: IpNetwork) -> String {
 /// `192.168.0.1`, or `2001:db8::1` with the longest run of zero parts as
 /// `::`. An IPv6 address that holds an IPv4 address ends in it:
 /// `::ffff:1.2.3.4`.
+///
+/// ### Format an address with and without its network prefix <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/network_address.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/network.{
+///   type NotAnIpNetwork, ip_address_to_string, ip_network_to_string, is_valid,
+///   parse_ip_network,
+/// }
+/// import gleam/result.{map}
+///
+/// /// Format an address with and without its network prefix.
+/// pub fn format_network_address() -> Result(
+///   #(Bool, String, String),
+///   NotAnIpNetwork,
+/// ) {
+///   use network <- map(parse_ip_network("192.0.2.8/24"))
+///   #(
+///     is_valid(network),
+///     ip_address_to_string(network.address),
+///     ip_network_to_string(network),
+///   )
+/// }
+/// ```
 pub fn ip_address_to_string(address: IpAddress) -> String {
   case address {
     Ipv4(a, b, c, d) -> join(list.map([a, b, c, d], to_string), ".")
@@ -96,6 +193,24 @@ pub fn get_full_prefix_length(address: IpAddress) -> Int {
 }
 
 /// The MAC address of 6 or 8 bytes.
+///
+/// ### Round-trip a local MAC address through its wire representation <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/device_address.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/network.{
+///   type NotAMacAddress, bit_array_to_mac_address, mac_address_to_bit_array,
+///   mac_address_to_string, parse_mac_address,
+/// }
+/// import gleam/result.{map, try}
+///
+/// /// Round-trip a local MAC address through its wire representation.
+/// pub fn format_device_address() -> Result(String, NotAMacAddress) {
+///   use device <- try(parse_mac_address("02:00:00:00:00:01"))
+///   mac_address_to_bit_array(device)
+///   |> bit_array_to_mac_address
+///   |> map(mac_address_to_string)
+/// }
+/// ```
 pub fn bit_array_to_mac_address(
   bytes: BitArray,
 ) -> Result(MacAddress, NotAMacAddress) {
@@ -107,6 +222,24 @@ pub fn bit_array_to_mac_address(
 }
 
 /// The 6 or 8 bytes of a MAC address.
+///
+/// ### Round-trip a local MAC address through its wire representation <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/device_address.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/network.{
+///   type NotAMacAddress, bit_array_to_mac_address, mac_address_to_bit_array,
+///   mac_address_to_string, parse_mac_address,
+/// }
+/// import gleam/result.{map, try}
+///
+/// /// Round-trip a local MAC address through its wire representation.
+/// pub fn format_device_address() -> Result(String, NotAMacAddress) {
+///   use device <- try(parse_mac_address("02:00:00:00:00:01"))
+///   mac_address_to_bit_array(device)
+///   |> bit_array_to_mac_address
+///   |> map(mac_address_to_string)
+/// }
+/// ```
 pub fn mac_address_to_bit_array(value: MacAddress) -> BitArray {
   case value {
     MacAddress6(a, b, c, d, e, f) -> <<a, b, c, d, e, f>>
@@ -116,6 +249,24 @@ pub fn mac_address_to_bit_array(value: MacAddress) -> BitArray {
 
 /// The MAC address of a text such as `08:00:2b:01:02:03` or
 /// `08-00-2b-01-02-03-04-05`.
+///
+/// ### Round-trip a local MAC address through its wire representation <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/device_address.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/network.{
+///   type NotAMacAddress, bit_array_to_mac_address, mac_address_to_bit_array,
+///   mac_address_to_string, parse_mac_address,
+/// }
+/// import gleam/result.{map, try}
+///
+/// /// Round-trip a local MAC address through its wire representation.
+/// pub fn format_device_address() -> Result(String, NotAMacAddress) {
+///   use device <- try(parse_mac_address("02:00:00:00:00:01"))
+///   mac_address_to_bit_array(device)
+///   |> bit_array_to_mac_address
+///   |> map(mac_address_to_string)
+/// }
+/// ```
 pub fn parse_mac_address(text: String) -> Result(MacAddress, NotAMacAddress) {
   let separator = case contains(text, "-") {
     True -> "-"
@@ -128,6 +279,24 @@ pub fn parse_mac_address(text: String) -> Result(MacAddress, NotAMacAddress) {
 }
 
 /// The text of a MAC address, as PostgreSQL writes it: `08:00:2b:01:02:03`.
+///
+/// ### Round-trip a local MAC address through its wire representation <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/device_address.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/network.{
+///   type NotAMacAddress, bit_array_to_mac_address, mac_address_to_bit_array,
+///   mac_address_to_string, parse_mac_address,
+/// }
+/// import gleam/result.{map, try}
+///
+/// /// Round-trip a local MAC address through its wire representation.
+/// pub fn format_device_address() -> Result(String, NotAMacAddress) {
+///   use device <- try(parse_mac_address("02:00:00:00:00:01"))
+///   mac_address_to_bit_array(device)
+///   |> bit_array_to_mac_address
+///   |> map(mac_address_to_string)
+/// }
+/// ```
 pub fn mac_address_to_string(value: MacAddress) -> String {
   get_bytes(mac_address_to_bit_array(value))
   |> list.map(format_hex_text)

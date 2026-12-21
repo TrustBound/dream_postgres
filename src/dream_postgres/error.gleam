@@ -75,6 +75,7 @@ import gleam/string.{join, trim}
 
 /// Everything that is known about a failure of Dream Postgres.
 pub type PostgresError {
+  /// Preserves the failure reason alongside the query name and SQL when available.
   PostgresError(
     /// The name that `named` gave the query, if any.
     query_name: Option(String),
@@ -414,10 +415,15 @@ pub type UrlFault {
 
 /// A part of a database URL.
 pub type UrlPart {
+  /// Identifies a malformed user name in the URL authority.
   UrlUser
+  /// Identifies an invalid password component without exposing the password.
   UrlPassword
+  /// Identifies a malformed host in the URL authority.
   UrlHost
+  /// Identifies a malformed database name in the URL path.
   UrlDatabase
+  /// Identifies a malformed option in the query string.
   UrlParameters
 }
 
@@ -532,38 +538,71 @@ pub type MessageFault {
 /// The kind of a message that the server sent, by its name in the
 /// PostgreSQL protocol.
 pub type ServerMessageKind {
+  /// The server has accepted the client's authentication.
   AuthenticationOk
+  /// The server requests Kerberos version 5 authentication.
   AuthenticationKerberosV5
+  /// The server requests the password as plain text.
   AuthenticationCleartextPassword
+  /// The server requests an MD5 password response with its salt.
   AuthenticationMd5Password
+  /// The server requests GSSAPI authentication.
   AuthenticationGss
+  /// The server sends the next GSSAPI authentication token.
   AuthenticationGssContinue
+  /// The server requests SSPI authentication.
   AuthenticationSspi
+  /// The server offers its supported SASL mechanisms.
   AuthenticationSasl
+  /// The server sends another challenge during a SASL exchange.
   AuthenticationSaslContinue
+  /// The server sends the final SASL authentication data.
   AuthenticationSaslFinal
+  /// The server supplies credentials for cancelling a running command.
   BackendKeyData
+  /// PostgreSQL has bound the statement parameters to a portal.
   BindComplete
+  /// PostgreSQL has closed a statement or portal.
   CloseComplete
+  /// A command finished and the server sent its command tag.
   CommandComplete
+  /// The server sent a block of COPY data.
   CopyData
+  /// The server finished sending COPY data.
   CopyDone
+  /// The server is ready to receive COPY data from the client.
   CopyInResponse
+  /// The server is starting to send COPY data to the client.
   CopyOutResponse
+  /// The server is ready for bidirectional COPY traffic.
   CopyBothResponse
+  /// The server sent the field values for one row.
   DataRow
+  /// The submitted query contained no SQL statement.
   EmptyQueryResponse
+  /// The server reported a failure.
   ErrorResponse
+  /// The server returned the result of a function call.
   FunctionCallResponse
+  /// The server answered a protocol version negotiation request.
   NegotiateProtocolVersion
+  /// The statement or portal has no result columns.
   NoData
+  /// The server supplied a notice that does not stop the command.
   NoticeResponse
+  /// A channel delivered a notification to the session.
   NotificationResponse
+  /// The server described the parameter types of a prepared statement.
   ParameterDescription
+  /// The server reported the current value of a session parameter.
   ParameterStatus
+  /// The server parsed the statement successfully.
   ParseComplete
+  /// The portal has more rows than requested in this execution.
   PortalSuspended
+  /// The server can accept a new command and reports its transaction status.
   ReadyForQuery
+  /// The server described the result columns before the rows.
   RowDescription
 }
 
@@ -594,12 +633,15 @@ pub type ProtocolStep {
   AwaitingReadyForQuery
   /// ReadyForQuery, after an ErrorResponse.
   AwaitingReadyForQueryAfterError
+  /// The client is waiting for acknowledgement of a close request.
   AwaitingCloseComplete
+  /// The client is sending rows with COPY FROM.
   CopyingIn
 }
 
 /// Every field of an error that PostgreSQL sent.
 pub type ServerError {
+  /// Retains the SQLSTATE and diagnostic fields of a server error.
   ServerError(
     severity: Severity,
     sql_state: SqlState,
@@ -629,13 +671,21 @@ pub type ServerError {
 
 /// The severity of a server error or notice.
 pub type Severity {
+  /// The command failed and the session may continue.
   ErrorSeverity
+  /// The server reported a failure that ends the current session.
   FatalSeverity
+  /// The server reported a failure affecting all database sessions.
   PanicSeverity
+  /// The server warned about a possible problem while continuing the command.
   WarningSeverity
+  /// The server reported a condition that does not prevent completion.
   NoticeSeverity
+  /// The server sent details for debugging.
   DebugSeverity
+  /// The server sent information requested by the command.
   InfoSeverity
+  /// The server sent a message intended for an administrator.
   LogSeverity
   /// A severity that this module does not name.
   UnlistedSeverity(name: String)
@@ -955,6 +1005,33 @@ pub fn get_column_name(error: Error(PostgresError)) -> Option(String) {
 
 /// The text of a failure for a log line: the dream_errors kind, then the
 /// message. It never holds a parameter value.
+///
+/// ### Start a listener under a supervisor <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_listener_supervisor.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/config.{type Config}
+/// import dream_postgres/error.{format_error}
+/// import dream_postgres/listener.{type ListenerName, create_listener_child}
+/// import gleam/otp/actor.{type Started}
+/// import gleam/otp/static_supervisor.{type Supervisor, OneForOne, add, new, start}
+/// import gleam/result.{map_error, replace_error, try}
+///
+/// /// Starts the app's supervisor with a listener under the name
+/// /// `notifications`.
+/// pub fn start_listener_supervisor(
+///   config: Config,
+///   notifications: ListenerName,
+/// ) -> Result(Started(Supervisor), String) {
+///   use listener_child <- try(
+///     create_listener_child(config, name: notifications)
+///     |> map_error(format_error),
+///   )
+///   new(OneForOne)
+///   |> add(listener_child)
+///   |> start
+///   |> replace_error("the supervisor did not start")
+/// }
+/// ```
 pub fn format_error(error: Error(PostgresError)) -> String {
   get_kind_name(error) <> ": " <> trim(get_message(error))
 }

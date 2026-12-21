@@ -11,10 +11,10 @@
 //// import dream_postgres/query.{one, query}
 //// import dream_postgres/row.{single}
 //// import dream_postgres/transaction.{
-////   RepeatableRead, commit, isolation, keep_both_errors, read_only, step,
-////   transaction,
+////   RepeatableRead, commit, create_rollback_failure, isolation, set_read_only,
+////   step, transaction,
 //// }
-//// import gleam/function
+//// import gleam/function.{identity}
 ////
 //// /// The number of users, read in a transaction that sees one snapshot and
 //// /// writes nothing.
@@ -23,11 +23,11 @@
 //// ) -> Result(Int, Error(PostgresError)) {
 ////   transaction(
 ////     connection,
-////     database: function.identity,
-////     rollback_also_failed: keep_both_errors,
+////     database: identity,
+////     rollback_also_failed: create_rollback_failure,
 ////   )
 ////   |> isolation(RepeatableRead)
-////   |> read_only
+////   |> set_read_only
 ////   |> step(count_users)
 ////   |> commit
 //// }
@@ -108,6 +108,43 @@ pub fn serialize_isolation(isolation: Isolation) -> String {
 /// it into one `PostgresError`, for a transaction where every error is a
 /// database error. The reason `RollbackAlsoFailed` keeps both errors
 /// whole, and `error.sql_state` gives the SQLSTATE of the step.
+///
+/// ### A read-only transaction with one snapshot <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/user_report.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/codec.{int}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection}
+/// import dream_postgres/query.{one, query}
+/// import dream_postgres/row.{single}
+/// import dream_postgres/transaction.{
+///   RepeatableRead, commit, create_rollback_failure, isolation, set_read_only,
+///   step, transaction,
+/// }
+/// import gleam/function.{identity}
+///
+/// /// The number of users, read in a transaction that sees one snapshot and
+/// /// writes nothing.
+/// pub fn user_report(
+///   connection: Connection,
+/// ) -> Result(Int, Error(PostgresError)) {
+///   transaction(
+///     connection,
+///     database: identity,
+///     rollback_also_failed: create_rollback_failure,
+///   )
+///   |> isolation(RepeatableRead)
+///   |> set_read_only
+///   |> step(count_users)
+///   |> commit
+/// }
+///
+/// fn count_users(connection: Connection) -> Result(Int, Error(PostgresError)) {
+///   query("SELECT count(*) FROM users")
+///   |> one(single(int), connection)
+/// }
+/// ```
 pub fn create_rollback_failure(
   step_error: Error(PostgresError),
   rollback_error: PostgresError,
@@ -133,6 +170,43 @@ pub fn create_rollback_failure(
 ///
 /// On the connection of a transaction, the plan runs as a savepoint: its
 /// failure undoes only its own work.
+///
+/// ### A read-only transaction with one snapshot <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/user_report.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/codec.{int}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection}
+/// import dream_postgres/query.{one, query}
+/// import dream_postgres/row.{single}
+/// import dream_postgres/transaction.{
+///   RepeatableRead, commit, create_rollback_failure, isolation, set_read_only,
+///   step, transaction,
+/// }
+/// import gleam/function.{identity}
+///
+/// /// The number of users, read in a transaction that sees one snapshot and
+/// /// writes nothing.
+/// pub fn user_report(
+///   connection: Connection,
+/// ) -> Result(Int, Error(PostgresError)) {
+///   transaction(
+///     connection,
+///     database: identity,
+///     rollback_also_failed: create_rollback_failure,
+///   )
+///   |> isolation(RepeatableRead)
+///   |> set_read_only
+///   |> step(count_users)
+///   |> commit
+/// }
+///
+/// fn count_users(connection: Connection) -> Result(Int, Error(PostgresError)) {
+///   query("SELECT count(*) FROM users")
+///   |> one(single(int), connection)
+/// }
+/// ```
 pub fn transaction(
   connection: Connection,
   database database: fn(PostgresError) -> cause,
@@ -152,6 +226,43 @@ pub fn transaction(
 /// Adds a database step: a function of the connection of the
 /// transaction. The cause of its error goes through `database`, and its
 /// value goes to the next `check` or `step_with`.
+///
+/// ### A read-only transaction with one snapshot <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/user_report.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/codec.{int}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection}
+/// import dream_postgres/query.{one, query}
+/// import dream_postgres/row.{single}
+/// import dream_postgres/transaction.{
+///   RepeatableRead, commit, create_rollback_failure, isolation, set_read_only,
+///   step, transaction,
+/// }
+/// import gleam/function.{identity}
+///
+/// /// The number of users, read in a transaction that sees one snapshot and
+/// /// writes nothing.
+/// pub fn user_report(
+///   connection: Connection,
+/// ) -> Result(Int, Error(PostgresError)) {
+///   transaction(
+///     connection,
+///     database: identity,
+///     rollback_also_failed: create_rollback_failure,
+///   )
+///   |> isolation(RepeatableRead)
+///   |> set_read_only
+///   |> step(count_users)
+///   |> commit
+/// }
+///
+/// fn count_users(connection: Connection) -> Result(Int, Error(PostgresError)) {
+///   query("SELECT count(*) FROM users")
+///   |> one(single(int), connection)
+/// }
+/// ```
 pub fn step(
   plan: Transaction(before, cause, steps),
   database_step: fn(Connection) -> Result(value, Error(PostgresError)),
@@ -175,6 +286,51 @@ pub fn step(
 }
 
 /// Adds a database step that takes the value of the step before it.
+///
+/// ### Store a user and an account <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/sign_up.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/codec.{int}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection}
+/// import dream_postgres/query.{one, parameter, query}
+/// import dream_postgres/row.{single}
+/// import dream_postgres/transaction.{
+///   add_dependent_step, commit, create_rollback_failure, step, transaction,
+/// }
+/// import gleam/function.{identity}
+/// import snippets/create_user.{create_user}
+/// import snippets/user_row.{type User}
+///
+/// /// Stores a new user and an account for the user in one transaction, and
+/// /// gives the id of the account.
+/// pub fn sign_up(
+///   email: String,
+///   name: String,
+///   connection: Connection,
+/// ) -> Result(Int, Error(PostgresError)) {
+///   transaction(
+///     connection,
+///     database: identity,
+///     rollback_also_failed: create_rollback_failure,
+///   )
+///   |> step(create_user(email, name, _))
+///   |> add_dependent_step(open_account)
+///   |> commit
+/// }
+///
+/// /// Opens an account for the user that the step before stored.
+/// fn open_account(
+///   user: User,
+///   connection: Connection,
+/// ) -> Result(Int, Error(PostgresError)) {
+///   "INSERT INTO accounts (user_id) VALUES ($1) RETURNING id"
+///   |> query
+///   |> parameter(int, user.id)
+///   |> one(single(int), connection)
+/// }
+/// ```
 pub fn add_dependent_step(
   plan: Transaction(before, cause, HasSteps),
   database_step: fn(before, Connection) -> Result(value, Error(PostgresError)),
@@ -199,6 +355,93 @@ pub fn add_dependent_step(
 
 /// Adds a rule on the value of the step before it, with the plan's own
 /// error type. An error rolls the transaction back.
+///
+/// ### Move money between accounts <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/move_money.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error, Invalid}
+/// import dream_postgres/codec.{int}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection}
+/// import dream_postgres/query.{affected, one, parameter, query}
+/// import dream_postgres/row.{single}
+/// import dream_postgres/transaction.{check, commit, step, transaction}
+/// import gleam/result.{replace}
+///
+/// /// Why a move of money failed.
+/// pub type MoveMoneyCause {
+///   /// The first account has less money than the move takes.
+///   NotEnoughFunds(balance: Int, wanted: Int)
+///   /// A statement of the move failed.
+///   Database(PostgresError)
+///   /// A step failed, and the rollback after it failed too.
+///   RollbackAlsoFailed(
+///     step_error: Error(MoveMoneyCause),
+///     rollback_error: PostgresError,
+///   )
+/// }
+///
+/// /// Moves money from one account to another in one transaction. Nothing
+/// /// changes when the first account has too little money.
+/// pub fn move_money(
+///   from: Int,
+///   to: Int,
+///   cents: Int,
+///   connection: Connection,
+/// ) -> Result(Nil, Error(MoveMoneyCause)) {
+///   transaction(
+///     connection,
+///     database: Database,
+///     rollback_also_failed: RollbackAlsoFailed,
+///   )
+///   |> step(debit(from, cents, _))
+///   |> check(require_funds(_, cents))
+///   |> step(credit(to, cents, _))
+///   |> commit
+/// }
+///
+/// /// Takes the cents from the account, and gives the new balance.
+/// fn debit(
+///   account_id: Int,
+///   cents: Int,
+///   connection: Connection,
+/// ) -> Result(Int, Error(PostgresError)) {
+///   "UPDATE accounts SET balance = balance - $1 WHERE id = $2 RETURNING balance"
+///   |> query
+///   |> parameter(int, cents)
+///   |> parameter(int, account_id)
+///   |> one(single(int), connection)
+/// }
+///
+/// /// Refuses a balance below 0 after the debit.
+/// fn require_funds(
+///   balance_after: Int,
+///   wanted: Int,
+/// ) -> Result(Nil, Error(MoveMoneyCause)) {
+///   case balance_after >= 0 {
+///     True -> Ok(Nil)
+///     False ->
+///       Error(Invalid(
+///         "not enough funds",
+///         NotEnoughFunds(balance: balance_after + wanted, wanted:),
+///       ))
+///   }
+/// }
+///
+/// /// Adds the cents to the account.
+/// fn credit(
+///   account_id: Int,
+///   cents: Int,
+///   connection: Connection,
+/// ) -> Result(Nil, Error(PostgresError)) {
+///   "UPDATE accounts SET balance = balance + $1 WHERE id = $2"
+///   |> query
+///   |> parameter(int, cents)
+///   |> parameter(int, account_id)
+///   |> affected(connection)
+///   |> replace(Nil)
+/// }
+/// ```
 pub fn check(
   plan: Transaction(before, cause, HasSteps),
   rule: fn(before) -> Result(value, Error(cause)),
@@ -223,6 +466,43 @@ pub fn check(
 
 /// Sets the isolation level of the transaction. A transaction inside a
 /// transaction cannot set it, and gives `OptionsInNestedTransaction`.
+///
+/// ### A read-only transaction with one snapshot <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/user_report.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/codec.{int}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection}
+/// import dream_postgres/query.{one, query}
+/// import dream_postgres/row.{single}
+/// import dream_postgres/transaction.{
+///   RepeatableRead, commit, create_rollback_failure, isolation, set_read_only,
+///   step, transaction,
+/// }
+/// import gleam/function.{identity}
+///
+/// /// The number of users, read in a transaction that sees one snapshot and
+/// /// writes nothing.
+/// pub fn user_report(
+///   connection: Connection,
+/// ) -> Result(Int, Error(PostgresError)) {
+///   transaction(
+///     connection,
+///     database: identity,
+///     rollback_also_failed: create_rollback_failure,
+///   )
+///   |> isolation(RepeatableRead)
+///   |> set_read_only
+///   |> step(count_users)
+///   |> commit
+/// }
+///
+/// fn count_users(connection: Connection) -> Result(Int, Error(PostgresError)) {
+///   query("SELECT count(*) FROM users")
+///   |> one(single(int), connection)
+/// }
+/// ```
 pub fn isolation(
   plan: Transaction(value, cause, steps),
   isolation: Isolation,
@@ -233,6 +513,43 @@ pub fn isolation(
 /// Makes the transaction read only: a write in it fails. A transaction
 /// inside a transaction cannot set it, and gives
 /// `OptionsInNestedTransaction`.
+///
+/// ### A read-only transaction with one snapshot <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/user_report.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/codec.{int}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection}
+/// import dream_postgres/query.{one, query}
+/// import dream_postgres/row.{single}
+/// import dream_postgres/transaction.{
+///   RepeatableRead, commit, create_rollback_failure, isolation, set_read_only,
+///   step, transaction,
+/// }
+/// import gleam/function.{identity}
+///
+/// /// The number of users, read in a transaction that sees one snapshot and
+/// /// writes nothing.
+/// pub fn user_report(
+///   connection: Connection,
+/// ) -> Result(Int, Error(PostgresError)) {
+///   transaction(
+///     connection,
+///     database: identity,
+///     rollback_also_failed: create_rollback_failure,
+///   )
+///   |> isolation(RepeatableRead)
+///   |> set_read_only
+///   |> step(count_users)
+///   |> commit
+/// }
+///
+/// fn count_users(connection: Connection) -> Result(Int, Error(PostgresError)) {
+///   query("SELECT count(*) FROM users")
+///   |> one(single(int), connection)
+/// }
+/// ```
 pub fn set_read_only(
   plan: Transaction(value, cause, steps),
 ) -> Transaction(value, cause, steps) {
@@ -245,6 +562,43 @@ pub fn set_read_only(
 /// failed the transaction. When the `ROLLBACK` after an error also fails,
 /// the result is `Unavailable` with the cause that `rollback_also_failed`
 /// made from both errors.
+///
+/// ### A read-only transaction with one snapshot <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/user_report.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/codec.{int}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection}
+/// import dream_postgres/query.{one, query}
+/// import dream_postgres/row.{single}
+/// import dream_postgres/transaction.{
+///   RepeatableRead, commit, create_rollback_failure, isolation, set_read_only,
+///   step, transaction,
+/// }
+/// import gleam/function.{identity}
+///
+/// /// The number of users, read in a transaction that sees one snapshot and
+/// /// writes nothing.
+/// pub fn user_report(
+///   connection: Connection,
+/// ) -> Result(Int, Error(PostgresError)) {
+///   transaction(
+///     connection,
+///     database: identity,
+///     rollback_also_failed: create_rollback_failure,
+///   )
+///   |> isolation(RepeatableRead)
+///   |> set_read_only
+///   |> step(count_users)
+///   |> commit
+/// }
+///
+/// fn count_users(connection: Connection) -> Result(Int, Error(PostgresError)) {
+///   query("SELECT count(*) FROM users")
+///   |> one(single(int), connection)
+/// }
+/// ```
 pub fn commit(
   plan: Transaction(value, cause, steps),
 ) -> Result(value, Error(cause)) {
@@ -254,6 +608,56 @@ pub fn commit(
 /// Runs the plan with one callback that does all the work with the
 /// connection of the transaction. `Ok` commits, and `Error` rolls back. A
 /// plan with steps cannot go to `run_transaction`.
+///
+/// ### Go on in the transaction after a stopped COPY <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/count_invoices.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/codec.{int}
+/// import dream_postgres/copy.{run_copy_to}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection}
+/// import dream_postgres/query.{one, query}
+/// import dream_postgres/row.{single}
+/// import dream_postgres/transaction.{
+///   create_rollback_failure, run_transaction, transaction,
+/// }
+/// import gleam/function.{identity}
+/// import gleam/list.{length, prepend}
+///
+/// /// The number of invoices, in one transaction. The COPY reads each total
+/// /// with a codec that takes no NULL, so a NULL total stops it. The
+/// /// transaction stays usable, and a query counts the invoices instead.
+/// pub fn count_invoices(
+///   connection: Connection,
+/// ) -> Result(Int, Error(PostgresError)) {
+///   transaction(
+///     connection,
+///     database: identity,
+///     rollback_also_failed: create_rollback_failure,
+///   )
+///   |> run_transaction(count_invoices_in_transaction)
+/// }
+///
+/// fn count_invoices_in_transaction(
+///   connection: Connection,
+/// ) -> Result(Int, Error(PostgresError)) {
+///   let totals =
+///     run_copy_to(
+///       query("SELECT total FROM billing.invoices"),
+///       connection,
+///       read: single(int),
+///       from: [],
+///       with: prepend,
+///     )
+///   case totals {
+///     Ok(all_totals) -> Ok(length(all_totals))
+///     Error(_null_total) ->
+///       query("SELECT count(*) FROM billing.invoices")
+///       |> one(single(int), connection)
+///   }
+/// }
+/// ```
 pub fn run_transaction(
   plan: Transaction(Nil, cause, NoSteps),
   callback: fn(Connection) -> Result(value, Error(cause)),

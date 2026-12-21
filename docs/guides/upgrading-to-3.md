@@ -80,7 +80,7 @@ pub fn connect_database() -> Result(postgres.Connection, actor.StartError) {
 ```gleam
 import dream_errors.{type Error}
 import dream_postgres/config.{
-  database, default_config, host, password, pool_size, port, user,
+  database, default_config, host, password, port, set_pool_size, user,
 }
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection, start_pool}
@@ -94,7 +94,7 @@ pub fn connect_database() -> Result(Connection, Error(PostgresError)) {
   |> database("myapp")
   |> user("postgres")
   |> password("secret")
-  |> pool_size(15)
+  |> set_pool_size(15)
   |> start_pool
 }
 ```
@@ -149,22 +149,22 @@ pub type FindUserRow {
   FindUserRow(id: Int, name: String, email: String)
 }
 
-fn find_user_row() -> Row(FindUserRow) {
-  use id <- column(int)
-  use name <- column(text)
-  use email <- column(text)
-  row(FindUserRow(id:, name:, email:))
-}
-
 pub fn find_user(
-  connection: Connection,
   id: Int,
+  connection: Connection,
 ) -> Result(FindUserRow, Error(PostgresError)) {
   "SELECT id, name, email FROM users WHERE id = $1"
   |> query
   |> named("user.find")
   |> parameter(int, id)
   |> one(find_user_row(), connection)
+}
+
+fn find_user_row() -> Row(FindUserRow) {
+  use id <- column(int)
+  use name <- column(text)
+  use email <- column(text)
+  row(FindUserRow(id:, name:, email:))
 }
 ```
 
@@ -251,13 +251,13 @@ import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{named, one, parameter, query}
 import dream_postgres/row.{single}
-import gleam/int
+import gleam/int.{to_string}
 import snippets/upgrade_show_user.{type Response, Response}
 
 pub fn create_user(
-  connection: Connection,
   name: String,
   email: String,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   "INSERT INTO users (name, email) VALUES ($1, $2) RETURNING id"
   |> query
@@ -269,7 +269,7 @@ pub fn create_user(
 
 pub fn created_response(result: Result(Int, Error(PostgresError))) -> Response {
   case result {
-    Ok(id) -> Response(201, "Created user " <> int.to_string(id))
+    Ok(id) -> Response(201, "Created user " <> to_string(id))
     Error(Conflict(..)) -> Response(409, "That email is already taken")
     Error(_other) -> Response(500, "Internal server error")
   }
@@ -307,28 +307,30 @@ pub fn start_supervised(
 import dream_errors.{type Error}
 import dream_postgres/codec.{text}
 import dream_postgres/config.{type Config}
-import dream_postgres/error.{type PostgresError, describe_error}
-import dream_postgres/pool.{type PoolName, named_connection, supervised_pool}
+import dream_postgres/error.{type PostgresError, format_error}
+import dream_postgres/pool.{
+  type PoolName, create_named_connection, create_pool_child,
+}
 import dream_postgres/query.{one, query}
 import dream_postgres/row.{single}
-import gleam/otp/actor
-import gleam/otp/static_supervisor.{type Supervisor}
-import gleam/result
+import gleam/otp/actor.{type Started}
+import gleam/otp/static_supervisor.{type Supervisor, OneForOne, add, new, start}
+import gleam/result.{map_error, replace_error, try}
 
 /// Starts the app's supervisor with the pool under it. The pool runs
 /// under `pool_name`, also after a restart.
 pub fn start_supervisor(
   config: Config,
   pool_name: PoolName,
-) -> Result(actor.Started(Supervisor), String) {
-  use pool_child <- result.try(
-    supervised_pool(config, name: pool_name)
-    |> result.map_error(describe_error),
+) -> Result(Started(Supervisor), String) {
+  use pool_child <- try(
+    create_pool_child(config, name: pool_name)
+    |> map_error(format_error),
   )
-  static_supervisor.new(static_supervisor.OneForOne)
-  |> static_supervisor.add(pool_child)
-  |> static_supervisor.start
-  |> result.replace_error("the supervisor did not start")
+  new(OneForOne)
+  |> add(pool_child)
+  |> start
+  |> replace_error("the supervisor did not start")
 }
 
 /// Any process can reach the pool by its name.
@@ -337,7 +339,7 @@ pub fn current_database(
 ) -> Result(String, Error(PostgresError)) {
   "SELECT current_database()"
   |> query
-  |> one(single(text), named_connection(pool_name))
+  |> one(single(text), create_named_connection(pool_name))
 }
 ```
 
@@ -379,10 +381,12 @@ pub fn connect(
 ```gleam
 import dream_errors.{type Error}
 import dream_postgres/error.{type PostgresError}
-import dream_postgres/normalize.{generated_uuids, timestamps_near_now}
+import dream_postgres/normalize.{
+  apply_normalizer, create_timestamp_normalizer, create_uuid_normalizer,
+}
 import dream_postgres/recorder.{
-  type Mode, type Recorder, intercept, match_on, mode, recorder,
-  sql_and_parameters, start_recorder,
+  type Mode, type Recorder, create_sql_and_parameters_key, intercept, match_on,
+  mode, recorder, start_recorder,
 }
 
 /// Starts the recorder of the test that creates an API key. The test
@@ -390,11 +394,13 @@ import dream_postgres/recorder.{
 pub fn start_api_key_recorder(
   recorder_mode: Mode,
 ) -> Result(Recorder, Error(PostgresError)) {
+  let ids = create_uuid_normalizer(keep: [])
+  let times = create_timestamp_normalizer(window_days: 400)
   recorder(file: "test/recordings/api_key_create.json")
   |> mode(recorder_mode)
-  |> match_on(sql_and_parameters)
-  |> intercept(generated_uuids(keep: []))
-  |> intercept(timestamps_near_now(window_days: 400))
+  |> match_on(create_sql_and_parameters_key)
+  |> intercept(fn(request, next) { apply_normalizer(request, ids, next) })
+  |> intercept(fn(request, next) { apply_normalizer(request, times, next) })
   |> start_recorder
 }
 ```

@@ -27,9 +27,9 @@ import snippets/user_row.{type User, user_row}
 /// Stores a new user, and gives the user with the id that the database
 /// gave it.
 pub fn create_user(
-  connection: Connection,
   email: String,
   name: String,
+  connection: Connection,
 ) -> Result(User, Error(PostgresError)) {
   "INSERT INTO users (email, name) VALUES ($1, $2) RETURNING id, email, name"
   |> query
@@ -50,20 +50,20 @@ import dream_errors.{type Error}
 import dream_postgres/codec.{text}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
-import dream_postgres/query.{maybe_one, named, parameter, query}
+import dream_postgres/query.{load_optional_row, named, parameter, query}
 import gleam/option.{type Option}
 import snippets/user_row.{type User, user_row}
 
 /// Finds the user with an email, if there is one.
 pub fn find_user(
-  connection: Connection,
   email: String,
+  connection: Connection,
 ) -> Result(Option(User), Error(PostgresError)) {
   "SELECT id, email, name FROM users WHERE email = $1"
   |> query
   |> named("user.find")
   |> parameter(text, email)
-  |> maybe_one(user_row(), connection)
+  |> load_optional_row(user_row(), connection)
 }
 ```
 
@@ -76,20 +76,20 @@ import dream_errors.{type Error}
 import dream_postgres/codec.{bool, text}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
-import dream_postgres/query.{named, one, parameter, query, secret_parameter}
+import dream_postgres/query.{add_secret_parameter, named, one, parameter, query}
 import dream_postgres/row.{single}
 
 /// Checks a password against its stored SHA-256 hash in hex. The password
 /// is a secret parameter, so a recording of this query never holds it.
 pub fn password_matches(
-  connection: Connection,
   password: String,
   stored_hash: String,
+  connection: Connection,
 ) -> Result(Bool, Error(PostgresError)) {
   "SELECT encode(sha256(convert_to($1, 'UTF8')), 'hex') = $2"
   |> query
   |> named("password.matches")
-  |> secret_parameter(text, password)
+  |> add_secret_parameter(text, password)
   |> parameter(text, stored_hash)
   |> one(single(bool), connection)
 }
@@ -110,8 +110,8 @@ import snippets/user_row.{type User, user_row}
 /// Gives the users with the ids. The list goes to PostgreSQL as one array
 /// parameter.
 pub fn find_users(
-  connection: Connection,
   user_ids: List(Int),
+  connection: Connection,
 ) -> Result(List(User), Error(PostgresError)) {
   "SELECT id, email, name FROM users WHERE id = ANY($1) ORDER BY id"
   |> query
@@ -163,7 +163,7 @@ import dream_postgres/codec.{int, text}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{all, query}
-import dream_postgres/row.{column_at, column_named, row}
+import dream_postgres/row.{get_column_at, get_column_named, row}
 
 /// Gives the id and the name of each user. The reader reads the first
 /// column by position and the name column by name, and skips the email.
@@ -171,8 +171,8 @@ pub fn user_names(
   connection: Connection,
 ) -> Result(List(#(Int, String)), Error(PostgresError)) {
   let id_and_name = {
-    use id <- column_at(1, int)
-    use name <- column_named("name", text)
+    use id <- get_column_at(1, int)
+    use name <- get_column_named("name", text)
     row(#(id, name))
   }
   "SELECT id, email, name FROM users ORDER BY id"
@@ -231,9 +231,9 @@ import dream_postgres/query.{affected, parameter, query}
 /// Gives the user a new name, and gives the number of rows that changed:
 /// 0 when no user has the id.
 pub fn rename_user(
-  connection: Connection,
   user_id: Int,
   name: String,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   "UPDATE users SET name = $1 WHERE id = $2"
   |> query

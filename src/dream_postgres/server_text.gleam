@@ -17,9 +17,9 @@
 //// import dream_postgres/config.{type Config, type ServerNotice}
 //// import dream_postgres/error.{type PostgresError}
 //// import dream_postgres/server_text.{describe, start_connection, stop_connection}
-//// import gleam/list
+//// import gleam/list.{filter_map}
 //// import gleam/option.{Some}
-//// import gleam/result
+//// import gleam/result.{map, try}
 ////
 //// const print_query_trees =
 ////   "-c debug_print_rewritten=on -c debug_pretty_print=on -c client_min_messages=log"
@@ -30,14 +30,11 @@
 ////   config: Config,
 ////   sql: BitArray,
 //// ) -> Result(List(BitArray), Error(PostgresError)) {
-////   use connection <- result.try(start_connection(
-////     config,
-////     options: print_query_trees,
-////   ))
+////   use connection <- try(start_connection(config, options: print_query_trees))
 ////   let described = describe(connection, sql)
 ////   stop_connection(connection)
-////   use described <- result.map(described)
-////   list.filter_map(described.notices, tree_detail)
+////   use described <- map(described)
+////   filter_map(described.notices, tree_detail)
 //// }
 ////
 //// fn tree_detail(notice: ServerNotice(BitArray)) -> Result(BitArray, Nil) {
@@ -92,6 +89,7 @@ pub opaque type ServerTextConnection {
 /// What PostgreSQL said about a statement, and the notices it sent while
 /// it parsed the statement.
 pub type Described {
+  /// Retains column names as server bytes and notices received during description.
   Described(
     /// The type of each parameter, and the name of each result column as
     /// the server's bytes.
@@ -110,6 +108,41 @@ pub type Described {
 /// - `Ok(ServerTextConnection)`: the connection is logged in
 /// - `Error(PostgresError)`: the config is not valid, or the connect or
 ///   the login failed
+///
+/// ### Read the query tree as bytes <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/query_tree_bytes.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/config.{type Config, type ServerNotice}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/server_text.{describe, start_connection, stop_connection}
+/// import gleam/list.{filter_map}
+/// import gleam/option.{Some}
+/// import gleam/result.{map, try}
+///
+/// const print_query_trees =
+///   "-c debug_print_rewritten=on -c debug_pretty_print=on -c client_min_messages=log"
+///
+/// /// The query tree that PostgreSQL makes for `sql`, as the bytes of its
+/// /// notice, in the server's own encoding.
+/// pub fn query_tree_bytes(
+///   config: Config,
+///   sql: BitArray,
+/// ) -> Result(List(BitArray), Error(PostgresError)) {
+///   use connection <- try(start_connection(config, options: print_query_trees))
+///   let described = describe(connection, sql)
+///   stop_connection(connection)
+///   use described <- map(described)
+///   filter_map(described.notices, tree_detail)
+/// }
+///
+/// fn tree_detail(notice: ServerNotice(BitArray)) -> Result(BitArray, Nil) {
+///   case notice.message, notice.detail {
+///     <<"rewritten parse tree":utf8, _:bytes>>, Some(detail) -> Ok(detail)
+///     _, _ -> Error(Nil)
+///   }
+/// }
+/// ```
 pub fn start_connection(
   config: Config,
   options options: String,
@@ -143,6 +176,41 @@ pub fn start_connection(
 /// - `Ok(Described)`: the description and the notices
 /// - `Error(PostgresError)`: the server refused the statement, or the
 ///   connection failed
+///
+/// ### Read the query tree as bytes <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/query_tree_bytes.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/config.{type Config, type ServerNotice}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/server_text.{describe, start_connection, stop_connection}
+/// import gleam/list.{filter_map}
+/// import gleam/option.{Some}
+/// import gleam/result.{map, try}
+///
+/// const print_query_trees =
+///   "-c debug_print_rewritten=on -c debug_pretty_print=on -c client_min_messages=log"
+///
+/// /// The query tree that PostgreSQL makes for `sql`, as the bytes of its
+/// /// notice, in the server's own encoding.
+/// pub fn query_tree_bytes(
+///   config: Config,
+///   sql: BitArray,
+/// ) -> Result(List(BitArray), Error(PostgresError)) {
+///   use connection <- try(start_connection(config, options: print_query_trees))
+///   let described = describe(connection, sql)
+///   stop_connection(connection)
+///   use described <- map(described)
+///   filter_map(described.notices, tree_detail)
+/// }
+///
+/// fn tree_detail(notice: ServerNotice(BitArray)) -> Result(BitArray, Nil) {
+///   case notice.message, notice.detail {
+///     <<"rewritten parse tree":utf8, _:bytes>>, Some(detail) -> Ok(detail)
+///     _, _ -> Error(Nil)
+///   }
+/// }
+/// ```
 pub fn describe(
   connection: ServerTextConnection,
   sql: BitArray,
@@ -163,6 +231,41 @@ pub fn describe(
 }
 
 /// Stops the connection.
+///
+/// ### Read the query tree as bytes <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/query_tree_bytes.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/config.{type Config, type ServerNotice}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/server_text.{describe, start_connection, stop_connection}
+/// import gleam/list.{filter_map}
+/// import gleam/option.{Some}
+/// import gleam/result.{map, try}
+///
+/// const print_query_trees =
+///   "-c debug_print_rewritten=on -c debug_pretty_print=on -c client_min_messages=log"
+///
+/// /// The query tree that PostgreSQL makes for `sql`, as the bytes of its
+/// /// notice, in the server's own encoding.
+/// pub fn query_tree_bytes(
+///   config: Config,
+///   sql: BitArray,
+/// ) -> Result(List(BitArray), Error(PostgresError)) {
+///   use connection <- try(start_connection(config, options: print_query_trees))
+///   let described = describe(connection, sql)
+///   stop_connection(connection)
+///   use described <- map(described)
+///   filter_map(described.notices, tree_detail)
+/// }
+///
+/// fn tree_detail(notice: ServerNotice(BitArray)) -> Result(BitArray, Nil) {
+///   case notice.message, notice.detail {
+///     <<"rewritten parse tree":utf8, _:bytes>>, Some(detail) -> Ok(detail)
+///     _, _ -> Error(Nil)
+///   }
+/// }
+/// ```
 pub fn stop_connection(connection: ServerTextConnection) -> Nil {
   connection.stop(connection.connection)
 }

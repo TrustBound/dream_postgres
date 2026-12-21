@@ -34,7 +34,7 @@ A `User` has an id and an email that can be NULL. `user_fields` gives the fields
 ```gleam
 import dream_errors.{type Error}
 import dream_postgres/codec.{type Field, field, int, nullable, text}
-import dream_postgres/copy.{copy_from}
+import dream_postgres/copy.{run_copy_from}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/row.{type Row, column, row}
@@ -58,10 +58,10 @@ pub fn user_fields(user: User) -> List(Field) {
 }
 
 pub fn load_users(
-  connection: Connection,
   users: List(User),
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
-  copy_from(
+  run_copy_from(
     connection,
     into: table("users"),
     columns: ["id", "email"],
@@ -86,20 +86,20 @@ For a table in a schema, use `table_in_schema`. It quotes the schema and the nam
 ```gleam
 import dream_errors.{type Error}
 import dream_postgres/codec.{type Field, field, int}
-import dream_postgres/copy.{copy_from}
+import dream_postgres/copy.{run_copy_from}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
-import dream_postgres/table.{table_in_schema}
+import dream_postgres/table.{create_table_in_schema}
 
 /// Stores one invoice row for each total, in the table `invoices` of the
 /// schema `billing`.
 pub fn load_invoice_totals(
-  connection: Connection,
   totals: List(Int),
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
-  copy_from(
+  run_copy_from(
     connection,
-    into: table_in_schema("billing", "invoices"),
+    into: create_table_in_schema("billing", "invoices"),
     columns: ["total"],
     rows: totals,
     write: total_fields,
@@ -119,25 +119,25 @@ fn total_fields(total: Int) -> List(Field) {
 
 ```gleam
 import dream_errors.{type Error}
-import dream_postgres/copy.{copy_to}
+import dream_postgres/copy.{run_copy_to}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{query}
-import gleam/list
-import gleam/result
+import gleam/list.{prepend, reverse}
+import gleam/result.{map}
 import snippets/copy_users.{type User, user_row}
 
 pub fn export_users(
   connection: Connection,
 ) -> Result(List(User), Error(PostgresError)) {
-  copy_to(
-    connection,
+  run_copy_to(
     query("SELECT id, email FROM users ORDER BY id"),
+    connection,
     read: user_row(),
     from: [],
-    with: list.prepend,
+    with: prepend,
   )
-  |> result.map(list.reverse)
+  |> map(reverse)
 }
 ```
 
@@ -154,24 +154,24 @@ A fold does not have to make a list. This one keeps only a sum:
 ```gleam
 import dream_errors.{type Error}
 import dream_postgres/codec.{int}
-import dream_postgres/copy.{copy_to}
+import dream_postgres/copy.{run_copy_to}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{query}
 import dream_postgres/row.{single}
-import gleam/int
+import gleam/int.{add}
 
 /// The sum of the totals of all invoices. The rows come one at a time, and
 /// only the sum stays in memory.
 pub fn sum_of_totals(
   connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
-  copy_to(
-    connection,
+  run_copy_to(
     query("SELECT total FROM billing.invoices"),
+    connection,
     read: single(int),
     from: 0,
-    with: int.add,
+    with: add,
   )
 }
 ```
@@ -187,16 +187,16 @@ This function reads each total with `codec.int`, which takes no NULL. A NULL tot
 ```gleam
 import dream_errors.{type Error}
 import dream_postgres/codec.{int}
-import dream_postgres/copy.{copy_to}
+import dream_postgres/copy.{run_copy_to}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{one, query}
 import dream_postgres/row.{single}
 import dream_postgres/transaction.{
-  keep_both_errors, run_transaction, transaction,
+  create_rollback_failure, run_transaction, transaction,
 }
-import gleam/function
-import gleam/list
+import gleam/function.{identity}
+import gleam/list.{length, prepend}
 
 /// The number of invoices, in one transaction. The COPY reads each total
 /// with a codec that takes no NULL, so a NULL total stops it. The
@@ -206,8 +206,8 @@ pub fn count_invoices(
 ) -> Result(Int, Error(PostgresError)) {
   transaction(
     connection,
-    database: function.identity,
-    rollback_also_failed: keep_both_errors,
+    database: identity,
+    rollback_also_failed: create_rollback_failure,
   )
   |> run_transaction(count_invoices_in_transaction)
 }
@@ -216,15 +216,15 @@ fn count_invoices_in_transaction(
   connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   let totals =
-    copy_to(
-      connection,
+    run_copy_to(
       query("SELECT total FROM billing.invoices"),
+      connection,
       read: single(int),
       from: [],
-      with: list.prepend,
+      with: prepend,
     )
   case totals {
-    Ok(all_totals) -> Ok(list.length(all_totals))
+    Ok(all_totals) -> Ok(length(all_totals))
     Error(_null_total) ->
       query("SELECT count(*) FROM billing.invoices")
       |> one(single(int), connection)

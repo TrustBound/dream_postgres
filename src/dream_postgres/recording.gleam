@@ -70,6 +70,7 @@ const format = 1
 
 /// The entries of a recording, in the order their answers came.
 pub type Recording {
+  /// Stores the sequence of operations available for playback.
   Recording(entries: List(RecordedEntry))
 }
 
@@ -77,6 +78,7 @@ pub type Recording {
 /// of the request. In playback, the key of each request must be the key
 /// of the next entry.
 pub type RecordedEntry {
+  /// Associates one recorded operation with the data needed to replay it.
   RecordedEntry(key: String, request: RecordedRequest)
 }
 
@@ -115,6 +117,7 @@ pub type RecordedRequest {
 /// The parameters of a statement as they were written: the type of each
 /// parameter, and its cell or its secret mark.
 pub type WrittenParameters {
+  /// Keeps encoded parameter values and their type descriptions.
   WrittenParameters(
     types: List(TypeDescription),
     parameters: List(WrittenParameter),
@@ -135,11 +138,13 @@ pub type WrittenParameter {
 /// The rows of a `copy_from` as they were written: the type of each
 /// column, and the cells of each row.
 pub type WrittenRows {
+  /// Keeps the encoded rows of a COPY operation with the column types.
   WrittenRows(types: List(TypeDescription), rows: List(List(Cell)))
 }
 
 /// The answer to a statement: its description and its result.
 pub type StatementReply {
+  /// Captures a statement's description and result for playback.
   StatementReply(
     description: StatementDescription(String),
     result: CommandResult,
@@ -149,6 +154,7 @@ pub type StatementReply {
 /// The answer to a `copy_to`: the description of the query, its rows, and
 /// how the stream of them ended.
 pub type RecordedStream {
+  /// Preserves the rows of a COPY stream and the outcome that ended it.
   RecordedStream(
     description: StatementDescription(String),
     rows: List(List(Cell)),
@@ -173,15 +179,15 @@ pub type RecordedFailure {
 ///
 /// ```gleam
 /// import dream_postgres/error.{type Reason, type ServerError, Server}
-/// import dream_postgres/recording.{get_failure_reason, recorded_failure}
-/// import gleam/option.{type Option}
+/// import dream_postgres/recording.{get_failure_reason, get_recorded_failure}
+/// import gleam/option.{type Option, map}
 ///
 /// /// A server error goes into a recording as a `RecordedServerError`, and
 /// /// comes back as the same reason: `Some(Server(server_error))`.
 /// pub fn replay_server_error(server_error: ServerError) -> Option(Reason) {
 ///   Server(server_error)
-///   |> recorded_failure
-///   |> option.map(get_failure_reason)
+///   |> get_recorded_failure
+///   |> map(get_failure_reason)
 /// }
 /// ```
 pub fn get_recorded_failure(reason: Reason) -> Option(RecordedFailure) {
@@ -260,15 +266,15 @@ pub fn get_recorded_failure(reason: Reason) -> Option(RecordedFailure) {
 ///
 /// ```gleam
 /// import dream_postgres/error.{type Reason, type ServerError, Server}
-/// import dream_postgres/recording.{get_failure_reason, recorded_failure}
-/// import gleam/option.{type Option}
+/// import dream_postgres/recording.{get_failure_reason, get_recorded_failure}
+/// import gleam/option.{type Option, map}
 ///
 /// /// A server error goes into a recording as a `RecordedServerError`, and
 /// /// comes back as the same reason: `Some(Server(server_error))`.
 /// pub fn replay_server_error(server_error: ServerError) -> Option(Reason) {
 ///   Server(server_error)
-///   |> recorded_failure
-///   |> option.map(get_failure_reason)
+///   |> get_recorded_failure
+///   |> map(get_failure_reason)
 /// }
 /// ```
 pub fn get_failure_reason(failure: RecordedFailure) -> Reason {
@@ -319,10 +325,10 @@ pub fn format_recording(recording: Recording) -> String {
 ///
 /// ```gleam
 /// import dream_postgres/recording.{type Recording, parse_recording}
-/// import gleam/json
+/// import gleam/json.{type DecodeError}
 ///
 /// /// Reads the bytes of a recording file.
-/// pub fn read_recording(bytes: BitArray) -> Result(Recording, json.DecodeError) {
+/// pub fn read_recording(bytes: BitArray) -> Result(Recording, DecodeError) {
 ///   parse_recording(bytes)
 /// }
 /// ```

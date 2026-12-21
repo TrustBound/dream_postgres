@@ -94,6 +94,7 @@ pub type Cell {
 
 /// What PostgreSQL said about one parameter of a prepared statement.
 pub type ParameterDescription {
+  /// Identifies the PostgreSQL type expected at one parameter position.
   ParameterDescription(
     /// The OID of the parameter's type.
     type_id: Int,
@@ -106,6 +107,7 @@ pub type ParameterDescription {
 /// `String` for every UTF-8 pool and connection, and a `BitArray` for a
 /// server-encoded connection.
 pub type ColumnDescription(text) {
+  /// Describes the name and type of one result column.
   ColumnDescription(
     /// The column's name in the result, for example `id` or `?column?`.
     name: text,
@@ -137,8 +139,8 @@ pub type ColumnDescription(text) {
 ///   SqlAnswer, StatementAnswer, refuse,
 /// }
 /// import dream_postgres/raw.{type ColumnDescription, type StatementDescription}
-/// import gleam/list
-/// import gleam/result
+/// import gleam/list.{any}
+/// import gleam/result.{try}
 ///
 /// /// Refuses each answer that has a column named `password`, so no password
 /// /// hash reaches the code that reads the rows.
@@ -147,7 +149,7 @@ pub type ColumnDescription(text) {
 ///   next: fn(Request) -> Outcome,
 /// ) -> Outcome {
 ///   next(request)
-///   |> result.try(check_columns)
+///   |> try(check_columns)
 /// }
 ///
 /// fn check_columns(answer: Answer) -> Outcome {
@@ -162,7 +164,7 @@ pub type ColumnDescription(text) {
 ///   answer: Answer,
 ///   description: StatementDescription(String),
 /// ) -> Outcome {
-///   case list.any(description.columns, is_password) {
+///   case any(description.columns, is_password) {
 ///     True -> Error(refuse("the answer has a password column"))
 ///     False -> Ok(answer)
 ///   }
@@ -173,6 +175,7 @@ pub type ColumnDescription(text) {
 /// }
 /// ```
 pub type StatementDescription(text) {
+  /// Pairs the input types of a statement with its result columns.
   StatementDescription(
     /// One description for each parameter, in order.
     parameters: List(ParameterDescription),
@@ -245,6 +248,7 @@ pub type StatementDescription(text) {
 /// }
 /// ```
 pub type TypeDescription {
+  /// Describes a PostgreSQL type and the types that make up its values.
   TypeDescription(
     /// The OID of the type.
     id: Int,
@@ -279,6 +283,7 @@ pub type TypeKind {
 
 /// The result of one command: its rows, in cells, and its command tag.
 pub type CommandResult {
+  /// Holds the tag and rows returned by a completed SQL command.
   CommandResult(
     /// Each row, one cell per column, in column order.
     rows: List(List(Cell)),

@@ -16,9 +16,20 @@ import fixtures/otp_errno_names.{sorted}
 import gleam/dynamic.{int}
 import gleam/list.{all, map, sort}
 import gleam/string.{compare}
+import snippets/posix_name.{format_os_reason}
 
 pub fn tests() -> TestSuite {
   describe("posix", [
+    it("the name of a refused connection", fn() {
+      // Act
+      let value = format_os_reason(from_name("econnrefused"))
+
+      // Assert
+      value
+      |> should
+      |> be_equal(Ok(#("econnrefused", True)))
+      |> or_fail_with("Expected the name of a refused connection")
+    }),
     it("lists exactly the names of OTP 28 and OTP 29", fn() {
       // Arrange
       let otp_names = sorted()

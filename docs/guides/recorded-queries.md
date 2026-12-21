@@ -38,7 +38,9 @@ The app and its tests share one config. It holds the interceptors of the app and
 
 ```gleam
 import dream_postgres/codec.{text}
-import dream_postgres/config.{type Config, intercept, secret_column, secret_text}
+import dream_postgres/config.{
+  type Config, add_secret_column, add_secret_text, intercept,
+}
 import snippets/request_tagging.{tag_with_app_name}
 
 /// The config of the app, shared by the app and its tests. `config` points
@@ -46,8 +48,8 @@ import snippets/request_tagging.{tag_with_app_name}
 pub fn app_config(config: Config) -> Config {
   config
   |> intercept(tag_with_app_name)
-  |> secret_text("sk_live_", with: "sk_test_")
-  |> secret_column("token", text, with: "token-redacted")
+  |> add_secret_text("sk_live_", with: "sk_test_")
+  |> add_secret_column("token", text, with: "token-redacted")
 }
 ```
 
@@ -62,14 +64,38 @@ import dream_errors.{type Error}
 import dream_postgres/codec.{int, text, timestamp_with_time_zone, uuid}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
-import dream_postgres/query.{named, one, parameter, query, secret_parameter}
+import dream_postgres/query.{add_secret_parameter, named, one, parameter, query}
 import dream_postgres/row.{type Row, column, row}
 import dream_uuid.{type Uuid}
-import gleam/result
+import gleam/result.{try}
 import gleam/time/timestamp.{type Timestamp}
 
 pub type ApiKey {
   ApiKey(id: Uuid, owner: Int, token: String, created_at: Timestamp)
+}
+
+/// The code under test: it creates an API key for the owner, then reads
+/// it back by the id that the database made.
+pub fn create_api_key(
+  owner: Int,
+  password: String,
+  connection: Connection,
+) -> Result(ApiKey, Error(PostgresError)) {
+  use created <- try(
+    "INSERT INTO api_keys (owner, token, password_hash)
+VALUES ($1, 'sk_live_' || md5(random()::text), md5($2))
+RETURNING id, owner, token, created_at"
+    |> query
+    |> named("api_key.create")
+    |> parameter(int, owner)
+    |> add_secret_parameter(text, password)
+    |> one(api_key_row(), connection),
+  )
+  "SELECT id, owner, token, created_at FROM api_keys WHERE id = $1"
+  |> query
+  |> named("api_key.find")
+  |> parameter(uuid, created.id)
+  |> one(api_key_row(), connection)
 }
 
 fn api_key_row() -> Row(ApiKey) {
@@ -78,30 +104,6 @@ fn api_key_row() -> Row(ApiKey) {
   use token <- column(text)
   use created_at <- column(timestamp_with_time_zone)
   row(ApiKey(id:, owner:, token:, created_at:))
-}
-
-/// The code under test: it creates an API key for the owner, then reads
-/// it back by the id that the database made.
-pub fn create_api_key(
-  connection: Connection,
-  owner: Int,
-  password: String,
-) -> Result(ApiKey, Error(PostgresError)) {
-  use created <- result.try(
-    "INSERT INTO api_keys (owner, token, password_hash)
-VALUES ($1, 'sk_live_' || md5(random()::text), md5($2))
-RETURNING id, owner, token, created_at"
-    |> query
-    |> named("api_key.create")
-    |> parameter(int, owner)
-    |> secret_parameter(text, password)
-    |> one(api_key_row(), connection),
-  )
-  "SELECT id, owner, token, created_at FROM api_keys WHERE id = $1"
-  |> query
-  |> named("api_key.find")
-  |> parameter(uuid, created.id)
-  |> one(api_key_row(), connection)
 }
 ```
 
@@ -116,10 +118,12 @@ The database makes the id with `gen_random_uuid()` and the time with `now()`, so
 ```gleam
 import dream_errors.{type Error}
 import dream_postgres/error.{type PostgresError}
-import dream_postgres/normalize.{generated_uuids, timestamps_near_now}
+import dream_postgres/normalize.{
+  apply_normalizer, create_timestamp_normalizer, create_uuid_normalizer,
+}
 import dream_postgres/recorder.{
-  type Mode, type Recorder, intercept, match_on, mode, recorder,
-  sql_and_parameters, start_recorder,
+  type Mode, type Recorder, create_sql_and_parameters_key, intercept, match_on,
+  mode, recorder, start_recorder,
 }
 
 /// Starts the recorder of the test that creates an API key. The test
@@ -127,11 +131,13 @@ import dream_postgres/recorder.{
 pub fn start_api_key_recorder(
   recorder_mode: Mode,
 ) -> Result(Recorder, Error(PostgresError)) {
+  let ids = create_uuid_normalizer(keep: [])
+  let times = create_timestamp_normalizer(window_days: 400)
   recorder(file: "test/recordings/api_key_create.json")
   |> mode(recorder_mode)
-  |> match_on(sql_and_parameters)
-  |> intercept(generated_uuids(keep: []))
-  |> intercept(timestamps_near_now(window_days: 400))
+  |> match_on(create_sql_and_parameters_key)
+  |> intercept(fn(request, next) { apply_normalizer(request, ids, next) })
+  |> intercept(fn(request, next) { apply_normalizer(request, times, next) })
   |> start_recorder
 }
 ```
@@ -150,7 +156,7 @@ import dream_postgres/config.{type Config, record}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{start_pool, stop_pool}
 import dream_postgres/recorder.{type Recorder}
-import gleam/result
+import gleam/result.{try}
 import snippets/app_config.{app_config}
 import snippets/create_api_key.{type ApiKey, create_api_key}
 import snippets/with_api_keys_table.{with_api_keys_table}
@@ -162,13 +168,13 @@ pub fn run_create_api_key(
   test_recorder: Recorder,
   owner: Int,
 ) -> Result(ApiKey, Error(PostgresError)) {
-  use connection <- result.try(
+  use connection <- try(
     app_config(config)
     |> record(test_recorder)
     |> start_pool,
   )
   let created =
-    with_api_keys_table(connection, create_api_key(_, owner, "s3cret"))
+    with_api_keys_table(connection, run: create_api_key(owner, "s3cret", _))
   stop_pool(connection)
   created
 }
@@ -181,19 +187,19 @@ pub fn run_create_api_key(
 ```gleam
 import dream_errors.{type Error}
 import dream_postgres/error.{type PostgresError}
-import dream_postgres/pool.{type Connection, with_connection}
+import dream_postgres/pool.{type Connection, run_with_connection}
 import dream_postgres/query.{run_sql}
-import gleam/result
+import gleam/result.{flatten, try}
 
 /// Runs the work on one connection that has a temporary table `api_keys`,
 /// so the test leaves no table on the server.
 pub fn with_api_keys_table(
   connection: Connection,
-  work: fn(Connection) -> Result(a, Error(PostgresError)),
+  run work: fn(Connection) -> Result(a, Error(PostgresError)),
 ) -> Result(a, Error(PostgresError)) {
   {
-    use held <- with_connection(connection)
-    use Nil <- result.try(run_sql(
+    use held <- run_with_connection(connection)
+    use Nil <- try(run_sql(
       "CREATE TEMPORARY TABLE api_keys (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   owner int4 NOT NULL,
@@ -205,7 +211,7 @@ pub fn with_api_keys_table(
     ))
     work(held)
   }
-  |> result.flatten
+  |> flatten
 }
 ```
 
@@ -219,12 +225,12 @@ To play back in CI, commit the recording file with the test. To record again, fo
 
 ```gleam
 import dream_postgres/config.{type Config, record}
-import dream_postgres/error.{describe_error}
-import dream_postgres/pool.{type PoolName, supervised_pool}
+import dream_postgres/error.{format_error}
+import dream_postgres/pool.{type PoolName, create_pool_child}
 import dream_postgres/recorder.{type Recorder}
-import gleam/otp/actor
-import gleam/otp/static_supervisor.{type Supervisor}
-import gleam/result
+import gleam/otp/actor.{type Started}
+import gleam/otp/static_supervisor.{type Supervisor, OneForOne, add, new, start}
+import gleam/result.{map_error, replace_error, try}
 import snippets/app_config.{app_config}
 
 /// Starts the app's supervisor with the pool of the app config under
@@ -234,17 +240,17 @@ pub fn start_app_supervisor(
   config: Config,
   test_recorder: Recorder,
   pool_name: PoolName,
-) -> Result(actor.Started(Supervisor), String) {
-  use pool_child <- result.try(
+) -> Result(Started(Supervisor), String) {
+  use pool_child <- try(
     app_config(config)
     |> record(test_recorder)
-    |> supervised_pool(name: pool_name)
-    |> result.map_error(describe_error),
+    |> create_pool_child(name: pool_name)
+    |> map_error(format_error),
   )
-  static_supervisor.new(static_supervisor.OneForOne)
-  |> static_supervisor.add(pool_child)
-  |> static_supervisor.start
-  |> result.replace_error("the supervisor did not start")
+  new(OneForOne)
+  |> add(pool_child)
+  |> start
+  |> replace_error("the supervisor did not start")
 }
 ```
 
@@ -264,7 +270,8 @@ Playback follows the recorded order. At each request, the recorder makes the key
 import dream_errors.{type Error}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/recorder.{
-  type Mode, type Recorder, match_on, mode, recorder, sql_only, start_recorder,
+  type Mode, type Recorder, create_sql_key, match_on, mode, recorder,
+  start_recorder,
 }
 
 /// A recorder that takes any parameters of the recorded SQL, for a test
@@ -274,7 +281,7 @@ pub fn start_sql_only_recorder(
 ) -> Result(Recorder, Error(PostgresError)) {
   recorder(file: "test/recordings/api_key_list.json")
   |> mode(recorder_mode)
-  |> match_on(sql_only)
+  |> match_on(create_sql_key)
   |> start_recorder
 }
 ```
@@ -320,20 +327,20 @@ import dream_errors.{type Error}
 import dream_postgres/codec.{bool, text}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
-import dream_postgres/query.{named, one, parameter, query, secret_parameter}
+import dream_postgres/query.{add_secret_parameter, named, one, parameter, query}
 import dream_postgres/row.{single}
 
 /// Checks a password against its stored SHA-256 hash in hex. The password
 /// is a secret parameter, so a recording of this query never holds it.
 pub fn password_matches(
-  connection: Connection,
   password: String,
   stored_hash: String,
+  connection: Connection,
 ) -> Result(Bool, Error(PostgresError)) {
   "SELECT encode(sha256(convert_to($1, 'UTF8')), 'hex') = $2"
   |> query
   |> named("password.matches")
-  |> secret_parameter(text, password)
+  |> add_secret_parameter(text, password)
   |> parameter(text, stored_hash)
   |> one(single(bool), connection)
 }

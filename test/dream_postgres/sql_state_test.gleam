@@ -16,9 +16,20 @@ import dream_test/unit.{describe, group, it}
 import fixtures/errcodes.{named_codes}
 import matchers/find_round_trip_mismatches.{find_round_trip_mismatches}
 import matchers/find_unlisted_class_mismatches.{find_unlisted_class_mismatches}
+import snippets/sql_code.{format_sql_code}
 
 pub fn tests() -> TestSuite {
   describe("sql_state", [
+    it("an unknown SQLSTATE preserved", fn() {
+      // Act
+      let value = format_sql_code("Z1234")
+
+      // Assert
+      value
+      |> should
+      |> be_equal("Z1234")
+      |> or_fail_with("Expected an unknown SQLSTATE preserved")
+    }),
     group("each code of errcodes.txt", [
       it("round trips every named code of PostgreSQL 16", fn() {
         // Arrange

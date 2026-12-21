@@ -27,16 +27,23 @@ pub opaque type SparseVector {
 
 /// Why a list of floats is not a `vector` or a `halfvec`.
 pub type VectorError {
+  /// The vector contains no components.
   NoDimensions
+  /// The dense vector exceeds the supported dimension count.
   TooManyDimensions(dimensions: Int, maximum: Int)
+  /// A dense vector element exceeds the magnitude supported by its format.
   FloatTooLarge(position: Int, value: Float, maximum: Float)
 }
 
 /// Why a dict is not a `sparsevec`.
 pub type SparseVectorError {
+  /// The requested sparse dimension count falls outside the permitted range.
   DimensionsOutOfRange(dimensions: Int, maximum: Int)
+  /// The zero-based index is outside the declared sparse vector.
   IndexOutOfRange(index: Int, dimensions: Int)
+  /// A sparse element exceeds the maximum representable magnitude.
   ElementTooLarge(index: Int, value: Float, maximum: Float)
+  /// The sparse vector has more nonzero entries than its format supports.
   TooManyElements(count: Int, maximum: Int)
 }
 
@@ -71,12 +78,54 @@ pub const placeholder_half_vector = HalfVector(<<0:size(16)>>)
 pub const placeholder_sparse_vector = SparseVector(1, <<>>, <<>>)
 
 /// A vector of the floats, each rounded to the nearest float of 4 bytes.
+///
+/// ### Format a dense embedding at two precisions <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/embedding.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/vector.{
+///   type VectorError, half_vector_to_list, half_vector_to_string,
+///   list_to_half_vector, list_to_vector, vector_to_list, vector_to_string,
+/// }
+/// import gleam/result.{try}
+///
+/// /// Format a dense embedding at two precisions.
+/// pub fn format_embedding() -> Result(#(String, String, List(Float)), VectorError) {
+///   use dense <- try(list_to_vector([1.0, 0.0]))
+///   use compact <- try(list_to_half_vector(vector_to_list(dense)))
+///   Ok(#(
+///     vector_to_string(dense),
+///     half_vector_to_string(compact),
+///     half_vector_to_list(compact),
+///   ))
+/// }
+/// ```
 pub fn list_to_vector(floats: List(Float)) -> Result(Vector, VectorError) {
   serialize_floats(floats, FourBytes, max_float4)
   |> result.map(Vector)
 }
 
 /// The floats of a vector, in order.
+///
+/// ### Format a dense embedding at two precisions <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/embedding.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/vector.{
+///   type VectorError, half_vector_to_list, half_vector_to_string,
+///   list_to_half_vector, list_to_vector, vector_to_list, vector_to_string,
+/// }
+/// import gleam/result.{try}
+///
+/// /// Format a dense embedding at two precisions.
+/// pub fn format_embedding() -> Result(#(String, String, List(Float)), VectorError) {
+///   use dense <- try(list_to_vector([1.0, 0.0]))
+///   use compact <- try(list_to_half_vector(vector_to_list(dense)))
+///   Ok(#(
+///     vector_to_string(dense),
+///     half_vector_to_string(compact),
+///     half_vector_to_list(compact),
+///   ))
+/// }
+/// ```
 pub fn vector_to_list(vector: Vector) -> List(Float) {
   deserialize_floats(vector.floats, FourBytes, [])
 }
@@ -101,6 +150,27 @@ pub fn get_vector_dimensions(vector: Vector) -> Int {
 
 /// A half vector of the floats, each rounded to the nearest float of 2
 /// bytes.
+///
+/// ### Format a dense embedding at two precisions <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/embedding.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/vector.{
+///   type VectorError, half_vector_to_list, half_vector_to_string,
+///   list_to_half_vector, list_to_vector, vector_to_list, vector_to_string,
+/// }
+/// import gleam/result.{try}
+///
+/// /// Format a dense embedding at two precisions.
+/// pub fn format_embedding() -> Result(#(String, String, List(Float)), VectorError) {
+///   use dense <- try(list_to_vector([1.0, 0.0]))
+///   use compact <- try(list_to_half_vector(vector_to_list(dense)))
+///   Ok(#(
+///     vector_to_string(dense),
+///     half_vector_to_string(compact),
+///     half_vector_to_list(compact),
+///   ))
+/// }
+/// ```
 pub fn list_to_half_vector(
   floats: List(Float),
 ) -> Result(HalfVector, VectorError) {
@@ -109,6 +179,27 @@ pub fn list_to_half_vector(
 }
 
 /// The floats of a half vector, in order.
+///
+/// ### Format a dense embedding at two precisions <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/embedding.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/vector.{
+///   type VectorError, half_vector_to_list, half_vector_to_string,
+///   list_to_half_vector, list_to_vector, vector_to_list, vector_to_string,
+/// }
+/// import gleam/result.{try}
+///
+/// /// Format a dense embedding at two precisions.
+/// pub fn format_embedding() -> Result(#(String, String, List(Float)), VectorError) {
+///   use dense <- try(list_to_vector([1.0, 0.0]))
+///   use compact <- try(list_to_half_vector(vector_to_list(dense)))
+///   Ok(#(
+///     vector_to_string(dense),
+///     half_vector_to_string(compact),
+///     half_vector_to_list(compact),
+///   ))
+/// }
+/// ```
 pub fn half_vector_to_list(vector: HalfVector) -> List(Float) {
   deserialize_floats(vector.floats, TwoBytes, [])
 }
@@ -133,6 +224,26 @@ pub fn get_half_vector_dimensions(vector: HalfVector) -> Int {
 
 /// A sparse vector of `dimensions`, with the elements of the dict at their
 /// 0-based indices. An element of zero is left out, as pgvector does.
+///
+/// ### Show the server text alongside the zero-based elements <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/sparse_embedding.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/vector.{
+///   type SparseVectorError, dict_to_sparse_vector, sparse_vector_to_dict,
+///   sparse_vector_to_string,
+/// }
+/// import gleam/dict.{from_list, to_list}
+/// import gleam/result.{map}
+///
+/// /// Show the server text alongside the zero-based elements.
+/// pub fn format_sparse_embedding() -> Result(
+///   #(String, List(#(Int, Float))),
+///   SparseVectorError,
+/// ) {
+///   use sparse <- map(dict_to_sparse_vector(3, from_list([#(1, 1.0)])))
+///   #(sparse_vector_to_string(sparse), to_list(sparse_vector_to_dict(sparse)))
+/// }
+/// ```
 pub fn dict_to_sparse_vector(
   dimensions: Int,
   elements: Dict(Int, Float),
@@ -144,6 +255,26 @@ pub fn dict_to_sparse_vector(
 }
 
 /// The elements of a sparse vector that are not zero, by 0-based index.
+///
+/// ### Show the server text alongside the zero-based elements <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/sparse_embedding.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/vector.{
+///   type SparseVectorError, dict_to_sparse_vector, sparse_vector_to_dict,
+///   sparse_vector_to_string,
+/// }
+/// import gleam/dict.{from_list, to_list}
+/// import gleam/result.{map}
+///
+/// /// Show the server text alongside the zero-based elements.
+/// pub fn format_sparse_embedding() -> Result(
+///   #(String, List(#(Int, Float))),
+///   SparseVectorError,
+/// ) {
+///   use sparse <- map(dict_to_sparse_vector(3, from_list([#(1, 1.0)])))
+///   #(sparse_vector_to_string(sparse), to_list(sparse_vector_to_dict(sparse)))
+/// }
+/// ```
 pub fn sparse_vector_to_dict(vector: SparseVector) -> Dict(Int, Float) {
   zip(
     deserialize_indices(vector.indices, []),
@@ -174,12 +305,54 @@ pub fn get_sparse_vector_dimensions(vector: SparseVector) -> Int {
 /// The text of a vector, as pgvector writes it: `[1,2.5,0.1]`. Each
 /// float has the fewest digits that read back as the same float of 4
 /// bytes, so `0.1` is `0.1` and not `0.10000000149011612`.
+///
+/// ### Format a dense embedding at two precisions <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/embedding.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/vector.{
+///   type VectorError, half_vector_to_list, half_vector_to_string,
+///   list_to_half_vector, list_to_vector, vector_to_list, vector_to_string,
+/// }
+/// import gleam/result.{try}
+///
+/// /// Format a dense embedding at two precisions.
+/// pub fn format_embedding() -> Result(#(String, String, List(Float)), VectorError) {
+///   use dense <- try(list_to_vector([1.0, 0.0]))
+///   use compact <- try(list_to_half_vector(vector_to_list(dense)))
+///   Ok(#(
+///     vector_to_string(dense),
+///     half_vector_to_string(compact),
+///     half_vector_to_list(compact),
+///   ))
+/// }
+/// ```
 pub fn vector_to_string(vector: Vector) -> String {
   format_floats_text(vector_to_list(vector))
 }
 
 /// The text of a half vector, as pgvector writes it: each float of 2 bytes
 /// as the float of 4 bytes it is, so `0.1` is `0.099975586`.
+///
+/// ### Format a dense embedding at two precisions <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/embedding.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/vector.{
+///   type VectorError, half_vector_to_list, half_vector_to_string,
+///   list_to_half_vector, list_to_vector, vector_to_list, vector_to_string,
+/// }
+/// import gleam/result.{try}
+///
+/// /// Format a dense embedding at two precisions.
+/// pub fn format_embedding() -> Result(#(String, String, List(Float)), VectorError) {
+///   use dense <- try(list_to_vector([1.0, 0.0]))
+///   use compact <- try(list_to_half_vector(vector_to_list(dense)))
+///   Ok(#(
+///     vector_to_string(dense),
+///     half_vector_to_string(compact),
+///     half_vector_to_list(compact),
+///   ))
+/// }
+/// ```
 pub fn half_vector_to_string(vector: HalfVector) -> String {
   format_floats_text(half_vector_to_list(vector))
 }
@@ -187,6 +360,26 @@ pub fn half_vector_to_string(vector: HalfVector) -> String {
 /// The text of a sparse vector, as pgvector writes it: each element that
 /// is not zero as its 1-based index and its float, then the dimensions,
 /// as in `{1:1.5,3:2}/5`.
+///
+/// ### Show the server text alongside the zero-based elements <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/sparse_embedding.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/vector.{
+///   type SparseVectorError, dict_to_sparse_vector, sparse_vector_to_dict,
+///   sparse_vector_to_string,
+/// }
+/// import gleam/dict.{from_list, to_list}
+/// import gleam/result.{map}
+///
+/// /// Show the server text alongside the zero-based elements.
+/// pub fn format_sparse_embedding() -> Result(
+///   #(String, List(#(Int, Float))),
+///   SparseVectorError,
+/// ) {
+///   use sparse <- map(dict_to_sparse_vector(3, from_list([#(1, 1.0)])))
+///   #(sparse_vector_to_string(sparse), to_list(sparse_vector_to_dict(sparse)))
+/// }
+/// ```
 pub fn sparse_vector_to_string(vector: SparseVector) -> String {
   let elements =
     zip(

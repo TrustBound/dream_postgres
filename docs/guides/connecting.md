@@ -54,7 +54,8 @@ The login uses the method that the server asks for: SCRAM-SHA-256, MD5, a cleart
 ```gleam
 import dream_errors.{type Error}
 import dream_postgres/config.{
-  TlsOff, database, default_config, host, password, pool_size, port, tls, user,
+  TlsOff, database, default_config, host, password, port, set_pool_size, tls,
+  user,
 }
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection, start_pool}
@@ -68,7 +69,7 @@ pub fn connect(port_number: Int) -> Result(Connection, Error(PostgresError)) {
   |> database("dream_test")
   |> user("dream")
   |> password("dream")
-  |> pool_size(4)
+  |> set_pool_size(4)
   |> tls(TlsOff)
   |> start_pool
 }
@@ -96,20 +97,20 @@ The other settings of the config keep their defaults. Change them with the setti
 
 ```gleam
 import dream_errors.{type Error}
-import dream_postgres/config.{pool_size}
+import dream_postgres/config.{set_pool_size}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection, start_pool}
 import dream_postgres/url.{parse_database_url}
-import gleam/result
+import gleam/result.{try}
 
 /// Starts a pool of 4 connections from a database URL, such as
 /// `postgresql://app:secret@db.example.com:5432/app?sslmode=verify-full`.
 pub fn connect_with_url(
   database_url: String,
 ) -> Result(Connection, Error(PostgresError)) {
-  use config <- result.try(parse_database_url(database_url))
+  use config <- try(parse_database_url(database_url))
   config
-  |> pool_size(4)
+  |> set_pool_size(4)
   |> start_pool
 }
 ```
@@ -158,22 +159,22 @@ import dream_errors.{type Error}
 import dream_postgres/config.{get_connection_settings}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/url.{parse_database_url}
-import gleam/int
-import gleam/result
+import gleam/int.{to_string}
+import gleam/result.{try}
 
 /// The database that a URL points to, without its password, such as
 /// `ada@db.example.com:5432/app`, to log before the pool starts.
 pub fn database_target(
   database_url: String,
 ) -> Result(String, Error(PostgresError)) {
-  use config <- result.try(parse_database_url(database_url))
+  use config <- try(parse_database_url(database_url))
   let settings = get_connection_settings(config)
   Ok(
     settings.user
     <> "@"
     <> settings.host
     <> ":"
-    <> int.to_string(settings.port)
+    <> to_string(settings.port)
     <> "/"
     <> settings.database,
   )
@@ -248,28 +249,30 @@ A pool that runs for the whole life of an app goes under the app's supervisor. `
 import dream_errors.{type Error}
 import dream_postgres/codec.{text}
 import dream_postgres/config.{type Config}
-import dream_postgres/error.{type PostgresError, describe_error}
-import dream_postgres/pool.{type PoolName, named_connection, supervised_pool}
+import dream_postgres/error.{type PostgresError, format_error}
+import dream_postgres/pool.{
+  type PoolName, create_named_connection, create_pool_child,
+}
 import dream_postgres/query.{one, query}
 import dream_postgres/row.{single}
-import gleam/otp/actor
-import gleam/otp/static_supervisor.{type Supervisor}
-import gleam/result
+import gleam/otp/actor.{type Started}
+import gleam/otp/static_supervisor.{type Supervisor, OneForOne, add, new, start}
+import gleam/result.{map_error, replace_error, try}
 
 /// Starts the app's supervisor with the pool under it. The pool runs
 /// under `pool_name`, also after a restart.
 pub fn start_supervisor(
   config: Config,
   pool_name: PoolName,
-) -> Result(actor.Started(Supervisor), String) {
-  use pool_child <- result.try(
-    supervised_pool(config, name: pool_name)
-    |> result.map_error(describe_error),
+) -> Result(Started(Supervisor), String) {
+  use pool_child <- try(
+    create_pool_child(config, name: pool_name)
+    |> map_error(format_error),
   )
-  static_supervisor.new(static_supervisor.OneForOne)
-  |> static_supervisor.add(pool_child)
-  |> static_supervisor.start
-  |> result.replace_error("the supervisor did not start")
+  new(OneForOne)
+  |> add(pool_child)
+  |> start
+  |> replace_error("the supervisor did not start")
 }
 
 /// Any process can reach the pool by its name.
@@ -278,7 +281,7 @@ pub fn current_database(
 ) -> Result(String, Error(PostgresError)) {
   "SELECT current_database()"
   |> query
-  |> one(single(text), named_connection(pool_name))
+  |> one(single(text), create_named_connection(pool_name))
 }
 ```
 
@@ -292,12 +295,12 @@ A config with a recorder in `Playback` mode also works with `supervised_pool`. T
 
 ```gleam
 import dream_postgres/config.{type Config, record}
-import dream_postgres/error.{describe_error}
-import dream_postgres/pool.{type PoolName, supervised_pool}
+import dream_postgres/error.{format_error}
+import dream_postgres/pool.{type PoolName, create_pool_child}
 import dream_postgres/recorder.{type Recorder}
-import gleam/otp/actor
-import gleam/otp/static_supervisor.{type Supervisor}
-import gleam/result
+import gleam/otp/actor.{type Started}
+import gleam/otp/static_supervisor.{type Supervisor, OneForOne, add, new, start}
+import gleam/result.{map_error, replace_error, try}
 import snippets/app_config.{app_config}
 
 /// Starts the app's supervisor with the pool of the app config under
@@ -307,17 +310,17 @@ pub fn start_app_supervisor(
   config: Config,
   test_recorder: Recorder,
   pool_name: PoolName,
-) -> Result(actor.Started(Supervisor), String) {
-  use pool_child <- result.try(
+) -> Result(Started(Supervisor), String) {
+  use pool_child <- try(
     app_config(config)
     |> record(test_recorder)
-    |> supervised_pool(name: pool_name)
-    |> result.map_error(describe_error),
+    |> create_pool_child(name: pool_name)
+    |> map_error(format_error),
   )
-  static_supervisor.new(static_supervisor.OneForOne)
-  |> static_supervisor.add(pool_child)
-  |> static_supervisor.start
-  |> result.replace_error("the supervisor did not start")
+  new(OneForOne)
+  |> add(pool_child)
+  |> start
+  |> replace_error("the supervisor did not start")
 }
 ```
 
@@ -341,18 +344,20 @@ The default strategy, `full_jitter`, waits a random time from 0 to the capped de
 ### Slower reconnects with no jitter <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/reconnect_settings.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-import dream_postgres/config.{type Config, reconnect_delays, reconnect_strategy}
+import dream_postgres/config.{
+  type Config, set_reconnect_delays, set_reconnect_strategy,
+}
 import dream_postgres/reconnect.{type ReconnectStep}
 
 /// Waits 500 ms before the first reconnect, doubles the wait after each
 /// failed attempt, and never waits longer than 30 seconds.
 pub fn slow_reconnects(config: Config) -> Config {
   config
-  |> reconnect_delays(
+  |> set_reconnect_delays(
     first_delay_milliseconds: 500,
     longest_delay_milliseconds: 30_000,
   )
-  |> reconnect_strategy(without_jitter)
+  |> set_reconnect_strategy(without_jitter)
 }
 
 /// Waits the whole capped delay of each step, with no random part.
@@ -372,14 +377,14 @@ PgBouncer in transaction mode can send the next transaction to another server se
 ### Behind PgBouncer <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/behind_pgbouncer.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-import dream_postgres/config.{type Config, NoStatementCache, statement_cache}
+import dream_postgres/config.{type Config, NoStatementCache, set_statement_cache}
 
 /// Prepares each statement again for each run, with no name, because
 /// PgBouncer in transaction mode can send the next transaction to another
 /// server session.
 pub fn behind_pgbouncer(config: Config) -> Config {
   config
-  |> statement_cache(NoStatementCache)
+  |> set_statement_cache(NoStatementCache)
 }
 ```
 
@@ -394,20 +399,20 @@ import dream_errors.{type Error}
 import dream_postgres/config.{type Config, type ServerNotice, notices}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection, start_pool}
-import gleam/erlang/process.{type Subject}
-import gleam/pair
-import gleam/result
+import gleam/erlang/process.{type Subject, new_subject}
+import gleam/pair.{new}
+import gleam/result.{map}
 
 /// Starts a pool that sends each notice of the server to a new subject of
 /// the calling process.
 pub fn start_with_notices(
   config: Config,
 ) -> Result(#(Connection, Subject(ServerNotice(String))), Error(PostgresError)) {
-  let notice_subject = process.new_subject()
+  let notice_subject = new_subject()
   config
   |> notices(notice_subject)
   |> start_pool
-  |> result.map(pair.new(_, notice_subject))
+  |> map(new(_, notice_subject))
 }
 
 /// The text of a notice for a log line, such as
@@ -446,25 +451,25 @@ import dream_errors.{type Error}
 import dream_postgres/config.{
   type Config, type PoolEvent, ConnectFailed, Connected, Disconnected, Free,
   Held, Reconnected, Refused, Replacing, Returned, Stopping, Waiting,
-  pool_events,
+  set_pool_events,
 }
-import dream_postgres/error.{type PostgresError, describe_error}
+import dream_postgres/error.{type PostgresError, format_error}
 import dream_postgres/pool.{type Connection, start_pool}
-import gleam/erlang/process.{type Subject}
-import gleam/int
-import gleam/pair
-import gleam/result
+import gleam/erlang/process.{type Subject, new_subject}
+import gleam/int.{to_string}
+import gleam/pair.{new}
+import gleam/result.{map}
 
 /// Starts a pool that sends each event of the pool to a new subject of
 /// the calling process.
 pub fn start_with_pool_events(
   config: Config,
 ) -> Result(#(Connection, Subject(PoolEvent)), Error(PostgresError)) {
-  let event_subject = process.new_subject()
+  let event_subject = new_subject()
   config
-  |> pool_events(event_subject)
+  |> set_pool_events(event_subject)
   |> start_pool
-  |> result.map(pair.new(_, event_subject))
+  |> map(new(_, event_subject))
 }
 
 /// The text of a pool event for a log line.
@@ -472,23 +477,23 @@ pub fn event_line(event: PoolEvent) -> String {
   case event {
     Connected(slot:) -> slot_text(slot) <> " connected"
     Disconnected(slot:, reason:) ->
-      slot_text(slot) <> " lost its session: " <> describe_error(reason)
+      slot_text(slot) <> " lost its session: " <> format_error(reason)
     Reconnected(slot:) -> slot_text(slot) <> " connected again"
     ConnectFailed(slot:, error: failure) ->
-      slot_text(slot) <> " did not connect: " <> describe_error(failure)
+      slot_text(slot) <> " did not connect: " <> format_error(failure)
     Replacing(slot:) -> slot_text(slot) <> " is replaced"
     Free(slot:) -> slot_text(slot) <> " is free"
     Held(slot:) -> slot_text(slot) <> " is held"
     Returned(slot:) -> slot_text(slot) <> " came back"
-    Waiting(count:) -> int.to_string(count) <> " calls wait for a connection"
+    Waiting(count:) -> to_string(count) <> " calls wait for a connection"
     Refused(error: failure) ->
-      "a call got no connection: " <> describe_error(failure)
+      "a call got no connection: " <> format_error(failure)
     Stopping -> "the pool stops"
   }
 }
 
 fn slot_text(slot: Int) -> String {
-  "connection " <> int.to_string(slot)
+  "connection " <> to_string(slot)
 }
 ```
 

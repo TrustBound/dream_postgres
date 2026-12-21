@@ -542,6 +542,7 @@ pub type SqlState {
 
 /// A SQLSTATE that no supported PostgreSQL version names.
 pub type UnlistedCode {
+  /// Carries a SQLSTATE for which this version knows no condition name.
   UnlistedCode(code: String)
 }
 
@@ -641,6 +642,17 @@ pub type Class {
 
 /// The SQLSTATE of a five-character code. A code that no supported
 /// version has gives `Unlisted`, so a newer server never fails here.
+///
+/// ### Keep the server code even if the client has no name for it yet <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/sql_code.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/sql_state.{parse_sql_state, sql_state_to_string}
+///
+/// /// Keep the server code even if the client has no name for it yet.
+/// pub fn format_sql_code(code: String) -> String {
+///   parse_sql_state(code) |> sql_state_to_string
+/// }
+/// ```
 pub fn parse_sql_state(code: String) -> SqlState {
   case code {
     "00000" -> SuccessfulCompletion
@@ -912,6 +924,17 @@ pub fn parse_sql_state(code: String) -> SqlState {
 }
 
 /// The five-character code of a SQLSTATE, for example `"23505"`.
+///
+/// ### Keep the server code even if the client has no name for it yet <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/sql_code.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/sql_state.{parse_sql_state, sql_state_to_string}
+///
+/// /// Keep the server code even if the client has no name for it yet.
+/// pub fn format_sql_code(code: String) -> String {
+///   parse_sql_state(code) |> sql_state_to_string
+/// }
+/// ```
 pub fn sql_state_to_string(sql_state: SqlState) -> String {
   case sql_state {
     SuccessfulCompletion -> "00000"

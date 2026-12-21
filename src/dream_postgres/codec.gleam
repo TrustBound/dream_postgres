@@ -14,8 +14,8 @@
 ////
 //// /// The ids of the list that a post has.
 //// pub fn existing_post_ids(
-////   connection: Connection,
 ////   ids: List(Int),
+////   connection: Connection,
 //// ) -> Result(List(Int), Error(PostgresError)) {
 ////   "SELECT id FROM posts WHERE id = any($1) ORDER BY id"
 ////   |> query
@@ -220,6 +220,7 @@ pub opaque type Field {
 /// it accepts, the Gleam type it gives, the code that names it, and the
 /// import lines that the code and the type need.
 pub type CodecMapping {
+  /// Supplies a generator with a codec expression, its type and the required imports.
   CodecMapping(
     postgres_types: List(String),
     gleam_type: String,
@@ -297,6 +298,17 @@ pub fn get_codec_placeholder(codec: Codec(a)) -> a {
 // --- Combinators -------------------------------------------------------------
 
 /// A codec that also takes NULL, as `None`.
+///
+/// ### Name an optional text codec <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/codec_name_label.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/codec.{get_codec_name, nullable, text}
+///
+/// /// The name of an optional text codec, as errors name it.
+/// pub fn get_optional_text_name() -> String {
+///   get_codec_name(nullable(text))
+/// }
+/// ```
 pub fn nullable(inner: Codec(a)) -> Codec(Option(a)) {
   let hidden_inner = inner.hidden
   let inner_encode = get_encoder(hidden_inner)
@@ -397,8 +409,8 @@ pub fn enum(
 ///
 /// ```gleam
 /// import dream_postgres/codec.{type Codec, custom}
-/// import gleam/list
-/// import gleam/string
+/// import gleam/list.{contains}
+/// import gleam/string.{join, split}
 ///
 /// /// A path of the ltree extension, such as `top.science.physics`.
 /// pub type Path {
@@ -415,12 +427,12 @@ pub fn enum(
 /// }
 ///
 /// fn path_to_string(path: Path) -> String {
-///   string.join(path.labels, ".")
+///   join(path.labels, ".")
 /// }
 ///
 /// fn path_from_string(text: String) -> Result(Path, String) {
-///   let labels = string.split(text, ".")
-///   case list.contains(labels, "") {
+///   let labels = split(text, ".")
+///   case contains(labels, "") {
 ///     True -> Error("an ltree path has an empty label: " <> text)
 ///     False -> Ok(Path(labels))
 ///   }
@@ -451,6 +463,17 @@ pub fn custom(
 
 /// The extension type `hstore`, as a `Dict` of keys to values that can be
 /// NULL. A function, because a constant cannot hold a `Dict`.
+///
+/// ### Format extension and multirange codec names <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/codec_labels.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/codec.{get_codec_name, hstore, int, multirange}
+///
+/// /// Format extension and multirange codec names.
+/// pub fn format_codec_labels() -> #(String, String) {
+///   #(get_codec_name(hstore()), get_codec_name(multirange(int)))
+/// }
+/// ```
 pub fn hstore() -> Codec(Dict(String, Option(String))) {
   hstore.hstore()
   |> Codec
@@ -478,6 +501,17 @@ pub fn range(element: Codec(a)) -> Codec(Range(a)) {
 }
 
 /// A codec of a multirange, as a list of ranges.
+///
+/// ### Format extension and multirange codec names <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/codec_labels.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/codec.{get_codec_name, hstore, int, multirange}
+///
+/// /// Format extension and multirange codec names.
+/// pub fn format_codec_labels() -> #(String, String) {
+///   #(get_codec_name(hstore()), get_codec_name(multirange(int)))
+/// }
+/// ```
 pub fn multirange(element: Codec(a)) -> Codec(List(Range(a))) {
   element.hidden
   |> range_codecs.multirange
@@ -499,6 +533,28 @@ pub fn hidden_to_field(hidden: Value) -> Field {
 /// A field of a composite value: its codec and its value. The fields go in
 /// the order of the type's fields. `row.composite` writes a value as its
 /// fields.
+///
+/// ### Answer a query with rows <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/answer_with_two_posts.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/codec.{field, int, text}
+/// import dream_postgres/interceptor.{type Outcome, type Request, column, rows}
+/// import gleam/option.{None, Some}
+///
+/// pub fn answer_with_two_posts(
+///   request: Request,
+///   next: fn(Request) -> Outcome,
+/// ) -> Outcome {
+///   case request.name {
+///     Some("post.list") ->
+///       rows([column("id", "int4"), column("title", "text")], [
+///         [field(int, 1), field(text, "First")],
+///         [field(int, 2), field(text, "Second")],
+///       ])
+///     Some(_) | None -> next(request)
+///   }
+/// }
+/// ```
 pub fn field(codec: Codec(a), value: a) -> Field {
   get_value_of(codec.hidden, value)
   |> Field
@@ -525,17 +581,17 @@ pub fn serialize_hidden_fields(
 ///
 /// ```gleam
 /// import dream_postgres/codec.{type CodecMapping, standard_codecs}
-/// import gleam/list
+/// import gleam/list.{contains, find}
 ///
 /// /// The first standard codec that reads `type_name`, for example the
 /// /// mapping of `codec.int` for `int4`.
 /// pub fn codec_for_type(type_name: String) -> Result(CodecMapping, Nil) {
 ///   standard_codecs()
-///   |> list.find(accepts(_, type_name))
+///   |> find(accepts(_, type_name))
 /// }
 ///
 /// fn accepts(mapping: CodecMapping, type_name: String) -> Bool {
-///   list.contains(mapping.postgres_types, type_name)
+///   contains(mapping.postgres_types, type_name)
 /// }
 /// ```
 pub fn standard_codecs() -> List(CodecMapping) {

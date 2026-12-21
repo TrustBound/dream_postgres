@@ -6,10 +6,12 @@
 //// ```gleam
 //// import dream_errors.{type Error}
 //// import dream_postgres/error.{type PostgresError}
-//// import dream_postgres/normalize.{generated_uuids, timestamps_near_now}
+//// import dream_postgres/normalize.{
+////   apply_normalizer, create_timestamp_normalizer, create_uuid_normalizer,
+//// }
 //// import dream_postgres/recorder.{
-////   type Mode, type Recorder, intercept, match_on, mode, recorder,
-////   sql_and_parameters, start_recorder,
+////   type Mode, type Recorder, create_sql_and_parameters_key, intercept, match_on,
+////   mode, recorder, start_recorder,
 //// }
 ////
 //// /// Starts the recorder of the test that creates an API key. The test
@@ -17,11 +19,13 @@
 //// pub fn start_api_key_recorder(
 ////   recorder_mode: Mode,
 //// ) -> Result(Recorder, Error(PostgresError)) {
+////   let ids = create_uuid_normalizer(keep: [])
+////   let times = create_timestamp_normalizer(window_days: 400)
 ////   recorder(file: "test/recordings/api_key_create.json")
 ////   |> mode(recorder_mode)
-////   |> match_on(sql_and_parameters)
-////   |> intercept(generated_uuids(keep: []))
-////   |> intercept(timestamps_near_now(window_days: 400))
+////   |> match_on(create_sql_and_parameters_key)
+////   |> intercept(fn(request, next) { apply_normalizer(request, ids, next) })
+////   |> intercept(fn(request, next) { apply_normalizer(request, times, next) })
 ////   |> start_recorder
 //// }
 //// ```
@@ -149,10 +153,12 @@ pub type Attachment {
 /// ```gleam
 /// import dream_errors.{type Error}
 /// import dream_postgres/error.{type PostgresError}
-/// import dream_postgres/normalize.{generated_uuids, timestamps_near_now}
+/// import dream_postgres/normalize.{
+///   apply_normalizer, create_timestamp_normalizer, create_uuid_normalizer,
+/// }
 /// import dream_postgres/recorder.{
-///   type Mode, type Recorder, intercept, match_on, mode, recorder,
-///   sql_and_parameters, start_recorder,
+///   type Mode, type Recorder, create_sql_and_parameters_key, intercept, match_on,
+///   mode, recorder, start_recorder,
 /// }
 ///
 /// /// Starts the recorder of the test that creates an API key. The test
@@ -160,11 +166,13 @@ pub type Attachment {
 /// pub fn start_api_key_recorder(
 ///   recorder_mode: Mode,
 /// ) -> Result(Recorder, Error(PostgresError)) {
+///   let ids = create_uuid_normalizer(keep: [])
+///   let times = create_timestamp_normalizer(window_days: 400)
 ///   recorder(file: "test/recordings/api_key_create.json")
 ///   |> mode(recorder_mode)
-///   |> match_on(sql_and_parameters)
-///   |> intercept(generated_uuids(keep: []))
-///   |> intercept(timestamps_near_now(window_days: 400))
+///   |> match_on(create_sql_and_parameters_key)
+///   |> intercept(fn(request, next) { apply_normalizer(request, ids, next) })
+///   |> intercept(fn(request, next) { apply_normalizer(request, times, next) })
 ///   |> start_recorder
 /// }
 /// ```
@@ -184,10 +192,12 @@ pub fn recorder(file path: String) -> RecorderBuilder {
 /// ```gleam
 /// import dream_errors.{type Error}
 /// import dream_postgres/error.{type PostgresError}
-/// import dream_postgres/normalize.{generated_uuids, timestamps_near_now}
+/// import dream_postgres/normalize.{
+///   apply_normalizer, create_timestamp_normalizer, create_uuid_normalizer,
+/// }
 /// import dream_postgres/recorder.{
-///   type Mode, type Recorder, intercept, match_on, mode, recorder,
-///   sql_and_parameters, start_recorder,
+///   type Mode, type Recorder, create_sql_and_parameters_key, intercept, match_on,
+///   mode, recorder, start_recorder,
 /// }
 ///
 /// /// Starts the recorder of the test that creates an API key. The test
@@ -195,11 +205,13 @@ pub fn recorder(file path: String) -> RecorderBuilder {
 /// pub fn start_api_key_recorder(
 ///   recorder_mode: Mode,
 /// ) -> Result(Recorder, Error(PostgresError)) {
+///   let ids = create_uuid_normalizer(keep: [])
+///   let times = create_timestamp_normalizer(window_days: 400)
 ///   recorder(file: "test/recordings/api_key_create.json")
 ///   |> mode(recorder_mode)
-///   |> match_on(sql_and_parameters)
-///   |> intercept(generated_uuids(keep: []))
-///   |> intercept(timestamps_near_now(window_days: 400))
+///   |> match_on(create_sql_and_parameters_key)
+///   |> intercept(fn(request, next) { apply_normalizer(request, ids, next) })
+///   |> intercept(fn(request, next) { apply_normalizer(request, times, next) })
 ///   |> start_recorder
 /// }
 /// ```
@@ -218,7 +230,8 @@ pub fn mode(builder: RecorderBuilder, mode: Mode) -> RecorderBuilder {
 /// import dream_errors.{type Error}
 /// import dream_postgres/error.{type PostgresError}
 /// import dream_postgres/recorder.{
-///   type Mode, type Recorder, match_on, mode, recorder, sql_only, start_recorder,
+///   type Mode, type Recorder, create_sql_key, match_on, mode, recorder,
+///   start_recorder,
 /// }
 ///
 /// /// A recorder that takes any parameters of the recorded SQL, for a test
@@ -228,7 +241,7 @@ pub fn mode(builder: RecorderBuilder, mode: Mode) -> RecorderBuilder {
 /// ) -> Result(Recorder, Error(PostgresError)) {
 ///   recorder(file: "test/recordings/api_key_list.json")
 ///   |> mode(recorder_mode)
-///   |> match_on(sql_only)
+///   |> match_on(create_sql_key)
 ///   |> start_recorder
 /// }
 /// ```
@@ -250,10 +263,12 @@ pub fn match_on(
 /// ```gleam
 /// import dream_errors.{type Error}
 /// import dream_postgres/error.{type PostgresError}
-/// import dream_postgres/normalize.{generated_uuids, timestamps_near_now}
+/// import dream_postgres/normalize.{
+///   apply_normalizer, create_timestamp_normalizer, create_uuid_normalizer,
+/// }
 /// import dream_postgres/recorder.{
-///   type Mode, type Recorder, intercept, match_on, mode, recorder,
-///   sql_and_parameters, start_recorder,
+///   type Mode, type Recorder, create_sql_and_parameters_key, intercept, match_on,
+///   mode, recorder, start_recorder,
 /// }
 ///
 /// /// Starts the recorder of the test that creates an API key. The test
@@ -261,11 +276,13 @@ pub fn match_on(
 /// pub fn start_api_key_recorder(
 ///   recorder_mode: Mode,
 /// ) -> Result(Recorder, Error(PostgresError)) {
+///   let ids = create_uuid_normalizer(keep: [])
+///   let times = create_timestamp_normalizer(window_days: 400)
 ///   recorder(file: "test/recordings/api_key_create.json")
 ///   |> mode(recorder_mode)
-///   |> match_on(sql_and_parameters)
-///   |> intercept(generated_uuids(keep: []))
-///   |> intercept(timestamps_near_now(window_days: 400))
+///   |> match_on(create_sql_and_parameters_key)
+///   |> intercept(fn(request, next) { apply_normalizer(request, ids, next) })
+///   |> intercept(fn(request, next) { apply_normalizer(request, times, next) })
 ///   |> start_recorder
 /// }
 /// ```
@@ -290,10 +307,12 @@ pub fn intercept(
 /// ```gleam
 /// import dream_errors.{type Error}
 /// import dream_postgres/error.{type PostgresError}
-/// import dream_postgres/normalize.{generated_uuids, timestamps_near_now}
+/// import dream_postgres/normalize.{
+///   apply_normalizer, create_timestamp_normalizer, create_uuid_normalizer,
+/// }
 /// import dream_postgres/recorder.{
-///   type Mode, type Recorder, intercept, match_on, mode, recorder,
-///   sql_and_parameters, start_recorder,
+///   type Mode, type Recorder, create_sql_and_parameters_key, intercept, match_on,
+///   mode, recorder, start_recorder,
 /// }
 ///
 /// /// Starts the recorder of the test that creates an API key. The test
@@ -301,11 +320,13 @@ pub fn intercept(
 /// pub fn start_api_key_recorder(
 ///   recorder_mode: Mode,
 /// ) -> Result(Recorder, Error(PostgresError)) {
+///   let ids = create_uuid_normalizer(keep: [])
+///   let times = create_timestamp_normalizer(window_days: 400)
 ///   recorder(file: "test/recordings/api_key_create.json")
 ///   |> mode(recorder_mode)
-///   |> match_on(sql_and_parameters)
-///   |> intercept(generated_uuids(keep: []))
-///   |> intercept(timestamps_near_now(window_days: 400))
+///   |> match_on(create_sql_and_parameters_key)
+///   |> intercept(fn(request, next) { apply_normalizer(request, ids, next) })
+///   |> intercept(fn(request, next) { apply_normalizer(request, times, next) })
 ///   |> start_recorder
 /// }
 /// ```
@@ -369,10 +390,12 @@ pub fn stop(active_recorder: Recorder) -> Nil {
 /// ```gleam
 /// import dream_errors.{type Error}
 /// import dream_postgres/error.{type PostgresError}
-/// import dream_postgres/normalize.{generated_uuids, timestamps_near_now}
+/// import dream_postgres/normalize.{
+///   apply_normalizer, create_timestamp_normalizer, create_uuid_normalizer,
+/// }
 /// import dream_postgres/recorder.{
-///   type Mode, type Recorder, intercept, match_on, mode, recorder,
-///   sql_and_parameters, start_recorder,
+///   type Mode, type Recorder, create_sql_and_parameters_key, intercept, match_on,
+///   mode, recorder, start_recorder,
 /// }
 ///
 /// /// Starts the recorder of the test that creates an API key. The test
@@ -380,11 +403,13 @@ pub fn stop(active_recorder: Recorder) -> Nil {
 /// pub fn start_api_key_recorder(
 ///   recorder_mode: Mode,
 /// ) -> Result(Recorder, Error(PostgresError)) {
+///   let ids = create_uuid_normalizer(keep: [])
+///   let times = create_timestamp_normalizer(window_days: 400)
 ///   recorder(file: "test/recordings/api_key_create.json")
 ///   |> mode(recorder_mode)
-///   |> match_on(sql_and_parameters)
-///   |> intercept(generated_uuids(keep: []))
-///   |> intercept(timestamps_near_now(window_days: 400))
+///   |> match_on(create_sql_and_parameters_key)
+///   |> intercept(fn(request, next) { apply_normalizer(request, ids, next) })
+///   |> intercept(fn(request, next) { apply_normalizer(request, times, next) })
 ///   |> start_recorder
 /// }
 /// ```
@@ -408,7 +433,8 @@ pub fn create_sql_and_parameters_key(request: Request) -> String {
 /// import dream_errors.{type Error}
 /// import dream_postgres/error.{type PostgresError}
 /// import dream_postgres/recorder.{
-///   type Mode, type Recorder, match_on, mode, recorder, sql_only, start_recorder,
+///   type Mode, type Recorder, create_sql_key, match_on, mode, recorder,
+///   start_recorder,
 /// }
 ///
 /// /// A recorder that takes any parameters of the recorded SQL, for a test
@@ -418,7 +444,7 @@ pub fn create_sql_and_parameters_key(request: Request) -> String {
 /// ) -> Result(Recorder, Error(PostgresError)) {
 ///   recorder(file: "test/recordings/api_key_list.json")
 ///   |> mode(recorder_mode)
-///   |> match_on(sql_only)
+///   |> match_on(create_sql_key)
 ///   |> start_recorder
 /// }
 /// ```

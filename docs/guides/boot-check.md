@@ -58,7 +58,7 @@ Give each query the name of the query that the app runs, with `named`. The messa
 
 ```gleam
 import dream_errors.{type Error}
-import dream_postgres/boot_check.{verify_queries}
+import dream_postgres/boot_check.{validate_queries}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import snippets/user_checks.{queries}
@@ -67,7 +67,7 @@ import snippets/user_checks.{queries}
 pub fn check_database(
   connection: Connection,
 ) -> Result(Nil, List(Error(PostgresError))) {
-  verify_queries(connection, [queries()])
+  validate_queries([queries()], connection)
 }
 ```
 

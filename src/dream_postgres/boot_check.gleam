@@ -38,6 +38,7 @@ pub opaque type QueryCheck {
 /// `quote_ident(schema).quote_ident(name)`, and the `schema_fingerprint`
 /// of them then.
 pub type SchemaFingerprint {
+  /// Identifies a generated module and the database objects it expects at startup.
   SchemaFingerprint(
     /// The generated module, for example `app/models/user`.
     module: String,
@@ -423,7 +424,7 @@ pub fn command_check(query: Query) -> QueryCheck {
 ///
 /// ```gleam
 /// import dream_errors.{type Error}
-/// import dream_postgres/boot_check.{verify_queries}
+/// import dream_postgres/boot_check.{validate_queries}
 /// import dream_postgres/error.{type PostgresError}
 /// import dream_postgres/pool.{type Connection}
 /// import snippets/user_checks.{queries}
@@ -432,7 +433,7 @@ pub fn command_check(query: Query) -> QueryCheck {
 /// pub fn check_database(
 ///   connection: Connection,
 /// ) -> Result(Nil, List(Error(PostgresError))) {
-///   verify_queries(connection, [queries()])
+///   validate_queries([queries()], connection)
 /// }
 /// ```
 ///
@@ -464,6 +465,23 @@ pub fn validate_queries(
 /// and PostgreSQL 18 and later keep the NOT NULL of a column as a
 /// constraint, so the hash differs between those versions. Generate the
 /// modules on the major version that the app uses.
+///
+/// ### Compute the schema hash for a model backed by one table <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/schema_hash.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_postgres/boot_check.{load_schema_fingerprint}
+/// import dream_postgres/error.{type PostgresError}
+/// import dream_postgres/pool.{type Connection}
+///
+/// /// Compute the schema hash for a model backed by one table.
+/// pub fn load_table_hash(
+///   table: String,
+///   connection: Connection,
+/// ) -> Result(String, Error(PostgresError)) {
+///   load_schema_fingerprint([table], [], connection)
+/// }
+/// ```
 pub fn load_schema_fingerprint(
   tables: List(String),
   types: List(String),
@@ -486,7 +504,7 @@ pub fn load_schema_fingerprint(
 ///
 /// ```gleam
 /// import dream_errors.{type Error}
-/// import dream_postgres/boot_check.{SchemaFingerprint, check_schema}
+/// import dream_postgres/boot_check.{SchemaFingerprint, validate_schema}
 /// import dream_postgres/error.{type PostgresError}
 /// import dream_postgres/pool.{type Connection}
 ///
@@ -504,7 +522,7 @@ pub fn load_schema_fingerprint(
 /// pub fn check_models(
 ///   connection: Connection,
 /// ) -> Result(Nil, List(Error(PostgresError))) {
-///   check_schema(connection, [user_schema])
+///   validate_schema([user_schema], connection)
 /// }
 /// ```
 pub fn validate_schema(

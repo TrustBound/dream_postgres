@@ -13,9 +13,20 @@ import fixtures/server_pools
 import gleam/erlang/process.{new_subject, send}
 import matchers/receive_message.{receive_message}
 import matchers/run_on_started_pool.{run_on_started_pool}
+import snippets/retry_delay.{get_retry_delay}
 
 pub fn tests() -> TestSuite {
   describe("reconnect backoff", [
+    it("a zero wait when the retry cap is zero", fn() {
+      // Act
+      let value = get_retry_delay(0)
+
+      // Assert
+      value
+      |> should
+      |> be_equal(0)
+      |> or_fail_with("Expected a zero wait when the retry cap is zero")
+    }),
     it("full jitter waits no time when the capped delay is 0", fn() {
       // Act
       let actual_value =

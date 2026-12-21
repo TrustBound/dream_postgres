@@ -7,15 +7,20 @@ import gleam/string.{concat, join, replace}
 
 /// The weight of a lexeme's position. `D` is the default.
 pub type Weight {
+  /// Marks a position with the highest default ranking weight.
   WeightA
+  /// Marks a position with the second highest default ranking weight.
   WeightB
+  /// Marks a position with the third highest default ranking weight.
   WeightC
+  /// Uses the default weight of an unmarked position.
   WeightD
 }
 
 /// A lexeme of a `tsvector`, with its positions (1 to 16383) and their
 /// weights.
 pub type Lexeme {
+  /// Pairs a normalized search term with its weighted occurrences.
   Lexeme(word: String, positions: List(#(Int, Weight)))
 }
 
@@ -31,8 +36,11 @@ pub type TsQuery {
   /// A word, with the weights it must have (none for any weight), and
   /// whether it matches as a prefix (`word:*`).
   Term(word: String, weights: List(Weight), prefix: Bool)
+  /// Matches documents that do not satisfy the operand.
   Not(TsQuery)
+  /// Matches documents that satisfy both operands.
   And(TsQuery, TsQuery)
+  /// Matches documents that satisfy either operand.
   Or(TsQuery, TsQuery)
   /// `left <distance> right`: `right` follows `left` at `distance`.
   Phrase(distance: Int, left: TsQuery, right: TsQuery)
@@ -41,6 +49,22 @@ pub type TsQuery {
 /// The text of a `tsvector`, as PostgreSQL writes it: each lexeme quoted,
 /// then its positions, as in `'a':1A 'cat' 'fat':2,3`. A position of
 /// weight `D` has no letter.
+///
+/// ### Format a search term with an explicit weight <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/search_terms.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/text_search.{
+///   Lexeme, Term, WeightA, ts_query_to_string, ts_vector_to_string,
+/// }
+///
+/// /// Format a search term with an explicit weight.
+/// pub fn format_search_terms() -> #(String, String) {
+///   #(
+///     ts_vector_to_string([Lexeme("river", [#(1, WeightA)])]),
+///     ts_query_to_string(Term("river", [WeightA], False)),
+///   )
+/// }
+/// ```
 pub fn ts_vector_to_string(vector: TsVector) -> String {
   vector
   |> map(format_lexeme_text)
@@ -52,6 +76,22 @@ pub fn ts_vector_to_string(vector: TsVector) -> String {
 /// operator binds less tightly than the one around it, and the right
 /// operand of `<->` is in parentheses when it is a `<->` too. The query of
 /// no terms is the empty text.
+///
+/// ### Format a search term with an explicit weight <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/search_terms.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/text_search.{
+///   Lexeme, Term, WeightA, ts_query_to_string, ts_vector_to_string,
+/// }
+///
+/// /// Format a search term with an explicit weight.
+/// pub fn format_search_terms() -> #(String, String) {
+///   #(
+///     ts_vector_to_string([Lexeme("river", [#(1, WeightA)])]),
+///     ts_query_to_string(Term("river", [WeightA], False)),
+///   )
+/// }
+/// ```
 pub fn ts_query_to_string(query: TsQuery) -> String {
   format_query_text(query, outside_priority, False)
 }

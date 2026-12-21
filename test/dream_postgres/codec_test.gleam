@@ -35,9 +35,20 @@ import gleam/option.{None, Some}
 import matchers/accept_type.{accept_type}
 import matchers/decode_as.{decode_as}
 import matchers/encode_as.{encode_as}
+import snippets/codec_labels.{format_codec_labels}
 
 pub fn tests() -> TestSuite {
   describe("codec", [
+    it("format extension and multirange codec names", fn() {
+      // Act
+      let actual = format_codec_labels()
+
+      // Assert
+      actual
+      |> should
+      |> be_equal(#("hstore", "multirange of int"))
+      |> or_fail_with("Expected format extension and multirange codec names")
+    }),
     group("accessors", [
       it("names a codec", fn() {
         // Arrange

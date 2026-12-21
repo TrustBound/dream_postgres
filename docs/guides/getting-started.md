@@ -35,7 +35,8 @@ A pool is a set of connections to one database. Build its settings with `default
 ```gleam
 import dream_errors.{type Error}
 import dream_postgres/config.{
-  TlsOff, database, default_config, host, password, pool_size, port, tls, user,
+  TlsOff, database, default_config, host, password, port, set_pool_size, tls,
+  user,
 }
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection, start_pool}
@@ -49,7 +50,7 @@ pub fn connect(port_number: Int) -> Result(Connection, Error(PostgresError)) {
   |> database("dream_test")
   |> user("dream")
   |> password("dream")
-  |> pool_size(4)
+  |> set_pool_size(4)
   |> tls(TlsOff)
   |> start_pool
 }
@@ -135,9 +136,9 @@ import snippets/user_row.{type User, user_row}
 /// Stores a new user, and gives the user with the id that the database
 /// gave it.
 pub fn create_user(
-  connection: Connection,
   email: String,
   name: String,
+  connection: Connection,
 ) -> Result(User, Error(PostgresError)) {
   "INSERT INTO users (email, name) VALUES ($1, $2) RETURNING id, email, name"
   |> query
@@ -160,20 +161,20 @@ import dream_errors.{type Error}
 import dream_postgres/codec.{text}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
-import dream_postgres/query.{maybe_one, named, parameter, query}
+import dream_postgres/query.{load_optional_row, named, parameter, query}
 import gleam/option.{type Option}
 import snippets/user_row.{type User, user_row}
 
 /// Finds the user with an email, if there is one.
 pub fn find_user(
-  connection: Connection,
   email: String,
+  connection: Connection,
 ) -> Result(Option(User), Error(PostgresError)) {
   "SELECT id, email, name FROM users WHERE email = $1"
   |> query
   |> named("user.find")
   |> parameter(text, email)
-  |> maybe_one(user_row(), connection)
+  |> load_optional_row(user_row(), connection)
 }
 ```
 
@@ -214,9 +215,9 @@ import dream_postgres/query.{affected, parameter, query}
 /// Gives the user a new name, and gives the number of rows that changed:
 /// 0 when no user has the id.
 pub fn rename_user(
-  connection: Connection,
   user_id: Int,
   name: String,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   "UPDATE users SET name = $1 WHERE id = $2"
   |> query

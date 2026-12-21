@@ -4,13 +4,12 @@
 //// Each test has a table name of its own, so the tests can run at once.
 
 import dream_errors.{type Error}
-import dream_postgres/boot_check.{
-  SchemaFingerprint, load_schema_fingerprint, validate_schema,
-}
+import dream_postgres/boot_check.{SchemaFingerprint, validate_schema}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{run_sql}
 import gleam/result.{map_error, try}
+import snippets/schema_hash.{load_table_hash}
 
 /// Takes the hash of `public.<name>`, then checks it with no change
 /// between.
@@ -19,7 +18,7 @@ pub fn check_unchanged(
   connection: Connection,
 ) -> Result(Nil, List(Error(PostgresError))) {
   with_table(name, "", connection, run: fn(table) {
-    load_schema_fingerprint([table], [], connection) |> map_error(listed)
+    load_table_hash(table, connection) |> map_error(listed)
   })
 }
 
@@ -33,9 +32,7 @@ pub fn check_after_dropping_not_null(
     name,
     "ALTER TABLE public." <> name <> " ALTER COLUMN email DROP NOT NULL",
     connection,
-    run: fn(table) {
-      load_schema_fingerprint([table], [], connection) |> map_error(listed)
-    },
+    run: fn(table) { load_table_hash(table, connection) |> map_error(listed) },
   )
 }
 

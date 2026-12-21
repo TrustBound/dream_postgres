@@ -99,6 +99,25 @@ pub fn get_subscription_channel(subscription: Subscription) -> String {
 /// A new listener name, made from the prefix and a unique number. Each name
 /// is an atom, and the Erlang VM never frees an atom, so make it one time
 /// when the program starts.
+///
+/// ### Allocate service names once at startup and build the handles clients keep <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/service_handles.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_postgres/listener.{
+///   type Listener, create_listener_name, named_listener,
+/// }
+/// import dream_postgres/pool.{
+///   type Connection, create_named_connection, create_pool_name,
+/// }
+///
+/// /// Allocate service names once at startup and build the handles clients keep.
+/// pub fn create_handles() -> #(Connection, Listener) {
+///   #(
+///     create_named_connection(create_pool_name("orders")),
+///     named_listener(create_listener_name("changes")),
+///   )
+/// }
+/// ```
 pub fn create_listener_name(prefix: String) -> ListenerName {
   new_name(prefix)
   |> ListenerName
@@ -120,15 +139,15 @@ pub fn create_listener_name(prefix: String) -> ListenerName {
 ///   type ListenMessage, type Listener, type Subscription, listen, start_listener,
 /// }
 /// import gleam/erlang/process.{type Subject}
-/// import gleam/result
+/// import gleam/result.{try}
 ///
 /// /// Starts a listener and subscribes the subject to the channel `jobs`.
 /// pub fn listen_for_jobs(
 ///   config: Config,
 ///   jobs: Subject(ListenMessage),
 /// ) -> Result(#(Listener, Subscription), Error(PostgresError)) {
-///   use listener <- result.try(start_listener(config))
-///   use subscription <- result.try(listen(listener, "jobs", jobs))
+///   use listener <- try(start_listener(config))
+///   use subscription <- try(listen(listener, "jobs", jobs))
 ///   Ok(#(listener, subscription))
 /// }
 /// ```
@@ -155,26 +174,26 @@ pub fn start_listener(
 ///
 /// ```gleam
 /// import dream_postgres/config.{type Config}
-/// import dream_postgres/error.{describe_error}
-/// import dream_postgres/listener.{type ListenerName, supervised_listener}
-/// import gleam/otp/actor
-/// import gleam/otp/static_supervisor.{type Supervisor}
-/// import gleam/result
+/// import dream_postgres/error.{format_error}
+/// import dream_postgres/listener.{type ListenerName, create_listener_child}
+/// import gleam/otp/actor.{type Started}
+/// import gleam/otp/static_supervisor.{type Supervisor, OneForOne, add, new, start}
+/// import gleam/result.{map_error, replace_error, try}
 ///
 /// /// Starts the app's supervisor with a listener under the name
 /// /// `notifications`.
 /// pub fn start_listener_supervisor(
 ///   config: Config,
 ///   notifications: ListenerName,
-/// ) -> Result(actor.Started(Supervisor), String) {
-///   use listener_child <- result.try(
-///     supervised_listener(config, name: notifications)
-///     |> result.map_error(describe_error),
+/// ) -> Result(Started(Supervisor), String) {
+///   use listener_child <- try(
+///     create_listener_child(config, name: notifications)
+///     |> map_error(format_error),
 ///   )
-///   static_supervisor.new(static_supervisor.OneForOne)
-///   |> static_supervisor.add(listener_child)
-///   |> static_supervisor.start
-///   |> result.replace_error("the supervisor did not start")
+///   new(OneForOne)
+///   |> add(listener_child)
+///   |> start
+///   |> replace_error("the supervisor did not start")
 /// }
 /// ```
 pub fn create_listener_child(
@@ -237,10 +256,13 @@ pub fn named_listener(name: ListenerName) -> Listener {
 /// import dream_errors.{type Error}
 /// import dream_postgres/error.{type PostgresError}
 /// import dream_postgres/listener.{
-///   type ListenMessage, type ListenerName, monitor_listener, named_listener,
+///   type ListenMessage, type ListenerName, named_listener, start_listener_monitor,
 /// }
-/// import gleam/erlang/process.{type Down, type Selector, type Subject}
-/// import gleam/result
+/// import gleam/erlang/process.{
+///   type Down, type Selector, type Subject, new_selector, select_map,
+///   select_specific_monitor,
+/// }
+/// import gleam/result.{try}
 ///
 /// pub type JobEvent {
 ///   JobMessage(message: ListenMessage)
@@ -254,10 +276,10 @@ pub fn named_listener(name: ListenerName) -> Listener {
 ///   notifications: ListenerName,
 ///   jobs: Subject(ListenMessage),
 /// ) -> Result(Selector(JobEvent), Error(PostgresError)) {
-///   use monitor <- result.try(monitor_listener(named_listener(notifications)))
-///   process.new_selector()
-///   |> process.select_map(jobs, JobMessage)
-///   |> process.select_specific_monitor(monitor, ListenerEnded)
+///   use monitor <- try(start_listener_monitor(named_listener(notifications)))
+///   new_selector()
+///   |> select_map(jobs, JobMessage)
+///   |> select_specific_monitor(monitor, ListenerEnded)
 ///   |> Ok
 /// }
 /// ```
@@ -278,14 +300,14 @@ pub fn start_listener_monitor(
 /// import dream_postgres/listener.{
 ///   type Listener, type Subscription, stop_listener, unlisten,
 /// }
-/// import gleam/result
+/// import gleam/result.{try}
 ///
 /// /// Ends the subscription, then stops the listener.
 /// pub fn stop_listening(
 ///   listener: Listener,
 ///   subscription: Subscription,
 /// ) -> Result(Nil, Error(PostgresError)) {
-///   use Nil <- result.try(unlisten(listener, subscription))
+///   use Nil <- try(unlisten(listener, subscription))
 ///   stop_listener(listener)
 ///   Ok(Nil)
 /// }
@@ -310,12 +332,12 @@ pub fn stop_listener(listener: Listener) -> Nil {
 /// import dream_postgres/listener.{
 ///   type ListenMessage, ListenFailed, Listening, NotListening, NotificationArrived,
 /// }
-/// import gleam/erlang/process.{type Subject}
+/// import gleam/erlang/process.{type Subject, receive}
 ///
 /// /// The payload of the next notification, or `Error(Nil)` when none came
 /// /// within 5 seconds. It skips the messages about the listening state.
 /// pub fn next_job(jobs: Subject(ListenMessage)) -> Result(String, Nil) {
-///   case process.receive(jobs, 5000) {
+///   case receive(jobs, 5000) {
 ///     Ok(NotificationArrived(payload:, ..)) -> Ok(payload)
 ///     Ok(NotListening) | Ok(Listening(..)) | Ok(ListenFailed(..)) ->
 ///       next_job(jobs)
@@ -344,14 +366,14 @@ pub fn listen(
 /// import dream_postgres/listener.{
 ///   type Listener, type Subscription, stop_listener, unlisten,
 /// }
-/// import gleam/result
+/// import gleam/result.{try}
 ///
 /// /// Ends the subscription, then stops the listener.
 /// pub fn stop_listening(
 ///   listener: Listener,
 ///   subscription: Subscription,
 /// ) -> Result(Nil, Error(PostgresError)) {
-///   use Nil <- result.try(unlisten(listener, subscription))
+///   use Nil <- try(unlisten(listener, subscription))
 ///   stop_listener(listener)
 ///   Ok(Nil)
 /// }

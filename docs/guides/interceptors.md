@@ -34,11 +34,11 @@ These two interceptors change the request, and watch the time of each request:
 
 ```gleam
 import dream_postgres/interceptor.{type Outcome, type Request, Request}
-import gleam/io
-import gleam/option
-import gleam/order
-import gleam/time/duration
-import gleam/time/timestamp
+import gleam/io.{println}
+import gleam/option.{unwrap}
+import gleam/order.{Eq, Gt, Lt}
+import gleam/time/duration.{compare, milliseconds}
+import gleam/time/timestamp.{difference, system_time}
 
 /// Puts a comment in front of the SQL, so that `pg_stat_activity` and the
 /// server log show which app sent it.
@@ -55,13 +55,12 @@ pub fn log_slow_queries(
   request: Request,
   next: fn(Request) -> Outcome,
 ) -> Outcome {
-  let started = timestamp.system_time()
+  let started = system_time()
   let outcome = next(request)
-  let elapsed = timestamp.difference(started, timestamp.system_time())
-  case duration.compare(elapsed, duration.milliseconds(500)) {
-    order.Gt ->
-      io.println("slow query: " <> option.unwrap(request.name, request.sql))
-    order.Lt | order.Eq -> Nil
+  let elapsed = difference(started, system_time())
+  case compare(elapsed, milliseconds(500)) {
+    Gt -> println("slow query: " <> unwrap(request.name, request.sql))
+    Lt | Eq -> Nil
   }
   outcome
 }
@@ -100,7 +99,7 @@ pub fn start_tagged_pool(
 import dream_errors.{type Error}
 import dream_postgres/codec.{text}
 import dream_postgres/error.{type PostgresError}
-import dream_postgres/pool.{type Connection, with_interceptor}
+import dream_postgres/pool.{type Connection, add_connection_interceptor}
 import dream_postgres/query.{one, query}
 import dream_postgres/row.{single}
 import snippets/request_tagging.{tag_with_app_name}
@@ -110,7 +109,10 @@ pub fn current_sql(
   connection: Connection,
 ) -> Result(String, Error(PostgresError)) {
   query("SELECT current_query()")
-  |> one(single(text), with_interceptor(connection, tag_with_app_name))
+  |> one(
+    single(text),
+    add_connection_interceptor(connection, using: tag_with_app_name),
+  )
 }
 ```
 
@@ -368,8 +370,8 @@ import dream_postgres/interceptor.{
   SqlAnswer, StatementAnswer, refuse,
 }
 import dream_postgres/raw.{type ColumnDescription, type StatementDescription}
-import gleam/list
-import gleam/result
+import gleam/list.{any}
+import gleam/result.{try}
 
 /// Refuses each answer that has a column named `password`, so no password
 /// hash reaches the code that reads the rows.
@@ -378,7 +380,7 @@ pub fn refuse_password_columns(
   next: fn(Request) -> Outcome,
 ) -> Outcome {
   next(request)
-  |> result.try(check_columns)
+  |> try(check_columns)
 }
 
 fn check_columns(answer: Answer) -> Outcome {
@@ -393,7 +395,7 @@ fn refuse_a_password_column(
   answer: Answer,
   description: StatementDescription(String),
 ) -> Outcome {
-  case list.any(description.columns, is_password) {
+  case any(description.columns, is_password) {
     True -> Error(refuse("the answer has a password column"))
     False -> Ok(answer)
   }
@@ -413,7 +415,7 @@ An interceptor reads the value of a parameter with `read_parameter` and a codec.
 ```gleam
 import dream_postgres/codec.{type Field, field, int, text}
 import dream_postgres/interceptor.{
-  type Outcome, type Request, column, read_parameter, rows,
+  type Outcome, type Request, column, deserialize_parameter, rows,
 }
 import gleam/option.{Some}
 
@@ -434,7 +436,7 @@ fn answer_user(
   request: Request,
   next: fn(Request) -> Outcome,
 ) -> Outcome {
-  case read_parameter(id, int) {
+  case deserialize_parameter(id, int) {
     Ok(7) -> rows([column("email", "text")], [[field(text, "ada@example.com")]])
     _ -> next(request)
   }
@@ -483,7 +485,7 @@ fn copies_into_audit_log(kind: RequestKind) -> Bool {
 ```gleam
 import dream_postgres/interceptor.{
   type Outcome, type Request, type RowFeed, CopyFrom, CopyFromAnswer, CopyTo,
-  Sql, Statement, next_copy_row,
+  Sql, Statement, get_next_copy_row,
 }
 import gleam/option.{None, Some}
 
@@ -499,7 +501,7 @@ pub fn count_copied_rows(
 }
 
 fn count_rows(rows: RowFeed, counted: Int) -> Int {
-  case next_copy_row(rows) {
+  case get_next_copy_row(rows) {
     Some(#(_fields, rest)) -> count_rows(rest, counted + 1)
     None -> counted
   }
@@ -547,7 +549,9 @@ Each builder gives a `Reason`. Return it as `Error(reason)`. The reason maps to 
 ### Simulate a deadlock <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/simulate_deadlock.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-import dream_postgres/interceptor.{type Outcome, type Request, server_error}
+import dream_postgres/interceptor.{
+  type Outcome, type Request, create_server_error,
+}
 import dream_postgres/sql_state.{DeadlockDetected}
 import gleam/option.{None, Some}
 
@@ -557,7 +561,7 @@ pub fn simulate_deadlock(
 ) -> Outcome {
   case request.name {
     Some("account.transfer") ->
-      Error(server_error(DeadlockDetected, "deadlock detected"))
+      Error(create_server_error(DeadlockDetected, "deadlock detected"))
     Some(_) | None -> next(request)
   }
 }
