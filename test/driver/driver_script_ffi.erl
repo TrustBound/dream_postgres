@@ -11,12 +11,19 @@ respond(Client, Listen, [Step | Rest]) ->
     maybe
         {ok, Frames} ?= receive_batch(Client, []),
         {ok, Bytes} ?= exchange(Step, Frames, Client, Listen),
-        ok ?= gen_tcp:send(Client, Bytes),
-        respond(Client, Listen, Rest)
+        finish_response(Bytes, Client, Listen, Rest)
     else
         {error, Reason} ->
             gen_tcp:close(Client),
             {error, Reason}
+    end.
+
+finish_response(close, Client, _Listen, []) ->
+    gen_tcp:close(Client);
+finish_response(Bytes, Client, Listen, Rest) ->
+    maybe
+        ok ?= gen_tcp:send(Client, Bytes),
+        respond(Client, Listen, Rest)
     end.
 
 receive_batch(Client, Frames) ->
@@ -71,6 +78,12 @@ answer({describe_bytes, Sql, Reply}, [{$P, Parse}, {$D, _}, {$S, _}], _Listen) -
     end;
 answer({copy_reply, Reply}, [{$P, _}, {$B, _}, {$E, _}, {$S, _}], _Listen) ->
     {ok, Reply};
+answer(close_portal, [{$P, _}, {$B, _}, {$D, _}, {$E, _}, {$S, _}], _Listen) ->
+    {ok, close};
+answer({check_health, Reply}, [{$Q, <<"SELECT 1", 0>>}], _Listen) ->
+    {ok, Reply};
+answer(close_health, [{$Q, <<"SELECT 1", 0>>}], _Listen) ->
+    {ok, close};
 answer({simple, Reply}, [{$Q, _}], _Listen) -> {ok, Reply};
 answer({closing, Reply}, [{$C, _} | _], _Listen) -> {ok, Reply};
 answer({portal, Reply}, [{$P, _}, {$B, _}, {$D, _}, {$E, _}, {$S, _}], _Listen) ->

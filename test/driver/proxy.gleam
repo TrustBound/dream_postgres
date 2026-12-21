@@ -21,6 +21,12 @@ pub type Exchange {
   Closing(BitArray)
   /// A statement run through an unnamed portal.
   Portal(BitArray)
+  /// Close only after receiving the complete unnamed portal request.
+  ClosePortal
+  /// Observe the exact simple query of the pool health check.
+  CheckHealth(BitArray)
+  /// Interrupt the health check after receiving the expected SQL.
+  CloseHealth
   /// Verify parameter formats, bytes and result formats in Bind.
   Bind(BitArray, BitArray)
   /// Wait for the separate CancelRequest before returning an error.
