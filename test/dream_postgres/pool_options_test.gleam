@@ -6,18 +6,19 @@ import dream_postgres/config.{
   AuthorityCertificates, AuthorityFile, CacheStatements, CheckAuthority,
   CheckAuthorityAndHost, ConnectFailed, Connected, Disconnected, Free, Held,
   NoCertificateCheck, NoStatementCache, Reconnected, Refused, Replacing,
-  Returned, Stopping, SystemAuthorities, TlsOff, TlsPreferred, TlsRequired,
-  Waiting, default_config, port, set_cancel_timeout, set_checkout_timeout,
-  set_connect_timeout, set_health_check_interval, set_pool_events, set_pool_size,
-  set_reconnect_delays, set_return_rollback_timeout, set_setup_timeout,
-  set_statement_cache, tls,
+  Returned, Stopping, SystemAuthorities, TimeoutAfter, TlsOff, TlsPreferred,
+  TlsRequired, Waiting, default_config, port, set_cancel_timeout,
+  set_checkout_timeout, set_connect_timeout, set_health_check_interval,
+  set_pool_events, set_pool_size, set_query_timeout, set_reconnect_delays,
+  set_return_rollback_timeout, set_setup_timeout, set_statement_cache, tls,
 }
 import dream_postgres/error.{
-  ClientEncodingChanged, InvalidCancelTimeout, InvalidCheckoutTimeout,
-  InvalidConfig, InvalidConnectTimeout, InvalidHealthCheckInterval,
-  InvalidReconnectDelays, InvalidReturnRollbackTimeout, InvalidSetupTimeout,
-  InvalidStatementCacheLimit, NoConnection, ServerHasNoTls, TlsFailed,
-  UndecodableServerMessage,
+  AuthorityFileUnreadable, ClientEncodingChanged, ClosedAfterDeadline,
+  ConnectionLost, InvalidCancelTimeout, InvalidCheckoutTimeout, InvalidConfig,
+  InvalidConnectTimeout, InvalidHealthCheckInterval, InvalidReconnectDelays,
+  InvalidReturnRollbackTimeout, InvalidSetupTimeout, InvalidStatementCacheLimit,
+  NoConnection, ServerHasNoTls, SetupTimedOut, TlsFailed,
+  UndecodableServerMessage, UnknownAuthority,
 }
 import dream_postgres/pool.{
   create_named_connection, create_pool_child, create_pool_name,
@@ -522,7 +523,7 @@ fn tls_mapping_tests() {
       |> be_error()
       |> have_cause()
       |> have_reason()
-      |> be_equal(error.ConnectFailed(TlsFailed(error.UnknownAuthority)))
+      |> be_equal(error.ConnectFailed(TlsFailed(UnknownAuthority)))
       |> or_fail_with(
         "Expected the server to confirm the TLS setting or its precise refusal",
       )
@@ -552,7 +553,7 @@ fn tls_mapping_tests() {
       |> have_reason()
       |> be_equal(
         error.ConnectFailed(
-          TlsFailed(error.AuthorityFileUnreadable(
+          TlsFailed(AuthorityFileUnreadable(
             "test/fixtures/ssl/missing.crt",
             "enoent",
           )),
@@ -669,7 +670,7 @@ fn pool_event_mapping_tests() {
       |> be_ok()
       |> contain(Disconnected(
         slot: 0,
-        reason: without_query(error.ConnectionLost(error.ClosedAfterDeadline)),
+        reason: without_query(ConnectionLost(ClosedAfterDeadline)),
       ))
       |> or_fail_with("Expected Disconnected on the pool subject")
     }),
@@ -694,7 +695,7 @@ fn pool_event_mapping_tests() {
       |> be_ok()
       |> contain(ConnectFailed(
         slot: 0,
-        error: without_query(error.ConnectFailed(error.SetupTimedOut)),
+        error: without_query(error.ConnectFailed(SetupTimedOut)),
       ))
       |> or_fail_with("Expected ConnectFailed on the pool subject")
     }),
@@ -830,7 +831,7 @@ fn observe_network(work) {
       longest_delay_milliseconds: 25,
     )
     |> set_return_rollback_timeout(500)
-    |> config.set_query_timeout(config.TimeoutAfter(milliseconds: 150))
+    |> set_query_timeout(TimeoutAfter(milliseconds: 150))
     |> set_cancel_timeout(50)
   let outcome = read_events(settings, work(proxy, _))
   stop_proxy(proxy)
@@ -876,7 +877,7 @@ fn observe_reconnect(disrupt) {
       longest_delay_milliseconds: 25,
     )
     |> set_pool_events(events)
-    |> config.set_query_timeout(config.TimeoutAfter(milliseconds: 200))
+    |> set_query_timeout(TimeoutAfter(milliseconds: 200))
     |> set_cancel_timeout(50)
   let outcome = await_reconnect(settings, proxy, events, disrupt)
   stop_proxy(proxy)

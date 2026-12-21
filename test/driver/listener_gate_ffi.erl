@@ -1,7 +1,7 @@
 -module(listener_gate_ffi).
 %% Process entry points for this test server.
 -export([init/3, accept/2, relay_start/2]).
--export([start/1, break/1, cut_first_query/1, answer_first_query/2,
+-export([delay_first_query/1, start/1, break/1, cut_first_query/1, answer_first_query/2,
          hold_first_query/1, wait_held/1, wait_refused/1, open/1, stop/1]).
 
 %% A TCP proxy with a gate, for the listener tests: it passes every byte
@@ -45,6 +45,7 @@ start(ServerPort) ->
 break(Gate) -> command(Gate, break).
 cut_first_query(Gate) -> command(Gate, {first_query, cut}).
 answer_first_query(Gate, Bytes) -> command(Gate, {first_query, {answer, Bytes}}).
+delay_first_query(Gate) -> command(Gate, {first_query, delay}).
 hold_first_query(Gate) -> command(Gate, {first_query, {hold, Gate}}).
 wait_held(Gate) -> command(Gate, wait_held).
 wait_refused(Gate) -> command(Gate, wait_refused).
@@ -219,6 +220,13 @@ relay(Client, Server, Cut) ->
             close_both(Client, Server)
     end.
 
+%% Send a cancellable request on the same backend, so the real cancel
+%% connection can interrupt it and PostgreSQL sends SQLSTATE 57014.
+first_query(Client, Server, delay) ->
+    Sql = <<"SELECT pg_sleep(5)", 0>>,
+    gen_tcp:send(Server, <<"Q", (byte_size(Sql) + 4):32, Sql/binary>>),
+    inet:setopts(Client, [{active, once}]),
+    relay(Client, Server, pass);
 first_query(Client, Server, cut) ->
     close_both(Client, Server);
 first_query(Client, Server, {answer, Bytes}) ->

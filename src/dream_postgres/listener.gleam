@@ -379,8 +379,7 @@ pub fn unlisten(
 
 /// The listen message of the client for a message of the driver's
 /// listener.
-@internal
-pub fn listen_message(message: ListenerMessage) -> ListenMessage {
+fn listen_message(message: ListenerMessage) -> ListenMessage {
   case message {
     process_message.NotificationArrived(notification:) ->
       NotificationArrived(

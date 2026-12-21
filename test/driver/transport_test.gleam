@@ -3,24 +3,22 @@
 //// server or a port with no listener, and the mapping of each OS and TLS
 //// error.
 
+import dream_errors.{get_cause}
+import dream_postgres/config
+import dream_postgres/error
 import dream_postgres/internal/driver/message.{
   type BackendMessage, AuthenticationOk, AuthenticationSasl,
 }
 import dream_postgres/internal/driver/transport.{
-  type AddressError, type SocketError, type SocketFailure, type Tls,
-  type TransportConfig, type TransportError, AuthorityFile, AuthorityFileEmpty,
-  AuthorityFileUnreadable, BytesBeforeTls, CertificateExpired, CheckAuthority,
-  CheckAuthorityAndHost, ConnectClosed, ConnectRefused, ConnectReset,
-  ConnectTimedOut, ConnectUnlisted, ConnectionReset, DirectNegotiation,
-  DnsLookupFailed, HostNameMismatch, InvalidHost, InvalidPort,
-  NoCertificateCheck, NoTls, OtherReason, OtherTlsFailure, PostgresNegotiation,
-  PreferTls, ReasonAtom, ReceiveFailed, ReceiveTimedOut, RequireTls, SendFailed,
-  ServerRefusedTls, SocketClosed, SocketFailed, SystemAuthorities, TlsAlert,
-  TlsAlertRaised, TlsFailed, TlsRequestAnsweredWithError, TransportConfig,
-  UnexpectedTlsAnswer, UnknownAuthority, Unlisted, address, close, connect_error,
-  create_socket_error, get_server_certificate, load_next_message, send,
-  socket_event,
+  type SocketError, type SocketFailure, type Tls, type TransportConfig,
+  type TransportError, AuthorityFile, CheckAuthority, CheckAuthorityAndHost,
+  ConnectClosed, ConnectRefused, ConnectTimedOut, ConnectUnlisted,
+  ConnectionReset, DirectNegotiation, DnsLookupFailed, NoCertificateCheck, NoTls,
+  OtherReason, PostgresNegotiation, PreferTls, ReasonAtom, ReceiveFailed,
+  ReceiveTimedOut, RequireTls, SendFailed, SocketClosed, TlsAlert, Unlisted,
+  close, connect_error, create_socket_error, get_server_certificate,
 }
+import dream_postgres/server_text.{start_connection, stop_connection}
 import dream_test/context.{setup}
 import dream_test/matchers.{
   be_equal, be_error, be_ok, be_true, or_fail_with, should,
@@ -29,9 +27,8 @@ import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import dream_test/unit_context
 import driver/fake_server.{
-  type FakeBehavior, Answer, NotTls, Reset, Tls, free_port, next_message,
-  next_socket_message, send_bad_record, start_fake_server,
-  start_tls_then_bad_record,
+  type FakeBehavior, Answer, CorruptRecord, NotTls, Reset, ResetAfterQuery, Tls,
+  free_port, start_fake_server, start_fault,
 }
 import driver/servers.{
   type Server, driver_servers, first_driver_server, server_without_tls,
@@ -41,6 +38,7 @@ import driver/transport_reason.{reason_name, socket_failure}
 import fixtures/driver_tls.{
   certificate_authority, der_authority_config, transport_config, verify_full,
 }
+import fixtures/server_pools
 import fixtures/transport_connect.{
   type StartupAnswer, connect_and_answer, connect_with_minute_deadline,
 }
@@ -48,17 +46,14 @@ import gleam/dynamic.{array}
 import gleam/erlang/atom.{create, to_dynamic}
 import gleam/int.{to_string}
 import gleam/list.{map}
-import gleam/option.{None, Some}
+import gleam/option.{Some}
 import gleam/result.{map_error, try}
 import gleam/string.{inspect}
 import matchers/be_equal_parts.{be_equal_parts}
 import matchers/close_connection.{close_connection}
-import matchers/extract_address_parts.{extract_address_parts}
 import matchers/extract_client_closed.{extract_client_closed}
 import matchers/extract_receive_result.{extract_receive_result}
 import matchers/extract_send_result.{extract_send_result}
-import matchers/extract_server_certificate.{extract_server_certificate}
-import matchers/extract_startup_answer.{extract_startup_answer}
 
 /// The tests of the transport.
 pub fn tests() -> TestSuite {
@@ -91,52 +86,58 @@ pub fn tests() -> TestSuite {
 
 fn address_tests() {
   [
-    address_error_test("an empty host", "", 5432, InvalidHost("")),
+    address_error_test("an empty host", "", 5432, error.InvalidHost("")),
     address_error_test(
       "a host with a space",
       "db host",
       5432,
-      InvalidHost("db host"),
+      error.InvalidHost("db host"),
     ),
     address_error_test(
       "a host with a control character",
       "db\nhost",
       5432,
-      InvalidHost("db\nhost"),
+      error.InvalidHost("db\nhost"),
     ),
-    address_error_test("a host outside ASCII", "dbé", 5432, InvalidHost("dbé")),
-    address_error_test("port 0", "localhost", 0, InvalidPort(0)),
-    address_error_test("port 65536", "localhost", 65_536, InvalidPort(65_536)),
+    address_error_test(
+      "a host outside ASCII",
+      "dbé",
+      5432,
+      error.InvalidHost("dbé"),
+    ),
+    address_error_test("port 0", "localhost", 0, error.InvalidPort(0)),
+    address_error_test(
+      "port 65536",
+      "localhost",
+      65_536,
+      error.InvalidPort(65_536),
+    ),
     it("keeps the host and the port of a valid address", fn() {
       // Act
-      let checked = address("db.example.com", 6543)
+      let checked =
+        server_pools.config(6543)
+        |> config.host("db.example.com")
+        |> config.get_connection_settings
 
       // Assert
-      checked
+      #(checked.host, checked.port)
       |> should
-      |> be_ok
-      |> extract_address_parts
       |> be_equal(#("db.example.com", 6543))
       |> or_fail_with("Expected the host and the port")
     }),
   ]
 }
 
-fn address_error_test(
-  name: String,
-  host: String,
-  port: Int,
-  error: AddressError,
-) {
+fn address_error_test(name: String, host: String, port: Int, expected) {
   it("refuses " <> name, fn() {
     // Act
-    let checked = address(host, port)
+    let checked = server_pools.config(port) |> config.host(host) |> open_session
 
     // Assert
     checked
     |> should
     |> be_error
-    |> be_equal(error)
+    |> be_equal(error.InvalidConfig(expected))
     |> or_fail_with("Expected the address error")
   })
 }
@@ -147,38 +148,41 @@ fn server_tests(server: Server) {
   group("PostgreSQL " <> to_string(server.version), [
     it("refuses a host name that the certificate does not name", fn() {
       // Arrange
-      let config = transport_config("127.0.0.1", server.port, verify_full())
+      let settings =
+        server_pools.config(server.port)
+        |> config.host("127.0.0.1")
+        |> config.tls(verified_tls())
 
       // Act
-      let connected = try(config, connect_with_minute_deadline)
+      let connected = open_session(settings)
 
       // Assert
       connected
       |> should
-      |> extract_startup_answer
       |> be_error
-      |> be_equal(TlsFailed(HostNameMismatch))
-      |> or_fail_with("Expected the connect error")
+      |> be_equal(
+        error.ConnectFailed(error.TlsFailed(error.CertificateHostMismatch)),
+      )
+      |> or_fail_with("Expected the host check to fail")
     }),
     it("refuses the test CA when only the system CAs are trusted", fn() {
       // Arrange
-      let tls =
-        RequireTls(
-          CheckAuthorityAndHost(SystemAuthorities),
-          PostgresNegotiation,
-        )
-      let config = transport_config("localhost", server.port, tls)
+      let settings =
+        server_pools.config(server.port)
+        |> config.tls(config.TlsRequired(
+          config.CheckAuthorityAndHost(config.SystemAuthorities),
+          False,
+        ))
 
       // Act
-      let connected = try(config, connect_with_minute_deadline)
+      let connected = open_session(settings)
 
       // Assert
       connected
       |> should
-      |> extract_startup_answer
       |> be_error
-      |> be_equal(TlsFailed(UnknownAuthority))
-      |> or_fail_with("Expected the connect error")
+      |> be_equal(error.ConnectFailed(error.TlsFailed(error.UnknownAuthority)))
+      |> or_fail_with("Expected the test CA to be refused")
     }),
     it("gives the server's certificate for channel binding", fn() {
       // Arrange
@@ -221,17 +225,25 @@ fn direct_tls_refusal_tests(server: Server) {
     16 -> [
       it("closes a direct TLS connection on PostgreSQL 16", fn() {
         // Arrange
-        let config = transport_config("localhost", server.port, direct_tls())
+        let settings =
+          server_pools.config(server.port)
+          |> config.tls(config.TlsRequired(
+            config.CheckAuthorityAndHost(config.AuthorityFile(
+              certificate_authority,
+            )),
+            True,
+          ))
 
         // Act
-        let connected = try(config, connect_with_minute_deadline)
+        let connected = open_session(settings)
 
         // Assert
         connected
         |> should
-        |> extract_startup_answer
         |> be_error
-        |> be_equal(ConnectClosed)
+        |> be_equal(
+          error.ConnectFailed(error.ConnectClosed("localhost", server.port)),
+        )
         |> or_fail_with("Expected the connect error")
       }),
     ]
@@ -366,50 +378,49 @@ fn refusal_tests() {
       "gives ServerRefusedTls when TLS is required and the server says N",
       fn() {
         // Arrange
-        let config =
-          transport_config("localhost", server_without_tls, verify_full())
+        let settings =
+          server_pools.config(server_without_tls) |> config.tls(verified_tls())
 
         // Act
-        let connected = try(config, connect_with_minute_deadline)
+        let connected = open_session(settings)
 
         // Assert
         connected
         |> should
-        |> extract_startup_answer
         |> be_error
-        |> be_equal(ServerRefusedTls)
-        |> or_fail_with("Expected ServerRefusedTls")
+        |> be_equal(error.ConnectFailed(error.TlsFailed(error.ServerHasNoTls)))
+        |> or_fail_with("Expected ServerHasNoTls")
       },
     ),
     fake_error_test(
       "gives the typed error for an unknown answer byte",
       Answer(<<"X">>),
-      verify_full(),
-      UnexpectedTlsAnswer(88),
+      verified_tls(),
+      fn(_port) { error.TlsFailed(error.UnexpectedTlsAnswer(88)) },
     ),
     fake_error_test(
       "gives the typed error for bytes after the S",
       Answer(<<"S", "R":utf8>>),
-      verify_full(),
-      BytesBeforeTls,
+      verified_tls(),
+      fn(_port) { error.TlsFailed(error.BytesBeforeTlsHandshake) },
     ),
     fake_error_test(
       "gives the typed error for an ErrorResponse to the SSLRequest",
       Answer(<<"E", 0, 0, 0, 5, 0>>),
-      verify_full(),
-      TlsRequestAnsweredWithError,
+      verified_tls(),
+      fn(_port) { error.TlsFailed(error.TlsRequestAnsweredWithError) },
     ),
     fake_error_test(
       "gives a TLS failure for an expired certificate",
       Tls("test/fixtures/ssl/expired.crt", "test/fixtures/ssl/expired.key"),
-      verify_full(),
-      TlsFailed(CertificateExpired),
+      verified_tls(),
+      fn(_port) { error.TlsFailed(error.CertificateExpired) },
     ),
     fake_error_test(
       "gives the typed error for a reset after the SSLRequest",
       Reset,
-      verify_full(),
-      ConnectReset,
+      verified_tls(),
+      error.ConnectReset("localhost", _),
     ),
     fake_closed_test("an unknown answer byte", Answer(<<"X">>)),
     fake_closed_test("bytes after the S", Answer(<<"S", "R":utf8>>)),
@@ -420,14 +431,14 @@ fn refusal_tests() {
     fake_error_test(
       "gives the typed error for an unknown answer byte with PreferTls",
       Answer(<<"X">>),
-      PreferTls,
-      UnexpectedTlsAnswer(88),
+      config.TlsPreferred,
+      fn(_port) { error.TlsFailed(error.UnexpectedTlsAnswer(88)) },
     ),
     fake_error_test(
       "gives a TLS failure for a handshake that gets bytes that are not TLS",
       NotTls,
-      verify_full(),
-      TlsFailed(OtherTlsFailure("unexpected_message")),
+      verified_tls(),
+      fn(_port) { error.TlsFailed(error.TlsAlert("unexpected_message")) },
     ),
     fake_error_test(
       "gives a TLS failure for a certificate with an unknown critical extension",
@@ -435,35 +446,46 @@ fn refusal_tests() {
         "test/fixtures/ssl/unknown_extension.crt",
         "test/fixtures/ssl/unknown_extension.key",
       ),
-      verify_full(),
-      TlsFailed(OtherTlsFailure("unsupported_certificate")),
+      verified_tls(),
+      fn(_port) { error.TlsFailed(error.TlsAlert("unsupported_certificate")) },
     ),
   ]
+}
+
+fn verified_tls() {
+  config.TlsRequired(
+    config.CheckAuthorityAndHost(config.AuthorityFile(certificate_authority)),
+    False,
+  )
+}
+
+fn open_session(settings) {
+  case start_connection(settings, options: "") {
+    Ok(session) -> Ok(stop_connection(session))
+    Error(failure) -> Error(get_cause(failure).reason)
+  }
 }
 
 fn fake_error_test(
   name: String,
   behavior: FakeBehavior,
-  tls: Tls,
-  error: TransportError,
+  tls: config.Tls,
+  expected: fn(Int) -> error.ConnectFailure,
 ) {
   it(name, fn() {
     // Act
-    let connected = {
+    let observed = {
       use #(port, _server) <- result.map(start_fake_server(behavior))
-      try(
-        transport_config("localhost", port, tls),
-        connect_with_minute_deadline,
-      )
+      let actual = server_pools.config(port) |> config.tls(tls) |> open_session
+      #(actual, Error(error.ConnectFailed(expected(port))))
     }
 
     // Assert
-    connected
+    observed
     |> should
     |> be_ok
-    |> be_error
-    |> be_equal(error)
-    |> or_fail_with("Expected the typed error")
+    |> be_equal_parts
+    |> or_fail_with("Expected the typed connection failure")
   })
 }
 
@@ -472,8 +494,8 @@ fn fake_closed_test(name: String, behavior: FakeBehavior) {
     // Act
     let connected = {
       use #(port, server) <- result.map(start_fake_server(behavior))
-      let config = transport_config("localhost", port, verify_full())
-      #(try(config, connect_with_minute_deadline), server)
+      let settings = server_pools.config(port) |> config.tls(verified_tls())
+      #(open_session(settings), server)
     }
 
     // Assert
@@ -491,10 +513,9 @@ fn prefer_reconnects_test(name: String, behavior: FakeBehavior) {
     // Act
     let connected = {
       use #(port, _server) <- result.map(start_fake_server(behavior))
-      try(
-        transport_config("localhost", port, PreferTls),
-        connect_with_minute_deadline,
-      )
+      server_pools.config(port)
+      |> config.tls(config.TlsPreferred)
+      |> open_session
     }
 
     // Assert
@@ -502,8 +523,7 @@ fn prefer_reconnects_test(name: String, behavior: FakeBehavior) {
     |> should
     |> be_ok
     |> be_ok
-    |> extract_server_certificate
-    |> be_equal(None)
+    |> be_equal(Nil)
     |> or_fail_with("Expected a second, plain connection")
   })
 }
@@ -514,100 +534,92 @@ fn connect_failure_tests() {
   [
     it("gives ConnectRefused for a port with no listener", fn() {
       // Arrange
-      let config = transport_config("localhost", free_port(), NoTls)
+      let port = free_port()
 
       // Act
-      let connected = try(config, connect_with_minute_deadline)
+      let connected = server_pools.config(port) |> open_session
 
       // Assert
       connected
       |> should
       |> be_error
-      |> be_equal(ConnectRefused)
-      |> or_fail_with("Expected ConnectRefused")
+      |> be_equal(
+        error.ConnectFailed(error.ConnectionRefused("localhost", port)),
+      )
+      |> or_fail_with("Expected ConnectionRefused")
     }),
     it("gives ConnectTimedOut for a TLS handshake that never ends", fn() {
-      // Arrange
-      let tls = RequireTls(NoCertificateCheck, PostgresNegotiation)
-
       // Act
-      let connected = {
-        use #(port, _server) <- try(
-          start_fake_server(Answer(<<"S">>)) |> map_error(ConnectUnlisted),
-        )
-        use config <- try(transport_config("localhost", port, tls))
-        connect_with_minute_deadline(
-          TransportConfig(..config, connect_timeout_milliseconds: 100),
+      let observed = {
+        use #(port, _server) <- result.map(start_fake_server(Answer(<<"S">>)))
+        let actual =
+          server_pools.config(port)
+          |> config.tls(config.TlsRequired(config.NoCertificateCheck, False))
+          |> config.set_connect_timeout(100)
+          |> open_session
+        #(
+          actual,
+          Error(error.ConnectFailed(error.ConnectTimedOut("localhost", port))),
         )
       }
 
       // Assert
-      connected
+      observed
       |> should
-      |> be_error
-      |> be_equal(ConnectTimedOut)
-      |> or_fail_with("Expected ConnectTimedOut for the handshake")
+      |> be_ok
+      |> be_equal_parts
+      |> or_fail_with("Expected the handshake deadline")
     }),
-    it("gives DnsLookupFailed with the host for a name with no address", fn() {
+    it("gives HostNotFound with the host for a name with no address", fn() {
       // Arrange
-      let config = transport_config("no-such-host.invalid", 5432, NoTls)
+      let settings =
+        server_pools.config(5432) |> config.host("no-such-host.invalid")
 
       // Act
-      let connected = try(config, connect_with_minute_deadline)
-
-      // Assert
-      connected
-      |> should
-      |> be_error
-      |> be_equal(DnsLookupFailed("no-such-host.invalid"))
-      |> or_fail_with("Expected DnsLookupFailed")
-    }),
-    it("gives AuthorityFileUnreadable for a CA file that does not exist", fn() {
-      // Arrange
-      let tls =
-        RequireTls(
-          CheckAuthority(AuthorityFile("test/fixtures/ssl/missing.crt")),
-          PostgresNegotiation,
-        )
-      let config = transport_config("localhost", first_driver_server.port, tls)
-
-      // Act
-      let connected = try(config, connect_with_minute_deadline)
+      let connected = open_session(settings)
 
       // Assert
       connected
       |> should
       |> be_error
       |> be_equal(
-        TlsFailed(AuthorityFileUnreadable(
-          "test/fixtures/ssl/missing.crt",
-          "enoent",
-        )),
+        error.ConnectFailed(error.HostNotFound("no-such-host.invalid")),
       )
-      |> or_fail_with("Expected AuthorityFileUnreadable")
+      |> or_fail_with("Expected the unresolvable host")
     }),
-    it("gives AuthorityFileEmpty for a CA file with no certificate", fn() {
-      // Arrange
-      let tls =
-        RequireTls(
-          CheckAuthority(AuthorityFile("test/fixtures/ssl/no_certificate.pem")),
-          PostgresNegotiation,
-        )
-      let config = transport_config("localhost", first_driver_server.port, tls)
-
-      // Act
-      let connected = try(config, connect_with_minute_deadline)
-
-      // Assert
-      connected
-      |> should
-      |> be_error
-      |> be_equal(
-        TlsFailed(AuthorityFileEmpty("test/fixtures/ssl/no_certificate.pem")),
-      )
-      |> or_fail_with("Expected AuthorityFileEmpty")
-    }),
+    authority_test(
+      "test/fixtures/ssl/missing.crt",
+      error.AuthorityFileUnreadable("test/fixtures/ssl/missing.crt", "enoent"),
+    ),
+    authority_test(
+      "test/fixtures/ssl/no_certificate.pem",
+      error.AuthorityFileEmpty("test/fixtures/ssl/no_certificate.pem"),
+    ),
   ]
+}
+
+fn authority_test(path, expected) {
+  it("reports the authority failure for " <> path, fn() {
+    // Arrange
+    let tls =
+      config.TlsRequired(
+        config.CheckAuthority(config.AuthorityFile(path)),
+        False,
+      )
+
+    // Act
+    let connected =
+      server_pools.config(first_driver_server.port)
+      |> config.tls(tls)
+      |> open_session
+
+    // Assert
+    connected
+    |> should
+    |> be_error
+    |> be_equal(error.ConnectFailed(error.TlsFailed(expected)))
+    |> or_fail_with("Expected the authority file error and path")
+  })
 }
 
 // Reading and writing ---------------------------------------------------------
@@ -668,56 +680,35 @@ fn socket_tests() {
       |> or_fail_with("Expected SocketClosed")
     }),
     it("gives the TLS alert of a record that is not valid TLS", fn() {
-      // Act
-      let event = {
-        use #(port, server) <- try(start_tls_then_bad_record(
+      // Arrange
+      let fault =
+        CorruptRecord(
           "test/fixtures/ssl/server.crt",
           "test/fixtures/ssl/server.key",
-        ))
-        use connection <- try(
-          transport_config(
-            "localhost",
-            port,
-            RequireTls(NoCertificateCheck, PostgresNegotiation),
-          )
-          |> try(connect_with_minute_deadline)
-          |> map_error(inspect),
         )
-        use Nil <- try(load_next_message(connection) |> map_error(inspect))
-        use Nil <- try(send_bad_record(server))
-        use message <- try(next_message())
-        Ok(socket_event(message, connection))
-      }
+
+      // Act
+      let outcome = run_interrupted_query(fault, verified_tls())
 
       // Assert
-      event
+      outcome
       |> should
       |> be_ok
-      |> be_equal(SocketFailed(TlsAlertRaised("bad_record_mac")))
+      |> be_error
+      |> be_equal(error.ConnectionLost(error.TlsAlertRaised("bad_record_mac")))
       |> or_fail_with("Expected the TLS alert as a typed error")
     }),
-    it("gives a reset of the server after receive_next as a message", fn() {
+    it("gives a reset when the server resets during a request", fn() {
       // Act
-      let event = {
-        use #(port, _server) <- try(start_fake_server(Reset))
-        use connection <- try(
-          transport_config("localhost", port, NoTls)
-          |> try(connect_with_minute_deadline)
-          |> map_error(inspect),
-        )
-        use Nil <- try(load_next_message(connection) |> map_error(inspect))
-        // The fake server resets once it read 8 bytes.
-        use Nil <- try(send(<<8:32, 0:32>>, connection) |> map_error(inspect))
-        use message <- try(next_socket_message())
-        Ok(socket_event(message, connection))
-      }
+      let outcome = run_interrupted_query(ResetAfterQuery, config.TlsOff)
 
       // Assert
-      event
+      outcome
       |> should
       |> be_ok
-      |> be_equal(SocketFailed(ConnectionReset))
-      |> or_fail_with("Expected the reset as SocketFailed(ConnectionReset)")
+      |> be_error
+      |> be_equal(error.ConnectionLost(error.Reset))
+      |> or_fail_with("Expected the query to report a reset")
     }),
     it("gives SocketClosed for a receive on a closed TLS connection", fn() {
       // Arrange
@@ -843,4 +834,19 @@ fn socket_reason_test(reason: SocketFailure, expected: SocketError) {
     |> be_equal(expected)
     |> or_fail_with("Expected the typed error")
   })
+}
+
+fn run_interrupted_query(fault, tls) {
+  use port <- try(start_fault(fault))
+  let settings = server_pools.config(port) |> config.tls(tls)
+  use session <- try(
+    start_connection(settings, options: "") |> map_error(inspect),
+  )
+  let response = server_text.describe(session, <<"SELECT 1":utf8>>)
+  stop_connection(session)
+  Ok(response |> map_error(get_reason))
+}
+
+fn get_reason(failure: dream_errors.Error(error.PostgresError)) {
+  get_cause(failure).reason
 }

@@ -2,8 +2,7 @@
 %% Process entry points for this test server.
 -export([listen/3]).
 -export([start/1, client_closed/1, start_silent/0, start_deaf/1,
-         start_deaf_then_reset/1, next_socket_message/0,
-         start_tls_then_bad_record/2, send_bad_record/1]).
+         start_deaf_then_reset/1, start_fault/1]).
 
 %% A fake PostgreSQL server for the transport tests: it does one thing a
 %% real server never does, then reports whether the client closed its end.
@@ -31,18 +30,12 @@
 %% start_silent() gives {ok, Port} of a server that accepts one connection
 %% and never sends a byte, until the client closes, or {error, Reason}.
 
-%% start_tls_then_bad_record(CertificateFile, KeyFile) gives
-%% {ok, {Port, Server}} of a server that answers S, does the TLS handshake,
-%% and waits. send_bad_record(Server) makes it send a record that no key of
-%% the session protects, so the client's TLS layer raises an alert, and
-%% gives {ok, nil} once it is sent. The test arms its read first, so the
-%% alert reaches it in a fixed order.
-
 -define(WAIT, 5000).
 
-%% next_socket_message() gives the next message of a TCP or TLS socket of
-%% the calling process, and leaves the other messages, for example the
-%% fake server's own report, or {error, Text} after 5 seconds.
+%% A public client starts a plain or TLS session. Wait for its first
+%% request before breaking the socket to avoid a race with startup.
+start_fault(Fault) -> open_port_only({fault, Fault}).
+
 
 start(Behavior) ->
     open(self(), make_ref(), {report, Behavior}).
@@ -79,10 +72,6 @@ start_deaf_then_reset(Bytes) ->
 run_server(Listen, Caller, Reference, {report, Behavior}) ->
     Caller ! {Reference, serve(Listen, Behavior)},
     second_connection(Listen);
-run_server(Listen, Caller, Reference, {bad_record, Options}) ->
-    Caller ! {Reference, {server, self()}},
-    serve(Listen, {bad_record, Options}),
-    gen_tcp:close(Listen);
 run_server(Listen, _Caller, _Reference, Behavior) ->
     serve(Listen, Behavior),
     gen_tcp:close(Listen).
@@ -128,57 +117,6 @@ first_byte(_Empty) -> none.
 first_byte_of_list(none, Rest) -> first_byte(Rest);
 first_byte_of_list(Byte, _Rest) -> Byte.
 
-next_socket_message() ->
-    receive
-        {Tag, _Socket, _Value} = Message
-          when Tag =:= tcp; Tag =:= tcp_error; Tag =:= ssl; Tag =:= ssl_error ->
-            {ok, Message};
-        {Tag, _Socket} = Message when Tag =:= tcp_closed; Tag =:= ssl_closed ->
-            {ok, Message}
-    after ?WAIT -> {error, <<"no socket message within 5 seconds">>}
-    end.
-
-start_tls_then_bad_record(CertificateFile, KeyFile) ->
-    Caller = self(),
-    Reference = make_ref(),
-    Options = [{certfile, binary_to_list(CertificateFile)},
-               {keyfile, binary_to_list(KeyFile)},
-               {log_level, none}],
-    Serve = {bad_record, Options},
-
-    case open(Caller, Reference, Serve) of
-        {ok, {Port, Reference}} -> server_of(Port, Reference);
-        {error, Reason} -> {error, Reason}
-    end.
-
-server_of(Port, Reference) ->
-    receive
-        {Reference, {server, Server}} -> {ok, {Port, Server}}
-    after ?WAIT -> {error, <<"the server gave no process within 5 seconds">>}
-    end.
-
-send_record_on_command(Socket, TlsSocket) ->
-    receive
-        {send_bad_record, From, Reference} ->
-            %% A record header for application data, then 5 bytes that no
-            %% key of the session protects.
-            Sent = gen_tcp:send(Socket, <<23, 3, 3, 0, 5, "hello">>),
-            From ! {Reference, Sent},
-            wait_for_close(ssl, TlsSocket)
-    after ?WAIT ->
-        {error, <<"no command within 5 seconds">>}
-    end.
-
-send_bad_record(Server) ->
-    Reference = make_ref(),
-    Server ! {send_bad_record, self(), Reference},
-    receive
-        {Reference, ok} -> {ok, nil};
-        {Reference, {error, Reason}} ->
-            {error, unicode:characters_to_binary(io_lib:format("~p", [Reason]))}
-    after ?WAIT -> {error, <<"the server did not send the record within 5 seconds">>}
-    end.
-
 %% Starts a process that listens on a free port and then uses the selected behavior on
 %% the listen socket. Gives {ok, {Port, Reference}} once it listens.
 open(Caller, Reference, Serve) ->
@@ -196,7 +134,7 @@ client_closed(Reference) ->
     end.
 
 listen(Caller, Reference, Serve) ->
-    Options = [binary, {active, false}, {reuseaddr, true}],
+    Options = [binary, {ip, {127,0,0,1}}, {active, false}, {reuseaddr, true}],
     case gen_tcp:listen(0, Options) of
         {ok, Listen} ->
             listening(Caller, Reference, Serve, Listen, inet:port(Listen));
@@ -220,6 +158,24 @@ serve(Listen, Behavior) ->
         {error, Reason} -> failed(Reason)
     end.
 
+handle_socket(Socket, {fault, reset_after_query}) ->
+    maybe
+        ok ?= login(gen_tcp, Socket),
+        {ok, _Query} ?= gen_tcp:recv(Socket, 0, ?WAIT),
+        behave(Socket, reset)
+    end;
+handle_socket(Socket, {fault, {corrupt_record, Certificate, Key}}) ->
+    Options = [{certfile, binary_to_list(Certificate)},
+               {keyfile, binary_to_list(Key)}, {log_level, none}],
+    maybe
+        {ok, <<8:32,80877103:32>>} ?= gen_tcp:recv(Socket, 8, ?WAIT),
+        ok ?= gen_tcp:send(Socket, <<"S">>),
+        {ok, Session} ?= ssl:handshake(Socket, Options, ?WAIT),
+        ok ?= login(ssl, Session),
+        {ok, _Query} ?= ssl:recv(Session, 0, ?WAIT),
+        ok ?= gen_tcp:send(Socket, <<23, 3, 3, 0, 5, "hello">>),
+        {ok, wait_for_close(ssl, Session)}
+    end;
 handle_socket(Socket, silent) ->
     {ok, wait_for_close(gen_tcp, Socket)};
 handle_socket(Socket, {deaf, Bytes}) ->
@@ -256,12 +212,6 @@ behave(Socket, not_tls) ->
         {ok, _Hello} ?= gen_tcp:recv(Socket, 0, ?WAIT),
         behave(Socket, {answer, <<"this is not TLS">>})
     end;
-behave(Socket, {bad_record, Options}) ->
-    maybe
-        ok ?= gen_tcp:send(Socket, <<"S">>),
-        {ok, TlsSocket} ?= ssl:handshake(Socket, Options, ?WAIT),
-        {ok, send_record_on_command(Socket, TlsSocket)}
-    end;
 behave(Socket, {tls, CertificateFile, KeyFile}) ->
     Options = [{certfile, binary_to_list(CertificateFile)},
                {keyfile, binary_to_list(KeyFile)},
@@ -286,9 +236,26 @@ wait_for_close(Module, Socket) ->
         {ok, _Bytes} -> wait_for_close(Module, Socket)
     end.
 
+%% Check a version 3 StartupMessage before confirming the login.
+login(Module, Socket) ->
+    maybe
+        {ok, <<Size:32, 3:16, _Minor:16>>} ?= Module:recv(Socket, 8, ?WAIT),
+        true ?= Size > 8 andalso Size < 65536,
+        {ok, _Settings} ?= Module:recv(Socket, Size - 8, ?WAIT),
+        Module:send(Socket, <<"R", 8:32, 0:32, "Z", 5:32, "I">>)
+    else
+        _ -> {error, bad_startup}
+    end.
+
 second_connection(Listen) ->
     case gen_tcp:accept(Listen, ?WAIT) of
-        {ok, Socket} -> wait_for_close(gen_tcp, Socket);
+        {ok, Socket} -> second_login(Socket);
         {error, _Reason} -> ok
     end,
     gen_tcp:close(Listen).
+
+second_login(Socket) ->
+    case login(gen_tcp, Socket) of
+        ok -> wait_for_close(gen_tcp, Socket);
+        {error, _Reason} -> gen_tcp:close(Socket)
+    end.

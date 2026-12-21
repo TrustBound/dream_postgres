@@ -2,10 +2,6 @@
 //// tests of servers that refuse or misbehave, and a free port with no
 //// listener.
 
-import gleam/dynamic.{type Dynamic}
-import gleam/erlang/process.{new_selector, select_other, selector_receive}
-import gleam/result.{replace_error}
-
 /// A running fake server.
 pub type FakeServer
 
@@ -22,9 +18,17 @@ pub type FakeBehavior {
   Tls(String, String)
 }
 
-/// A server that answers `S`, does a TLS handshake with this certificate
-/// and key, and waits for `send_bad_record`.
-pub type BadRecordServer
+/// A fault triggered by the first query after a successful login.
+pub type QueryFault {
+  /// Send a TCP reset.
+  ResetAfterQuery
+  /// Write an unauthenticated TLS record.
+  CorruptRecord(String, String)
+}
+
+/// Start a loopback peer that completes a version 3 login before failing.
+@external(erlang, "driver_fake_server_ffi", "start_fault")
+pub fn start_fault(fault: QueryFault) -> Result(Int, String)
 
 /// Starts a fake server, and gives its port. Gives the reason when the
 /// server cannot listen.
@@ -50,40 +54,12 @@ pub fn start_silent_server() -> Result(Int, String)
 @external(erlang, "driver_fake_server_ffi", "start_deaf")
 pub fn start_deaf_server(bytes: BitArray) -> Result(Int, String)
 
-/// The next message of a TCP or TLS socket of the calling process, for a
-/// test that reads a socket message itself while other messages, such as
-/// the fake server's own report, may come first.
-@external(erlang, "driver_fake_server_ffi", "next_socket_message")
-pub fn next_socket_message() -> Result(Dynamic, String)
-
 /// Starts a server that accepts a connection, sends `bytes` at once, and
 /// never reads from it, as `start_deaf_server` does. Once the client's
 /// socket gets a PasswordMessage to send, which waits behind the full
 /// queue, the server resets the connection. Gives its port.
 @external(erlang, "driver_fake_server_ffi", "start_deaf_then_reset")
 pub fn start_deaf_then_reset_server(bytes: BitArray) -> Result(Int, String)
-
-/// Starts a server that does a TLS handshake and then waits, and gives its
-/// port.
-@external(erlang, "driver_fake_server_ffi", "start_tls_then_bad_record")
-pub fn start_tls_then_bad_record(
-  certificate_file: String,
-  key_file: String,
-) -> Result(#(Int, BadRecordServer), String)
-
-/// Makes the server send a record that no key of the TLS session protects,
-/// so the client's TLS layer raises an alert.
-@external(erlang, "driver_fake_server_ffi", "send_bad_record")
-pub fn send_bad_record(server: BadRecordServer) -> Result(Nil, String)
-
-/// The next message of the calling process, of any kind, for a test that
-/// reads a socket message itself.
-pub fn next_message() -> Result(Dynamic, String) {
-  new_selector()
-  |> select_other(fn(message) { message })
-  |> selector_receive(5000)
-  |> replace_error("no message within 5 seconds")
-}
 
 /// A port on localhost with no listener.
 @external(erlang, "port_ffi", "free_port")
