@@ -48,3 +48,15 @@ openssl req -new -key server.key -subj /CN=localhost -out fixture.csr
 printf 'basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=clientAuth\nsubjectAltName=DNS:localhost\n' > client.ext
 openssl x509 -req -in fixture.csr -CA ca.crt -CAkey ca.key -set_serial 801302 -out client.crt -not_before 20261124000000Z -not_after 21261030000000Z -extfile client.ext
 ```
+
+## SHA-512 channel binding
+
+The loopback SCRAM peer uses `endpoint_sha512.crt` for the longest channel
+binding. It reuses the existing public test key. Recreate the certificate
+from this directory with OpenSSL.
+
+```sh
+openssl req -new -x509 -key server.key -days 36500 -sha512 -subj /CN=localhost \
+  -addext "basicConstraints=critical,CA:FALSE" -addext "extendedKeyUsage=serverAuth" \
+  -addext "subjectAltName=DNS:localhost" -out endpoint_sha512.crt
+```

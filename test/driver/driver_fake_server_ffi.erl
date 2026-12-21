@@ -1,6 +1,7 @@
 -module(driver_fake_server_ffi).
 %% Process entry points for this test server.
 -export([listen/3]).
+-export([start_fixture/2, read_exchange/1, read_echo/1]).
 -export([start_challenge/2, check_exchange/1, start_recording/2, start_default_recording/2, start_prefixes/1, read_prefix/1, start/1, client_closed/1, start_silent/0, start_deaf/1,
          start_deaf_then_reset/1, start_fault/1]).
 
@@ -38,6 +39,23 @@ start_fault(Fault) -> open_port_only({fault, Fault}).
 
 %% Observe the mechanism and compare two fresh client-first messages.
 %% Close before asking for any proof. Never return authentication data.
+start_fixture(Mode, Expected) ->
+    open(self(), make_ref(), {fixture, Mode, Expected}).
+
+read_exchange(Reference) ->
+    receive
+        {Reference, {ok, Size}} -> {ok, Size};
+        {Reference, _} -> {error, <<"Expected a complete SCRAM login">>}
+    after ?WAIT -> {error, <<"No authentication fixture result">>}
+    end.
+
+read_echo(Reference) ->
+    receive
+        {Reference, {echo, Nonce}} -> {ok, Nonce};
+        {Reference, _} -> {error, <<"Expected the exact client nonce">>}
+    after ?WAIT -> {error, <<"No nonce returned">>}
+    end.
+
 start_challenge(Tls, Methods) ->
     open(self(), make_ref(), {challenge, Tls, Methods}).
 
@@ -93,6 +111,10 @@ start_deaf(Bytes) ->
 start_deaf_then_reset(Bytes) ->
     open_port_only({deaf_reset, Bytes}).
 
+run_server(Listen, Caller, Reference, {fixture, Mode, Expected}) ->
+    Result = driver_auth_peer_ffi:serve(Listen, Mode, Expected),
+    gen_tcp:close(Listen),
+    Caller ! {Reference, Result};
 run_server(Listen, Caller, Reference, {challenge, Tls, Methods}) ->
     Result = check_exchanges(Listen, Tls, Methods),
     gen_tcp:close(Listen),
