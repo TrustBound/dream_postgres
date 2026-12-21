@@ -345,7 +345,7 @@ fn parse_parameter_types(
   count: Int,
   collected: List(ParameterDescription),
 ) -> Result(#(List(ParameterDescription), BitArray), ProtocolError) {
-  use <- lazy_guard(count == 0, fn() { Ok(#(reverse(collected), bytes)) })
+  use <- lazy_guard(count == 0, fn() { finish_list(collected, bytes) })
   case bytes {
     <<type_id:32, rest:bytes>> ->
       parse_parameter_types(rest, count - 1, [
@@ -377,7 +377,7 @@ fn parse_result_columns(
   session_text: SessionText(text),
   collected: List(ResultColumn(text)),
 ) -> Result(#(List(ResultColumn(text)), BitArray), ProtocolError) {
-  use <- lazy_guard(count == 0, fn() { Ok(#(reverse(collected), bytes)) })
+  use <- lazy_guard(count == 0, fn() { finish_list(collected, bytes) })
   use #(name, after_name) <- try(parse_text(
     bytes,
     row_description_byte,
@@ -447,7 +447,7 @@ fn values(
   type_byte: Int,
   collected: List(Option(BitArray)),
 ) -> Result(#(List(Option(BitArray)), BitArray), ProtocolError) {
-  use <- lazy_guard(count == 0, fn() { Ok(#(reverse(collected), bytes)) })
+  use <- lazy_guard(count == 0, fn() { finish_list(collected, bytes) })
   use #(value, rest) <- try(parse_one_value(bytes, type_byte))
   values(rest, count - 1, type_byte, [value, ..collected])
 }
@@ -488,7 +488,7 @@ fn parse_int16_list(
   type_byte: Int,
   collected: List(Int),
 ) -> Result(#(List(Int), BitArray), ProtocolError) {
-  use <- lazy_guard(count == 0, fn() { Ok(#(reverse(collected), bytes)) })
+  use <- lazy_guard(count == 0, fn() { finish_list(collected, bytes) })
   case bytes {
     <<code:16, rest:bytes>> ->
       parse_int16_list(rest, count - 1, type_byte, [code, ..collected])
@@ -729,7 +729,7 @@ fn strings(
   type_byte: Int,
   collected: List(String),
 ) -> Result(#(List(String), BitArray), ProtocolError) {
-  use <- lazy_guard(count == 0, fn() { Ok(#(reverse(collected), bytes)) })
+  use <- lazy_guard(count == 0, fn() { finish_list(collected, bytes) })
   use #(text, rest) <- try(parse_string(bytes, type_byte))
   strings(rest, count - 1, type_byte, [text, ..collected])
 }
@@ -820,4 +820,10 @@ fn parse_report_field(
 ) {
   use #(value, rest) <- try(parse_bytes(after_code, type_byte))
   parse_report_fields(rest, type_byte, [#(code, value), ..collected])
+}
+
+// Reversing before the count reaches zero repeats the work for every
+// prefix. Keep the reversal inside the lazy branch of each list parser.
+fn finish_list(collected, bytes) {
+  Ok(#(reverse(collected), bytes))
 }
