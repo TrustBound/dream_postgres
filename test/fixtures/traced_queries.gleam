@@ -2,15 +2,21 @@
 //// operation after setup, and verify the expected number of prepare and
 //// execution spans before inspecting the last one.
 
+import dream_errors.{get_cause}
 import dream_postgres/boot_check.{command_check, query_check, validate_queries}
 import dream_postgres/codec.{field, int, text}
 import dream_postgres/config.{
   TlsOff, database, default_config, host, port, set_pool_size, tls, user,
 }
 import dream_postgres/copy.{run_copy_from, run_copy_to}
+import dream_postgres/error.{
+  ParameterCountMismatch, RequestNotWritable, Server, ServerError,
+  ZeroByteInString,
+}
 import dream_postgres/pool.{start_pool, stop_pool}
 import dream_postgres/query.{affected, named, one, parameter, query, run_sql}
 import dream_postgres/row.{single}
+import dream_postgres/sql_state.{RaiseException, UndefinedTable}
 import dream_postgres/table.{table}
 import driver/proxy.{type Exchange, Prepare, Simple}
 import driver/servers.{first_driver_server}
@@ -185,15 +191,31 @@ fn read_last(count) {
 fn refused(sql, connection) {
   record_spans_here()
   case affected(query(sql), connection) {
-    Error(_failure) -> read_last(1)
+    Error(failure) -> read_error_span(get_cause(failure).reason)
     Ok(_) -> Error("Expected statement preparation to fail")
+  }
+}
+
+fn read_error_span(reason) {
+  case reason {
+    Server(ServerError(sql_state: UndefinedTable, ..))
+    | RequestNotWritable(ZeroByteInString(_)) -> read_last(1)
+    other -> Error("Wrong reason for failed prepare: " <> inspect(other))
   }
 }
 
 fn after_failure(sql, connection) {
   case affected(query(sql), connection) {
-    Error(_failure) -> record(affected(query("SELECT 1"), _), 2, connection)
+    Error(failure) -> read_after_raise(get_cause(failure).reason, connection)
     Ok(_) -> Error("The statement was supposed to raise")
+  }
+}
+
+fn read_after_raise(reason, connection) {
+  case reason {
+    Server(ServerError(sql_state: RaiseException, ..)) ->
+      record(affected(query("SELECT 1"), _), 2, connection)
+    other -> Error("Expected the warning followed by P0001: " <> inspect(other))
   }
 }
 
@@ -260,8 +282,15 @@ fn write_invalid(connection) {
       write: write_row,
     )
   case result {
-    Error(_failure) -> read_last(2)
+    Error(failure) -> read_writer_failure(get_cause(failure).reason)
     Ok(_) -> Error("The writer returned no field for its only column")
+  }
+}
+
+fn read_writer_failure(reason) {
+  case reason {
+    ParameterCountMismatch(1, 0) -> read_last(2)
+    other -> Error("Wrong failure for an empty COPY row: " <> inspect(other))
   }
 }
 
