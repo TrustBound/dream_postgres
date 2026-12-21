@@ -1,7 +1,7 @@
 -module(driver_fake_server_ffi).
 %% Process entry points for this test server.
 -export([listen/3]).
--export([start_challenge/2, check_exchange/1, start_recording/2, start_default_recording/2, start_prefixes/1, start/1, client_closed/1, start_silent/0, start_deaf/1,
+-export([start_challenge/2, check_exchange/1, start_recording/2, start_default_recording/2, start_prefixes/1, read_prefix/1, start/1, client_closed/1, start_silent/0, start_deaf/1,
          start_deaf_then_reset/1, start_fault/1]).
 
 %% A fake PostgreSQL server for the transport tests: it does one thing a
@@ -52,7 +52,13 @@ start_default_recording(Bytes, Steps) ->
     open_port_only({default_recording, Bytes, Steps}).
 
 start_recording(Bytes, Steps) -> open_port_only({recording, Bytes, Steps}).
-start_prefixes(Bytes) -> open_port_only({prefixes, Bytes}).
+start_prefixes(Bytes) -> open(self(), make_ref(), {prefixes, Bytes}).
+
+read_prefix(Reference) ->
+    receive
+        {Reference, {prefix, Result}} -> Result
+    after ?WAIT -> {error, <<"No prefix acknowledgement">>}
+    end.
 
 
 start(Behavior) ->
@@ -91,8 +97,8 @@ run_server(Listen, Caller, Reference, {challenge, Tls, Methods}) ->
     Result = check_exchanges(Listen, Tls, Methods),
     gen_tcp:close(Listen),
     Caller ! {Reference, Result};
-run_server(Listen, _Caller, _Reference, {prefixes, Bytes}) ->
-    serve_prefixes(Listen, Bytes, 0),
+run_server(Listen, Caller, Reference, {prefixes, Bytes}) ->
+    serve_prefixes(Listen, Bytes, 0, Caller, Reference),
     gen_tcp:close(Listen);
 run_server(Listen, _Caller, _Reference, {recording, Bytes, Steps}) ->
     maybe
@@ -158,13 +164,18 @@ challenge(Module, Socket, Methods) ->
 
 %% Accept one real login per prefix. End the stream at exactly the cut.
 %% A single listening endpoint avoids allocating hundreds of listeners.
-serve_prefixes(_Listen, Bytes, Size) when Size =:= byte_size(Bytes) -> ok;
-serve_prefixes(Listen, Bytes, Size) ->
+serve_prefixes(_Listen, Bytes, Size, _, _) when Size =:= byte_size(Bytes) -> ok;
+serve_prefixes(Listen, Bytes, Size, Caller, Reference) ->
     maybe
         {ok, Socket} ?= receive_startup(Listen),
         ok ?= gen_tcp:send(Socket, binary:part(Bytes, 0, Size)),
         ok ?= gen_tcp:close(Socket),
-        serve_prefixes(Listen, Bytes, Size + 1)
+        Caller ! {Reference, {prefix, {ok, Size}}},
+        serve_prefixes(Listen, Bytes, Size + 1, Caller, Reference)
+    else
+        Failure ->
+            Text = unicode:characters_to_binary(io_lib:format("~p", [Failure])),
+            Caller ! {Reference, {prefix, {error, Text}}}
     end.
 
 receive_startup(Listen) ->

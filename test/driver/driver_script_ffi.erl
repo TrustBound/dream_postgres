@@ -1,5 +1,5 @@
 -module(driver_script_ffi).
--export([respond/3, watch/0, read_copy/1]).
+-export([respond/3, watch/0, read_copy/1, watch_write/0, mark_last_row/1]).
 
 %% Script the PostgreSQL peer of one authenticated client. Read through
 %% Sync, regardless of TCP segmentation. SQL may include sensitive data,
@@ -89,7 +89,7 @@ exchange({reject_write, Caller, Ready, Error},
     maybe
         ok ?= gen_tcp:send(Client, Ready),
         {ok, <<$d, Size:32>>} ?= gen_tcp:recv(Client, 5, ?WAIT),
-        {ok, _First} ?= read_payload(Client, Size),
+        {ok, <<_:65536/binary>>} ?= read_payload(Client, Size),
         ok ?= interrupt_write(Caller, Client, Error),
         ok ?= expect_quiet(Client),
         {ok, <<$Z, 5:32, $I>>}
@@ -116,25 +116,50 @@ before_late_start(<<"1", 4:32, "2", 4:32>>, Client) ->
     expect_quiet(Client);
 before_late_start(_Before, _Client) -> ok.
 
-%% The public API caller is waiting for the last write. Keep it there
-%% while the peer rejects the first frame and drains the queued data.
-%% Only the test caller is paused. The connection runs normally.
-interrupt_write(Caller, Client, Error) ->
+%% Only the test's row callback can mark the last row. Do not rely
+%% on the peer seeing the first frame after the last write was queued.
+watch_write() -> {self(), atomics:new(1, [])}.
+
+mark_last_row({Caller, Flag}) when Caller =:= self() ->
+    atomics:put(Flag, 1, 1),
+    nil.
+
+interrupt_write({Caller, Flag}, Client, Error) ->
+    Deadline = erlang:monotonic_time(millisecond) + ?WAIT,
+    maybe
+        ok ?= await_write(Caller, Flag, Deadline),
+        reject_pending(Caller, Client, Error)
+    end.
+
+await_write(Caller, Flag, Deadline) ->
+    case {atomics:get(Flag, 1), process_info(Caller, status),
+          erlang:monotonic_time(millisecond) < Deadline} of
+        {1, {status, waiting}, _} -> ok;
+        {_, _, false} -> {error, last_write_timeout};
+        _ ->
+            timer:sleep(1),
+            await_write(Caller, Flag, Deadline)
+    end.
+
+%% Pause only the application caller while draining its last write.
+reject_pending(Caller, Client, Error) ->
     true = erlang:suspend_process(Caller),
     try
         maybe
             ok ?= gen_tcp:send(Client, Error),
             {ok, Frames} ?= receive_batch(Client, []),
-            check_interrupted_data(Frames)
+            check_interrupted_data(Frames, 121)
         end
     after
         erlang:resume_process(Caller)
     end.
 
-check_interrupted_data([{$d, <<65535:16>>}, {$S, <<>>}]) -> ok;
-check_interrupted_data([{$d, _} | Frames]) -> check_interrupted_data(Frames);
-check_interrupted_data([{$S, <<>>}]) -> {error, missing_trailer};
-check_interrupted_data(Rest) -> {error, {expected_one_sync,[Tag || {Tag,_} <- Rest]}}.
+check_interrupted_data([{$d, <<1:16, 0:32, 65535:16>>}, {$S, <<>>}], 0) -> ok;
+check_interrupted_data([{$d, <<_:65536/binary>>} | Frames], Left) when Left > 0 ->
+    check_interrupted_data(Frames, Left - 1);
+check_interrupted_data([{$S, <<>>}], _) -> {error, missing_trailer};
+check_interrupted_data(Rest, Left) ->
+    {error, {expected_trailer_and_sync, Left, [Tag || {Tag,_} <- Rest]}}.
 
 %% Reject a CopyFail that would race a cancellation on its own socket.
 wait_for_cancel(Socket, Client) ->

@@ -16,6 +16,7 @@ import dream_postgres/row.{single}
 import dream_postgres/table.{table}
 import driver/proxy.{
   CheckFrames, CopyCancel, CopyReply, QuietCopy, RejectWrite, Simple,
+  mark_last_row, watch_write,
 }
 import fixtures/column_description.{new}
 import fixtures/copy_streams.{header}
@@ -23,7 +24,7 @@ import fixtures/interceptors.{replace_sql}
 import fixtures/protocol_peer.{frame, shutdown_reply}
 import fixtures/query_peer.{describe_statement, run_configured, run_script}
 import gleam/bit_array.{from_string}
-import gleam/erlang/process.{new_subject, receive, self, send, sleep}
+import gleam/erlang/process.{new_subject, receive, send, sleep}
 import gleam/list.{append, reverse}
 import gleam/result.{flatten, map_error, replace_error, try}
 import gleam/string.{inspect, repeat}
@@ -131,21 +132,25 @@ pub fn read_early_error() {
   Ok(map_error(result, reason))
 }
 
-/// Two rows fill the first chunk, leaving the trailer for a second write.
-/// The peer refuses a row during the application's last write. It must
-/// see only the data already in flight and one Sync, never a CopyDone.
+/// Two tuples and the header fill 122 complete frames. The next
+/// callback marks the final row, sent together with the binary trailer.
+/// The peer waits for that last write before returning a server error.
 pub fn read_interrupted_write() {
-  let payload = from_string(repeat("x", 8_000_000))
+  let payload = from_string(repeat("x", 122 * 65_536 - 31))
+  let watch = watch_write()
   let steps = [
     description(17),
-    RejectWrite(self(), begin_import(), invalid_row()),
+    RejectWrite(watch, begin_import(), invalid_row()),
   ]
   use result <- try(
-    run_configured(set_query_timeout(_, TimeoutAfter(4000)), steps, store(
-      _,
-      [payload, <<>>],
-      write_bytes,
-    )),
+    run_configured(
+      set_query_timeout(_, TimeoutAfter(4000)),
+      steps,
+      store(_, [#(payload, False), #(<<>>, False), #(<<>>, True)], write_marked(
+        watch,
+        _,
+      )),
+    ),
   )
   Ok(map_error(result, reason))
 }
@@ -404,6 +409,15 @@ fn store(pool, rows, write) {
 
 fn write_int(value) {
   [field(int, value)]
+}
+
+fn write_marked(watch, row) {
+  let #(value, last) = row
+  case last {
+    True -> mark_last_row(watch)
+    False -> Nil
+  }
+  write_bytes(value)
 }
 
 fn write_bytes(value) {

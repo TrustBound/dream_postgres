@@ -3,7 +3,9 @@
 //// version from each capture before adapting 3.2 for the later tests.
 
 import dream_errors.{get_cause}
-import dream_postgres/config.{TimeoutAfter, set_pool_size, set_query_timeout}
+import dream_postgres/config.{
+  TimeoutAfter, host, set_pool_size, set_query_timeout,
+}
 import dream_postgres/error.{
   ClosedByServer, ConnectFailed, ConnectionBroke, QueryTimeout, Server,
   UnsupportedProtocolVersion,
@@ -21,6 +23,7 @@ import fixtures/protocol_peer.{observe_connection}
 import fixtures/server_pools.{config}
 import gleam/bit_array.{byte_size, slice}
 import gleam/erlang/process.{new_subject, receive, send}
+import gleam/erlang/reference.{type Reference}
 import gleam/int.{to_string}
 import gleam/result.{map_error, replace_error, try}
 import gleam/string.{inspect}
@@ -82,8 +85,9 @@ pub fn check_cuts(version) {
 
 /// Disconnect a real listener after every proper prefix of one message.
 pub fn check_message_cuts(bytes) {
-  use port <- try(start_prefixes(bytes))
-  check_prefixes(config(port), 0, byte_size(bytes))
+  use #(port, tracker) <- try(start_prefixes(bytes))
+  let local = config(port) |> host("127.0.0.1")
+  check_prefixes(local, tracker, 0, byte_size(bytes))
 }
 
 /// Observe SQLSTATE via the error from a public simple query.
@@ -194,18 +198,23 @@ fn read_closed(settings) {
   }
 }
 
-fn check_prefixes(settings, index, count) {
+fn check_prefixes(settings, tracker, index, count) {
   case index == count {
     True -> Ok(count)
-    False -> check_prefix(settings, index, count)
+    False -> check_prefix(settings, tracker, index, count)
   }
 }
 
-fn check_prefix(settings, index, count) {
-  case read_closed(settings) {
-    Ok(ConnectFailed(ConnectionBroke(ClosedByServer))) ->
-      check_prefixes(settings, index + 1, count)
-    other -> Error("Cut " <> to_string(index) <> " returned " <> inspect(other))
+fn check_prefix(settings, tracker, index, count) {
+  let result = read_closed(settings)
+  case result, read_prefix(tracker) {
+    Ok(ConnectFailed(ConnectionBroke(ClosedByServer))), Ok(sent)
+      if sent == index
+    -> check_prefixes(settings, tracker, index + 1, count)
+    other, peer ->
+      Error(
+        "Cut " <> to_string(index) <> " returned " <> inspect(#(other, peer)),
+      )
   }
 }
 
@@ -315,4 +324,7 @@ fn start_recording(
 ) -> Result(Int, String)
 
 @external(erlang, "driver_fake_server_ffi", "start_prefixes")
-fn start_prefixes(bytes: BitArray) -> Result(Int, String)
+fn start_prefixes(bytes: BitArray) -> Result(#(Int, Reference), String)
+
+@external(erlang, "driver_fake_server_ffi", "read_prefix")
+fn read_prefix(tracker: Reference) -> Result(Int, String)

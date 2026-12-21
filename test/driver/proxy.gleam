@@ -4,7 +4,8 @@
 //// place of the server, stops listening, sends the client bytes as if
 //// the server sent them, or keeps the client's bytes from the server.
 
-import gleam/erlang/process.{type Pid}
+/// Tracks the final application callback in a COPY test.
+pub type WriteWatch
 
 /// An observer of the next COPY through the proxy.
 pub type CopyWatch
@@ -28,7 +29,7 @@ pub type Exchange {
   /// Receive the CancelRequest separately before the next COPY reply.
   CopyCancel(BitArray, BitArray)
   /// Reply with an error after the first data frame of a blocked write.
-  RejectWrite(Pid, BitArray, BitArray)
+  RejectWrite(WriteWatch, BitArray, BitArray)
   /// Close an evicted statement before parsing a replacement.
   Closing(BitArray)
   /// A statement run through an unnamed portal.
@@ -143,3 +144,11 @@ pub fn watch_copy() -> CopyWatch
 /// Wait for the proxy to report the SQL or CopyData.
 @external(erlang, "driver_script_ffi", "read_copy")
 pub fn read_copy(watch: CopyWatch) -> Result(BitArray, String)
+
+/// Start watching the caller of a multi-row COPY.
+@external(erlang, "driver_script_ffi", "watch_write")
+pub fn watch_write() -> WriteWatch
+
+/// Signal that the application has begun its final row.
+@external(erlang, "driver_script_ffi", "mark_last_row")
+pub fn mark_last_row(watch: WriteWatch) -> Nil
