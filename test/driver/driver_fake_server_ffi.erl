@@ -176,6 +176,22 @@ handle_socket(Socket, {fault, {corrupt_record, Certificate, Key}}) ->
         ok ?= gen_tcp:send(Socket, <<23, 3, 3, 0, 5, "hello">>),
         {ok, wait_for_close(ssl, Session)}
     end;
+handle_socket(Socket, {scram_final, Final}) ->
+    maybe
+        {ok, <<Size:32, 3:16, _Minor:16>>} ?= gen_tcp:recv(Socket, 8, ?WAIT),
+        true ?= Size > 8 andalso Size < 65536,
+        {ok, _Startup} ?= gen_tcp:recv(Socket, Size - 8, ?WAIT),
+        ok ?= gen_tcp:send(Socket, <<"R", 23:32, 10:32, "SCRAM-SHA-256", 0, 0>>),
+        {ok, First} ?= receive_response(Socket),
+        [_Prefix, Nonce] ?= binary:split(First, <<",r=">>),
+        Challenge = <<"r=", Nonce/binary, "peer,s=YWJjZA==,i=4096">>,
+        ok ?= send_sasl(Socket, 11, Challenge),
+        {ok, _Response} ?= receive_response(Socket),
+        ok ?= send_sasl(Socket, 12, Final),
+        {ok, wait_for_close(gen_tcp, Socket)}
+    else
+        _ -> {error, invalid_scram_exchange}
+    end;
 handle_socket(Socket, silent) ->
     {ok, wait_for_close(gen_tcp, Socket)};
 handle_socket(Socket, {deaf, Bytes}) ->
@@ -259,3 +275,15 @@ second_login(Socket) ->
         ok -> wait_for_close(gen_tcp, Socket);
         {error, _Reason} -> gen_tcp:close(Socket)
     end.
+
+%% This peer only handles a throwaway login on a loopback socket. It does
+%% not retain authentication data or log any field of the responses.
+receive_response(Socket) ->
+    case gen_tcp:recv(Socket, 5, ?WAIT) of
+        {ok, <<$p, Size:32>>} when Size > 4, Size =< 65536 ->
+            gen_tcp:recv(Socket, Size - 4, ?WAIT);
+        _ -> {error, missing_response}
+    end.
+
+send_sasl(Socket, Code, Data) ->
+    gen_tcp:send(Socket, <<"R", (8 + byte_size(Data)):32, Code:32, Data/binary>>).

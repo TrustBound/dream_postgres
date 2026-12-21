@@ -10,6 +10,8 @@ pub type FakeServer
 pub type FakeBehavior {
   /// Sends these bytes.
   Answer(BitArray)
+  /// Complete the opening SCRAM exchange before replying with the test bytes.
+  ScramFinal(BitArray)
   /// Resets the connection.
   Reset
   /// Answers `S`, then sends bytes that are not TLS.
