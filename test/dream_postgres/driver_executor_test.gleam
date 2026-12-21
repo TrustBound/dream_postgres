@@ -11,25 +11,29 @@ import dream_postgres/error.{
   AwaitingCopyComplete, AwaitingParameterDescription, AwaitingParseComplete,
   AwaitingPortalColumns, AwaitingReadyForQuery, AwaitingReadyForQueryAfterError,
   AwaitingStatementColumns, AwaitingStatementResult, BackendKeyData,
-  BytesBeforeTlsHandshake, CertificateHostMismatch, ChannelBindingRequiresTls,
-  CloseComplete, ClosedByServer, ColumnCountMismatch, ColumnTypeMismatch,
-  CommandComplete, ConnectionBroke, ConnectionRefused, CopyBothResponse,
-  CopyData, CopyDone, CopyInResponse, CopyNotRunning, CopyOutResponse,
-  CopyQueryHasParameters, CopyStatementRefused, CopyingIn, DataRow,
-  EmptyQueryResponse, ErrorResponse, ErrorSeverity, FunctionCallResponse,
-  HostNotFound, InvalidConfig, InvalidMessageBody, InvalidMessageLength,
-  InvalidPoolSize, InvalidReportNumber, InvalidSecretKeyLength, InvalidUtf8,
-  MissingReportField, NegotiateProtocolVersion, NoConnection,
-  NotificationResponse, OsError, OsRefused, ParameterDescription,
-  ParameterStatus, ParameterTypeMismatch, ParseComplete, PoolHasNoDatabase,
-  PoolInitFailed, PoolProcessExited, PoolStartFailed, PoolStartTimedOut,
-  PortalSuspended, PostgresError, QueryTimeout, ReadingCopyOut,
-  ReadingExecuteRows, ReadingSqlRows, ReadyForQuery, RequestNotWritable, Reset,
-  RowDescription, ScramFailed, Server, ServerHasNoTls, SetupProcessExited,
-  SqlStatementFailed, StatementChangedDuringRun, TlsAlert, TooManyRows,
-  UndecodableLoginMessage, UndecodableServerMessage, UnexpectedCatalogAnswer,
-  UnexpectedLoginMessage, UnexpectedNull, UnexpectedServerMessage,
-  UnknownAuthenticationRequest, UnknownFormatCode, UnknownTransactionStatus,
+  BytesBeforeTlsHandshake, CertificateHostMismatch,
+  ChannelBindingOfferedWithoutTls, ChannelBindingRequiresTls, CloseComplete,
+  ClosedByServer, ColumnCountMismatch, ColumnTypeMismatch, CommandComplete,
+  ConnectionBroke, ConnectionRefused, CopyBothResponse, CopyData, CopyDone,
+  CopyInResponse, CopyNotRunning, CopyOutResponse, CopyQueryHasParameters,
+  CopyStatementRefused, CopyingIn, DataRow, EmptyQueryResponse, ErrorResponse,
+  ErrorSeverity, FunctionCallResponse, HostNotFound, InvalidConfig,
+  InvalidIterationCount, InvalidMessageBody, InvalidMessageLength,
+  InvalidPoolSize, InvalidReportNumber, InvalidSalt, InvalidSecretKeyLength,
+  InvalidServerFinalMessage, InvalidServerFirstMessage, InvalidUtf8,
+  MandatoryExtension, MissingReportField, NegotiateProtocolVersion, NoConnection,
+  NoData, NotificationResponse, OsError, OsRefused, ParameterDescription,
+  ParameterStatus, ParameterTypeMismatch, ParseComplete, PasswordRequired,
+  PasswordTooLong, PoolHasNoDatabase, PoolInitFailed, PoolProcessExited,
+  PoolStartFailed, PoolStartTimedOut, PortalSuspended, PostgresError,
+  QueryTimeout, ReadingCopyOut, ReadingExecuteRows, ReadingSqlRows,
+  ReadyForQuery, RequestNotWritable, Reset, RowDescription, ScramFailed, Server,
+  ServerHasNoTls, ServerNonceMismatch, ServerNonceTooLong, ServerReportedError,
+  ServerSignatureMismatch, SetupProcessExited, SqlStatementFailed,
+  StatementChangedDuringRun, TlsAlert, TooManyRows, UndecodableLoginMessage,
+  UndecodableServerMessage, UnexpectedCatalogAnswer, UnexpectedLoginMessage,
+  UnexpectedNull, UnexpectedServerMessage, UnknownAuthenticationRequest,
+  UnknownFormatCode, UnknownTransactionStatus, UnsupportedProtocolVersion,
 }
 import dream_postgres/internal/driver/catalog.{LoadFailed}
 import dream_postgres/internal/driver/catalog_table
@@ -1818,7 +1822,7 @@ pub fn mapping_tests() -> TestSuite {
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
-          message: error.NoData,
+          message: NoData,
           step: ReadingExecuteRows,
         ))
         |> or_fail_with(
@@ -1963,7 +1967,7 @@ pub fn mapping_tests() -> TestSuite {
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
-          message: error.NoData,
+          message: NoData,
           step: AwaitingParseComplete,
         ))
         |> or_fail_with(
@@ -1978,7 +1982,7 @@ pub fn mapping_tests() -> TestSuite {
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
-          message: error.NoData,
+          message: NoData,
           step: AwaitingParameterDescription,
         ))
         |> or_fail_with(
@@ -2009,7 +2013,7 @@ pub fn mapping_tests() -> TestSuite {
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
-          message: error.NoData,
+          message: NoData,
           step: AwaitingBindComplete,
         ))
         |> or_fail_with(
@@ -2041,7 +2045,7 @@ pub fn mapping_tests() -> TestSuite {
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
-          message: error.NoData,
+          message: NoData,
           step: ReadingExecuteRows,
         ))
         |> or_fail_with(
@@ -2055,7 +2059,7 @@ pub fn mapping_tests() -> TestSuite {
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
-          message: error.NoData,
+          message: NoData,
           step: AwaitingStatementResult,
         ))
         |> or_fail_with(
@@ -2070,7 +2074,7 @@ pub fn mapping_tests() -> TestSuite {
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
-          message: error.NoData,
+          message: NoData,
           step: ReadingSqlRows,
         ))
         |> or_fail_with(
@@ -2087,7 +2091,7 @@ pub fn mapping_tests() -> TestSuite {
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
-          message: error.NoData,
+          message: NoData,
           step: ReadingCopyOut,
         ))
         |> or_fail_with(
@@ -2115,7 +2119,7 @@ pub fn mapping_tests() -> TestSuite {
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
-          message: error.NoData,
+          message: NoData,
           step: AwaitingCopyComplete,
         ))
         |> or_fail_with(
@@ -2132,7 +2136,7 @@ pub fn mapping_tests() -> TestSuite {
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
-          message: error.NoData,
+          message: NoData,
           step: AwaitingReadyForQuery,
         ))
         |> or_fail_with(
@@ -2149,7 +2153,7 @@ pub fn mapping_tests() -> TestSuite {
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
-          message: error.NoData,
+          message: NoData,
           step: AwaitingReadyForQueryAfterError,
         ))
         |> or_fail_with(
@@ -2163,7 +2167,7 @@ pub fn mapping_tests() -> TestSuite {
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
-          message: error.NoData,
+          message: NoData,
           step: AwaitingCloseComplete,
         ))
         |> or_fail_with(
@@ -2179,10 +2183,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(UnexpectedServerMessage(
-          message: error.NoData,
-          step: CopyingIn,
-        ))
+        |> be_equal(UnexpectedServerMessage(message: NoData, step: CopyingIn))
         |> or_fail_with(
           "Expected UnexpectedServerMessage(message: NoData, step: CopyingIn)",
         )
@@ -2987,7 +2988,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(error.ConnectFailed(UnexpectedLoginMessage(error.NoData)))
+        |> be_equal(error.ConnectFailed(UnexpectedLoginMessage(NoData)))
         |> or_fail_with("Expected UnexpectedLoginMessage(NoData)")
       }),
       unit.it("an unsupported trust login", fn() {
@@ -3084,7 +3085,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(error.ConnectFailed(error.PasswordRequired("MD5")))
+        |> be_equal(error.ConnectFailed(PasswordRequired("MD5")))
         |> or_fail_with("Expected PasswordRequired(\"MD5\")")
       }),
       unit.it("a password with a zero byte", fn() {
@@ -3120,7 +3121,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(error.ConnectFailed(error.ChannelBindingOfferedWithoutTls))
+        |> be_equal(error.ConnectFailed(ChannelBindingOfferedWithoutTls))
         |> or_fail_with("Expected ChannelBindingOfferedWithoutTls")
       }),
       unit.it("an invalid certificate", fn() {
@@ -3166,7 +3167,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(error.ConnectFailed(error.UnsupportedProtocolVersion(3, 9)))
+        |> be_equal(error.ConnectFailed(UnsupportedProtocolVersion(3, 9)))
         |> or_fail_with("Expected UnsupportedProtocolVersion(3, 9)")
       }),
       unit.it("an invalid server-first-message", fn() {
@@ -3176,9 +3177,7 @@ pub fn mapping_tests() -> TestSuite {
         // Assert
         actual_value
         |> be_equal(
-          error.ConnectFailed(
-            ScramFailed(error.InvalidServerFirstMessage(<<"x">>)),
-          ),
+          error.ConnectFailed(ScramFailed(InvalidServerFirstMessage(<<"x">>))),
         )
         |> or_fail_with(
           "Expected ScramFailed(InvalidServerFirstMessage(<<\"x\">>))",
@@ -3191,9 +3190,7 @@ pub fn mapping_tests() -> TestSuite {
         // Assert
         actual_value
         |> be_equal(
-          error.ConnectFailed(
-            ScramFailed(error.MandatoryExtension("m=mandatory")),
-          ),
+          error.ConnectFailed(ScramFailed(MandatoryExtension("m=mandatory"))),
         )
         |> or_fail_with(
           "Expected ScramFailed(MandatoryExtension(\"m=mandatory\"))",
@@ -3208,9 +3205,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(
-          error.ConnectFailed(ScramFailed(error.ServerNonceTooLong(5000))),
-        )
+        |> be_equal(error.ConnectFailed(ScramFailed(ServerNonceTooLong(5000))))
         |> or_fail_with("Expected ScramFailed(ServerNonceTooLong(5000))")
       }),
       unit.it("a password that is too long", fn() {
@@ -3219,7 +3214,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(error.ConnectFailed(error.PasswordTooLong(65_531)))
+        |> be_equal(error.ConnectFailed(PasswordTooLong(65_531)))
         |> or_fail_with("Expected PasswordTooLong(65531)")
       }),
       unit.it("a nonce mismatch", fn() {
@@ -3230,7 +3225,7 @@ pub fn mapping_tests() -> TestSuite {
         // Assert
         actual_value
         |> be_equal(
-          error.ConnectFailed(ScramFailed(error.ServerNonceMismatch("abc"))),
+          error.ConnectFailed(ScramFailed(ServerNonceMismatch("abc"))),
         )
         |> or_fail_with("Expected ScramFailed(ServerNonceMismatch(\"abc\"))")
       }),
@@ -3241,7 +3236,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(error.ConnectFailed(ScramFailed(error.InvalidSalt("!"))))
+        |> be_equal(error.ConnectFailed(ScramFailed(InvalidSalt("!"))))
         |> or_fail_with("Expected ScramFailed(InvalidSalt(\"!\"))")
       }),
       unit.it("an invalid iteration count", fn() {
@@ -3252,7 +3247,7 @@ pub fn mapping_tests() -> TestSuite {
         // Assert
         actual_value
         |> be_equal(
-          error.ConnectFailed(ScramFailed(error.InvalidIterationCount("0"))),
+          error.ConnectFailed(ScramFailed(InvalidIterationCount("0"))),
         )
         |> or_fail_with("Expected ScramFailed(InvalidIterationCount(\"0\"))")
       }),
@@ -3263,9 +3258,7 @@ pub fn mapping_tests() -> TestSuite {
         // Assert
         actual_value
         |> be_equal(
-          error.ConnectFailed(
-            ScramFailed(error.InvalidServerFinalMessage(<<"x">>)),
-          ),
+          error.ConnectFailed(ScramFailed(InvalidServerFinalMessage(<<"x">>))),
         )
         |> or_fail_with(
           "Expected ScramFailed(InvalidServerFinalMessage(<<\"x\">>))",
@@ -3279,9 +3272,7 @@ pub fn mapping_tests() -> TestSuite {
         // Assert
         actual_value
         |> be_equal(
-          error.ConnectFailed(
-            ScramFailed(error.ServerReportedError("invalid-proof")),
-          ),
+          error.ConnectFailed(ScramFailed(ServerReportedError("invalid-proof"))),
         )
         |> or_fail_with(
           "Expected ScramFailed(ServerReportedError(\"invalid-proof\"))",
@@ -3296,9 +3287,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(
-          error.ConnectFailed(ScramFailed(error.ServerSignatureMismatch)),
-        )
+        |> be_equal(error.ConnectFailed(ScramFailed(ServerSignatureMismatch)))
         |> or_fail_with("Expected ScramFailed(ServerSignatureMismatch)")
       }),
     ]),

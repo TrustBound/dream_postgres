@@ -96,17 +96,6 @@ pub fn long_password() {
   open_session(Answer(<<"R", 8:32, 3:32>>), repeat("x", 65_531))
 }
 
-fn open_session(behavior, secret) {
-  use #(port, _peer) <- try(start_fake_server(behavior))
-  case start_connection(config(port) |> password(secret), options: "") {
-    Error(failure) -> Ok(get_cause(failure).reason)
-    Ok(session) -> {
-      stop_connection(session)
-      Error("Expected a failed startup")
-    }
-  }
-}
-
 /// The server replies while the client is still writing a COPY.
 pub fn write_failure(bytes) {
   let steps = [
@@ -173,5 +162,16 @@ fn read_failure(
   case answer {
     Error(failure) -> Ok(get_cause(failure).reason)
     Ok(_) -> Error("Expected the server response to fail the operation")
+  }
+}
+
+fn open_session(behavior, secret) {
+  use #(port, _peer) <- try(start_fake_server(behavior))
+  case start_connection(config(port) |> password(secret), options: "") {
+    Error(failure) -> Ok(get_cause(failure).reason)
+    Ok(session) -> {
+      stop_connection(session)
+      Error("Expected a failed startup")
+    }
   }
 }

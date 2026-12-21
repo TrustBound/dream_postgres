@@ -6,17 +6,11 @@
 import dream_errors.{get_cause}
 import dream_postgres/config
 import dream_postgres/error
-import dream_postgres/internal/driver/message.{
-  type BackendMessage, AuthenticationOk, AuthenticationSasl,
-}
 import dream_postgres/internal/driver/transport.{
-  type SocketError, type SocketFailure, type Tls, type TransportConfig,
-  type TransportError, AuthorityFile, CheckAuthority, CheckAuthorityAndHost,
-  ConnectClosed, ConnectRefused, ConnectTimedOut, ConnectUnlisted,
-  ConnectionReset, DirectNegotiation, DnsLookupFailed, NoCertificateCheck, NoTls,
-  OtherReason, PostgresNegotiation, PreferTls, ReasonAtom, ReceiveFailed,
-  ReceiveTimedOut, RequireTls, SendFailed, SocketClosed, TlsAlert, Unlisted,
-  close, connect_error, create_socket_error, get_server_certificate,
+  type SocketError, type SocketFailure, type TransportError, ConnectClosed,
+  ConnectRefused, ConnectTimedOut, ConnectUnlisted, ConnectionReset,
+  DnsLookupFailed, OtherReason, ReasonAtom, SocketClosed, TlsAlert, Unlisted,
+  connect_error, create_socket_error,
 }
 import dream_postgres/server_text.{start_connection, stop_connection}
 import dream_test/context.{setup}
@@ -27,33 +21,28 @@ import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import dream_test/unit_context
 import driver/fake_server.{
-  type FakeBehavior, Answer, CorruptRecord, NotTls, Reset, ResetAfterQuery, Tls,
-  free_port, start_fake_server, start_fault,
+  type FakeBehavior, Answer, CloseTlsAfterQuery, CorruptRecord, NotTls, Reset,
+  ResetAfterQuery, Tls, free_port, start_fake_server, start_fault,
+  start_silent_server,
 }
 import driver/servers.{
   type Server, driver_servers, first_driver_server, server_without_tls,
 }
 import driver/test_files.{read_pem_certificate}
 import driver/transport_reason.{reason_name, socket_failure}
-import fixtures/driver_tls.{
-  certificate_authority, der_authority_config, transport_config, verify_full,
+import fixtures/driver_tls.{certificate_authority}
+import fixtures/login_probe.{
+  type LoginProbe, Direct, Negotiated, Plain, check_login, der_settings,
 }
 import fixtures/server_pools
-import fixtures/transport_connect.{
-  type StartupAnswer, connect_and_answer, connect_with_minute_deadline,
-}
 import gleam/dynamic.{array}
 import gleam/erlang/atom.{create, to_dynamic}
 import gleam/int.{to_string}
 import gleam/list.{map}
-import gleam/option.{Some}
 import gleam/result.{map_error, try}
 import gleam/string.{inspect}
 import matchers/be_equal_parts.{be_equal_parts}
-import matchers/close_connection.{close_connection}
 import matchers/extract_client_closed.{extract_client_closed}
-import matchers/extract_receive_result.{extract_receive_result}
-import matchers/extract_send_result.{extract_send_result}
 
 /// The tests of the transport.
 pub fn tests() -> TestSuite {
@@ -75,8 +64,15 @@ pub fn tests() -> TestSuite {
     ),
     login_test(
       "a login that goes on over plain TCP with PreferTls when the server says N",
-      fn() { transport_config("localhost", server_without_tls, PreferTls) },
-      AuthenticationSasl(["SCRAM-SHA-256"]),
+      fn() {
+        Ok(
+          server_pools.config(server_without_tls)
+          |> config.tls(config.TlsPreferred),
+        )
+      },
+      Plain,
+      <<10:32, "SCRAM-SHA-256", 0, 0>>,
+      "dream",
       False,
     ),
   ])
@@ -184,19 +180,15 @@ fn server_tests(server: Server) {
       |> be_equal(error.ConnectFailed(error.TlsFailed(error.UnknownAuthority)))
       |> or_fail_with("Expected the test CA to be refused")
     }),
-    it("gives the server's certificate for channel binding", fn() {
-      // Arrange
-      let config = transport_config("localhost", server.port, verify_full())
-
+    it("the verified server presents the channel binding certificate", fn() {
       // Act
       let certificates = {
         use expected <- try(read_pem_certificate("test/fixtures/ssl/server.crt"))
-        use connection <- try(
-          try(config, connect_with_minute_deadline) |> map_error(inspect),
-        )
-        let certificate = get_server_certificate(connection)
-        close(connection)
-        Ok(#(certificate, Some(expected)))
+        use login <- try(check_login(
+          Ok(server_pools.config(server.port) |> config.tls(verified_tls())),
+          Negotiated,
+        ))
+        Ok(#(login.certificate, expected))
       }
 
       // Assert
@@ -210,16 +202,6 @@ fn server_tests(server: Server) {
   ])
 }
 
-fn direct_tls() -> Tls {
-  RequireTls(
-    CheckAuthorityAndHost(AuthorityFile(certificate_authority)),
-    DirectNegotiation,
-  )
-}
-
-/// PostgreSQL 17 and later accept direct TLS (see `login_tests`).
-/// PostgreSQL 16 reads the TLS hello as a startup packet and closes the
-/// connection.
 fn direct_tls_refusal_tests(server: Server) {
   case server.version {
     16 -> [
@@ -255,56 +237,68 @@ fn direct_tls_refusal_tests(server: Server) {
 /// take direct TLS.
 fn login_tests(server: Server) -> TestSuite {
   let port = server.port
+  let settings = server_pools.config(port)
   suite.group("PostgreSQL " <> to_string(server.version), [
     login_test(
       "a login over plain TCP with NoTls",
-      fn() { transport_config("localhost", port, NoTls) },
-      AuthenticationOk,
+      fn() { Ok(settings) },
+      Plain,
+      <<0:32>>,
+      "dream_trust",
       False,
     ),
     login_test(
       "a login over TLS with PreferTls",
-      fn() { transport_config("localhost", port, PreferTls) },
-      AuthenticationOk,
+      fn() { Ok(config.tls(settings, config.TlsPreferred)) },
+      Negotiated,
+      <<0:32>>,
+      "dream_trust",
       True,
     ),
     login_test(
       "a login over TLS with no certificate check",
       fn() {
-        transport_config(
-          "localhost",
-          port,
-          RequireTls(NoCertificateCheck, PostgresNegotiation),
-        )
+        Ok(config.tls(
+          settings,
+          config.TlsRequired(config.NoCertificateCheck, False),
+        ))
       },
-      AuthenticationOk,
+      Negotiated,
+      <<0:32>>,
+      "dream_trust",
       True,
     ),
     login_test(
       "a login that checks the CA but not the host name with CheckAuthority",
       fn() {
-        transport_config(
-          "127.0.0.1",
-          port,
-          RequireTls(
-            CheckAuthority(AuthorityFile(certificate_authority)),
-            PostgresNegotiation,
-          ),
+        Ok(
+          settings
+          |> config.host("127.0.0.1")
+          |> config.tls(config.TlsRequired(
+            config.CheckAuthority(config.AuthorityFile(certificate_authority)),
+            False,
+          )),
         )
       },
-      AuthenticationOk,
+      Negotiated,
+      <<0:32>>,
+      "dream_trust",
       True,
     ),
     login_test(
       "a login that checks the CA and the host name with CheckAuthorityAndHost",
-      fn() { transport_config("localhost", port, verify_full()) },
-      AuthenticationOk,
+      fn() { Ok(config.tls(settings, verified_tls())) },
+      Negotiated,
+      <<0:32>>,
+      "dream_trust",
       True,
     ),
     login_test(
       "a login that takes the CA certificates as DER bytes",
-      fn() { der_authority_config("localhost", port) },
-      AuthenticationOk,
+      fn() { der_settings(port) },
+      Negotiated,
+      <<0:32>>,
+      "dream_trust",
       True,
     ),
     ..direct_tls_login_tests(server)
@@ -317,46 +311,52 @@ fn direct_tls_login_tests(server: Server) -> List(TestSuite) {
     _ -> [
       login_test(
         "a login over direct TLS",
-        fn() { transport_config("localhost", server.port, direct_tls()) },
-        AuthenticationOk,
+        fn() {
+          Ok(
+            server_pools.config(server.port)
+            |> config.tls(config.TlsRequired(
+              config.CheckAuthorityAndHost(config.AuthorityFile(
+                certificate_authority,
+              )),
+              True,
+            )),
+          )
+        },
+        Direct,
+        <<0:32>>,
+        "dream_trust",
         True,
       ),
     ]
   }
 }
 
-/// One login, the shared act of two tests: the first answer of the
-/// server, and whether the connection is TLS.
-fn login_test(
-  name: String,
-  config: fn() -> Result(TransportConfig, error),
-  answer: BackendMessage(String),
-  encrypted: Bool,
-) -> TestSuite {
+fn login_test(name, settings, method, answer, account, encrypted) {
   let kind = case encrypted {
     True -> "TLS"
     False -> "plain TCP"
   }
   unit_context.describe(
     name,
-    setup(setup: fn() { connect_and_answer(config()) }, teardown: fn(_closed) {
-      Ok(Nil)
-    }),
+    setup(
+      setup: fn() { check_login(settings(), method) },
+      teardown: fn(_closed) { Ok(Nil) },
+    ),
     [
       unit_context.it(
-        "gets " <> inspect(answer) <> " first",
-        fn(login: StartupAnswer) {
+        "gets the expected server challenge and authenticates",
+        fn(login: LoginProbe) {
           // Act
-          let actual_value = login.message
+          let actual_value = #(login.message, login.user_name)
 
           // Assert
           actual_value
           |> should
-          |> be_equal(answer)
-          |> or_fail_with("Expected the first answer of the server")
+          |> be_equal(#(answer, account))
+          |> or_fail_with("Expected the authentication reply and user")
         },
       ),
-      unit_context.it("runs over " <> kind, fn(login: StartupAnswer) {
+      unit_context.it("runs over " <> kind, fn(login: LoginProbe) {
         // Act
         let actual_value = login.encrypted
 
@@ -626,59 +626,25 @@ fn authority_test(path, expected) {
 
 fn socket_tests() {
   [
-    it("gives ReceiveTimedOut when the server sends nothing", fn() {
-      // Arrange
-      let config =
-        transport_config("localhost", first_driver_server.port, NoTls)
-
+    it("the setup deadline ends a login with no answer", fn() {
       // Act
-      let connected = try(config, connect_with_minute_deadline)
+      let actual_value = {
+        use port <- result.map(start_silent_server())
+        server_pools.config(port)
+        |> config.set_setup_timeout(100)
+        |> open_session
+      }
 
       // Assert
-      connected
+      actual_value
       |> should
-      |> be_ok
-      |> extract_receive_result(timeout: 50)
-      |> be_error
-      |> be_equal(ReceiveTimedOut)
-      |> or_fail_with("Expected ReceiveTimedOut")
+      |> be_ok()
+      |> be_error()
+      |> be_equal(error.ConnectFailed(error.SetupTimedOut))
+      |> or_fail_with("Expected the login receive to time out")
     }),
-    it("gives SocketClosed for a send on a closed connection", fn() {
-      // Arrange
-      let config =
-        transport_config("localhost", first_driver_server.port, NoTls)
-
-      // Act
-      let connected = try(config, connect_with_minute_deadline)
-
-      // Assert
-      connected
-      |> should
-      |> be_ok
-      |> close_connection
-      |> extract_send_result(<<"X", 4:32>>)
-      |> be_error
-      |> be_equal(SendFailed(SocketClosed))
-      |> or_fail_with("Expected SocketClosed")
-    }),
-    it("gives SocketClosed for a send on a closed TLS connection", fn() {
-      // Arrange
-      let config =
-        transport_config("localhost", first_driver_server.port, verify_full())
-
-      // Act
-      let connected = try(config, connect_with_minute_deadline)
-
-      // Assert
-      connected
-      |> should
-      |> be_ok
-      |> close_connection
-      |> extract_send_result(<<"X", 4:32>>)
-      |> be_error
-      |> be_equal(SendFailed(SocketClosed))
-      |> or_fail_with("Expected SocketClosed")
-    }),
+    stopped_test("a request after closing a plain connection", config.TlsOff),
+    stopped_test("a request after closing a TLS connection", verified_tls()),
     it("gives the TLS alert of a record that is not valid TLS", fn() {
       // Arrange
       let fault =
@@ -710,25 +676,49 @@ fn socket_tests() {
       |> be_equal(error.ConnectionLost(error.Reset))
       |> or_fail_with("Expected the query to report a reset")
     }),
-    it("gives SocketClosed for a receive on a closed TLS connection", fn() {
+    it("a closed TLS connection reports the peer close during a receive", fn() {
       // Arrange
-      let config =
-        transport_config("localhost", first_driver_server.port, verify_full())
+      let fault =
+        CloseTlsAfterQuery(
+          "test/fixtures/ssl/server.crt",
+          "test/fixtures/ssl/server.key",
+        )
 
       // Act
-      let connected = try(config, connect_with_minute_deadline)
+      let actual_value = run_interrupted_query(fault, verified_tls())
 
       // Assert
-      connected
+      actual_value
       |> should
-      |> be_ok
-      |> close_connection
-      |> extract_receive_result(timeout: 50)
-      |> be_error
-      |> be_equal(ReceiveFailed(SocketClosed))
-      |> or_fail_with("Expected SocketClosed")
+      |> be_ok()
+      |> be_error()
+      |> be_equal(error.ConnectionLost(error.ClosedByServer))
+      |> or_fail_with("Expected an orderly TLS shutdown from the server")
     }),
   ]
+}
+
+fn stopped_test(name, tls) {
+  it(name, fn() {
+    // Arrange
+    let settings =
+      server_pools.config(first_driver_server.port) |> config.tls(tls)
+
+    // Act
+    let actual_value = {
+      use connection <- result.map(start_connection(settings, options: ""))
+      stop_connection(connection)
+      server_text.describe(connection, <<"SELECT 1">>) |> map_error(get_reason)
+    }
+
+    // Assert
+    actual_value
+    |> should
+    |> be_ok()
+    |> be_error()
+    |> be_equal(error.ConnectionProcessDown)
+    |> or_fail_with("Expected the stopped client to refuse the request")
+  })
 }
 
 // Reasons ---------------------------------------------------------------------

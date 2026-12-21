@@ -24,6 +24,8 @@ pub type FakeBehavior {
 pub type QueryFault {
   /// Send a TCP reset.
   ResetAfterQuery
+  /// End a verified TLS session after the first request.
+  CloseTlsAfterQuery(String, String)
   /// Write an unauthenticated TLS record.
   CorruptRecord(String, String)
 }

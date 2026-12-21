@@ -164,7 +164,7 @@ handle_socket(Socket, {fault, reset_after_query}) ->
         {ok, _Query} ?= gen_tcp:recv(Socket, 0, ?WAIT),
         behave(Socket, reset)
     end;
-handle_socket(Socket, {fault, {corrupt_record, Certificate, Key}}) ->
+handle_socket(Socket, {fault, {Action, Certificate, Key}}) ->
     Options = [{certfile, binary_to_list(Certificate)},
                {keyfile, binary_to_list(Key)}, {log_level, none}],
     maybe
@@ -173,8 +173,7 @@ handle_socket(Socket, {fault, {corrupt_record, Certificate, Key}}) ->
         {ok, Session} ?= ssl:handshake(Socket, Options, ?WAIT),
         ok ?= login(ssl, Session),
         {ok, _Query} ?= ssl:recv(Session, 0, ?WAIT),
-        ok ?= gen_tcp:send(Socket, <<23, 3, 3, 0, 5, "hello">>),
-        {ok, wait_for_close(ssl, Session)}
+        interrupt_tls(Action, Socket, Session)
     end;
 handle_socket(Socket, {scram_final, Final}) ->
     maybe
@@ -287,3 +286,12 @@ receive_response(Socket) ->
 
 send_sasl(Socket, Code, Data) ->
     gen_tcp:send(Socket, <<"R", (8 + byte_size(Data)):32, Code:32, Data/binary>>).
+
+interrupt_tls(close_tls_after_query, _Socket, Session) ->
+    ssl:close(Session),
+    {ok, closed};
+interrupt_tls(corrupt_record, Socket, Session) ->
+    maybe
+        ok ?= gen_tcp:send(Socket, <<23, 3, 3, 0, 5, "hello">>),
+        {ok, wait_for_close(ssl, Session)}
+    end.
