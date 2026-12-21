@@ -7,6 +7,15 @@
 -define(WAIT, 2000).
 
 respond(_Client, _Listen, []) -> ok;
+respond(Client, Listen, [{check_single, Expected, Reply} | Rest]) ->
+    maybe
+        {ok, Expected} ?= gen_tcp:recv(Client, byte_size(Expected), ?WAIT),
+        ok ?= expect_quiet(Client),
+        finish_response(Reply, Client, Listen, Rest)
+    else
+        {error, Reason} -> {error, Reason};
+        _ -> {error, unexpected_simple_copy}
+    end;
 respond(Client, Listen, [Step | Rest]) ->
     maybe
         {ok, Frames} ?= receive_batch(Client, []),
@@ -51,6 +60,12 @@ read_copy({_Owner, Reference}) ->
     after ?WAIT -> {error, <<"No COPY response">>}
     end.
 
+exchange({split_prepare, First, Reply}, [{$P,_},{$D,_},{$S,_}], Client, _Listen) ->
+    maybe
+        ok ?= gen_tcp:send(Client, First),
+        ok ?= expect_quiet(Client),
+        {ok, Reply}
+    end;
 exchange({quiet_copy, Reply}, _Frames, Client, _Listen) ->
     maybe
         ok ?= expect_quiet(Client),

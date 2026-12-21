@@ -1,55 +1,47 @@
-//// Tests for the steps of `dream_postgres/internal/driver/query/extended_query` and
-//// `dream_postgres/internal/driver/query/simple_query`: each query step fed with the
-//// messages of the flows of the PostgreSQL documentation ("Message Flow"),
-//// one message at a time, with no server. Some flows come as bytes through
-//// `decode_backend`.
+//// Query results and phase errors at the public application boundary.
+//// A loopback PostgreSQL peer checks frontend frames before replying.
 
-import dream_postgres/internal/driver/message.{
-  type BackendEvent, type Format, type ResultColumn, type ServerReport,
-  BinaryFormat, Bind, BindComplete, Close, CloseComplete, CommandComplete,
-  CopyBothResponse, CopyDataFromServer, CopyDoneFromServer, CopyInResponse,
-  CopyOutResponse, DataRow, Describe, EmptyQueryResponse, ErrorResponse, Execute,
-  Idle, InFailedTransaction, InTransaction, NoData, NoticeResponse,
-  NotificationResponse, ParameterDescriptions, ParameterStatus, Parse,
-  ParseComplete, Portal, PortalSuspended, Query, ReadyForQuery, Reply,
-  ResultColumn, RowDescription, Statement, Sync, TextFormat,
-}
-import dream_postgres/internal/driver/query/extended_query.{
-  handle_prepare_and_run, handle_prepare_step, handle_run, start_prepare,
-  start_prepare_and_run, start_prepare_closing, start_run,
-}
-import dream_postgres/internal/driver/query/simple_query.{
-  handle_simple_query, start_simple_query,
-}
-import dream_postgres/internal/driver/query/step.{
-  type UnexpectedMessage, AwaitingBindComplete, AwaitingCloseComplete,
-  AwaitingCopyComplete, AwaitingParameterDescription, AwaitingParseComplete,
-  AwaitingPortalColumns, AwaitingReadyForQuery, AwaitingReadyForQueryAfterError,
-  AwaitingStatementColumns, AwaitingStatementResult, ConnectionEnded,
-  CopyNotSupported, Finished, Notice, Notification, Outcome, ParameterChanged,
-  ReadingCopyOut, ReadingExecuteRows, ReadingSimpleQueryRows, ServerError,
-  SimpleQueryFailure, StatementResult, UnexpectedMessage, create_failure_report,
+import dream_postgres/error.{
+  AwaitingBindComplete, AwaitingCloseComplete, AwaitingCopyComplete,
+  AwaitingParameterDescription, AwaitingParseComplete, AwaitingPortalColumns,
+  AwaitingReadyForQuery, AwaitingReadyForQueryAfterError,
+  AwaitingStatementColumns, AwaitingStatementResult, BindComplete, CloseComplete,
+  CommandComplete, CopyStatementRefused, DataRow, ErrorResponse, ErrorSeverity,
+  PanicSeverity, ParseComplete, PortalSuspended, ProtocolViolation,
+  ReadingCopyOut, ReadingExecuteRows, ReadingSqlRows, ReadyForQuery,
+  RowDescription, Server, ServerError, SqlStatementFailed,
+  UnexpectedServerMessage,
 }
 import dream_postgres/raw.{
   type ColumnDescription, Binary, ColumnDescription, CommandResult, Null,
   ParameterDescription, StatementDescription, Text,
 }
-import dream_test/matchers.{
-  be_equal, be_error, be_none, be_ok, be_some, or_fail_with, should,
-}
+import dream_postgres/sql_state.{InternalError, SyntaxError, UniqueViolation}
+import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/server_report.{server_report}
-import gleam/bit_array.{byte_size, concat}
+import fixtures/protocol_peer.{
+  close_failure, execute_failure, frame, portal_failure, prepare_failure,
+  sql_failure,
+}
+import fixtures/query_failures.{
+  division_reply, panic_reply, read_after_output, read_output, read_rejection,
+  read_report, read_shutdown,
+}
+import fixtures/query_frames.{
+  column_header, command, read_description, read_empty, read_eviction,
+  read_excess_cells, read_messages, read_mixed_parameters, read_named_prepare,
+  read_no_data, read_pairs, read_paused, read_repeated_format, read_simple,
+  read_stale_statements, read_tag, read_text_rows, read_unnamed,
+  read_unnamed_command, unique_failure,
+}
+import fixtures/reported_errors.{division_error, shutdown_error}
 import gleam/list.{map}
 import gleam/option.{None, Some}
-import matchers/be_wait.{be_wait}
-import matchers/extract_backend_messages.{extract_backend_messages}
-import matchers/extract_last_step.{extract_last_step}
-import matchers/extract_query_feed.{extract_query_feed}
-import matchers/extract_sent_messages.{extract_sent_messages}
 
-// Row counts ----------------------------------------------------------------
+const ready = <<"Z", 5:32, "I">>
+
+const notice = "table t does not exist, skipping"
 
 type CountCase {
   CountCase(tag: String, count: Int)
@@ -57,7 +49,7 @@ type CountCase {
 
 /// The tests of the query steps.
 pub fn tests() -> TestSuite {
-  describe("dream_postgres/internal/driver/query", [
+  describe("the public query protocols", [
     group("prepare", prepare_tests()),
     group("run a prepared statement", run_tests()),
     group("prepare and run in one round trip", prepare_and_run_tests()),
@@ -69,8 +61,6 @@ pub fn tests() -> TestSuite {
     group("messages that a phase does not allow", unexpected_tests()),
   ])
 }
-
-// The values of the tests ---------------------------------------------------
 
 fn column(
   name: String,
@@ -86,1237 +76,653 @@ fn column(
   )
 }
 
-fn result_column(
-  name: String,
-  type_id: Int,
-  number: Int,
-  format: Format,
-) -> ResultColumn(String) {
-  ResultColumn(column: column(name, type_id, number), type_size: 4, format:)
-}
-
-fn unique_violation() -> ServerReport(String) {
-  server_report(
-    "ERROR",
-    "23505",
-    "duplicate key value violates unique constraint",
+fn unique_violation() {
+  ServerError(
+    ..shutdown_error(),
+    severity: ErrorSeverity,
+    localized_severity: "ERROR",
+    sql_state: UniqueViolation,
+    message: "duplicate key value violates unique constraint",
   )
 }
 
-fn copy_failed() -> ServerReport(String) {
-  server_report(
-    "ERROR",
-    "57014",
-    "COPY from stdin failed: COPY is not supported by this step",
+fn pair_result() {
+  CommandResult(
+    [[Binary(<<1:32>>), Text(<<"ada">>)], [Binary(<<2:32>>), Null]],
+    "SELECT 2",
+    2,
   )
 }
 
-fn notice() -> ServerReport(String) {
-  server_report("NOTICE", "00000", "table t does not exist, skipping")
+fn pair_description() {
+  StatementDescription([ParameterDescription(23), ParameterDescription(25)], [
+    column("id", 23, 1),
+    column("name", 25, 2),
+  ])
 }
 
-// Prepare -------------------------------------------------------------------
+fn mixed_description() {
+  StatementDescription(
+    [
+      ParameterDescription(23),
+      ParameterDescription(25),
+      ParameterDescription(23),
+    ],
+    [],
+  )
+}
+
+fn deletion() {
+  CommandResult([], "DELETE 1", 1)
+}
+
+fn syntax_failure() {
+  frame(69, <<
+    "SERROR",
+    0,
+    "VERROR",
+    0,
+    "C42601",
+    0,
+    "Msyntax error at or near",
+    0,
+    0,
+  >>)
+}
+
+fn syntax_error() {
+  ServerError(
+    ..shutdown_error(),
+    severity: ErrorSeverity,
+    localized_severity: "ERROR",
+    sql_state: SyntaxError,
+    message: "syntax error at or near",
+  )
+}
+
+fn panic_error() {
+  ServerError(
+    ..shutdown_error(),
+    severity: PanicSeverity,
+    localized_severity: "PANIC",
+    sql_state: InternalError,
+    message: "could not write",
+  )
+}
+
+fn batch() {
+  <<
+    { command("CREATE TABLE") }:bits,
+    { command("INSERT 0 2") }:bits,
+    { column_header("id", 0) }:bits,
+    "D",
+    11:32,
+    1:16,
+    1:32,
+    "1",
+    "D",
+    11:32,
+    1:16,
+    1:32,
+    "2",
+    { command("SELECT 2") }:bits,
+    ready:bits,
+  >>
+}
+
+fn batch_results() {
+  [
+    CommandResult([], "CREATE TABLE", 0),
+    CommandResult([], "INSERT 0 2", 2),
+    CommandResult([[Text(<<"1">>)], [Text(<<"2">>)]], "SELECT 2", 2),
+  ]
+}
+
+fn mixed_row() {
+  <<
+    {
+      frame(84, <<
+        2:16,
+        "n",
+        0,
+        0:32,
+        0:16,
+        23:32,
+        4:16,
+        -1:32,
+        0:16,
+        "m",
+        0,
+        0:32,
+        0:16,
+        25:32,
+        -1:16,
+        -1:32,
+        0:16,
+      >>)
+    }:bits,
+    { frame(83, <<"application_name", 0, "dream", 0>>) }:bits,
+    "D",
+    15:32,
+    2:16,
+    1:32,
+    "1",
+    -1:32,
+    { command("SELECT 1") }:bits,
+    ready:bits,
+  >>
+}
 
 fn prepare_tests() {
   [
-    it("closes each stale statement before the Parse, in one round trip", fn() {
+    it("closes both stale statements before the Parse in one round trip", fn() {
       // Act
-      let start = start_prepare_closing(["s1", "s2"], "s3", "SELECT 1", [])
-
+      let actual = read_stale_statements()
       // Assert
-      start.messages
+      actual
       |> should
-      |> be_equal([
-        Close(Statement("s1")),
-        Close(Statement("s2")),
-        Parse(statement: "s3", query: "SELECT 1", parameter_type_ids: []),
-        Describe(Statement("s3")),
-        Sync,
-      ])
-      |> or_fail_with("Expected two Close messages, then the prepare")
-    }),
-    it("reads each CloseComplete before the ParseComplete", fn() {
-      // Arrange
-      let start = start_prepare_closing(["s1", "s2"], "s3", "SELECT 1", [])
-      let messages = [
-        Reply(CloseComplete),
-        Reply(CloseComplete),
-        Reply(ParseComplete),
-        Reply(ParameterDescriptions([])),
-        Reply(NoData),
-        Reply(ReadyForQuery(Idle)),
-      ]
-
-      // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_prepare_step)
-
-      // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(
-            result: Ok(StatementDescription([], [])),
-            status: Idle,
-            asynchronous_messages: [],
-          ),
-        ),
+      |> be_equal(Ok(1))
+      |> or_fail_with(
+        "Expected that the client closes both stale statements before the Parse in one round trip",
       )
-      |> or_fail_with("Expected the description after both CloseComplete")
     }),
-    it("refuses a ParseComplete where a CloseComplete must come", fn() {
-      // Arrange
-      let start = start_prepare_closing(["s1"], "s2", "SELECT 1", [])
-
+    it("consumes CloseComplete before the next ParseComplete", fn() {
       // Act
-      let step = handle_prepare_step(start.state, Reply(ParseComplete))
-
+      let actual = read_eviction()
       // Assert
-      step
+      actual
       |> should
-      |> be_error
-      |> be_equal(UnexpectedMessage(ParseComplete, AwaitingCloseComplete, []))
-      |> or_fail_with("Expected an unexpected message in AwaitingCloseComplete")
+      |> be_equal(Ok(1))
+      |> or_fail_with(
+        "Expected that the client consumes CloseComplete before the next ParseComplete",
+      )
     }),
-    it("sends Parse, Describe of the statement, and Sync", fn() {
+    it("refuses ParseComplete where CloseComplete is required", fn() {
       // Act
-      let start = start_prepare("s1", "SELECT $1::int4", [23])
-
+      let actual = close_failure(<<"1", 4:32>>)
       // Assert
-      start.messages
+      actual
       |> should
-      |> be_equal([
-        Parse(statement: "s1", query: "SELECT $1::int4", parameter_type_ids: [
-          23,
-        ]),
-        Describe(Statement("s1")),
-        Sync,
-      ])
-      |> or_fail_with("Expected Parse, Describe(Statement) and Sync")
+      |> be_equal(
+        Ok(UnexpectedServerMessage(ParseComplete, AwaitingCloseComplete)),
+      )
+      |> or_fail_with(
+        "Expected that the client refuses ParseComplete where CloseComplete is required",
+      )
+    }),
+    it("sends the named Parse, Describe and Sync", fn() {
+      // Act
+      let actual = read_named_prepare()
+      // Assert
+      actual
+      |> should
+      |> be_equal(Ok(StatementDescription([ParameterDescription(23)], [])))
+      |> or_fail_with(
+        "Expected that the client sends the named Parse, Describe and Sync",
+      )
     }),
     it("waits after ParseComplete", fn() {
-      // Arrange
-      let start = start_prepare("s1", "SELECT 1", [])
-
       // Act
-      let step = handle_prepare_step(start.state, Reply(ParseComplete))
-
+      let actual = read_paused(True)
       // Assert
-      step
+      actual
       |> should
-      |> be_ok
-      |> be_wait
-      |> or_fail_with("Expected Wait after ParseComplete")
+      |> be_equal(Ok(#(deletion(), 1)))
+      |> or_fail_with("Expected that the client waits after ParseComplete")
     }),
-    it("describes each parameter and each column", fn() {
-      // Arrange
-      let start = start_prepare("s1", "SELECT id, name FROM users", [])
-      let messages = [
-        Reply(ParseComplete),
-        Reply(
-          ParameterDescriptions([
-            ParameterDescription(23),
-            ParameterDescription(25),
-          ]),
-        ),
-        Reply(
-          RowDescription([
-            result_column("id", 23, 1, TextFormat),
-            result_column("name", 25, 2, TextFormat),
-          ]),
-        ),
-        Reply(ReadyForQuery(Idle)),
-      ]
-
+    it("describes every parameter and column", fn() {
       // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_prepare_step)
-
+      let actual = read_description()
       // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(
-            result: Ok(
-              StatementDescription(
-                parameters: [
-                  ParameterDescription(23),
-                  ParameterDescription(25),
-                ],
-                columns: [column("id", 23, 1), column("name", 25, 2)],
-              ),
-            ),
-            status: Idle,
-            asynchronous_messages: [],
-          ),
-        ),
+      actual
+      |> should
+      |> be_equal(Ok(pair_description()))
+      |> or_fail_with(
+        "Expected that the client describes every parameter and column",
       )
-      |> or_fail_with("Expected the parameters and the columns")
     }),
     it("gives no columns for NoData", fn() {
-      // Arrange
-      let start = start_prepare("", "INSERT INTO t VALUES ($1)", [])
-      let messages = [
-        Reply(ParseComplete),
-        Reply(ParameterDescriptions([ParameterDescription(23)])),
-        Reply(NoData),
-        Reply(ReadyForQuery(InTransaction)),
-      ]
-
       // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_prepare_step)
-
+      let actual = read_no_data()
       // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(
-            result: Ok(
-              StatementDescription(
-                parameters: [ParameterDescription(23)],
-                columns: [],
-              ),
-            ),
-            status: InTransaction,
-            asynchronous_messages: [],
-          ),
-        ),
-      )
-      |> or_fail_with("Expected no columns and the status InTransaction")
+      actual
+      |> should
+      |> be_equal(Ok(StatementDescription([], [])))
+      |> or_fail_with("Expected that the client gives no columns for NoData")
     }),
-    it("sends nothing more than the start messages", fn() {
-      // Arrange
-      let start = start_prepare("s1", "SELECT 1", [])
-      let messages = [
-        Reply(ParseComplete),
-        Reply(ParameterDescriptions([])),
-        Reply(NoData),
-        Reply(ReadyForQuery(Idle)),
-      ]
-
-      // Act
-      let actual_value =
-        messages
+    it(
+      "sends nothing between ParseComplete and the rest of the description",
+      fn() {
+        // Act
+        let actual = read_paused(False)
+        // Assert
+        actual
         |> should
-        |> extract_query_feed(start.state, handle_prepare_step)
-
-      // Assert
-      actual_value
-      |> extract_sent_messages
-      |> be_equal(<<>>)
-      |> or_fail_with("Expected no messages to send")
-    }),
+        |> be_equal(Ok(#(deletion(), 1)))
+        |> or_fail_with(
+          "Expected that the client sends nothing between ParseComplete and the rest of the description",
+        )
+      },
+    ),
   ]
 }
-
-// Run -----------------------------------------------------------------------
 
 fn run_tests() {
   [
-    it("sends Bind, Execute with no row limit, and Sync", fn() {
+    it("sends a mixed Bind, Execute without a row limit and Sync", fn() {
       // Act
-      let start =
-        start_run("s1", [Binary(<<0, 0, 0, 7>>), Text(<<"a">>), Null], [
-          BinaryFormat,
-        ])
-
+      let actual = read_mixed_parameters()
       // Assert
-      start.messages
+      actual
       |> should
-      |> be_equal([
-        Bind(
-          portal: "",
-          statement: "s1",
-          parameters: [Binary(<<0, 0, 0, 7>>), Text(<<"a">>), Null],
-          result_formats: [BinaryFormat],
-        ),
-        Execute(portal: "", row_limit: 0),
-        Sync,
-      ])
-      |> or_fail_with("Expected Bind, Execute and Sync")
-    }),
-    it("tags each cell with the format of its column", fn() {
-      // Arrange
-      let start = start_run("s1", [], [BinaryFormat, TextFormat])
-      let messages = [
-        Reply(BindComplete),
-        Reply(DataRow([Some(<<0, 0, 0, 1>>), Some(<<"ada">>)])),
-        Reply(DataRow([Some(<<0, 0, 0, 2>>), None])),
-        Reply(CommandComplete("SELECT 2")),
-        Reply(ReadyForQuery(Idle)),
-      ]
-
-      // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_run)
-
-      // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(
-            result: Ok(CommandResult(
-              rows: [
-                [Binary(<<0, 0, 0, 1>>), Text(<<"ada">>)],
-                [Binary(<<0, 0, 0, 2>>), Null],
-              ],
-              tag: "SELECT 2",
-              count: 2,
-            )),
-            status: Idle,
-            asynchronous_messages: [],
-          ),
-        ),
+      |> be_equal(Ok(#(#(mixed_description(), deletion()), 1)))
+      |> or_fail_with(
+        "Expected that the client sends a mixed Bind, Execute without a row limit and Sync",
       )
-      |> or_fail_with("Expected the rows in their formats and the count 2")
     }),
-    it("gives text for each column when Bind gives no format", fn() {
-      // Arrange
-      let start = start_run("s1", [], [])
-      let messages = [
-        Reply(BindComplete),
-        Reply(DataRow([Some(<<"1">>), Some(<<"ada">>)])),
-        Reply(CommandComplete("SELECT 1")),
-        Reply(ReadyForQuery(Idle)),
-      ]
-
+    it("tags each cell with its requested format", fn() {
       // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_run)
-
+      let actual = read_pairs(True)
       // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(
-            result: Ok(CommandResult(
-              rows: [[Text(<<"1">>), Text(<<"ada">>)]],
-              tag: "SELECT 1",
-              count: 1,
-            )),
-            status: Idle,
-            asynchronous_messages: [],
-          ),
-        ),
+      actual
+      |> should
+      |> be_equal(Ok(#(pair_result(), [#(1, Some("ada")), #(2, None)])))
+      |> or_fail_with(
+        "Expected that the client tags each cell with its requested format",
       )
-      |> or_fail_with("Expected text cells")
     }),
-    it("gives the one format of Bind to each column", fn() {
-      // Arrange
-      let start = start_run("s1", [], [BinaryFormat])
-      let messages = [
-        Reply(BindComplete),
-        Reply(DataRow([Some(<<1>>), Some(<<2>>)])),
-        Reply(CommandComplete("SELECT 1")),
-        Reply(ReadyForQuery(Idle)),
-      ]
-
+    it("gives text for each column of a command", fn() {
       // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_run)
-
+      let actual = read_text_rows()
       // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
+      actual
+      |> should
       |> be_equal(
-        Finished(
-          Outcome(
-            result: Ok(CommandResult(
-              rows: [[Binary(<<1>>), Binary(<<2>>)]],
-              tag: "SELECT 1",
-              count: 1,
-            )),
-            status: Idle,
-            asynchronous_messages: [],
-          ),
-        ),
+        Ok(#(
+          CommandResult([[Text(<<"1">>), Text(<<"ada">>)]], "SELECT 1", 1),
+          1,
+        )),
       )
-      |> or_fail_with("Expected binary cells")
+      |> or_fail_with(
+        "Expected that the client gives text for each column of a command",
+      )
     }),
-    it("gives no rows, the empty tag and 0 for an empty query", fn() {
-      // Arrange
-      let start = start_run("", [], [])
-      let messages = [
-        Reply(BindComplete),
-        Reply(EmptyQueryResponse),
-        Reply(ReadyForQuery(Idle)),
-      ]
-
+    it("tags both cells as binary before rejecting the wrong row width", fn() {
       // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_run)
-
+      let actual = read_repeated_format()
       // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
+      actual
+      |> should
       |> be_equal(
-        Finished(
-          Outcome(
-            result: Ok(CommandResult(rows: [], tag: "", count: 0)),
-            status: Idle,
-            asynchronous_messages: [],
-          ),
-        ),
+        Ok(#(
+          CommandResult([[Binary(<<1:32>>), Binary(<<2:32>>)]], "SELECT 1", 1),
+          Error(ProtocolViolation(
+            "a row has 2 values, and the result has 1 columns",
+          )),
+        )),
       )
-      |> or_fail_with("Expected an empty command result")
+      |> or_fail_with(
+        "Expected that the client tags both cells as binary before rejecting the wrong row width",
+      )
+    }),
+    it("gives no rows, the empty tag and zero for an empty query", fn() {
+      // Act
+      let actual = read_empty()
+      // Assert
+      actual
+      |> should
+      |> be_equal(Ok(#(CommandResult([], "", 0), 0)))
+      |> or_fail_with(
+        "Expected that the client gives no rows, the empty tag and zero for an empty query",
+      )
     }),
   ]
 }
-
-// Prepare and run -------------------------------------------------------------
 
 fn prepare_and_run_tests() {
   [
     it("sends Parse, Bind, Describe of the portal, Execute and Sync", fn() {
       // Act
-      let start =
-        start_prepare_and_run("SELECT $1::int4", [23], [Text(<<"5">>)], [
-          BinaryFormat,
-        ])
-
+      let actual = read_unnamed()
       // Assert
-      start.messages
+      actual
       |> should
-      |> be_equal([
-        Parse(statement: "", query: "SELECT $1::int4", parameter_type_ids: [23]),
-        Bind(
-          portal: "",
-          statement: "",
-          parameters: [Text(<<"5">>)],
-          result_formats: [BinaryFormat],
-        ),
-        Describe(Portal("")),
-        Execute(portal: "", row_limit: 0),
-        Sync,
-      ])
-      |> or_fail_with("Expected the five messages of one round trip")
-    }),
-    it("gives the columns of the portal and the rows in their formats", fn() {
-      // Arrange
-      let start =
-        start_prepare_and_run("SELECT id, name FROM users", [], [], [])
-      let messages = [
-        Reply(ParseComplete),
-        Reply(BindComplete),
-        Reply(
-          RowDescription([
-            result_column("id", 23, 1, BinaryFormat),
-            result_column("name", 25, 2, TextFormat),
-          ]),
-        ),
-        Reply(DataRow([Some(<<0, 0, 0, 1>>), Some(<<"ada">>)])),
-        Reply(CommandComplete("SELECT 1")),
-        Reply(ReadyForQuery(Idle)),
-      ]
-
-      // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_prepare_and_run)
-
-      // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(
-            result: Ok(StatementResult(
-              columns: [column("id", 23, 1), column("name", 25, 2)],
-              result: CommandResult(
-                rows: [[Binary(<<0, 0, 0, 1>>), Text(<<"ada">>)]],
-                tag: "SELECT 1",
-                count: 1,
-              ),
-            )),
-            status: Idle,
-            asynchronous_messages: [],
-          ),
-        ),
+      |> be_equal(Ok([5]))
+      |> or_fail_with(
+        "Expected that the client sends Parse, Bind, Describe of the portal, Execute and Sync",
       )
-      |> or_fail_with("Expected the columns and the tagged row")
+    }),
+    it("gives the portal rows in their formats", fn() {
+      // Act
+      let actual = read_pairs(False)
+      // Assert
+      actual
+      |> should
+      |> be_equal(Ok(#(pair_result(), [#(1, Some("ada")), #(2, None)])))
+      |> or_fail_with(
+        "Expected that the client gives the portal rows in their formats",
+      )
     }),
     it("gives no columns for NoData", fn() {
-      // Arrange
-      let start = start_prepare_and_run("INSERT INTO t VALUES (1)", [], [], [])
-      let messages = [
-        Reply(ParseComplete),
-        Reply(BindComplete),
-        Reply(NoData),
-        Reply(CommandComplete("INSERT 0 1")),
-        Reply(ReadyForQuery(Idle)),
-      ]
-
       // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_prepare_and_run)
-
+      let actual = read_unnamed_command()
       // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(
-            result: Ok(StatementResult(
-              columns: [],
-              result: CommandResult(rows: [], tag: "INSERT 0 1", count: 1),
-            )),
-            status: Idle,
-            asynchronous_messages: [],
-          ),
-        ),
-      )
-      |> or_fail_with("Expected no columns and the count 1")
+      actual
+      |> should
+      |> be_equal(Ok(1))
+      |> or_fail_with("Expected that the client gives no columns for NoData")
     }),
   ]
 }
-
-// Simple query --------------------------------------------------------------
 
 fn simple_query_tests() {
   [
-    it("sends one Query", fn() {
+    it("sends one Query for both statements", fn() {
       // Act
-      let start = start_simple_query("SELECT 1; SELECT 2")
-
+      let actual =
+        read_simple("SELECT 1; SELECT 2", <<
+          { command("SELECT 1") }:bits,
+          { command("SELECT 1") }:bits,
+          ready:bits,
+        >>)
       // Assert
-      start.messages
+      actual
       |> should
-      |> be_equal([Query("SELECT 1; SELECT 2")])
-      |> or_fail_with("Expected one Query")
+      |> be_equal(
+        Ok([CommandResult([], "SELECT 1", 1), CommandResult([], "SELECT 1", 1)]),
+      )
+      |> or_fail_with(
+        "Expected that the client sends one Query for both statements",
+      )
     }),
-    it("gives one result for each statement, in order", fn() {
-      // Arrange
-      let start =
-        start_simple_query(
+    it("gives the individual results in order", fn() {
+      // Act
+      let actual =
+        read_simple(
           "CREATE TABLE t (id int); INSERT INTO t VALUES (1), (2); SELECT id FROM t",
+          batch(),
         )
-      let messages = [
-        Reply(CommandComplete("CREATE TABLE")),
-        Reply(CommandComplete("INSERT 0 2")),
-        Reply(RowDescription([result_column("id", 23, 1, TextFormat)])),
-        Reply(DataRow([Some(<<"1">>)])),
-        Reply(DataRow([Some(<<"2">>)])),
-        Reply(CommandComplete("SELECT 2")),
-        Reply(ReadyForQuery(Idle)),
-      ]
-
-      // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_simple_query)
-
       // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(
-            result: Ok([
-              StatementResult(
-                columns: [],
-                result: CommandResult(rows: [], tag: "CREATE TABLE", count: 0),
-              ),
-              StatementResult(
-                columns: [],
-                result: CommandResult(rows: [], tag: "INSERT 0 2", count: 2),
-              ),
-              StatementResult(
-                columns: [column("id", 23, 1)],
-                result: CommandResult(
-                  rows: [[Text(<<"1">>)], [Text(<<"2">>)]],
-                  tag: "SELECT 2",
-                  count: 2,
-                ),
-              ),
-            ]),
-            status: Idle,
-            asynchronous_messages: [],
-          ),
-        ),
+      actual
+      |> should
+      |> be_equal(Ok(batch_results()))
+      |> or_fail_with(
+        "Expected that the client gives the individual results in order",
       )
-      |> or_fail_with("Expected three results in order")
     }),
-    it("gives no results for an empty simple query", fn() {
-      // Arrange
-      let start = start_simple_query("  ")
-      let messages = [Reply(EmptyQueryResponse), Reply(ReadyForQuery(Idle))]
-
+    it("gives no results for an empty query", fn() {
       // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_simple_query)
-
+      let actual = read_simple("", <<"I", 4:32, ready:bits>>)
       // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(result: Ok([]), status: Idle, asynchronous_messages: []),
-        ),
+      actual
+      |> should
+      |> be_equal(Ok([]))
+      |> or_fail_with(
+        "Expected that the client gives no results for an empty query",
       )
-      |> or_fail_with("Expected no results")
     }),
-    it("tags the cells of a binary cursor as binary", fn() {
-      // Arrange
-      let start = start_simple_query("FETCH 1 FROM c")
-      let messages = [
-        Reply(RowDescription([result_column("id", 23, 1, BinaryFormat)])),
-        Reply(DataRow([Some(<<0, 0, 0, 1>>)])),
-        Reply(CommandComplete("FETCH 1")),
-        Reply(ReadyForQuery(InTransaction)),
-      ]
-
+    it("tags cells of a binary cursor as binary", fn() {
       // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_simple_query)
-
+      let actual =
+        read_simple("FETCH FROM c", <<
+          { column_header("id", 1) }:bits,
+          "D",
+          14:32,
+          1:16,
+          4:32,
+          1:32,
+          { command("FETCH 1") }:bits,
+          "Z",
+          5:32,
+          "T",
+        >>)
       // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(
-            result: Ok([
-              StatementResult(
-                columns: [column("id", 23, 1)],
-                result: CommandResult(
-                  rows: [[Binary(<<0, 0, 0, 1>>)]],
-                  tag: "FETCH 1",
-                  count: 1,
-                ),
-              ),
-            ]),
-            status: InTransaction,
-            asynchronous_messages: [],
-          ),
-        ),
+      actual
+      |> should
+      |> be_equal(Ok([CommandResult([[Binary(<<1:32>>)]], "FETCH 1", 1)]))
+      |> or_fail_with(
+        "Expected that the client tags cells of a binary cursor as binary",
       )
-      |> or_fail_with("Expected a binary cell")
     }),
-    it("reads a simple query from the bytes of the server", fn() {
-      // Arrange
-      let start = start_simple_query("SELECT 1 AS n, NULL AS m")
-      // The answer as the server sends it, with a ParameterStatus in the
-      // middle.
-      let bytes =
-        concat([
-          frame("T", <<
-            2:16, "n", 0, 0:32, 0:16, 23:32, 4:16, -1:32, 0:16, "m", 0, 0:32,
-            0:16, 25:32, -1:16, -1:32, 0:16,
-          >>),
-          frame("S", <<"application_name", 0, "dream", 0>>),
-          frame("D", <<2:16, 1:32, "1", -1:32>>),
-          frame("C", <<"SELECT 1", 0>>),
-          frame("Z", <<"I">>),
-        ])
-
+    it("preserves cells across ParameterStatus", fn() {
       // Act
-      let actual_value =
-        bytes
-        |> should
-        |> extract_backend_messages
-
+      let actual = read_simple("SELECT 1 AS n, NULL AS m", mixed_row())
       // Assert
-      actual_value
-      |> extract_query_feed(start.state, handle_simple_query)
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(
-            result: Ok([
-              StatementResult(
-                columns: [
-                  ColumnDescription("n", 23, -1, 0, 0),
-                  ColumnDescription("m", 25, -1, 0, 0),
-                ],
-                result: CommandResult(
-                  rows: [[Text(<<"1">>), Null]],
-                  tag: "SELECT 1",
-                  count: 1,
-                ),
-              ),
-            ]),
-            status: Idle,
-            asynchronous_messages: [
-              ParameterChanged("application_name", "dream"),
-            ],
-          ),
-        ),
+      actual
+      |> should
+      |> be_equal(Ok([CommandResult([[Text(<<"1">>), Null]], "SELECT 1", 1)]))
+      |> or_fail_with(
+        "Expected that the client preserves cells across ParameterStatus",
       )
-      |> or_fail_with("Expected the result of the decoded messages")
     }),
   ]
 }
-
-fn frame(type_byte: String, body: BitArray) -> BitArray {
-  <<type_byte:utf8, { byte_size(body) + 4 }:32, body:bits>>
-}
-
-// Server errors -------------------------------------------------------------
 
 fn server_error_tests() {
   [
-    it("reads to ReadyForQuery after an error in Parse", fn() {
-      // Arrange
-      let start = start_prepare("s1", "SELEC 1", [])
-      let syntax_error =
-        server_report("ERROR", "42601", "syntax error at or near")
-      let messages = [
-        Reply(ErrorResponse(syntax_error)),
-        Reply(ReadyForQuery(InFailedTransaction)),
-      ]
-
+    it("reads through ReadyForQuery after a Parse error", fn() {
       // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_prepare_step)
-
+      let actual =
+        prepare_failure(<<{ syntax_failure() }:bits, "Z", 5:32, "E">>)
       // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(
-            result: Error(syntax_error),
-            status: InFailedTransaction,
-            asynchronous_messages: [],
-          ),
-        ),
+      actual
+      |> should
+      |> be_equal(Ok(Server(syntax_error())))
+      |> or_fail_with(
+        "Expected that the client reads through ReadyForQuery after a Parse error",
       )
-      |> or_fail_with("Expected the error and the status")
     }),
-    it("keeps an error of the Sync after the last answer", fn() {
-      // Arrange
-      let start = start_prepare("s1", "SELECT 1", [])
-      let messages = [
-        Reply(ParseComplete),
-        Reply(ParameterDescriptions([])),
-        Reply(NoData),
-        Reply(ErrorResponse(unique_violation())),
-        Reply(ReadyForQuery(Idle)),
-      ]
-
+    it("keeps a Sync error after the last answer", fn() {
       // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_prepare_step)
-
+      let actual =
+        prepare_failure(<<
+          "1",
+          4:32,
+          "t",
+          6:32,
+          0:16,
+          "n",
+          4:32,
+          { unique_failure() }:bits,
+          ready:bits,
+        >>)
       // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(
-            result: Error(unique_violation()),
-            status: Idle,
-            asynchronous_messages: [],
-          ),
-        ),
+      actual
+      |> should
+      |> be_equal(Ok(Server(unique_violation())))
+      |> or_fail_with(
+        "Expected that the client keeps a Sync error after the last answer",
       )
-      |> or_fail_with("Expected the error of the Sync")
     }),
-    it("reads to ReadyForQuery after an error in Execute", fn() {
-      // Arrange
-      let start = start_run("s1", [], [])
-      let messages = [
-        Reply(BindComplete),
-        Reply(ErrorResponse(unique_violation())),
-        Reply(ReadyForQuery(Idle)),
-      ]
-
+    it("reads through ReadyForQuery after an Execute error", fn() {
       // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_run)
-
+      let actual =
+        execute_failure(<<"2", 4:32, { unique_failure() }:bits, ready:bits>>)
       // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(
-            result: Error(ServerError(unique_violation())),
-            status: Idle,
-            asynchronous_messages: [],
-          ),
-        ),
+      actual
+      |> should
+      |> be_equal(Ok(Server(unique_violation())))
+      |> or_fail_with(
+        "Expected that the client reads through ReadyForQuery after an Execute error",
       )
-      |> or_fail_with("Expected the error of the Execute")
     }),
-    it("gives the results before the error of a simple query", fn() {
-      // Arrange
-      let start =
-        start_simple_query("BEGIN; INSERT INTO t VALUES (1); SELECT 1/0")
-      let division = server_report("ERROR", "22012", "division by zero")
-      let messages = [
-        Reply(CommandComplete("BEGIN")),
-        Reply(CommandComplete("INSERT 0 1")),
-        Reply(RowDescription([result_column("?column?", 23, 0, TextFormat)])),
-        Reply(ErrorResponse(division)),
-        Reply(ReadyForQuery(InFailedTransaction)),
-      ]
-
+    it("counts both commands completed before division failed", fn() {
       // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_simple_query)
-
+      let actual = sql_failure(division_reply())
       // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(
-            result: Error(SimpleQueryFailure(
-              completed: [
-                StatementResult(
-                  columns: [],
-                  result: CommandResult(rows: [], tag: "BEGIN", count: 0),
-                ),
-                StatementResult(
-                  columns: [],
-                  result: CommandResult(rows: [], tag: "INSERT 0 1", count: 1),
-                ),
-              ],
-              failure: ServerError(division),
-            )),
-            status: InFailedTransaction,
-            asynchronous_messages: [],
-          ),
-        ),
+      actual
+      |> should
+      |> be_equal(Ok(SqlStatementFailed(2, division_error())))
+      |> or_fail_with(
+        "Expected that the client counts both commands completed before division failed",
       )
-      |> or_fail_with("Expected two results and the error")
     }),
-    it("ends the step at a FATAL error", fn() {
-      // Arrange
-      let start = start_run("s1", [], [])
-      let shutdown =
-        server_report(
-          "FATAL",
-          "57P01",
-          "terminating connection due to administrator",
-        )
-      let messages = [
-        Reply(BindComplete),
-        NoticeResponse(notice()),
-        Reply(ErrorResponse(shutdown)),
-      ]
-
+    it("ends a statement at FATAL and preserves the preceding notice", fn() {
       // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_run)
-
+      let actual = read_shutdown()
       // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(ConnectionEnded(shutdown, [Notice(notice())]))
-      |> or_fail_with("Expected the connection to end with the report")
+      actual
+      |> should
+      |> be_equal(Ok(#(notice, Server(shutdown_error()))))
+      |> or_fail_with(
+        "Expected that the client ends a statement at FATAL and preserves the preceding notice",
+      )
     }),
-    it("ends the step at a PANIC error, also after an error", fn() {
-      // Arrange
-      let start = start_simple_query("SELECT 1")
-      let panic_report = server_report("PANIC", "XX000", "could not write")
-      let messages = [
-        Reply(ErrorResponse(unique_violation())),
-        Reply(ErrorResponse(panic_report)),
-      ]
-
+    it("ends immediately on PANIC even after a prior error", fn() {
       // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_simple_query)
-
+      let actual = sql_failure(panic_reply())
       // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(ConnectionEnded(panic_report, []))
-      |> or_fail_with("Expected the connection to end with the report")
+      actual
+      |> should
+      |> be_equal(Ok(Server(panic_error())))
+      |> or_fail_with(
+        "Expected that the client ends immediately on PANIC even after a prior error",
+      )
     }),
     it("gives the report of a server error", fn() {
       // Act
-      let found = create_failure_report(ServerError(unique_violation()))
-
+      let actual = read_report(False)
       // Assert
-      found
+      actual
       |> should
-      |> be_some
-      |> be_equal(unique_violation())
-      |> or_fail_with("Expected the report")
+      |> be_equal(Ok(Some(unique_violation())))
+      |> or_fail_with(
+        "Expected that the client gives the report of a server error",
+      )
     }),
-    it("gives no report for a COPY that ended without an error", fn() {
+    it("gives no report for COPY ending without an error", fn() {
       // Act
-      let found = create_failure_report(CopyNotSupported(None))
-
+      let actual = read_report(True)
       // Assert
-      found
+      actual
       |> should
-      |> be_none
-      |> or_fail_with("Expected no report")
+      |> be_equal(Ok(None))
+      |> or_fail_with(
+        "Expected that the client gives no report for COPY ending without an error",
+      )
     }),
   ]
 }
-
-// COPY ----------------------------------------------------------------------
 
 fn copy_tests() {
   [
-    it("answers CopyInResponse with CopyFail and Sync in a run", fn() {
-      // Arrange
-      let start = start_run("s1", [], [])
-      let messages = [
-        Reply(BindComplete),
-        Reply(CopyInResponse(TextFormat, [TextFormat])),
-        Reply(ErrorResponse(copy_failed())),
-        Reply(ReadyForQuery(Idle)),
-      ]
-
+    it("answers CopyInResponse with CopyFail and Sync", fn() {
       // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_run)
-
+      let actual = read_rejection(False, False, False)
       // Assert
-      actual_value
-      |> extract_sent_messages
-      |> be_equal(<<
-        "f", 39:32, "COPY is not supported by this step":utf8, 0, "S", 4:32,
-      >>)
-      |> or_fail_with("Expected CopyFail and Sync")
-    }),
-    it("refuses a COPY FROM STDIN with the server's error", fn() {
-      // Arrange
-      let start = start_run("s1", [], [])
-      let messages = [
-        Reply(BindComplete),
-        Reply(CopyInResponse(TextFormat, [TextFormat])),
-        Reply(ErrorResponse(copy_failed())),
-        Reply(ReadyForQuery(Idle)),
-      ]
-
-      // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_run)
-
-      // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(
-            result: Error(CopyNotSupported(Some(copy_failed()))),
-            status: Idle,
-            asynchronous_messages: [],
-          ),
-        ),
+      actual
+      |> should
+      |> be_equal(Ok(CopyStatementRefused(0)))
+      |> or_fail_with(
+        "Expected that the client answers CopyInResponse with CopyFail and Sync",
       )
-      |> or_fail_with("Expected CopyNotSupported with the error")
     }),
-    it("reads a COPY TO STDOUT to its end and refuses it", fn() {
-      // Arrange
-      let start = start_prepare_and_run("COPY t TO STDOUT", [], [], [])
-      let messages = [
-        Reply(ParseComplete),
-        Reply(BindComplete),
-        Reply(NoData),
-        Reply(CopyOutResponse(TextFormat, [TextFormat])),
-        Reply(CopyDataFromServer(<<"1\n">>)),
-        NoticeResponse(notice()),
-        Reply(CopyDataFromServer(<<"2\n">>)),
-        Reply(CopyDoneFromServer),
-        Reply(CommandComplete("COPY 2")),
-        Reply(ReadyForQuery(Idle)),
-      ]
-
+    it("refuses COPY FROM STDIN and drains the server error", fn() {
       // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_prepare_and_run)
-
+      let actual = read_rejection(False, False, True)
       // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(
-            result: Error(CopyNotSupported(None)),
-            status: Idle,
-            asynchronous_messages: [Notice(notice())],
-          ),
-        ),
+      actual
+      |> should
+      |> be_equal(Ok(CopyStatementRefused(0)))
+      |> or_fail_with(
+        "Expected that the client refuses COPY FROM STDIN and drains the server error",
       )
-      |> or_fail_with("Expected CopyNotSupported with no error")
     }),
-    it("keeps an error during a COPY TO STDOUT", fn() {
-      // Arrange
-      let start = start_run("s1", [], [])
-      let messages = [
-        Reply(BindComplete),
-        Reply(CopyOutResponse(TextFormat, [])),
-        Reply(ErrorResponse(unique_violation())),
-        Reply(ReadyForQuery(Idle)),
-      ]
-
+    it("reads COPY TO STDOUT to its end and refuses it", fn() {
       // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_run)
-
+      let actual = read_output(False)
       // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(
-            result: Error(CopyNotSupported(Some(unique_violation()))),
-            status: Idle,
-            asynchronous_messages: [],
-          ),
-        ),
+      actual
+      |> should
+      |> be_equal(Ok(CopyStatementRefused(0)))
+      |> or_fail_with(
+        "Expected that the client reads COPY TO STDOUT to its end and refuses it",
       )
-      |> or_fail_with("Expected CopyNotSupported with the error")
     }),
-    it("answers CopyBothResponse with CopyDone and Sync in a run", fn() {
-      // Arrange
-      let start = start_run("s1", [], [])
-      let messages = [
-        Reply(BindComplete),
-        Reply(CopyBothResponse(BinaryFormat, [])),
-      ]
-
+    it("handles an error while refusing COPY TO STDOUT", fn() {
       // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_run)
-
+      let actual = read_output(True)
       // Assert
-      actual_value
-      |> extract_sent_messages
-      |> be_equal(<<"c", 4:32, "S", 4:32>>)
-      |> or_fail_with("Expected CopyDone and Sync")
-    }),
-    it("answers CopyInResponse with CopyFail only in a simple query", fn() {
-      // Arrange
-      let start = start_simple_query("COPY t FROM STDIN")
-      let messages = [
-        Reply(CopyInResponse(TextFormat, [TextFormat])),
-        Reply(ErrorResponse(copy_failed())),
-        Reply(ReadyForQuery(Idle)),
-      ]
-
-      // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_simple_query)
-
-      // Assert
-      actual_value
-      |> extract_sent_messages
-      |> be_equal(<<"f", 39:32, "COPY is not supported by this step":utf8, 0>>)
-      |> or_fail_with("Expected CopyFail only")
-    }),
-    it("answers CopyBothResponse with CopyDone only in a simple query", fn() {
-      // Arrange
-      let start = start_simple_query("START_REPLICATION 0/0")
-      let messages = [Reply(CopyBothResponse(BinaryFormat, []))]
-
-      // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_simple_query)
-
-      // Assert
-      actual_value
-      |> extract_sent_messages
-      |> be_equal(<<"c", 4:32>>)
-      |> or_fail_with("Expected CopyDone only")
-    }),
-    it("goes on with the simple query after a COPY TO STDOUT", fn() {
-      // Arrange
-      let start = start_simple_query("COPY t TO STDOUT; SELECT 1")
-      let messages = [
-        Reply(CopyOutResponse(TextFormat, [TextFormat])),
-        Reply(CopyDataFromServer(<<"1\n">>)),
-        Reply(CopyDoneFromServer),
-        Reply(CommandComplete("COPY 1")),
-        Reply(RowDescription([result_column("?column?", 23, 0, TextFormat)])),
-        Reply(DataRow([Some(<<"1">>)])),
-        Reply(CommandComplete("SELECT 1")),
-        Reply(ReadyForQuery(Idle)),
-      ]
-
-      // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_simple_query)
-
-      // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(
-            result: Error(SimpleQueryFailure(
-              completed: [
-                StatementResult(
-                  columns: [column("?column?", 23, 0)],
-                  result: CommandResult(
-                    rows: [[Text(<<"1">>)]],
-                    tag: "SELECT 1",
-                    count: 1,
-                  ),
-                ),
-              ],
-              failure: CopyNotSupported(None),
-            )),
-            status: Idle,
-            asynchronous_messages: [],
-          ),
-        ),
+      actual
+      |> should
+      |> be_equal(Ok(CopyStatementRefused(0)))
+      |> or_fail_with(
+        "Expected that the client handles an error while refusing COPY TO STDOUT",
       )
-      |> or_fail_with("Expected the later result and CopyNotSupported")
+    }),
+    it("answers CopyBothResponse with CopyDone and Sync", fn() {
+      // Act
+      let actual = read_rejection(False, True, False)
+      // Assert
+      actual
+      |> should
+      |> be_equal(Ok(CopyStatementRefused(0)))
+      |> or_fail_with(
+        "Expected that the client answers CopyBothResponse with CopyDone and Sync",
+      )
+    }),
+    it("answers CopyInResponse with CopyFail alone for simple SQL", fn() {
+      // Act
+      let actual = read_rejection(True, False, True)
+      // Assert
+      actual
+      |> should
+      |> be_equal(Ok(CopyStatementRefused(0)))
+      |> or_fail_with(
+        "Expected that the client answers CopyInResponse with CopyFail alone for simple SQL",
+      )
+    }),
+    it("answers CopyBothResponse with CopyDone alone for simple SQL", fn() {
+      // Act
+      let actual = read_rejection(True, True, False)
+      // Assert
+      actual
+      |> should
+      |> be_equal(Ok(CopyStatementRefused(0)))
+      |> or_fail_with(
+        "Expected that the client answers CopyBothResponse with CopyDone alone for simple SQL",
+      )
+    }),
+    it("continues the simple query after a COPY TO STDOUT", fn() {
+      // Act
+      let actual = read_after_output()
+      // Assert
+      actual
+      |> should
+      |> be_equal(Ok(CopyStatementRefused(1)))
+      |> or_fail_with(
+        "Expected that the client continues the simple query after a COPY TO STDOUT",
+      )
     }),
   ]
 }
 
-// Asynchronous messages -----------------------------------------------------
-
 fn asynchronous_tests() {
   [
-    it("gives back each asynchronous message in order", fn() {
-      // Arrange
-      let start = start_prepare("s1", "SELECT 1", [])
-      let messages = [
-        Reply(ParameterStatus("TimeZone", "UTC")),
-        Reply(ParseComplete),
-        NoticeResponse(notice()),
-        Reply(ParameterDescriptions([])),
-        Reply(NotificationResponse(42, "jobs", "start")),
-        Reply(NoData),
-        Reply(ParameterStatus("is_superuser", "off")),
-        Reply(ReadyForQuery(Idle)),
-      ]
-
-      // Act
-      let actual_value =
-        messages
+    it(
+      "delivers a notice among parameter changes and notification messages",
+      fn() {
+        // Act
+        let actual = read_messages(False)
+        // Assert
+        actual
         |> should
-        |> extract_query_feed(start.state, handle_prepare_step)
-
-      // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(
-            result: Ok(StatementDescription(parameters: [], columns: [])),
-            status: Idle,
-            asynchronous_messages: [
-              ParameterChanged("TimeZone", "UTC"),
-              Notice(notice()),
-              Notification(42, "jobs", "start"),
-              ParameterChanged("is_superuser", "off"),
-            ],
-          ),
-        ),
-      )
-      |> or_fail_with("Expected the four asynchronous messages in order")
-    }),
-    it("gives back an asynchronous message after an error", fn() {
-      // Arrange
-      let start = start_run("s1", [], [])
-      let messages = [
-        Reply(ErrorResponse(unique_violation())),
-        Reply(ParameterStatus("TimeZone", "UTC")),
-        Reply(ReadyForQuery(Idle)),
-      ]
-
+        |> be_equal(Ok(#(notice, Ok(1))))
+        |> or_fail_with(
+          "Expected that the client delivers a notice among parameter changes and notification messages",
+        )
+      },
+    ),
+    it("handles changes and notices after a server error", fn() {
       // Act
-      let actual_value =
-        messages
-        |> should
-        |> extract_query_feed(start.state, handle_run)
-
+      let actual = read_messages(True)
       // Assert
-      actual_value
-      |> extract_last_step
-      |> be_ok
-      |> be_equal(
-        Finished(
-          Outcome(
-            result: Error(ServerError(unique_violation())),
-            status: Idle,
-            asynchronous_messages: [ParameterChanged("TimeZone", "UTC")],
-          ),
-        ),
+      actual
+      |> should
+      |> be_equal(Ok(#(notice, Error(Server(unique_violation())))))
+      |> or_fail_with(
+        "Expected that the client handles changes and notices after a server error",
       )
-      |> or_fail_with("Expected the ParameterStatus with the error")
     }),
   ]
 }
@@ -1339,288 +745,175 @@ fn count_cases() -> List(CountCase) {
 
 fn count_test(test_case: CountCase) {
   it("gives " <> test_case.tag <> " the count of its tag", fn() {
-    // Arrange
-    let start = start_run("s1", [], [])
-    let messages = [
-      Reply(BindComplete),
-      Reply(CommandComplete(test_case.tag)),
-      Reply(ReadyForQuery(Idle)),
-    ]
-
     // Act
-    let actual_value =
-      messages
-      |> should
-      |> extract_query_feed(start.state, handle_run)
-
+    let actual = read_tag(test_case.tag)
     // Assert
-    actual_value
-    |> extract_last_step
-    |> be_ok
+    actual
+    |> should
     |> be_equal(
-      Finished(
-        Outcome(
-          result: Ok(CommandResult(
-            rows: [],
-            tag: test_case.tag,
-            count: test_case.count,
-          )),
-          status: Idle,
-          asynchronous_messages: [],
-        ),
-      ),
+      Ok(#(CommandResult([], test_case.tag, test_case.count), test_case.count)),
     )
-    |> or_fail_with("Expected the count of " <> test_case.tag)
-  })
-}
-
-// Unexpected messages -------------------------------------------------------
-
-fn prepare_unexpected_test(
-  name: String,
-  messages: List(BackendEvent(String)),
-  error: UnexpectedMessage(String),
-) {
-  it(name, fn() {
-    // Arrange
-    let start = start_prepare("s1", "SELECT 1", [])
-
-    // Act
-    let actual_value =
-      messages
-      |> should
-      |> extract_query_feed(start.state, handle_prepare_step)
-
-    // Assert
-    actual_value
-    |> extract_last_step
-    |> be_error
-    |> be_equal(error)
-    |> or_fail_with("Expected the UnexpectedMessage of " <> name)
-  })
-}
-
-fn run_unexpected_test(
-  name: String,
-  result_formats: List(Format),
-  messages: List(BackendEvent(String)),
-  error: UnexpectedMessage(String),
-) {
-  it(name, fn() {
-    // Arrange
-    let start = start_run("s1", [], result_formats)
-
-    // Act
-    let actual_value =
-      messages
-      |> should
-      |> extract_query_feed(start.state, handle_run)
-
-    // Assert
-    actual_value
-    |> extract_last_step
-    |> be_error
-    |> be_equal(error)
-    |> or_fail_with("Expected the UnexpectedMessage of " <> name)
-  })
-}
-
-fn prepare_and_run_unexpected_test(
-  name: String,
-  messages: List(BackendEvent(String)),
-  error: UnexpectedMessage(String),
-) {
-  it(name, fn() {
-    // Arrange
-    let start = start_prepare_and_run("SELECT 1", [], [], [])
-
-    // Act
-    let actual_value =
-      messages
-      |> should
-      |> extract_query_feed(start.state, handle_prepare_and_run)
-
-    // Assert
-    actual_value
-    |> extract_last_step
-    |> be_error
-    |> be_equal(error)
-    |> or_fail_with("Expected the UnexpectedMessage of " <> name)
-  })
-}
-
-fn simple_query_unexpected_test(
-  name: String,
-  messages: List(BackendEvent(String)),
-  error: UnexpectedMessage(String),
-) {
-  it(name, fn() {
-    // Arrange
-    let start = start_simple_query("SELECT 1")
-
-    // Act
-    let actual_value =
-      messages
-      |> should
-      |> extract_query_feed(start.state, handle_simple_query)
-
-    // Assert
-    actual_value
-    |> extract_last_step
-    |> be_error
-    |> be_equal(error)
-    |> or_fail_with("Expected the UnexpectedMessage of " <> name)
+    |> or_fail_with("Expected the row count for " <> test_case.tag)
   })
 }
 
 fn unexpected_tests() {
   [
-    prepare_unexpected_test(
+    unexpected_test(
       "BindComplete before ParseComplete",
-      [Reply(BindComplete)],
-      UnexpectedMessage(BindComplete, AwaitingParseComplete, []),
+      prepare_failure,
+      <<"2", 4:32>>,
+      BindComplete,
+      AwaitingParseComplete,
     ),
-    prepare_unexpected_test(
+    unexpected_test(
       "RowDescription before ParameterDescription",
-      [Reply(ParseComplete), Reply(RowDescription([]))],
-      UnexpectedMessage(RowDescription([]), AwaitingParameterDescription, []),
+      prepare_failure,
+      <<"1", 4:32, "T", 6:32, 0:16>>,
+      RowDescription,
+      AwaitingParameterDescription,
     ),
-    prepare_unexpected_test(
+    unexpected_test(
       "DataRow in the description of a statement",
-      [
-        Reply(ParseComplete),
-        Reply(ParameterDescriptions([])),
-        Reply(DataRow([])),
-      ],
-      UnexpectedMessage(DataRow([]), AwaitingStatementColumns, []),
+      prepare_failure,
+      <<"1", 4:32, "t", 6:32, 0:16, "D", 6:32, 0:16>>,
+      DataRow,
+      AwaitingStatementColumns,
     ),
-    prepare_unexpected_test(
+    unexpected_test(
       "ParseComplete after the last answer, with the asynchronous messages",
-      [
-        Reply(ParseComplete),
-        Reply(ParameterDescriptions([])),
-        Reply(NoData),
-        Reply(ParameterStatus("TimeZone", "UTC")),
-        Reply(ParseComplete),
-      ],
-      UnexpectedMessage(ParseComplete, AwaitingReadyForQuery, [
-        ParameterChanged("TimeZone", "UTC"),
-      ]),
+      prepare_failure,
+      <<
+        "1",
+        4:32,
+        "t",
+        6:32,
+        0:16,
+        "n",
+        4:32,
+        { frame(83, <<"TimeZone", 0, "UTC", 0>>) }:bits,
+        "1",
+        4:32,
+      >>,
+      ParseComplete,
+      AwaitingReadyForQuery,
     ),
-    run_unexpected_test(
+    unexpected_test(
       "ParseComplete before BindComplete",
-      [],
-      [Reply(ParseComplete)],
-      UnexpectedMessage(ParseComplete, AwaitingBindComplete, []),
+      execute_failure,
+      <<"1", 4:32>>,
+      ParseComplete,
+      AwaitingBindComplete,
     ),
-    run_unexpected_test(
+    unexpected_test(
       "PortalSuspended with no row limit",
-      [],
-      [Reply(BindComplete), Reply(PortalSuspended)],
-      UnexpectedMessage(PortalSuspended, ReadingExecuteRows, []),
+      execute_failure,
+      <<"2", 4:32, "s", 4:32>>,
+      PortalSuspended,
+      ReadingExecuteRows,
     ),
-    run_unexpected_test(
+    unexpected_test(
       "a DataRow with more values than the formats of Bind",
-      [BinaryFormat, TextFormat],
-      [
-        Reply(BindComplete),
-        Reply(DataRow([None, None, None])),
-      ],
-      UnexpectedMessage(DataRow([None, None, None]), ReadingExecuteRows, []),
+      read_excess_cells,
+      <<"2", 4:32, "D", 18:32, 3:16, -1:32, -1:32, -1:32>>,
+      DataRow,
+      ReadingExecuteRows,
     ),
-    run_unexpected_test(
+    unexpected_test(
       "a tag whose count is not a number",
-      [],
-      [Reply(BindComplete), Reply(CommandComplete("SELECT x"))],
-      UnexpectedMessage(CommandComplete("SELECT x"), ReadingExecuteRows, []),
+      execute_failure,
+      <<"2", 4:32, "C", 13:32, "SELECT x", 0>>,
+      CommandComplete,
+      ReadingExecuteRows,
     ),
-    run_unexpected_test(
+    unexpected_test(
       "a counted tag with no count",
-      [],
-      [Reply(BindComplete), Reply(CommandComplete("SELECT"))],
-      UnexpectedMessage(CommandComplete("SELECT"), ReadingExecuteRows, []),
+      execute_failure,
+      <<"2", 4:32, "C", 11:32, "SELECT", 0>>,
+      CommandComplete,
+      ReadingExecuteRows,
     ),
-    run_unexpected_test(
+    unexpected_test(
       "CloseComplete after an error",
-      [],
-      [Reply(ErrorResponse(unique_violation())), Reply(CloseComplete)],
-      UnexpectedMessage(CloseComplete, AwaitingReadyForQueryAfterError, []),
+      execute_failure,
+      <<{ unique_failure() }:bits, "3", 4:32>>,
+      CloseComplete,
+      AwaitingReadyForQueryAfterError,
     ),
-    run_unexpected_test(
+    unexpected_test(
       "a second ErrorResponse",
-      [],
-      [
-        Reply(ErrorResponse(unique_violation())),
-        Reply(ErrorResponse(unique_violation())),
-      ],
-      UnexpectedMessage(
-        ErrorResponse(unique_violation()),
-        AwaitingReadyForQueryAfterError,
-        [],
-      ),
+      execute_failure,
+      <<{ unique_failure() }:bits, { unique_failure() }:bits>>,
+      ErrorResponse,
+      AwaitingReadyForQueryAfterError,
     ),
-    run_unexpected_test(
+    unexpected_test(
       "DataRow in a COPY TO STDOUT",
-      [],
-      [
-        Reply(BindComplete),
-        Reply(CopyOutResponse(TextFormat, [])),
-        Reply(DataRow([])),
-      ],
-      UnexpectedMessage(DataRow([]), ReadingCopyOut, []),
+      execute_failure,
+      <<"2", 4:32, "H", 7:32, 0, 0:16, "D", 6:32, 0:16>>,
+      DataRow,
+      ReadingCopyOut,
     ),
-    run_unexpected_test(
+    unexpected_test(
       "DataRow at the end of a COPY",
-      [],
-      [
-        Reply(BindComplete),
-        Reply(CopyOutResponse(TextFormat, [])),
-        Reply(CopyDoneFromServer),
-        Reply(DataRow([])),
-      ],
-      UnexpectedMessage(DataRow([]), AwaitingCopyComplete, []),
+      execute_failure,
+      <<"2", 4:32, "H", 7:32, 0, 0:16, "c", 4:32, "D", 6:32, 0:16>>,
+      DataRow,
+      AwaitingCopyComplete,
     ),
-    prepare_and_run_unexpected_test(
+    unexpected_test(
       "BindComplete in the description of a portal",
-      [Reply(ParseComplete), Reply(BindComplete), Reply(BindComplete)],
-      UnexpectedMessage(BindComplete, AwaitingPortalColumns, []),
+      portal_failure,
+      <<"1", 4:32, "2", 4:32, "2", 4:32>>,
+      BindComplete,
+      AwaitingPortalColumns,
     ),
-    prepare_and_run_unexpected_test(
+    unexpected_test(
       "a DataRow with other values than the columns of the portal",
-      [
-        Reply(ParseComplete),
-        Reply(BindComplete),
-        Reply(NoData),
-        Reply(DataRow([Some(<<"1">>)])),
-      ],
-      UnexpectedMessage(DataRow([Some(<<"1">>)]), ReadingExecuteRows, []),
+      portal_failure,
+      <<"1", 4:32, "2", 4:32, "n", 4:32, "D", 11:32, 1:16, 1:32, "1">>,
+      DataRow,
+      ReadingExecuteRows,
     ),
-    simple_query_unexpected_test(
+    unexpected_test(
       "DataRow before RowDescription in a simple query",
-      [Reply(DataRow([]))],
-      UnexpectedMessage(DataRow([]), AwaitingStatementResult, []),
+      sql_failure,
+      <<"D", 6:32, 0:16>>,
+      DataRow,
+      AwaitingStatementResult,
     ),
-    simple_query_unexpected_test(
+    unexpected_test(
       "ReadyForQuery inside the rows of a simple query",
-      [Reply(RowDescription([])), Reply(ReadyForQuery(Idle))],
-      UnexpectedMessage(ReadyForQuery(Idle), ReadingSimpleQueryRows, []),
+      sql_failure,
+      <<"T", 6:32, 0:16, "Z", 5:32, "I">>,
+      ReadyForQuery,
+      ReadingSqlRows,
     ),
-    simple_query_unexpected_test(
+    unexpected_test(
       "a DataRow with more values than the columns of a simple query",
-      [
-        Reply(RowDescription([result_column("n", 23, 1, TextFormat)])),
-        Reply(DataRow([None, None])),
-      ],
-      UnexpectedMessage(DataRow([None, None]), ReadingSimpleQueryRows, []),
+      sql_failure,
+      <<{ column_header("n", 0) }:bits, "D", 14:32, 2:16, -1:32, -1:32>>,
+      DataRow,
+      ReadingSqlRows,
     ),
-    simple_query_unexpected_test(
+    unexpected_test(
       "a tag whose count is not a number in a simple query",
-      [Reply(CommandComplete("INSERT 0 many"))],
-      UnexpectedMessage(
-        CommandComplete("INSERT 0 many"),
-        AwaitingStatementResult,
-        [],
-      ),
+      sql_failure,
+      <<"C", 18:32, "INSERT 0 many", 0>>,
+      CommandComplete,
+      AwaitingStatementResult,
     ),
   ]
+}
+
+fn unexpected_test(name, read, response, message, phase) {
+  it(name, fn() {
+    // Act
+    let actual = read(response)
+    // Assert
+    actual
+    |> should
+    |> be_equal(Ok(UnexpectedServerMessage(message, phase)))
+    |> or_fail_with("Expected the exact protocol phase for " <> name)
+  })
 }

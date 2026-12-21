@@ -19,6 +19,10 @@ pub type Exchange {
   Simple(BitArray)
   /// Send an error while a COPY is still in progress.
   CopyReply(BitArray)
+  /// Check one message with no following Sync in the simple protocol.
+  CheckSingle(BitArray, BitArray)
+  /// Send ParseComplete and defer the rest of the response.
+  SplitPrepare(BitArray, BitArray)
   /// Reject bytes sent before the peer authorizes the next stage.
   QuietCopy(BitArray)
   /// Receive the CancelRequest separately before the next COPY reply.
