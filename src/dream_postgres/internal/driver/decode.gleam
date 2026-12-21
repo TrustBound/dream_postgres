@@ -46,7 +46,7 @@ import dream_postgres/internal/driver/session_text.{
 }
 import dream_postgres/raw.{type ParameterDescription, ColumnDescription}
 import gleam/bit_array.{byte_size, from_string, to_string}
-import gleam/bool.{guard}
+import gleam/bool.{guard, lazy_guard}
 import gleam/int.{parse}
 import gleam/list.{contains, fold, key_find, reverse, try_map}
 import gleam/option.{type Option, None, Some, from_result}
@@ -345,7 +345,7 @@ fn parse_parameter_types(
   count: Int,
   collected: List(ParameterDescription),
 ) -> Result(#(List(ParameterDescription), BitArray), ProtocolError) {
-  use <- guard(count == 0, Ok(#(reverse(collected), bytes)))
+  use <- lazy_guard(count == 0, fn() { Ok(#(reverse(collected), bytes)) })
   case bytes {
     <<type_id:32, rest:bytes>> ->
       parse_parameter_types(rest, count - 1, [
@@ -377,7 +377,7 @@ fn parse_result_columns(
   session_text: SessionText(text),
   collected: List(ResultColumn(text)),
 ) -> Result(#(List(ResultColumn(text)), BitArray), ProtocolError) {
-  use <- guard(count == 0, Ok(#(reverse(collected), bytes)))
+  use <- lazy_guard(count == 0, fn() { Ok(#(reverse(collected), bytes)) })
   use #(name, after_name) <- try(parse_text(
     bytes,
     row_description_byte,
@@ -447,7 +447,7 @@ fn values(
   type_byte: Int,
   collected: List(Option(BitArray)),
 ) -> Result(#(List(Option(BitArray)), BitArray), ProtocolError) {
-  use <- guard(count == 0, Ok(#(reverse(collected), bytes)))
+  use <- lazy_guard(count == 0, fn() { Ok(#(reverse(collected), bytes)) })
   use #(value, rest) <- try(parse_one_value(bytes, type_byte))
   values(rest, count - 1, type_byte, [value, ..collected])
 }
@@ -488,7 +488,7 @@ fn parse_int16_list(
   type_byte: Int,
   collected: List(Int),
 ) -> Result(#(List(Int), BitArray), ProtocolError) {
-  use <- guard(count == 0, Ok(#(reverse(collected), bytes)))
+  use <- lazy_guard(count == 0, fn() { Ok(#(reverse(collected), bytes)) })
   case bytes {
     <<code:16, rest:bytes>> ->
       parse_int16_list(rest, count - 1, type_byte, [code, ..collected])
@@ -729,7 +729,7 @@ fn strings(
   type_byte: Int,
   collected: List(String),
 ) -> Result(#(List(String), BitArray), ProtocolError) {
-  use <- guard(count == 0, Ok(#(reverse(collected), bytes)))
+  use <- lazy_guard(count == 0, fn() { Ok(#(reverse(collected), bytes)) })
   use #(text, rest) <- try(parse_string(bytes, type_byte))
   strings(rest, count - 1, type_byte, [text, ..collected])
 }
