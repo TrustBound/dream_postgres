@@ -19,7 +19,7 @@ import driver/proxy.{type Exchange, CancelKey, Prepare, Simple}
 import driver/test_files.{read_recording}
 import fixtures/protocol_peer.{observe_connection}
 import fixtures/server_pools.{config}
-import gleam/bit_array.{byte_size}
+import gleam/bit_array.{byte_size, slice}
 import gleam/erlang/process.{new_subject, receive, send}
 import gleam/int.{to_string}
 import gleam/result.{map_error, replace_error, try}
@@ -226,8 +226,7 @@ fn check_fields(bytes) {
       _:32,
       0:16,
       _:bytes,
-    >> ->
-      bit_array.slice(bytes, 0, 102) |> replace_error("Truncated description")
+    >> -> slice(bytes, 0, 102) |> replace_error("Truncated description")
     _ -> Error("Wrong type size or column format")
   }
 }
