@@ -27,7 +27,7 @@ import gleam/otp/supervision.{type ChildSpecification, map_data}
 import gleam/result.{map, map_error, try}
 
 /// A connection to PostgreSQL: a pool, or the one connection that a
-/// transaction or `with_connection` holds. Every query function takes it.
+/// transaction or `run_with_connection` holds. Every query function takes it.
 pub opaque type Connection {
   Connection(hidden: connection_state.Connection)
 }
@@ -57,7 +57,7 @@ pub fn hidden_to_connection(hidden: connection_state.Connection) -> Connection {
 /// Checks the config and starts the pool, linked to the calling process.
 /// The connections connect in the background: a server that does not
 /// answer shows as an error of the first query. For a pool under a
-/// supervisor, use `supervised_pool`.
+/// supervisor, use `create_pool_child`.
 ///
 /// ### Start a pool <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/connect.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
@@ -125,7 +125,7 @@ pub fn pool_name_to_hidden(name: PoolName) -> Name(PoolMessage(Settings)) {
 
 /// The child specification of a pool under the app's supervisor, under
 /// the name. After a restart the new pool takes the same name, so a
-/// `named_connection` of it keeps working. The config is checked here,
+/// `create_named_connection` of it keeps working. The config is checked here,
 /// so a wrong config is an error before the supervisor starts.
 ///
 /// ### Start a pool under a supervisor <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/supervised_pool.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>

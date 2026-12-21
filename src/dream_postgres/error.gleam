@@ -126,15 +126,15 @@ pub type Reason {
     database_type: String,
     codec: String,
   )
-  /// `column_at` asked for a position that the result does not have.
+  /// `get_column_at` asked for a position that the result does not have.
   NoColumnAtPosition(position: Int, columns: Int)
-  /// `column_named` asked for a name that the result does not have.
+  /// `get_column_named` asked for a name that the result does not have.
   NoColumnNamed(name: String)
-  /// `column_named` asked for a name that more than one column has.
+  /// `get_column_named` asked for a name that more than one column has.
   AmbiguousColumnName(name: String, count: Int)
   /// The row reader reads the same column more than one time.
   ColumnReadTwice(position: Int, name: String)
-  /// The row reader mixes `column` with `column_at` or `column_named`.
+  /// The row reader mixes `column` with `get_column_at` or `get_column_named`.
   MixedColumnReaders
   /// The row reader read other columns, or used other codecs, for a row
   /// than the check before the run found. A reader must not choose its
@@ -157,7 +157,7 @@ pub type Reason {
   DecodeFailed(position: Int, name: String, reason: String)
   /// `one` got no row.
   NoRows
-  /// `one` or `maybe_one` got more than one row.
+  /// `one` or `load_optional_row` got more than one row.
   TooManyRows(count: Int)
   /// The server answered the commit with a rollback, because an earlier
   /// statement of the transaction failed.
@@ -193,19 +193,19 @@ pub type Reason {
   /// recording in place of a connection.
   PoolHasNoDatabase
   /// A recorder could not write the replacement value of a secret column
-  /// of `config.secret_column`, so the answer is not saved.
+  /// of `config.add_secret_column`, so the answer is not saved.
   SecretColumnNotReplaced(column: String, reason: String)
   /// A COPY statement went to a query runner or a `run_sql` call. A query runner
   /// and a `run_sql` call do not run COPY. `statements_run` is the number of
   /// statements of the `run_sql` call that ran before it. Outside a transaction,
   /// they are committed.
   CopyStatementRefused(statements_run: Int)
-  /// The SQL of `copy_from` or `copy_to` did not start a COPY of that
+  /// The SQL of `run_copy_from` or `run_copy_to` did not start a COPY of that
   /// direction. `statement_ran` is `True` when the statement ran to its
   /// end: a statement that is not a COPY, or a COPY to the client given to
-  /// `copy_from`, whose rows were dropped. Outside a transaction, its
+  /// `run_copy_from`, whose rows were dropped. Outside a transaction, its
   /// changes are committed. It is `False` for a COPY from the client given
-  /// to `copy_to`, which stored no row.
+  /// to `run_copy_to`, which stored no row.
   CopyNotStarted(statement_ran: Bool)
   /// PostgreSQL refused a later statement of a `run_sql` call, after
   /// `statements_run` statements of it ran. Outside a transaction, the
@@ -240,10 +240,10 @@ pub type Reason {
   PoolStartFailed(failure: PoolStartFailure)
   /// The pool is stopped, or it is gone.
   PoolStopped
-  /// `verify_queries` was given a connection with no database, such as the
+  /// `validate_queries` was given a connection with no database, such as the
   /// connection of a recorder in playback mode, so no query was checked.
   NoDatabaseToVerify
-  /// `boot_check.check_schema` found that the tables or the types of the
+  /// `boot_check.validate_schema` found that the tables or the types of the
   /// generated `module` changed after it was generated. Generate the module
   /// again.
   SchemaChanged(module: String, tables: List(String), types: List(String))
@@ -261,12 +261,12 @@ pub type Reason {
     step_error: Error(PostgresError),
     rollback_error: PostgresError,
   )
-  /// A field of `copy_from`, or a column that the row reader of `copy_to`
+  /// A field of `run_copy_from`, or a column that the row reader of `run_copy_to`
   /// reads, has a codec in the text format. A binary COPY needs a codec in
   /// the binary format, as every codec of `dream_postgres/codec` is except
   /// `custom`. `position` counts from 1.
   CopyNeedsBinaryCodec(position: Int, name: String, codec: String)
-  /// The query of `copy_to` has `count` parameters. PostgreSQL takes no
+  /// The query of `run_copy_to` has `count` parameters. PostgreSQL takes no
   /// parameters in a COPY statement, so nothing was sent.
   CopyQueryHasParameters(count: Int)
   /// The binary COPY data that the server sent is not valid.
@@ -391,7 +391,7 @@ pub type UrlFault {
   /// A query parameter has no `=`.
   ParameterWithoutValue(name: String)
   /// A query parameter that the client does not take, such as
-  /// `connect_timeout` or `application_name`.
+  /// `set_connect_timeout` or `application_name`.
   UnsupportedParameter(name: String)
   /// A query parameter is given more than one time.
   ParameterGivenTwice(name: String)

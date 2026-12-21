@@ -2,7 +2,7 @@
 //// pool, TLS, the statement cache, the interceptors, the secrets, a
 //// recorder, and the subjects for notices and pool events. Build one with
 //// `default_config` and the functions that set one field each, then give it
-//// to `pool.start_pool` or `pool.supervised_pool`.
+//// to `pool.start_pool` or `pool.create_pool_child`.
 
 import dream_errors.{type Error}
 import dream_postgres/codec.{type Codec}
@@ -167,7 +167,7 @@ pub type StatementCache {
   /// Each statement is prepared one time under a name, and runs again by
   /// that name. Each connection keeps at most `limit` statements, and
   /// closes the one used least recently to make space. A limit below 1 is
-  /// `InvalidConfig` at `start_pool` and at `supervised_pool`, with the
+  /// `InvalidConfig` at `start_pool` and at `create_pool_child`, with the
   /// fault `InvalidStatementCacheLimit`. Use `NoStatementCache` to turn
   /// the cache off.
   CacheStatements(limit: Int)
@@ -527,7 +527,7 @@ pub fn set_pool_size(config: Config, pool_size: Int) -> Config {
 /// for a query that may run until the server answers, such as a
 /// migration that builds an index. The default is
 /// `TimeoutAfter(milliseconds: 5000)`. A `TimeoutAfter` below 1 is
-/// `InvalidConfig` at `start_pool` and at `supervised_pool`.
+/// `InvalidConfig` at `start_pool` and at `create_pool_child`.
 ///
 /// ### Let migrations run with no query timeout <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/migration_config.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
@@ -548,7 +548,7 @@ pub fn set_query_timeout(config: Config, timeout: QueryTimeout) -> Config {
 
 /// Sets the longest time in milliseconds that a call waits for a free
 /// connection. The default is 5000. A value below 1 is `InvalidConfig` at
-/// `start_pool` and at `supervised_pool`.
+/// `start_pool` and at `create_pool_child`.
 ///
 /// ### A pool for many short queries <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/busy_service.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
@@ -574,7 +574,7 @@ pub fn set_checkout_timeout(config: Config, milliseconds: Int) -> Config {
 
 /// Sets the longest time in milliseconds of each TCP connect, TLS answer
 /// and TLS handshake of a new connection. The default is 5000. A value
-/// below 1 is `InvalidConfig` at `start_pool` and at `supervised_pool`.
+/// below 1 is `InvalidConfig` at `start_pool` and at `create_pool_child`.
 ///
 /// ### A pool on a distant server <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/distant_server.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
@@ -604,7 +604,7 @@ pub fn set_connect_timeout(config: Config, milliseconds: Int) -> Config {
 /// Sets the longest time in milliseconds of one setup of a new
 /// connection: the TCP connect, TLS and the login together. The default
 /// is 10_000. A value below 1 is `InvalidConfig` at `start_pool` and at
-/// `supervised_pool`.
+/// `create_pool_child`.
 ///
 /// ### A pool on a distant server <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/distant_server.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
@@ -634,7 +634,7 @@ pub fn set_setup_timeout(config: Config, milliseconds: Int) -> Config {
 /// Sets the longest time in milliseconds of the cancel after a query
 /// timeout. When the cancel takes longer, the pool closes and replaces
 /// the connection. The default is 2000. A value below 1 is
-/// `InvalidConfig` at `start_pool` and at `supervised_pool`.
+/// `InvalidConfig` at `start_pool` and at `create_pool_child`.
 ///
 /// ### A pool on a distant server <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/distant_server.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
@@ -664,7 +664,7 @@ pub fn set_cancel_timeout(config: Config, milliseconds: Int) -> Config {
 /// Sets the time in milliseconds between two health checks of a
 /// connection that was free and unused for the whole interval. The
 /// default is 30_000. A value below 1 is `InvalidConfig` at `start_pool` and
-/// at `supervised_pool`.
+/// at `create_pool_child`.
 ///
 /// ### A pool on a distant server <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/distant_server.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
@@ -695,7 +695,7 @@ pub fn set_health_check_interval(config: Config, milliseconds: Int) -> Config {
 /// sends when a call gives back a connection with a transaction open.
 /// When the rollback takes longer, the pool replaces the connection. The
 /// default is 5000. A value below 1 is `InvalidConfig` at `start_pool` and at
-/// `supervised_pool`.
+/// `create_pool_child`.
 ///
 /// ### A pool on a distant server <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/distant_server.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
@@ -729,7 +729,7 @@ pub fn set_return_rollback_timeout(
 /// attempt, doubled for each attempt after it up to the longest delay.
 /// The default is 100 and 10_000. A first delay below 1, or a longest delay
 /// below the first, is `InvalidConfig` at `start_pool` and at
-/// `supervised_pool`, with the fault `InvalidReconnectDelays`.
+/// `create_pool_child`, with the fault `InvalidReconnectDelays`.
 ///
 /// ### Slower reconnects with no jitter <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/reconnect_settings.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
@@ -770,7 +770,7 @@ pub fn set_reconnect_delays(
 /// Sets how long a connection waits before each attempt to connect again.
 /// The function gets the step and gives the wait in milliseconds; the
 /// wait is kept between 0 and the longest delay. The default is
-/// `full_jitter`.
+/// `get_jitter_delay`.
 ///
 /// ### Slower reconnects with no jitter <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/reconnect_settings.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
@@ -898,11 +898,11 @@ pub fn add_secret_column(
   )
 }
 
-/// Attaches a started recorder: `start_pool` and `supervised_pool` then make the
+/// Attaches a started recorder: `start_pool` and `create_pool_child` then make the
 /// connection of the recorder's mode. In `Record` mode it is a pool with
 /// the recorder after all other interceptors. In `Playback` mode it has no
 /// database: `start_pool` gives a connection that the recording answers, and
-/// `supervised_pool` gives a pool under the name that starts no connection and
+/// `create_pool_child` gives a pool under the name that starts no connection and
 /// answers from the recording. In `Passthrough` mode it is a pool, and
 /// nothing is saved. `stop_pool` of the connection stops the recorder.
 ///
@@ -974,7 +974,7 @@ pub fn tls(config: Config, tls: Tls) -> Config {
 
 /// Sets how each connection keeps its prepared statements. The default is
 /// `CacheStatements(512)`. A `CacheStatements` limit below 1 is
-/// `InvalidConfig` at `start_pool` and at `supervised_pool`, with the fault
+/// `InvalidConfig` at `start_pool` and at `create_pool_child`, with the fault
 /// `InvalidStatementCacheLimit`. `NoStatementCache` is the way to turn the
 /// cache off.
 ///

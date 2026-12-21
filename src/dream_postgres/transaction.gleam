@@ -156,7 +156,7 @@ pub fn create_rollback_failure(
 /// - `rollback_also_failed` makes the cause for a failed step whose
 ///   `ROLLBACK` also failed. It gets the error of the step and the error
 ///   of the rollback, and the plan gives `Unavailable` with that cause.
-///   `transaction.keep_both_errors` joins the two into one `PostgresError`.
+///   `transaction.create_rollback_failure` joins the two into one `PostgresError`.
 ///
 /// On the connection of a transaction, the plan runs as a savepoint: its
 /// failure undoes only its own work.
@@ -215,7 +215,7 @@ pub fn transaction(
 
 /// Adds a database step: a function of the connection of the
 /// transaction. The cause of its error goes through `database`, and its
-/// value goes to the next `check` or `step_with`.
+/// value goes to the next `check` or `add_dependent_step`.
 ///
 /// ### A read-only transaction with one snapshot <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/user_report.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///

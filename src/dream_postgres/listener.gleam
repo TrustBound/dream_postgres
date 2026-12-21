@@ -36,7 +36,7 @@ import gleam/result.{map, map_error, try}
 /// and a session that owns the connection. A crash of the session of a
 /// supervised listener keeps the subscriptions: each subject gets
 /// `NotListening`, then `Listening` when the new session listens. A crash
-/// of the registry ends every subscription. See `monitor_listener`.
+/// of the registry ends every subscription. See `start_listener_monitor`.
 pub opaque type Listener {
   Listener(listener: driver_listener.Listener)
 }

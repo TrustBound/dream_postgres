@@ -102,9 +102,9 @@ pub type Request {
 pub type Parameter =
   Field
 
-/// Why `read_parameter` could not read a parameter.
+/// Why `deserialize_parameter` could not read a parameter.
 pub type ParameterReadError {
-  /// The parameter is secret, as `query.secret_parameter` gave it. An
+  /// The parameter is secret, as `query.add_secret_parameter` gave it. An
   /// interceptor never reads a secret value.
   SecretParameter(codec_name: String)
   /// The parameter is not of the codec's type: `field_codec` wrote it, and
@@ -114,7 +114,7 @@ pub type ParameterReadError {
   /// parameter's text could not be written or parsed.
   UnreadableText(read_codec: String, reason: String)
   /// The codec is a composite codec whose reader reads a part with
-  /// `column_named`. A composite parameter's parts have no names before
+  /// `get_column_named`. A composite parameter's parts have no names before
   /// the server describes the type, so read them with `column`.
   NamedPartNotReadable(read_codec: String, name: String)
 }
@@ -122,17 +122,17 @@ pub type ParameterReadError {
 /// How a request runs.
 pub type RequestKind {
   /// One statement, prepared and run with its parameters: the requests of
-  /// `all`, `one`, `maybe_one` and `affected`.
+  /// `all`, `one`, `load_optional_row` and `affected`.
   Statement
   /// SQL that runs with the simple query protocol: the requests of
   /// `query.run_sql`, and the `BEGIN`, `COMMIT`, `ROLLBACK` and
   /// savepoint commands of a transaction.
   Sql
-  /// A binary `COPY ... FROM STDIN` of `copy.copy_from`: the
+  /// A binary `COPY ... FROM STDIN` of `copy.run_copy_from`: the
   /// SQL of the request is the COPY, and the rows are made from the rows
   /// of the app one at a time, when they are sent.
   CopyFrom(table: Table, columns: List(String), rows: RowFeed)
-  /// A binary `COPY (...) TO STDOUT` of `copy.copy_to`: the SQL
+  /// A binary `COPY (...) TO STDOUT` of `copy.run_copy_to`: the SQL
   /// of the request is the query inside the COPY.
   CopyTo
 }
@@ -216,7 +216,7 @@ type WrittenAnswer {
 /// an error, never a value of the wrong type. A `custom` or `enum` codec
 /// reads the text form of a parameter of a `custom` or `enum` codec. A
 /// composite codec reads a parameter of its own type through the fields
-/// that its `write` function gives, with `column` or `column_at`.
+/// that its `write` function gives, with `column` or `get_column_at`.
 ///
 /// ### Answer one user without the database <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/answer_user_seven.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///

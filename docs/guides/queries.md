@@ -67,7 +67,7 @@ pub fn find_user(
 }
 ```
 
-`secret_parameter(query, codec, value)` adds the next parameter as `parameter` does, and marks it secret. Use it for a password, a token or a key. A live run sends it as any other parameter. A recorder never saves its value, so a recording file never holds it. `string.inspect` of the request that an interceptor gets shows the parameter as `Secret`, not its value:
+`add_secret_parameter(query, codec, value)` adds the next parameter as `parameter` does, and marks it secret. Use it for a password, a token or a key. A live run sends it as any other parameter. A recorder never saves its value, so a recording file never holds it. `string.inspect` of the request that an interceptor gets shows the parameter as `Secret`, not its value:
 
 ### Check a password against its hash <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/password_check.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -127,8 +127,8 @@ A row reader, of type `Row(a)`, says how to read one row into a value of type `a
 | Function | What it reads |
 |---|---|
 | `column(codec, next)` | The next column. A reader that uses `column` reads every column, in order. |
-| `column_at(position, codec, next)` | The column at a position. Positions count from 1, like `$1`. |
-| `column_named(name, codec, next)` | The column with this name. The name must belong to one column only. |
+| `get_column_at(position, codec, next)` | The column at a position. Positions count from 1, like `$1`. |
+| `get_column_named(name, codec, next)` | The column with this name. The name must belong to one column only. |
 | `row(value)` | Nothing. It gives the value of the row, after its columns are read. |
 | `single(codec)` | The one column of a result of one column. |
 
@@ -153,7 +153,7 @@ pub fn user_row() -> Row(User) {
 }
 ```
 
-`column_at` and `column_named` read some of the columns, in any order:
+`get_column_at` and `get_column_named` read some of the columns, in any order:
 
 ### Read columns by position and by name <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/user_names.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -181,7 +181,7 @@ pub fn user_names(
 }
 ```
 
-A reader cannot mix `column` with `column_at` or `column_named`. A reader that reads one column two times is an error too.
+A reader cannot mix `column` with `get_column_at` or `get_column_named`. A reader that reads one column two times is an error too.
 
 `single` reads a result of one column:
 
@@ -214,7 +214,7 @@ Four functions run a query. Each takes the query, a row reader where it reads ro
 |---|---|---|
 | `all(query, reader, connection)` | `List(a)` of every row | never |
 | `one(query, reader, connection)` | `a` of exactly one row | no row is `NotFound` with the reason `NoRows`, and more than one row is `Failed` |
-| `maybe_one(query, reader, connection)` | `Option(a)` of at most one row | more than one row is `Failed` |
+| `load_optional_row(query, reader, connection)` | `Option(a)` of at most one row | more than one row is `Failed` |
 | `affected(query, connection)` | `Int`, the row count of the command tag | never |
 
 `affected` reads the row count of the command tag, for example 1 for `UPDATE 1`. It reads no rows:
@@ -243,7 +243,7 @@ pub fn rename_user(
 }
 ```
 
-The connection can be a pool, the connection of a transaction, or the connection of `with_connection`. `with_connection(connection, callback)` holds one connection of the pool for the callback, so each call in it runs on the same connection, for example a temporary table and the queries on it.
+The connection can be a pool, the connection of a transaction, or the connection of `run_with_connection`. `run_with_connection(connection, callback)` holds one connection of the pool for the callback, so each call in it runs on the same connection, for example a temporary table and the queries on it.
 
 ## The checks before each run
 
@@ -269,7 +269,7 @@ Every function that runs a query returns `Result(a, dream_errors.Error(PostgresE
 | `Retry` | A serialization failure (`40001`), a deadlock (`40P01`), a statement whose tables or types changed during the run |
 | `Unavailable` | A failed connect, a lost connection, no free connection in time, a stopped pool, the classes `08`, `28`, `53`, `58` and `F0`, and the codes of class `57` other than `57014` |
 | `Timeout` | The query timeout of the config (the reason `QueryTimeout`), a query that the server cancelled (`57014`), a lock that was not free in time (`55P03`) |
-| `Failed` | Anything else, such as a syntax error, a failed check before the run, or more rows than `one` or `maybe_one` take |
+| `Failed` | Anything else, such as a syntax error, a failed check before the run, or more rows than `one` or `load_optional_row` take |
 
 ### Answer with your own text
 
@@ -314,7 +314,7 @@ The module `dream_postgres/error` reads the most used details of a failure in on
 | `get_constraint_name(failure)` | `Option(String)`, the constraint that the failure names |
 | `get_table_name(failure)` | `Option(String)`, the table that the failure names |
 | `get_column_name(failure)` | `Option(String)`, the column that the failure names |
-| `describe_error(failure)` | `String`, the kind and the message, for a log line |
+| `format_error(failure)` | `String`, the kind and the message, for a log line |
 
 Each gives `None` when PostgreSQL sent no such field, for example for a lost connection. This example finds the unique email of the users table:
 
@@ -336,4 +336,4 @@ pub fn is_email_taken(failure: Error(PostgresError)) -> Bool {
 }
 ```
 
-`describe_error` never holds a parameter value, so it is safe for a log line.
+`format_error` never holds a parameter value, so it is safe for a log line.

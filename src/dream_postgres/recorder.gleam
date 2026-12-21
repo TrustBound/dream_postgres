@@ -146,7 +146,7 @@ pub type Attachment {
 }
 
 /// A recorder of the recording file at `path`, in `Playback` mode, with
-/// the key `sql_and_parameters` and no interceptor.
+/// the key `create_sql_and_parameters_key` and no interceptor.
 ///
 /// ### Start the recorder of one test <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_api_key_recorder.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
@@ -219,8 +219,8 @@ pub fn mode(builder: RecorderBuilder, mode: Mode) -> RecorderBuilder {
   RecorderBuilder(..builder, mode:)
 }
 
-/// Sets the key of each request: `sql_and_parameters`,
-/// `match.sql_only`, or a function of the app. The recorder saves the key
+/// Sets the key of each request: `create_sql_and_parameters_key`,
+/// `match.create_sql_key`, or a function of the app. The recorder saves the key
 /// with each request, and playback compares the key of each request with
 /// the key of the next recorded request.
 ///
@@ -595,7 +595,7 @@ fn save(
   |> try(get_saved_outcome(_, outcome))
 }
 
-// Sees each row of a `copy_to`, and saves the stream when it ends.
+// Sees each row of a `run_copy_to`, and saves the stream when it ends.
 fn stream_watcher(
   active_recorder: Recorder,
   secrets: Secrets,

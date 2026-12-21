@@ -24,7 +24,7 @@ import gleam/option.{None}
 import gleam/result.{partition}
 import gleam/string.{lowercase}
 
-/// A query and how its rows are read, for `verify_queries`. Make one with
+/// A query and how its rows are read, for `validate_queries`. Make one with
 /// `query_check` for a query whose rows are read, or `command_check` for a
 /// command whose rows are not read.
 pub opaque type QueryCheck {
@@ -35,7 +35,7 @@ pub opaque type QueryCheck {
 
 /// The schema of a generated module when it was generated: the tables
 /// that its queries read or write and the types that they name, each as
-/// `quote_ident(schema).quote_ident(name)`, and the `schema_fingerprint`
+/// `quote_ident(schema).quote_ident(name)`, and the `load_schema_fingerprint`
 /// of them then.
 pub type SchemaFingerprint {
   /// Identifies a generated module and the database objects it expects at startup.
@@ -330,7 +330,7 @@ CROSS JOIN LATERAL (
 ) AS fingerprint"
 
 /// The check of a query whose rows `reader` reads, as `all`, `one` and
-/// `maybe_one` read them.
+/// `load_optional_row` read them.
 ///
 /// The check uses the codecs of the parameters, not their values: a query
 /// that is built only for the check gives each parameter
@@ -458,7 +458,7 @@ pub fn validate_queries(
 /// `tables` and `types`: their columns, types, NOT NULL, defaults,
 /// constraints and indexes, and the labels, fields and subtypes of the
 /// types. A code generator records it when it generates a module, and
-/// `check_schema` compares it at boot. It catches what `verify_queries`
+/// `validate_schema` compares it at boot. It catches what `validate_queries`
 /// cannot, such as a column that lost NOT NULL.
 ///
 /// PostgreSQL 17 and later keep the NOT NULL of a domain as a constraint,

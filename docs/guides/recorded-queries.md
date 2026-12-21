@@ -219,7 +219,7 @@ The test of this guide plays back `test/recordings/api_key_create.json` with the
 
 To play back in CI, commit the recording file with the test. To record again, for example after a query changed, run the test one time in `Record` mode against a database.
 
-`supervised_pool` takes a recorder in each mode. In `Playback` mode the pool under the name has no database: it starts no connection and dials nothing, and `named_connection` answers from the recording. After the supervisor starts the pool again, the same name answers the next recorded request:
+`create_pool_child` takes a recorder in each mode. In `Playback` mode the pool under the name has no database: it starts no connection and dials nothing, and `create_named_connection` answers from the recording. After the supervisor starts the pool again, the same name answers the next recorded request:
 
 ### Play back under a supervisor <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_app_supervisor.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -260,8 +260,8 @@ Playback follows the recorded order. At each request, the recorder makes the key
 
 | Key | What counts |
 |---|---|
-| `match.sql_and_parameters`, the default | the kind, the SQL, and each written parameter, or each written row of `copy_from` |
-| `match.sql_only` | the kind and the SQL |
+| `match.create_sql_and_parameters_key`, the default | the kind, the SQL, and each written parameter, or each written row of `run_copy_from` |
+| `match.create_sql_key` | the kind and the SQL |
 | a function of the app, `fn(Request) -> String` | what the function reads, for example the name of the query |
 
 ### Match on the SQL only <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_sql_only_recorder.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
@@ -294,31 +294,31 @@ The recorder saves the key with each request. Record and play back with the same
 
 `recorder.intercept` adds an interceptor that runs only on the copy that the recorder keeps. In `Record` mode it changes what the recorder saves: the request and the answer. In `Playback` mode it changes the request before its key is made, and the app gets the saved answer. The database and the app never see these changes in `Record` mode.
 
-`dream_postgres/normalize` has two of them:
+Choose one of these two policies in `dream_postgres/normalize`. Create it when starting the recorder, then call `apply_normalizer(request, policy, next)` in the interceptor. Reuse the UUID policy so the same value gets the same placeholder across requests and answers.
 
 | Interceptor | What it changes |
 |---|---|
-| `normalize.generated_uuids(keep:)` | each UUID to a placeholder: `deadbeef-dead-4eef-8ead-beef00000001` for the first UUID it sees, then `...00000002`. The same UUID gets the same placeholder as 16 bytes of a `uuid` cell and as text in a text cell, in JSON or in SQL. The UUIDs of `keep` do not change |
-| `normalize.timestamps_near_now(window_days:)` | each `timestamp` and `timestamptz` within the window of now, to 2024-01-01 00:00:00 UTC |
+| `normalize.create_uuid_normalizer(keep:)` | each UUID to a placeholder: `deadbeef-dead-4eef-8ead-beef00000001` for the first UUID it sees, then `...00000002`. The same UUID gets the same placeholder as 16 bytes of a `uuid` cell and as text in a text cell, in JSON or in SQL. The UUIDs of `keep` do not change |
+| `normalize.create_timestamp_normalizer(window_days:)` | each `timestamp` and `timestamptz` within the window of now, to 2024-01-01 00:00:00 UTC |
 
 Each recording starts with no UUID known. A placeholder does not change, so the placeholder that playback gives the app can go back in a parameter. Two record runs of the API key test write the same bytes.
 
 ## Secrets
 
-`secret_text` and `secret_column` declare the secrets of the config one time. They apply to each copy of a request that leaves the process:
+`add_secret_text` and `add_secret_column` declare the secrets of the config one time. They apply to each copy of a request that leaves the process:
 
 | Secret | The recording | `PostgresError.sql` | The text of the trace span |
 |---|---|---|---|
-| `secret_text(secret, with:)` | the SQL of each request | yes | yes |
-| `secret_column(name, codec, with:)` | the value of the column in each saved row. A NULL stays NULL | no | no |
+| `add_secret_text(secret, with:)` | the SQL of each request | yes | yes |
+| `add_secret_column(name, codec, with:)` | the value of the column in each saved row. A NULL stays NULL | no | no |
 
-The database and the app always get the real values. The recorder reads the secrets of the config that it is attached to, and applies them before its own interceptors. When no pool runs under the name of a `named_connection`, the secrets of that pool are not known, so its error holds no SQL.
+The database and the app always get the real values. The recorder reads the secrets of the config that it is attached to, and applies them before its own interceptors. When no pool runs under the name of a `create_named_connection`, the secrets of that pool are not known, so its error holds no SQL.
 
 ## Secret parameters
 
-A parameter of `secret_parameter` goes to the database in record mode as any other parameter, but the recorder does not save its value. The file holds `{"secret":{"codec":"text"}}` in place of the hex of the cell: the name of the codec and no bytes.
+A parameter of `add_secret_parameter` goes to the database in record mode as any other parameter, but the recorder does not save its value. The file holds `{"secret":{"codec":"text"}}` in place of the hex of the cell: the name of the codec and no bytes.
 
-In playback, a secret parameter matches any value with the same codec at the same position. The other parameters of the request must still be the same. So a test can record with one password and play back with another, and the answer is the recorded one. A parameter of `parameter` does not match a recorded secret parameter, so a query that changes to `secret_parameter` needs a new recording.
+In playback, a secret parameter matches any value with the same codec at the same position. The other parameters of the request must still be the same. So a test can record with one password and play back with another, and the answer is the recorded one. A parameter of `parameter` does not match a recorded secret parameter, so a query that changes to `add_secret_parameter` needs a new recording.
 
 ### A query with a secret password <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/password_check.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -352,7 +352,7 @@ A request after the last recorded request fails with `RequestNotRecorded`, of th
 
 A request after the connection stopped fails with `RecorderStopped`, of the kind `Unavailable`.
 
-`verify_queries` on a playback connection fails with `NoDatabaseToVerify`, because a recording has no schema to check. The [boot check guide](boot-check.md) shows `verify_queries`.
+`validate_queries` on a playback connection fails with `NoDatabaseToVerify`, because a recording has no schema to check. The [boot check guide](boot-check.md) shows `validate_queries`.
 
 ## The recording file
 
@@ -384,7 +384,7 @@ The number `dream_postgres_recording` is the format of the file. A file of anoth
 - A recording holds only what PostgreSQL answered. A request that failed in the client before the database answered is not recorded. A failure of the client, such as a codec that does not take the type of its column, comes again in playback from the recorded types.
 - The only failures in a recording are server errors: `error.Server`, and `error.SqlStatementFailed` for a `run_sql` call.
 - A listener has a connection of its own, outside the recorder. Its notifications are not recorded.
-- The file holds the value of each parameter of `parameter`, as hex. Add a secret with `secret_parameter`, and the file holds only its codec.
+- The file holds the value of each parameter of `parameter`, as hex. Add a secret with `add_secret_parameter`, and the file holds only its codec.
 
 ## When a recorder fails
 

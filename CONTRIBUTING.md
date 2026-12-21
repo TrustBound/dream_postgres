@@ -2,7 +2,7 @@
 
 Thank you for your interest in contributing to dream_postgres! We're excited to have you here.
 
-dream_postgres is part of the [Dream](https://github.com/TrustBound/dream) family of packages. It follows Dream's coding and testing standards. Those standards live in the Dream repository, so every Dream package uses the same rules.
+dream_postgres is part of the [Dream](https://github.com/TrustBound/dream) family of packages. It follows Dream's coding and testing standards. [Dream Standards](https://github.com/TrustBound/dream_standards) defines the shared rules. See the generated [rule list](STANDARDS.md) and [agent instructions](AGENTS.md).
 
 ## Quick Links
 
@@ -89,6 +89,8 @@ Documentation improvements are always welcome:
 - Add tests
 
 ## Code Standards
+
+Run `make check` with the local database matrix running. To see all findings against the release branch, use `gleam run -m our_standards -- check --base=origin/release/3.0.0 --all --exceptions`. The checker and Dream Errors 2 resolve from Hex. Check changes to all three generated documents, including the pull request checklist.
 
 dream_postgres follows Dream's strict coding standards. Please read:
 - **[Design Principles](https://github.com/TrustBound/dream/blob/release/3.0.0/docs/reference/design-principles.md)** - The "why" behind Dream

@@ -170,7 +170,7 @@ pub fn mood_codec() -> Codec(Mood) {
 
 ## JSON
 
-`codec.json` and `codec.jsonb` read and write a `Json` value of `dream_postgres/json`. That value is always a valid JSON document. `json.gleam_json_to_json` makes one from a `gleam_json` value, and `json.decode_json` reads it with a decoder:
+`codec.json` and `codec.jsonb` read and write a `Json` value of `dream_postgres/json`. That value is always a valid JSON document. `json.gleam_json_to_json` makes one from a `gleam_json` value, and `json.deserialize_json` reads it with a decoder:
 
 ### Write and read a JSON document <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/theme_json.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 

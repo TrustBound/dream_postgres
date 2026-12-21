@@ -1,6 +1,6 @@
 # Load and export rows with COPY
 
-This guide shows `copy_from`, which stores many rows with one binary `COPY ... FROM STDIN`, and `copy_to`, which reads the rows of a query with one binary `COPY (...) TO STDOUT`. Each code block is a file that the tests of this package run against PostgreSQL.
+This guide shows `run_copy_from`, which stores many rows with one binary `COPY ... FROM STDIN`, and `run_copy_to`, which reads the rows of a query with one binary `COPY (...) TO STDOUT`. Each code block is a file that the tests of this package run against PostgreSQL.
 
 ## Table of Contents
 
@@ -15,7 +15,7 @@ This guide shows `copy_from`, which stores many rows with one binary `COPY ... F
 
 ## When to use COPY
 
-Use `copy_from` to store many rows at once, for example an import. It sends all rows in one statement, so it is the fastest way to load rows. Use `copy_to` to read a result that is too large to keep in memory, for example an export. It reads one row at a time.
+Use `run_copy_from` to store many rows at once, for example an import. It sends all rows in one statement, so it is the fastest way to load rows. Use `run_copy_to` to read a result that is too large to keep in memory, for example an export. It reads one row at a time.
 
 For a few rows, an `INSERT` with `affected` or `one` is simpler. The [queries guide](queries.md) shows those functions.
 
@@ -71,15 +71,15 @@ pub fn load_users(
 }
 ```
 
-`copy_from` gives the number of rows that it stored. When any row fails, the COPY ends and the server stores no row of it.
+`run_copy_from` gives the number of rows that it stored. When any row fails, the COPY ends and the server stores no row of it.
 
-Before the COPY starts, `copy_from` gets the types of the columns from the server. It checks the fields of the first row against those types, as a query checks its parameters. A codec that does not take the type of its column fails with `ParameterTypeMismatch`, and nothing goes to the server.
+Before the COPY starts, `run_copy_from` gets the types of the columns from the server. It checks the fields of the first row against those types, as a query checks its parameters. A codec that does not take the type of its column fails with `ParameterTypeMismatch`, and nothing goes to the server.
 
 ## Name the table
 
-`table("users")`, from `dream_postgres/table`, names a table that the search path finds. `copy_from` quotes the name as a PostgreSQL identifier, so the name is exact: `"Users"` is not `"users"`, and a dot is a part of the name, not a schema. The names of `columns` are quoted the same way.
+`table("users")`, from `dream_postgres/table`, names a table that the search path finds. `run_copy_from` quotes the name as a PostgreSQL identifier, so the name is exact: `"Users"` is not `"users"`, and a dot is a part of the name, not a schema. The names of `columns` are quoted the same way.
 
-For a table in a schema, use `table_in_schema`. It quotes the schema and the name each on its own:
+For a table in a schema, use `create_table_in_schema`. It quotes the schema and the name each on its own:
 
 ### Store rows in a table of a schema <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/load_invoice_totals.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -113,7 +113,7 @@ fn total_fields(total: Int) -> List(Field) {
 
 ## Read rows with copy_to
 
-`copy_to` runs the query inside a COPY, and folds over its rows. `with` gets the value so far and the next row. `from` is the first value. This export prepends each user to a list, then reverses the list:
+`run_copy_to` runs the query inside a COPY, and folds over its rows. `with` gets the value so far and the next row. `from` is the first value. This export prepends each user to a list, then reverses the list:
 
 ### Read every user with one COPY <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/export_users.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -143,7 +143,7 @@ pub fn export_users(
 
 The query is prepared first, and the row reader is checked against its columns, as `all` checks them. Then the rows come one at a time. The connection reads the next row from the server only after `with` took the last one. So the whole result is never in memory, also when the fold keeps only a part of it.
 
-The connection serves no other call until `copy_to` returns.
+The connection serves no other call until `run_copy_to` returns.
 
 ## Fold into one value
 
@@ -178,7 +178,7 @@ pub fn sum_of_totals(
 
 ## Stop a COPY early
 
-A row that the reader cannot read stops `copy_to`, with the reason of that row, for example `UnexpectedNull`. The driver then reads the rest of the COPY from the server and drops it. The session stays usable, and so does a transaction that the COPY runs in. The time that this takes grows with the rows that are left, and the query timeout of the config limits it, unless it is `NoTimeout`.
+A row that the reader cannot read stops `run_copy_to`, with the reason of that row, for example `UnexpectedNull`. The driver then reads the rest of the COPY from the server and drops it. The session stays usable, and so does a transaction that the COPY runs in. The time that this takes grows with the rows that are left, and the query timeout of the config limits it, unless it is `NoTimeout`.
 
 This function reads each total with `codec.int`, which takes no NULL. A NULL total stops the COPY. The transaction goes on, and a query counts the invoices instead:
 
@@ -234,16 +234,16 @@ fn count_invoices_in_transaction(
 
 The test of this function stores three totals and one NULL, and gets 4.
 
-A failed row of `copy_from` stops that COPY too. The server gets a CopyFail message, so it stores no row of the COPY, and the connection stays usable.
+A failed row of `run_copy_from` stops that COPY too. The server gets a CopyFail message, so it stores no row of the COPY, and the connection stays usable.
 
 ## What makes a COPY fail before it starts
 
 | Failure | Reason | Kind |
 |---|---|---|
 | A field or a column reader has the codec of `codec.custom`, which uses the text format. A binary COPY needs codecs in the binary format. | `CopyNeedsBinaryCodec` | `Failed` |
-| The query of `copy_to` has parameters. PostgreSQL takes no parameters in a COPY statement. | `CopyQueryHasParameters` | `Failed` |
+| The query of `run_copy_to` has parameters. PostgreSQL takes no parameters in a COPY statement. | `CopyQueryHasParameters` | `Failed` |
 | A field of the first row does not fit the type of its column. | `ParameterTypeMismatch` | `Failed` |
-| The reader of `copy_to` does not fit the columns of the query. | as for `all` | `Failed` |
+| The reader of `run_copy_to` does not fit the columns of the query. | as for `all` | `Failed` |
 
 In each case nothing goes to the server.
 

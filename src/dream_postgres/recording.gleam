@@ -8,7 +8,7 @@
 //// the answers came. Each request has its key, which playback compares.
 //// Each cell is hex, so a value is exactly the bytes of the parameter as
 //// Dream Postgres sent it, or of the row as PostgreSQL sent it. A parameter
-//// of `secret_parameter` is
+//// of `add_secret_parameter` is
 //// `{"secret":{"codec":"<codec>"}}`, with no bytes. With each request are
 //// the types that its codecs need, so playback checks the codecs as a
 //// live run does.
@@ -84,7 +84,7 @@ pub type RecordedEntry {
 
 /// One request and the answer that PostgreSQL gave it.
 pub type RecordedRequest {
-  /// A statement of `all`, `one`, `maybe_one` or `affected`. `parameters`
+  /// A statement of `all`, `one`, `load_optional_row` or `affected`. `parameters`
   /// is `None` when the request failed before its parameters were
   /// written: then only the SQL picks it.
   RecordedStatement(
@@ -98,7 +98,7 @@ pub type RecordedRequest {
     sql: String,
     outcome: Result(List(CommandResult), RecordedFailure),
   )
-  /// A `copy_from`. `rows` is `None` when the request failed before each
+  /// A `run_copy_from`. `rows` is `None` when the request failed before each
   /// row was written: then only the SQL picks it.
   RecordedCopyFrom(
     sql: String,
@@ -106,7 +106,7 @@ pub type RecordedRequest {
     types: List(TypeDescription),
     outcome: Result(Int, RecordedFailure),
   )
-  /// A `copy_to`: the SQL is the query inside the COPY.
+  /// A `run_copy_to`: the SQL is the query inside the COPY.
   RecordedCopyTo(
     sql: String,
     types: List(TypeDescription),
@@ -129,13 +129,13 @@ pub type WrittenParameter {
   /// The cell of the parameter: exactly the bytes that Dream Postgres sent
   /// to PostgreSQL.
   WrittenCell(cell: Cell)
-  /// A parameter of `query.secret_parameter`. The file keeps the
+  /// A parameter of `query.add_secret_parameter`. The file keeps the
   /// name of its codec and no bytes, and playback takes any value with
   /// that codec at that position.
   SecretCell(codec: String)
 }
 
-/// The rows of a `copy_from` as they were written: the type of each
+/// The rows of a `run_copy_from` as they were written: the type of each
 /// column, and the cells of each row.
 pub type WrittenRows {
   /// Keeps the encoded rows of a COPY operation with the column types.
@@ -151,7 +151,7 @@ pub type StatementReply {
   )
 }
 
-/// The answer to a `copy_to`: the description of the query, its rows, and
+/// The answer to a `run_copy_to`: the description of the query, its rows, and
 /// how the stream of them ended.
 pub type RecordedStream {
   /// Preserves the rows of a COPY stream and the outcome that ended it.

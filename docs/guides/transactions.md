@@ -26,10 +26,10 @@ These functions add to the plan:
 | Function | What it adds |
 |---|---|
 | `step(plan, database_step)` | A function of the connection of the transaction. The cause of its error goes through `database`. |
-| `step_with(plan, database_step)` | A step that also takes the value of the step before it. |
+| `add_dependent_step(plan, database_step)` | A step whose callback takes the previous value first and the connection last. |
 | `check(plan, rule)` | A rule on the value of the step before it. Its error is a `dream_errors.Error(cause)` of the plan. An error rolls the transaction back. |
 | `isolation(plan, level)` | The isolation level. |
-| `read_only(plan)` | A read only transaction. |
+| `set_read_only(plan)` | A read only transaction. |
 
 `commit(plan)` runs the plan: `BEGIN`, each step in order up to the first error, then `COMMIT`. After an error, it sends `ROLLBACK` and gives the error. After success, it gives the value of the last step.
 
@@ -124,11 +124,11 @@ fn credit(
 
 When the first account has 40 and the move takes 1000, `check` gives `Invalid("not enough funds", NotEnoughFunds(balance: 40, wanted: 1000))`, and the rollback undoes the debit. A database error keeps its kind: a deadlock is `Retry` with the cause `Database(postgres_error)`.
 
-A plan where every error is a database error uses `function.identity` and `transaction.keep_both_errors`. Its errors stay `Error(PostgresError)`, as the next examples show.
+A plan where every error is a database error uses `function.identity` and `transaction.create_rollback_failure`. Its errors stay `Error(PostgresError)`, as the next examples show.
 
 ## Pass a value to the next step
 
-`step_with` gives a step the value of the step before it. Here the new user goes to the step that opens the account:
+`add_dependent_step` gives a step the value of the step before it. Here the new user goes to the step that opens the account:
 
 ### Store a user and an account <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/sign_up.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -185,7 +185,7 @@ fn open_account(
 | `RepeatableRead` | The rows that other transactions committed before the first statement of the transaction started. |
 | `Serializable` | The same as `RepeatableRead`, and the commit fails with a serialization failure when no order of the transactions, one after the other, gives the same result. |
 
-`read_only` makes a write in the transaction fail. Both go into the `BEGIN` statement:
+`set_read_only` makes a write in the transaction fail. Both go into the `BEGIN` statement:
 
 ### A report from one snapshot <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/balance_report.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -373,9 +373,9 @@ fn import_one(
 }
 ```
 
-A transaction inside a transaction cannot set `isolation` or `read_only`. Such a plan fails with `OptionsInNestedTransaction`.
+A transaction inside a transaction cannot set `isolation` or `set_read_only`. Such a plan fails with `OptionsInNestedTransaction`.
 
-A plan that runs on the connection of `with_connection` is not inside a transaction. It sends `BEGIN` and `COMMIT`.
+A plan that runs on the connection of `run_with_connection` is not inside a transaction. It sends `BEGIN` and `COMMIT`.
 
 ## A commit that rolls back
 
@@ -426,6 +426,6 @@ fn insert_and_drop_error(
 
 After an error of a step, the plan sends `ROLLBACK`. When the rollback also fails, the plan gives `Unavailable("the rollback after a failed step failed", cause)`. The cause is what `rollback_also_failed` makes from the two errors: the error of the step, and the `PostgresError` of the rollback. No error is lost. `Unavailable` says that the connection or the server failed, and the pool rolls back or replaces that connection when the call ends.
 
-`transaction.keep_both_errors` is the `rollback_also_failed` of a plan with the cause `PostgresError`. It gives a `PostgresError` with the reason `RollbackAlsoFailed(step_error:, rollback_error:)`, which holds both errors. `error.sql_state` and `error.server_error` of the result give the server error of the step.
+`transaction.create_rollback_failure` is the `rollback_also_failed` of a plan with the cause `PostgresError`. It gives a `PostgresError` with the reason `RollbackAlsoFailed(step_error:, rollback_error:)`, which holds both errors. `error.sql_state` and `error.create_server_error` of the result give the server error of the step.
 
 The same rule applies to `run_transaction`, and to a savepoint whose `ROLLBACK TO SAVEPOINT` fails.

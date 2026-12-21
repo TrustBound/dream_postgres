@@ -91,7 +91,7 @@ pub fn start_tagged_pool(
 }
 ```
 
-`with_interceptor` adds an interceptor to one connection value, for the calls that use it. The connection that it got does not change.
+`add_connection_interceptor` adds an interceptor to one connection value, for the calls that use it. The connection that it got does not change.
 
 ### Add an interceptor to one call <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/tagged_query.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -121,27 +121,27 @@ The test of `current_sql` gets `/* billing */ SELECT current_query()` back from 
 ## The order of the chain
 
 1. The interceptors of the config, in the order that `intercept` added them. The first one gets the request first.
-2. The interceptors of `with_interceptor`, in the order that they were added.
+2. The interceptors of `add_connection_interceptor`, in the order that they were added.
 3. The recorder of `config.record`, in record mode. It runs after all others, so it records the request as it reaches the database.
 4. The database. On a connection of a recorder in playback mode, the recording answers in its place.
 
 The interceptors of `recorder.intercept` are not in this chain. They change only the copy that the recorder keeps, so the database and the app get the real values. The [recorded queries guide](recorded-queries.md) shows them.
 
-Inside a transaction and inside `with_connection`, each request goes through the same chain as on the pool.
+Inside a transaction and inside `run_with_connection`, each request goes through the same chain as on the pool.
 
 ## What goes through the chain
 
 | Call | Kind of the request |
 |---|---|
-| `all`, `one`, `maybe_one`, `affected` | `Statement` |
+| `all`, `one`, `load_optional_row`, `affected` | `Statement` |
 | `run_sql` | `Sql` |
 | `BEGIN`, `COMMIT`, `ROLLBACK` and the savepoint commands of a transaction | `Sql` |
-| `copy_from` | `CopyFrom`, with the table, the columns and the rows |
-| `copy_to` | `CopyTo`, with the query inside the COPY as its SQL |
+| `run_copy_from` | `CopyFrom`, with the table, the columns and the rows |
+| `run_copy_to` | `CopyTo`, with the query inside the COPY as its SQL |
 
 These go through no interceptor:
 
-- `verify_queries`, because it runs no query. It only prepares each query.
+- `validate_queries`, because it runs no query. It only prepares each query.
 - The `LISTEN` and `UNLISTEN` of a listener, which has a connection of its own.
 - The statements that the driver sends for its own work: the load of the type catalog, and the `ROLLBACK` and the health check of a pool connection.
 
@@ -408,7 +408,7 @@ fn is_password(column: ColumnDescription(String)) -> Bool {
 
 ## Read a parameter
 
-An interceptor reads the value of a parameter with `read_parameter` and a codec. The codec names the type again, because each parameter of a request has its own type. A codec of another type gives an error, never a value of the wrong type: `read_parameter(id, text)` on an `int` parameter gives `DifferentType`. A parameter of `query.secret_parameter` is never read.
+An interceptor reads the value of a parameter with `deserialize_parameter` and a codec. The codec names the type again, because each parameter of a request has its own type. A codec of another type gives an error, never a value of the wrong type: `deserialize_parameter(id, text)` on an `int` parameter gives `DifferentType`. A parameter of `query.add_secret_parameter` is never read.
 
 ### Answer one user without the database <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/answer_user_seven.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -451,11 +451,11 @@ fn answer_user(
 
 A `custom` or `enum` codec reads a parameter of a `custom` or `enum` codec through its text form, the text that PostgreSQL reads.
 
-A composite codec reads a parameter of its own type through the fields that its `write` function gives. Its reader reads them with `column` or `column_at`. A reader that uses `column_named` gives `NamedPartNotReadable`, because a parameter's fields have no names before the server describes the type.
+A composite codec reads a parameter of its own type through the fields that its `write` function gives. Its reader reads them with `column` or `get_column_at`. A reader that uses `get_column_named` gives `NamedPartNotReadable`, because a parameter's fields have no names before the server describes the type.
 
 ## Read and answer a COPY
 
-A `CopyFrom` request holds the table, the columns and the rows of a `copy_from`. `get_table_name` and `get_table_schema` read the table. `get_table_schema` gives `None` for a table found through the search path.
+A `CopyFrom` request holds the table, the columns and the rows of a `run_copy_from`. `get_table_name` and `get_table_schema` read the table. `get_table_schema` gives `None` for a table found through the search path.
 
 ### Refuse a COPY into one table <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/refuse_audit_copies.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -484,7 +484,7 @@ fn copies_into_audit_log(kind: RequestKind) -> Bool {
 }
 ```
 
-`next_copy_row` gives the fields of the next row and the rows after it. Each read makes the rows again from the rows of the app. So an interceptor can read the rows, and the COPY still sends every row.
+`get_next_copy_row` gives the fields of the next row and the rows after it. Each read makes the rows again from the rows of the app. So an interceptor can read the rows, and the COPY still sends every row.
 
 ### Count the rows of a COPY <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/count_copied_rows.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -514,7 +514,7 @@ fn count_rows(rows: RowFeed, counted: Int) -> Int {
 }
 ```
 
-`copy_to_rows` answers a `copy_to` with no database, as `rows` answers a query. The reader of the `copy_to` folds over these rows as it does over the rows of the database.
+`copy_to_rows` answers a `run_copy_to` with no database, as `rows` answers a query. The reader of the `run_copy_to` folds over these rows as it does over the rows of the database.
 
 ### Answer a COPY TO with rows <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/answer_user_export.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -547,7 +547,7 @@ Each builder gives a `Reason`. Return it as `Error(reason)`. The reason maps to 
 
 | Builder | Failure | Kind |
 |---|---|---|
-| `server_error(sql_state, message)` | a server error with the SQLSTATE and the message | by the SQLSTATE: `DeadlockDetected` is `Retry`, `UniqueViolation` is `Conflict` |
+| `create_server_error(sql_state, message)` | a server error with the SQLSTATE and the message | by the SQLSTATE: `DeadlockDetected` is `Retry`, `UniqueViolation` is `Conflict` |
 | `connection_lost()` | the server closed the connection during the query | `Unavailable` |
 | `timeout()` | the query did not finish before its deadline | `Timeout` |
 | `refuse(reason)` | the interceptor refused the request, which never reaches the database | `Failed` |

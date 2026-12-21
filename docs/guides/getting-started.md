@@ -152,7 +152,7 @@ The server prepares each statement and describes its parameters and columns. Bef
 
 ## Step 5: Read users back
 
-`maybe_one` reads at most one row, and gives `None` when there is no row. `named` gives the query a name that errors and logs show with the SQL:
+`load_optional_row` reads at most one row, and gives `None` when there is no row. `named` gives the query a name that errors and logs show with the SQL:
 
 ### Find a user by email <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/find_user.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 

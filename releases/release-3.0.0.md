@@ -9,7 +9,7 @@ It is a major version because almost every public function changed. Every failur
 ## Key Highlights
 
 - **Its own driver (breaking)**: the package no longer depends on `dream_postgres_client` or Pog. It logs in, runs queries, prepares statements and cancels them over its own connections
-- **Queries checked before they run**: each parameter and column is checked against the types of the server before a query runs, and `verify_queries` checks every query against the database when the app starts
+- **Queries checked before they run**: each parameter and column is checked against the types of the server before a query runs, and `validate_queries` checks every query against the database when the app starts
 - **Errors from Dream Errors 2.0.0 (breaking)**: every failure is a `dream_errors.Error(PostgresError)`. The kind, such as `NotFound`, `Conflict` or `Retry`, tells what to do, and the cause holds every field that PostgreSQL sent
 - **TLS by default (breaking)**: a pool requires TLS and checks the certificate and the host name. For a local server with no TLS, set `tls(TlsOff)`
 - **Transactions as a pipe**: steps, checks, savepoints and isolation levels, and a failed rollback keeps both errors
@@ -21,15 +21,15 @@ It is a major version because almost every public function changed. Every failur
 
 ### A driver of its own
 
-The driver logs in with SCRAM-SHA-256 (with channel binding), MD5 or a cleartext password, over TCP or TLS, with protocol 3.0 or 3.2. Each connection keeps a cache of named prepared statements, 512 by default. A query that runs past its deadline is cancelled, and its connection stays usable. `query_timeout(NoTimeout)` turns the client deadline off.
+The driver logs in with SCRAM-SHA-256 (with channel binding), MD5 or a cleartext password, over TCP or TLS, with protocol 3.0 or 3.2. Each connection keeps a cache of named prepared statements, 512 by default. A query that runs past its deadline is cancelled, and its connection stays usable. `set_query_timeout(NoTimeout)` turns the client deadline off.
 
 ### Pools and supervision
 
-`start_pool` starts a pool, and `supervised_pool(config, name:)` gives a child for your supervisor. `create_pool_name` makes the name, and `named_connection` gives a connection from it. A supervised pool stays up while its server is down, and reconnects with the wait that a backoff strategy sets. Pool events tell your app of each member, each hold and the stop.
+`start_pool` starts a pool, and `create_pool_child(config, name:)` gives a child for your supervisor. `create_pool_name` makes the name, and `create_named_connection` gives a connection from it. A supervised pool stays up while its server is down, and reconnects with the wait that a backoff strategy sets. Pool events tell your app of each member, each hold and the stop.
 
 ### Queries and rows
 
-`query(sql)` builds a query, and `parameter(query, codec, value)` adds a typed parameter. `secret_parameter` adds a value that no recording, error or span shows. A row reader reads the columns: `column`, `column_at`, `column_named`, `row` and `single`. `one`, `maybe_one`, `all` and `affected` run the query. `named` gives a query a name that errors and spans show.
+`query(sql)` builds a query, and `parameter(query, codec, value)` adds a typed parameter. `add_secret_parameter` adds a value that no recording, error or span shows. A row reader reads the columns: `column`, `get_column_at`, `get_column_named`, `row` and `single`. `one`, `load_optional_row`, `all` and `affected` run the query. `named` gives a query a name that errors and spans show.
 
 ### Errors
 
@@ -53,7 +53,7 @@ Every failure is a `dream_errors.Error(PostgresError)`. The `PostgresError` hold
 
 ### Interceptors
 
-An interceptor sees each request before it runs. It can change it, log it, answer it or refuse it, in tests or in production. `read_parameter` reads a parameter of the request, and an interceptor can read the table and the rows of a `COPY`.
+An interceptor sees each request before it runs. It can change it, log it, answer it or refuse it, in tests or in production. `deserialize_parameter` reads a parameter of the request, and an interceptor can read the table and the rows of a `COPY`.
 
 ### A reader for each property
 
@@ -62,7 +62,7 @@ A function that reads a property of one value starts with `get_`, such as `query
 ## Removed
 
 - `dream_postgres_client` and Pog: import the modules of `dream_postgres` in their place
-- `client.check`: 3.0.0 has no call that only checks that the database answers. `verify_queries` checks the queries against the schema at boot
+- `client.check`: 3.0.0 has no call that only checks that the database answers. `validate_queries` checks the queries against the schema at boot
 - `recorder.parse_mode`: the test reads the mode from its own config, and gives the `recorder.Mode` value to `recorder.mode`
 - `gleam/dynamic/decode` decoders for rows: a row reader with codecs reads the columns
 - The upgrade guide puts each 2.x function next to its 3.0.0 form
@@ -86,6 +86,8 @@ A function that reads a property of one value starts with `get_`, such as `query
 
 ## Upgrading
 
+For a project that already uses the unpublished driver, follow the [3.0 checkout migration table](../docs/guides/upgrading-to-3.md#update-an-earlier-30-checkout) for all 46 changed calls. Use the published Dream Errors 2 package from Hex.
+
 Update your dependencies:
 
 ```toml
@@ -104,7 +106,7 @@ gleam deps update dream_postgres
 The [upgrade guide](https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/upgrading-to-3.md) has each step, with the 2.x code next to the 3.0.0 code:
 
 1. Remove `dream_postgres_client` from `gleam.toml`, and import the modules of `dream_postgres`.
-2. Start a pool with `default_config()` and `start_pool`, or `supervised_pool(config, name:)` under a supervisor. For a local server with no TLS, add `tls(TlsOff)`.
+2. Start a pool with `default_config()` and `start_pool`, or `create_pool_child(config, name:)` under a supervisor. For a local server with no TLS, add `tls(TlsOff)`.
 3. Read a URL with `parse_database_url(url)` in `dream_postgres/url`.
 4. Give each parameter its codec, and read each row with a row reader in place of a decoder.
 5. Match on the kind of the `dream_errors.Error`, such as `NotFound` or `Conflict`, and read the details with the readers of `dream_postgres/error`.

@@ -44,7 +44,7 @@ import gleam/result.{map_error, try}
 /// - `sslnegotiation`: `postgres`, or `direct` for a TLS start with no
 ///   request first, which needs `require` or a stronger mode.
 ///
-/// Any other parameter, such as `connect_timeout`, more than one host, no
+/// Any other parameter, such as `set_connect_timeout`, more than one host, no
 /// host, a Unix socket directory as the host, or a port outside 1 to 65535
 /// gives
 /// `InvalidConfig(InvalidDatabaseUrl(fault))` of kind `Invalid`. No fault

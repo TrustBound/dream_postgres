@@ -127,7 +127,7 @@ pub fn stop_listening(
 
 ## Run a listener under a supervisor
 
-`supervised_listener` gives the child specification of a listener under a name. Make the name one time when the program starts, with `create_listener_name`: each name is an atom.
+`create_listener_child` gives the child specification of a listener under a name. Make the name one time when the program starts, with `create_listener_name`: each name is an atom.
 
 ### Start a listener under a supervisor <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_listener_supervisor.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -156,7 +156,7 @@ pub fn start_listener_supervisor(
 }
 ```
 
-The start does not wait for the server. Until the connection is up, each subscriber gets `NotListening`. The config is checked when `supervised_listener` runs, so a wrong config is an error before the supervisor starts.
+The start does not wait for the server. Until the connection is up, each subscriber gets `NotListening`. The config is checked when `create_listener_child` runs, so a wrong config is an error before the supervisor starts.
 
 `named_listener` gives the listener that runs under the name. It holds only the name, so it stays valid when the supervisor starts the listener again. While no listener runs under the name, `listen` and `unlisten` fail with `ListenerStopped`.
 
@@ -192,7 +192,7 @@ A listener from `start_listener` has no supervisor. Its registry is linked to th
 
 ## Know when the subscriptions end
 
-The end of the registry ends every subscription, with no message to the subscribers. `monitor_listener` gives a monitor of the registry, owned by the calling process. The caller gets the `Down` of the monitor when the registry ends, by a crash or by `stop_listener`. A crash of the session alone gives no `Down`, because the subscriptions stay.
+The end of the registry ends every subscription, with no message to the subscribers. `start_listener_monitor` gives a monitor of the registry, owned by the calling process. The caller gets the `Down` of the monitor when the registry ends, by a crash or by `stop_listener`. A crash of the session alone gives no `Down`, because the subscriptions stay.
 
 This selector gives the messages of the subject and the end of the registry:
 
@@ -230,7 +230,7 @@ pub fn job_events(
 }
 ```
 
-After a `ListenerEnded`, a supervised listener comes back with no subscription. Call `listen` again through `named_listener`, and call `monitor_listener` again. `monitor_listener` fails with `ListenerStopped` when no listener runs.
+After a `ListenerEnded`, a supervised listener comes back with no subscription. Call `listen` again through `named_listener`, and call `start_listener_monitor` again. `start_listener_monitor` fails with `ListenerStopped` when no listener runs.
 
 The test of this selector stops the listener with `stop_listener`, and the selector gives `ListenerEnded`.
 

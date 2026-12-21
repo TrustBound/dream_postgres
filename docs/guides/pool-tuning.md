@@ -17,7 +17,7 @@ This guide explains how the pool hands out connections, and how the pool size an
 
 ## How a call gets a connection
 
-A pool has `pool_size` connections. Each call of `all`, `one`, `maybe_one`, `affected` or `run_sql` holds one connection for its run, and gives it back when the run ends. A transaction holds one connection from `BEGIN` to `COMMIT` or `ROLLBACK`. `with_connection` holds one connection for its whole callback.
+A pool has `set_pool_size` connections. Each call of `all`, `one`, `load_optional_row`, `affected` or `run_sql` holds one connection for its run, and gives it back when the run ends. A transaction holds one connection from `BEGIN` to `COMMIT` or `ROLLBACK`. `run_with_connection` holds one connection for its whole callback.
 
 When no connection is free, the call waits in a queue, oldest first. It gets the next connection that comes free, or an error when its wait passes the checkout timeout.
 
@@ -44,15 +44,15 @@ pub fn busy_service(config: Config) -> Config {
 
 ## The pool size
 
-`pool_size` sets the number of connections. The default is 10, and a size below 1 is an `Invalid` error from `start_pool`.
+`set_pool_size` sets the number of connections. The default is 10, and a size below 1 is an `Invalid` error from `start_pool`.
 
 Each connection is one session on the server. The server refuses a session above its `max_connections` setting. So the sizes of all pools on all instances of your app, added together, must stay below that setting, with space for the sessions of other clients.
 
-A call holds its connection while it runs. A transaction or a `with_connection` callback holds its connection also while your code runs between its queries. Keep slow work, such as a call to another service, out of a transaction, so that the connection comes back sooner.
+A call holds its connection while it runs. A transaction or a `run_with_connection` callback holds its connection also while your code runs between its queries. Keep slow work, such as a call to another service, out of a transaction, so that the connection comes back sooner.
 
 ## The checkout timeout
 
-`checkout_timeout` sets the longest time that a call waits for a free connection. The default is 5000 ms. A value below 1 is an `InvalidConfig` error at `start_pool` and at `supervised_pool`, with the fault `InvalidCheckoutTimeout`. Nothing starts.
+`set_checkout_timeout` sets the longest time that a call waits for a free connection. The default is 5000 ms. A value below 1 is an `InvalidConfig` error at `start_pool` and at `create_pool_child`, with the fault `InvalidCheckoutTimeout`. Nothing starts.
 
 When the wait passes, the call fails with `NoConnection`, an `Unavailable` error with the message "no database connection was free in time". The pool sends a `Refused` event.
 
@@ -60,7 +60,7 @@ While no connection is connected and the last connect failed, a call does not wa
 
 ## The query timeout
 
-`query_timeout` sets the longest time that one query, or one command of a transaction, may take. It takes a `QueryTimeout`: `TimeoutAfter(milliseconds:)`, or `NoTimeout`. The default is `TimeoutAfter(milliseconds: 5000)`.
+`set_query_timeout` sets the longest time that one query, or one command of a transaction, may take. It takes a `QueryTimeout`: `TimeoutAfter(milliseconds:)`, or `NoTimeout`. The default is `TimeoutAfter(milliseconds: 5000)`.
 
 When the time passes, the client asks the server to cancel the query. The call fails with the reason `error.QueryTimeout`, and the kind of the error is `dream_errors.Timeout`. The message is "the query did not finish in time". When the server does not confirm the cancel, the message also says "the server did not confirm that it stopped".
 
@@ -80,7 +80,7 @@ pub fn migration_config(config: Config) -> Config {
 }
 ```
 
-A `TimeoutAfter` below 1 is an `InvalidConfig` error at `start_pool` and at `supervised_pool`, with the fault `InvalidQueryTimeout`. Nothing starts.
+A `TimeoutAfter` below 1 is an `InvalidConfig` error at `start_pool` and at `create_pool_child`, with the fault `InvalidQueryTimeout`. Nothing starts.
 
 A cancel that takes more than the cancel timeout, 2 seconds by default, stops, and the pool closes and replaces the connection. Each statement of a transaction has its own query timeout.
 
@@ -98,13 +98,13 @@ Five more settings change the times of the pool. Each time is in milliseconds:
 
 | Setting | Time | Default |
 |---|---|---|
-| `connect_timeout` | Longest time of each TCP connect, TLS answer and TLS handshake | 5000 |
-| `setup_timeout` | Longest time of one setup: the TCP connect, TLS and the login together | 10_000 |
-| `cancel_timeout` | Longest time of a cancel after a query timeout | 2000 |
-| `health_check_interval` | Interval between health checks | 30_000 |
-| `return_rollback_timeout` | Longest time of the rollback when a call gives back a connection | 5000 |
+| `set_connect_timeout` | Longest time of each TCP connect, TLS answer and TLS handshake | 5000 |
+| `set_setup_timeout` | Longest time of one setup: the TCP connect, TLS and the login together | 10_000 |
+| `set_cancel_timeout` | Longest time of a cancel after a query timeout | 2000 |
+| `set_health_check_interval` | Interval between health checks | 30_000 |
+| `set_return_rollback_timeout` | Longest time of the rollback when a call gives back a connection | 5000 |
 
-A value below 1 is an `InvalidConfig` error at `start_pool` and at `supervised_pool`, with the fault `InvalidConnectTimeout`, `InvalidSetupTimeout`, `InvalidCancelTimeout`, `InvalidHealthCheckInterval` or `InvalidReturnRollbackTimeout`. Nothing starts.
+A value below 1 is an `InvalidConfig` error at `start_pool` and at `create_pool_child`, with the fault `InvalidConnectTimeout`, `InvalidSetupTimeout`, `InvalidCancelTimeout`, `InvalidHealthCheckInterval` or `InvalidReturnRollbackTimeout`. Nothing starts.
 
 ### A pool on a distant server <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/distant_server.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -130,7 +130,7 @@ pub fn distant_server(config: Config) -> Config {
 
 ## The reconnect delays
 
-`reconnect_delays` sets the delay of the first reconnect and the longest delay. The first delay doubles for each attempt up to the longest delay. The default is 100 ms, up to 10_000 ms. A first delay below 1, or a longest delay below the first, is an `InvalidConfig` error at `start_pool` and at `supervised_pool`, with the fault `InvalidReconnectDelays`. Nothing starts.
+`set_reconnect_delays` sets the delay of the first reconnect and the longest delay. The first delay doubles for each attempt up to the longest delay. The default is 100 ms, up to 10_000 ms. A first delay below 1, or a longest delay below the first, is an `InvalidConfig` error at `start_pool` and at `create_pool_child`, with the fault `InvalidReconnectDelays`. Nothing starts.
 
 ## Fixed times
 

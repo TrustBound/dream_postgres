@@ -25,22 +25,22 @@ This guide shows each setting of a pool: the server and the login, TLS, a pool u
 | Database | `database` | `postgres` |
 | User | `user` | `postgres` |
 | Password | `password` | no password |
-| Number of connections | `pool_size` | 10 |
-| Longest time of one query: `TimeoutAfter(milliseconds:)`, or `NoTimeout` | `query_timeout` | `TimeoutAfter(milliseconds: 5000)` |
-| Longest wait for a free connection | `checkout_timeout` | 5000 ms |
-| Longest time of each TCP connect, TLS answer and TLS handshake | `connect_timeout` | 5000 ms |
-| Longest time of one setup: the TCP connect, TLS and the login together | `setup_timeout` | 10_000 ms |
-| Longest time of a cancel after a query timeout | `cancel_timeout` | 2000 ms |
-| Interval between health checks | `health_check_interval` | 30_000 ms |
-| Longest time of the rollback when a call gives back a connection | `return_rollback_timeout` | 5000 ms |
-| Reconnect delays | `reconnect_delays` | 100 ms, doubled up to 10 seconds |
-| Reconnect strategy | `reconnect_strategy` | `full_jitter` |
+| Number of connections | `set_pool_size` | 10 |
+| Longest time of one query: `TimeoutAfter(milliseconds:)`, or `NoTimeout` | `set_query_timeout` | `TimeoutAfter(milliseconds: 5000)` |
+| Longest wait for a free connection | `set_checkout_timeout` | 5000 ms |
+| Longest time of each TCP connect, TLS answer and TLS handshake | `set_connect_timeout` | 5000 ms |
+| Longest time of one setup: the TCP connect, TLS and the login together | `set_setup_timeout` | 10_000 ms |
+| Longest time of a cancel after a query timeout | `set_cancel_timeout` | 2000 ms |
+| Interval between health checks | `set_health_check_interval` | 30_000 ms |
+| Longest time of the rollback when a call gives back a connection | `set_return_rollback_timeout` | 5000 ms |
+| Reconnect delays | `set_reconnect_delays` | 100 ms, doubled up to 10 seconds |
+| Reconnect strategy | `set_reconnect_strategy` | `get_jitter_delay` |
 | TLS | `tls` | `TlsRequired(check: CheckAuthorityAndHost(SystemAuthorities), direct: False)` |
-| Statement cache | `statement_cache` | `CacheStatements(limit: 512)` |
+| Statement cache | `set_statement_cache` | `CacheStatements(limit: 512)` |
 | Subject for notices | `notices` | none |
-| Subject for pool events | `pool_events` | none |
+| Subject for pool events | `set_pool_events` | none |
 | Interceptors | `intercept` | none, see the [interceptors guide](interceptors.md) |
-| Secrets | `secret_text`, `secret_column` | none, see the [recorded queries guide](recorded-queries.md) |
+| Secrets | `add_secret_text`, `add_secret_column` | none, see the [recorded queries guide](recorded-queries.md) |
 | Recorder | `record` | none, see the [recorded queries guide](recorded-queries.md) |
 
 The login uses the method that the server asks for: SCRAM-SHA-256, MD5, a cleartext password, or no password. With TLS on, SCRAM uses channel binding when the server offers SCRAM-SHA-256-PLUS, as libpq does by default.
@@ -142,7 +142,7 @@ A URL that the client cannot use exactly gives an `Invalid` error with the reaso
 | has a port that is not a number in 1 to 65535 | `InvalidUrlPort` |
 | has a `%` that is not followed by two hex digits, or that decodes to bytes that are not UTF-8 | `InvalidPercentEncoding`, with the part |
 | has a query parameter with no `=` | `ParameterWithoutValue` |
-| has any other query parameter, such as `connect_timeout` or `application_name` | `UnsupportedParameter` |
+| has any other query parameter, such as `set_connect_timeout` or `application_name` | `UnsupportedParameter` |
 | gives a query parameter two times | `ParameterGivenTwice` |
 | has an `sslmode` that libpq does not have | `UnknownSslMode` |
 | has `sslmode=allow`, which the client does not have | `UnsupportedSslMode` |
@@ -241,7 +241,7 @@ The test of this example connects to a test server with a certificate from a tes
 
 ## Run the pool under a supervisor
 
-A pool that runs for the whole life of an app goes under the app's supervisor. `supervised_pool` gives the child specification of the pool, under a name. `named_connection` gives a connection that holds only that name:
+A pool that runs for the whole life of an app goes under the app's supervisor. `create_pool_child` gives the child specification of the pool, under a name. `create_named_connection` gives a connection that holds only that name:
 
 ### Start the pool under a supervisor <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/supervised_pool.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -287,9 +287,9 @@ pub fn current_database(
 
 Make the name one time when the program starts, with `create_pool_name("database")`. Each name is an atom, and the Erlang VM never frees an atom.
 
-`supervised_pool` checks the config, so a wrong config is an error before the supervisor starts. After a restart, the new pool runs under the same name, so a connection from `named_connection` keeps working. While no pool runs under the name, each call fails with `PoolStopped`, an `Unavailable` error.
+`create_pool_child` checks the config, so a wrong config is an error before the supervisor starts. After a restart, the new pool runs under the same name, so a connection from `create_named_connection` keeps working. While no pool runs under the name, each call fails with `PoolStopped`, an `Unavailable` error.
 
-A config with a recorder in `Playback` mode also works with `supervised_pool`. The pool under the name then has no database: it starts no connection, and `named_connection` answers from the recording. The [recorded queries guide](recorded-queries.md#record-then-play-back) shows the recorder.
+A config with a recorder in `Playback` mode also works with `create_pool_child`. The pool under the name then has no database: it starts no connection, and `create_named_connection` answers from the recording. The [recorded queries guide](recorded-queries.md#record-then-play-back) shows the recorder.
 
 ### Play back under a supervisor <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/start_app_supervisor.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -328,8 +328,8 @@ pub fn start_app_supervisor(
 
 When a connection loses its session, it connects again. Before each attempt it waits. The wait comes from the reconnect delays and the reconnect strategy:
 
-- `reconnect_delays` sets the first delay and the longest delay. The delay doubles after each failed attempt, up to the longest delay. The default is 100 ms, up to 10 seconds.
-- `reconnect_strategy` sets a function that gets a `ReconnectStep` and gives the wait in milliseconds. Dream Postgres keeps the wait between 0 and the longest delay.
+- `set_reconnect_delays` sets the first delay and the longest delay. The delay doubles after each failed attempt, up to the longest delay. The default is 100 ms, up to 10 seconds.
+- `set_reconnect_strategy` sets a function that gets a `ReconnectStep` and gives the wait in milliseconds. Dream Postgres keeps the wait between 0 and the longest delay.
 
 A `ReconnectStep` has three fields:
 
@@ -339,7 +339,7 @@ A `ReconnectStep` has three fields:
 | `capped_delay_milliseconds` | The first delay, doubled for each failed attempt, up to the longest delay |
 | `previous_wait_milliseconds` | The wait before the previous attempt, 0 for the first wait |
 
-The default strategy, `full_jitter`, waits a random time from 0 to the capped delay. Connections that lost the server at the same moment then come back at different moments. This example waits longer, and uses no random part:
+The default strategy, `get_jitter_delay`, waits a random time from 0 to the capped delay. Connections that lost the server at the same moment then come back at different moments. This example waits longer, and uses no random part:
 
 ### Slower reconnects with no jitter <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/reconnect_settings.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -370,7 +370,7 @@ A connection that lost its session does not go to a call until it is connected a
 
 ## PgBouncer and the statement cache
 
-By default, each connection prepares a statement one time under a name, and runs it again by that name. Each connection keeps at most 512 statements, and closes the statement that it used least recently to make space. `statement_cache(CacheStatements(limit: n))` sets another limit. A limit below 1 is an `InvalidConfig` error at `start_pool` and at `supervised_pool`, with the fault `InvalidStatementCacheLimit`. Nothing starts. Use `NoStatementCache` to turn the cache off.
+By default, each connection prepares a statement one time under a name, and runs it again by that name. Each connection keeps at most 512 statements, and closes the statement that it used least recently to make space. `set_statement_cache(CacheStatements(limit: n))` sets another limit. A limit below 1 is an `InvalidConfig` error at `start_pool` and at `create_pool_child`, with the fault `InvalidStatementCacheLimit`. Nothing starts. Use `NoStatementCache` to turn the cache off.
 
 PgBouncer in transaction mode can send the next transaction to another server session, where the named statement does not exist. Behind such a pooler, use `NoStatementCache`. Each statement is then prepared again for each run, with no name:
 
@@ -426,7 +426,7 @@ A `ServerNotice` has the fields of a server error: the severity, the SQLSTATE, t
 
 ## Pool events
 
-`pool_events` sends each event of the pool to a subject, in the order that the pool changed. Each event names the slot of a connection: its place in the pool, from 0.
+`set_pool_events` sends each event of the pool to a subject, in the order that the pool changed. Each event names the slot of a connection: its place in the pool, from 0.
 
 | Event | Meaning |
 |---|---|

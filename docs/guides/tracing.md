@@ -14,7 +14,7 @@ Dream Postgres makes an OpenTelemetry span for each call that your app makes to 
 
 ## What makes a span
 
-Dream Postgres depends on `opentelemetry_api` only. The driver starts a span of kind `CLIENT` for each statement that the app sends: the prepare and the run of a query, a `run_sql` call, the commands of a transaction, a `copy_from` and a `copy_to`. The span starts and ends in the process that made the call, so it is a child of the current span of that process, for example the span of an HTTP request.
+Dream Postgres depends on `opentelemetry_api` only. The driver starts a span of kind `CLIENT` for each statement that the app sends: the prepare and the run of a query, a `run_sql` call, the commands of a transaction, a `run_copy_from` and a `run_copy_to`. The span starts and ends in the process that made the call, so it is a child of the current span of that process, for example the span of an HTTP request.
 
 With no OpenTelemetry SDK running, each span call is a no-op of the API.
 
