@@ -1,29 +1,40 @@
 //// Requests and answers for the tests of the normalizers, the keys and
 //// the secrets, with cells written already as a recorder sees them.
 
-import dream_postgres/recorder.{create_sql_and_parameters_key}
-
 import dream_postgres/codec.{
-  type Field, bytea, codec_to_hidden, field, field_to_hidden, hidden_to_field,
-  int, text,
+  type Codec, type Field, custom, field, int, nullable, text, uuid,
 }
+import dream_postgres/copy.{run_copy_from, run_copy_to}
 import dream_postgres/error.{InterceptorFailed}
 import dream_postgres/interceptor.{
-  type Outcome, type Request, CopyFrom, CopyToAnswer, Request, SqlAnswer,
-  Statement, StatementAnswer, hidden_to_copy_rows, hidden_to_row_feed,
+  type Outcome, type Request, Request, SqlAnswer, Statement, StatementAnswer,
+  column, copy_to_rows,
 }
-import dream_postgres/internal/copy/request.{RecordedRows, copy_rows}
-import dream_postgres/internal/query/definition.{
-  add_secret_parameter, get_written_as, query, values,
-}
+import dream_postgres/normalize.{apply_normalizer, create_uuid_normalizer}
+import dream_postgres/pool.{add_connection_interceptor, stop_pool}
+import dream_postgres/query.{add_secret_parameter, affected, parameter, query}
 import dream_postgres/raw.{
-  type Cell, type TypeDescription, Base, Binary, CommandResult,
+  type Cell, type TypeDescription, Base, Binary, CommandResult, Null,
   StatementDescription, TypeDescription,
 }
+import dream_postgres/recorder.{create_sql_and_parameters_key, create_sql_key}
+import dream_postgres/recording.{
+  RecordedCopyFrom, RecordedEntry, Recording, WrittenRows,
+}
+import dream_postgres/row.{single}
 import dream_postgres/table.{table}
+import dream_uuid.{from_bit_array, to_bit_array}
+import fixtures/codec_parameters.{create_parameter_recording}
 import fixtures/column_description.{new}
+import fixtures/interceptors.{answer_with}
+import fixtures/no_database.{connection, start_matched_playback}
+import fixtures/type_catalog.{base_with_id, int4}
+import gleam/erlang/process.{new_subject, receive, send}
+import gleam/function.{identity}
 import gleam/list.{length, map}
-import gleam/option.{None}
+import gleam/option.{None, Some}
+import gleam/result.{map_error, replace_error, try}
+import gleam/string.{inspect}
 import gleam/time/timestamp.{system_time, to_unix_seconds_and_nanoseconds}
 
 /// A UUID that a database could make.
@@ -106,65 +117,139 @@ pub fn sql_rows(rows: List(List(Cell))) -> Outcome {
   )
 }
 
-/// The recorded answer of a COPY TO with one column of the type.
-///
-/// ## Example
-///
-/// ```gleam
-/// normalize_inputs.copied_rows_of("uuid", [[Binary(normalize_inputs.uuid_bytes())]])
-/// ```
-pub fn copied_rows_of(type_name: String, rows: List(List(Cell))) -> Outcome {
-  Ok(CopyToAnswer(
-    description: StatementDescription(parameters: [], columns: [
-      new("value", 1),
-    ]),
-    types: [type_named(type_name)],
-    rows: hidden_to_copy_rows(
-      copy_rows(RecordedRows(rows:, ending: Ok(Nil)), []),
+/// Read the bytes of the normalized UUID with a COPY reader.
+pub fn read_normalized_uuid() -> Result(List(List(Cell)), String) {
+  use value <- try(from_bit_array(uuid_bytes()) |> map_error(inspect))
+  let outcome = copy_to_rows([column("value", "uuid")], [[field(uuid, value)]])
+  let normalized =
+    apply_normalizer(
+      statement("SELECT 1", []),
+      create_uuid_normalizer(keep: []),
+      answering(outcome),
+    )
+  let database = connection()
+  let source =
+    add_connection_interceptor(database, using: answer_with(normalized))
+  let result =
+    run_copy_to(
+      query("SELECT 1"),
+      source,
+      read: single(uuid),
+      from: [],
+      with: collect_uuid,
+    )
+  stop_pool(database)
+  map_error(result, inspect)
+}
+
+fn collect_uuid(rows, value) {
+  [[Binary(to_bit_array(value))], ..rows]
+}
+
+/// Capture the public request after playback encodes the parameter.
+pub fn write_statement(
+  subject,
+  description: TypeDescription,
+) -> Result(Request, String) {
+  let recording = create_parameter_recording("SELECT $1", [description])
+  capture_request(recording, affected(subject, _))
+}
+
+/// Write PostgreSQL text format instead of the standard binary string.
+pub fn write_text() -> Result(Request, String) {
+  let writer =
+    custom(type_name: "text", to_text: identity, from_text: Ok, placeholder: "")
+  write_statement(
+    query("SELECT $1") |> parameter(writer, "ab"),
+    base_with_id(25, "text"),
+  )
+}
+
+/// Keep the secret marker supplied by the query builder.
+pub fn write_secret() -> Result(Request, String) {
+  write_statement(
+    query("SELECT $1") |> add_secret_parameter(text, "hunter2"),
+    base_with_id(25, "text"),
+  )
+}
+
+/// Normalize a mix of unwritten and secret parameters.
+pub fn normalize_secret() -> Result(Outcome, String) {
+  use secret <- result.map(write_secret())
+  normalize_request(
+    statement("SELECT $1, $2", [field(int, 1), ..secret.parameters]),
+  )
+}
+
+/// Normalize the request at the point where the recorder sees it.
+pub fn normalize_request(request: Request) -> Outcome {
+  apply_normalizer(request, create_uuid_normalizer(keep: []), refusing_with_key)
+}
+
+/// Capture a UUID after serialization as a query parameter.
+pub fn write_uuid() -> Result(Request, String) {
+  use value <- try(from_bit_array(uuid_bytes()) |> map_error(inspect))
+  write_statement(
+    query("SELECT $1") |> parameter(uuid, value),
+    base_with_id(2950, "uuid"),
+  )
+}
+
+/// Capture a UUID after serialization as a field in a COPY row.
+pub fn write_uuid_copy() -> Result(Request, String) {
+  use value <- try(from_bit_array(uuid_bytes()) |> map_error(inspect))
+  write_rows([value], uuid, base_with_id(2950, "uuid"))
+}
+
+/// Capture nullable integers using the COPY FROM writer.
+pub fn write_numbers(numbers) -> Result(Request, String) {
+  write_rows(numbers, nullable(int), int4())
+}
+
+fn write_rows(values: List(a), writer: Codec(a), description: TypeDescription) {
+  let sql = "COPY \"items\" (\"value\") FROM STDIN (FORMAT binary)"
+  let stored = WrittenRows(types: [description], rows: map(values, empty_row))
+  let request =
+    RecordedCopyFrom(
+      sql:,
+      rows: Some(stored),
+      types: [description],
+      outcome: Ok(length(values)),
+    )
+  let recording =
+    Recording(entries: [RecordedEntry(key: "copy_from\n" <> sql, request:)])
+  capture_request(
+    recording,
+    run_copy_from(
+      _,
+      into: table("items"),
+      columns: ["value"],
+      rows: values,
+      write: one_field(writer, _),
     ),
-  ))
+  )
 }
 
-/// A value of the codec `bytea` that was written as the cell, with the
-/// type of this name.
-///
-/// ## Example
-///
-/// ```gleam
-/// normalize_inputs.written("uuid", Binary(normalize_inputs.uuid_bytes()))
-/// ```
-pub fn written(type_name: String, cell: Cell) -> Field {
-  field(bytea, <<>>)
-  |> field_to_hidden
-  |> get_written_as(type_named(type_name), cell)
-  |> hidden_to_field
+fn empty_row(_value) {
+  [Null]
 }
 
-/// The parameters of a query with one secret value of the codec `text`,
-/// written with the type `text`.
-///
-/// ## Example
-///
-/// ```gleam
-/// normalize_inputs.statement("SELECT $1", normalize_inputs.written_secret())
-/// ```
-pub fn written_secret() -> List(Field) {
-  query("SELECT $1")
-  |> add_secret_parameter(codec_to_hidden(text), "hunter2")
-  |> values
-  |> map(get_written_as(_, type_named("text"), Binary(<<"hunter2":utf8>>)))
-  |> map(hidden_to_field)
+fn one_field(writer, value) {
+  [field(writer, value)]
 }
 
-/// A value of the codec `int` that was not written.
-///
-/// ## Example
-///
-/// ```gleam
-/// normalize_inputs.not_written()
-/// ```
-pub fn not_written() -> Field {
-  field(int, 1)
+fn capture_request(recording, run) {
+  let seen = new_subject()
+  use database <- try(start_matched_playback(recording, capture_key(_, seen)))
+  let result = run(database)
+  stop_pool(database)
+  use _count <- try(map_error(result, inspect))
+  receive(seen, 1000) |> replace_error("Recorder did not receive the request")
+}
+
+fn capture_key(request, seen) {
+  send(seen, request)
+  create_sql_key(request)
 }
 
 /// A statement with the SQL and the parameters.
@@ -172,30 +257,10 @@ pub fn not_written() -> Field {
 /// ## Example
 ///
 /// ```gleam
-/// normalize_inputs.statement("SELECT $1", [normalize_inputs.not_written()])
+/// normalize_inputs.statement("SELECT $1", [field(int, 1)])
 /// ```
 pub fn statement(sql: String, parameters: List(Field)) -> Request {
   Request(sql:, name: None, parameters:, kind: Statement)
-}
-
-/// A `copy_from` of the rows into the table `items`.
-///
-/// ## Example
-///
-/// ```gleam
-/// normalize_inputs.copy_from([[normalize_inputs.not_written()]])
-/// ```
-pub fn copy_from(rows: List(List(Field))) -> Request {
-  Request(
-    sql: "COPY items FROM STDIN",
-    name: None,
-    parameters: [],
-    kind: CopyFrom(
-      table: table("items"),
-      columns: ["value"],
-      rows: hidden_to_row_feed(request.feed(rows, map(_, field_to_hidden))),
-    ),
-  )
 }
 
 /// The end of a chain that gives the outcome.

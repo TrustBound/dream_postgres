@@ -16,7 +16,7 @@ import dream_postgres/row.{column, row, single}
 import driver/servers.{type Server, driver_servers}
 import fixtures/server_pools
 import gleam/dict.{type Dict, from_list}
-import gleam/int.{parse}
+import gleam/int.{parse, to_string}
 import gleam/list.{each, find, try_map}
 import gleam/option.{type Option}
 import gleam/result.{all, map_error, replace, replace_error, try, values}
@@ -144,7 +144,7 @@ pub fn choose_version(
 pub fn chosen(sessions: ProbeSessions) -> Result(ProbeSession, String) {
   find(sessions.sessions, fn(session) { session.version == sessions.version })
   |> replace_error(
-    "no probe session for PostgreSQL " <> int.to_string(sessions.version),
+    "no probe session for PostgreSQL " <> to_string(sessions.version),
   )
 }
 

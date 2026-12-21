@@ -11,15 +11,14 @@ import dream_postgres/interceptor.{
   SqlAnswer, StatementAnswer, column, command, connection_lost, copy_to_rows,
   create_server_error, refuse, rows, timeout,
 }
-import dream_postgres/internal/query/runner.{DatabaseLayer}
 import dream_postgres/pool.{add_connection_interceptor}
 import dream_postgres/query.{
-  add_secret_parameter, affected, all, named, one, query, run_sql,
+  add_secret_parameter, affected, all, named, one, parameter, query, run_sql,
 }
 import dream_postgres/raw.{
   Base, Binary, CommandResult, StatementDescription, TypeDescription,
 }
-import dream_postgres/row.{row_to_hidden, single}
+import dream_postgres/row.{single}
 import dream_postgres/sql_state.{DeadlockDetected}
 import dream_postgres/table.{table}
 import dream_postgres/transaction.{
@@ -35,13 +34,12 @@ import dream_test/unit_context.{before_all, describe, group, it}
 import fixtures/client_statements.{insert}
 import fixtures/column_description.{new}
 import fixtures/copy_users.{user_fields, users}
-import fixtures/fake_executor.{returning}
 import fixtures/interceptors.{
   answer_with, append_to_sql, count_copy_rows_twice, count_first_row_fields,
   fail_named, refuse_with_request_text, replace_sql, send_tags_to,
 }
 import fixtures/no_database
-import fixtures/posts.{reader, statement}
+import fixtures/posts.{reader, sql}
 import fixtures/server_pools.{choose_version, start, stop}
 import fixtures/server_versions.{group_name}
 import gleam/erlang/process.{new_subject}
@@ -58,7 +56,7 @@ import matchers/run_on_configured_pool.{run_on_configured_pool}
 import matchers/run_on_pool.{run_on_pool}
 import matchers/run_with_table.{run_with_table}
 
-/// The outcome builders, and the chain of the runners on a fake executor.
+/// The outcome builders, and the chain of the public query runners.
 pub fn unit_tests() -> TestSuite {
   unit.describe("interceptors with no server", [
     unit.it("rows refuses a field that its column type does not take", fn() {
@@ -161,12 +159,12 @@ pub fn unit_tests() -> TestSuite {
     unit.it("command gives the row count of its tag to affected", fn() {
       // Act
       let actual_value =
-        runner.affected(
-          posts.query(),
-          DatabaseLayer(returning(statement(), [])),
-          [
-            answer_with(command("UPDATE 3")),
-          ],
+        affected(
+          query(sql()) |> parameter(int, 7),
+          add_connection_interceptor(
+            no_database.connection(),
+            using: answer_with(command("UPDATE 3")),
+          ),
         )
 
       // Assert
@@ -179,11 +177,13 @@ pub fn unit_tests() -> TestSuite {
     unit.it("a simulated timeout is a timeout", fn() {
       // Act
       let actual_value =
-        runner.all(
-          posts.query(),
-          row_to_hidden(reader()),
-          DatabaseLayer(returning(statement(), [])),
-          [answer_with(Error(timeout()))],
+        all(
+          query(sql()) |> parameter(int, 7),
+          reader(),
+          add_connection_interceptor(
+            no_database.connection(),
+            using: answer_with(Error(timeout())),
+          ),
         )
 
       // Assert
@@ -197,11 +197,13 @@ pub fn unit_tests() -> TestSuite {
     unit.it("a simulated lost connection is unavailable", fn() {
       // Act
       let actual_value =
-        runner.all(
-          posts.query(),
-          row_to_hidden(reader()),
-          DatabaseLayer(returning(statement(), [])),
-          [answer_with(Error(connection_lost()))],
+        all(
+          query(sql()) |> parameter(int, 7),
+          reader(),
+          add_connection_interceptor(
+            no_database.connection(),
+            using: answer_with(Error(connection_lost())),
+          ),
         )
 
       // Assert
@@ -259,11 +261,13 @@ pub fn unit_tests() -> TestSuite {
     unit.it("the answer of a `run_sql` call to a statement is refused", fn() {
       // Act
       let actual_value =
-        runner.all(
-          posts.query(),
-          row_to_hidden(reader()),
-          DatabaseLayer(returning(statement(), [])),
-          [answer_with(Ok(SqlAnswer(results: [])))],
+        all(
+          query(sql()) |> parameter(int, 7),
+          reader(),
+          add_connection_interceptor(
+            no_database.connection(),
+            using: answer_with(Ok(SqlAnswer(results: []))),
+          ),
         )
 
       // Assert
@@ -282,12 +286,12 @@ pub fn unit_tests() -> TestSuite {
     unit.it("an answer with no type for its column gives UnknownType", fn() {
       // Act
       let actual_value =
-        runner.all(
-          posts.query(),
-          row_to_hidden(single(int)),
-          DatabaseLayer(returning(statement(), [])),
-          [
-            answer_with(
+        all(
+          query(sql()) |> parameter(int, 7),
+          single(int),
+          add_connection_interceptor(
+            no_database.connection(),
+            using: answer_with(
               Ok(StatementAnswer(
                 description: StatementDescription(parameters: [], columns: [
                   new("id", 99),
@@ -296,7 +300,7 @@ pub fn unit_tests() -> TestSuite {
                 result: CommandResult(rows: [], tag: "SELECT 0", count: 0),
               )),
             ),
-          ],
+          ),
         )
 
       // Assert
@@ -311,12 +315,12 @@ pub fn unit_tests() -> TestSuite {
     unit.it("an answer reads with the types it gives", fn() {
       // Act
       let actual_value =
-        runner.one(
-          posts.query(),
-          row_to_hidden(single(int)),
-          DatabaseLayer(returning(statement(), [])),
-          [
-            answer_with(
+        one(
+          query(sql()) |> parameter(int, 7),
+          single(int),
+          add_connection_interceptor(
+            no_database.connection(),
+            using: answer_with(
               Ok(StatementAnswer(
                 description: StatementDescription(parameters: [], columns: [
                   new("id", 99),
@@ -336,7 +340,7 @@ pub fn unit_tests() -> TestSuite {
                 ),
               )),
             ),
-          ],
+          ),
         )
 
       // Assert

@@ -57,7 +57,10 @@ pub fn write_query(
   let sql = get_statement_sql(subject)
   let keys = new_subject()
   use connection <- try(
-    start_matched_playback(record_parameters(sql, types), capture_key(_, keys)),
+    start_matched_playback(create_parameter_recording(sql, types), capture_key(
+      _,
+      keys,
+    )),
   )
   let answer = affected(subject, connection)
   stop_pool(connection)
@@ -103,7 +106,8 @@ fn parse_cell(line) {
   }
 }
 
-fn record_parameters(sql, types) {
+/// An update with the parameter types the server would describe.
+pub fn create_parameter_recording(sql, types) {
   let description =
     StatementDescription(parameters: map(types, describe_type), columns: [])
   let parameters =

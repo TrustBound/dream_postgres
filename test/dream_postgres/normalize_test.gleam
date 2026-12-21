@@ -7,14 +7,16 @@ import dream_postgres/normalize.{
   apply_normalizer, create_timestamp_normalizer, create_uuid_normalizer,
 }
 import dream_postgres/raw.{Binary, Null, Text}
-import dream_test/matchers.{be_equal, or_fail_with, should}
+import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
 import fixtures/normalize_inputs.{
-  answering, copied_rows_of, copy_from, first_placeholder, fixed_timestamp_cell,
-  not_written, now_cell, placeholder_bytes, refusing_with_key, rows_of, sql_rows,
-  statement, uuid_bytes, uuid_text, written, written_secret,
+  answering, first_placeholder, fixed_timestamp_cell, normalize_request,
+  normalize_secret, now_cell, placeholder_bytes, read_normalized_uuid,
+  refusing_with_key, rows_of, sql_rows, statement, uuid_bytes, uuid_text,
+  write_numbers, write_uuid, write_uuid_copy,
 }
+import gleam/result.{map}
 import matchers/extract_answer_rows.{extract_answer_rows}
 
 /// The normalizer tests, with no database.
@@ -174,17 +176,12 @@ pub fn tests() -> TestSuite {
     ),
     it("create_uuid_normalizer replaces a UUID in a recorded COPY TO row", fn() {
       // Act
-      let actual_value =
-        apply_normalizer(
-          statement("SELECT 1", []),
-          create_uuid_normalizer(keep: []),
-          answering(copied_rows_of("uuid", [[Binary(uuid_bytes())]])),
-        )
-        |> should
-        |> extract_answer_rows()
+      let actual_value = read_normalized_uuid()
 
       // Assert
       actual_value
+      |> should
+      |> be_ok()
       |> be_equal([[Binary(placeholder_bytes(1))]])
       |> or_fail_with("Expected the placeholder in the COPY row")
     }),
@@ -209,18 +206,12 @@ pub fn tests() -> TestSuite {
     }),
     it("create_uuid_normalizer replaces a UUID in a written parameter", fn() {
       // Act
-      let actual_value =
-        apply_normalizer(
-          statement("SELECT $1", [
-            written("uuid", Binary(uuid_bytes())),
-          ]),
-          create_uuid_normalizer(keep: []),
-          refusing_with_key,
-        )
+      let actual_value = write_uuid() |> map(normalize_request)
 
       // Assert
       actual_value
       |> should
+      |> be_ok()
       |> be_equal(
         Error(InterceptorFailed(
           "statement\nSELECT $1\n$1 uuid binary DEADBEEFDEAD4EEF8EADBEEF00000001",
@@ -232,21 +223,15 @@ pub fn tests() -> TestSuite {
       "create_uuid_normalizer replaces a UUID in a written COPY FROM row",
       fn() {
         // Act
-        let actual_value =
-          apply_normalizer(
-            copy_from([
-              [written("uuid", Binary(uuid_bytes()))],
-            ]),
-            create_uuid_normalizer(keep: []),
-            refusing_with_key,
-          )
+        let actual_value = write_uuid_copy() |> map(normalize_request)
 
         // Assert
         actual_value
         |> should
+        |> be_ok()
         |> be_equal(
           Error(InterceptorFailed(
-            "copy_from\nCOPY items FROM STDIN\nrow 1 uuid binary DEADBEEFDEAD4EEF8EADBEEF00000001",
+            "copy_from\nCOPY \"items\" (\"value\") FROM STDIN (FORMAT binary)\nrow 1 uuid binary DEADBEEFDEAD4EEF8EADBEEF00000001",
           )),
         )
         |> or_fail_with("Expected the placeholder in the row")
@@ -256,16 +241,12 @@ pub fn tests() -> TestSuite {
       "create_uuid_normalizer leaves a secret parameter and one not written as they are",
       fn() {
         // Act
-        let actual_value =
-          apply_normalizer(
-            statement("SELECT $1, $2", [not_written(), ..written_secret()]),
-            create_uuid_normalizer(keep: []),
-            refusing_with_key,
-          )
+        let actual_value = normalize_secret()
 
         // Assert
         actual_value
         |> should
+        |> be_ok()
         |> be_equal(
           Error(InterceptorFailed(
             "statement\nSELECT $1, $2\n$1 not written int\n$2 secret text",
@@ -378,15 +359,17 @@ pub fn tests() -> TestSuite {
     it("create_uuid_normalizer passes the count of a COPY FROM on", fn() {
       // Act
       let actual_value =
-        apply_normalizer(
-          copy_from([]),
+        write_numbers([])
+        |> map(apply_normalizer(
+          _,
           create_uuid_normalizer(keep: []),
           answering(Ok(CopyFromAnswer(count: 3))),
-        )
+        ))
 
       // Assert
       actual_value
       |> should
+      |> be_ok()
       |> be_equal(Ok(CopyFromAnswer(count: 3)))
       |> or_fail_with("Expected the count")
     }),
