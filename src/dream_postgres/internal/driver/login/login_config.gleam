@@ -20,7 +20,7 @@ import gleam/bool.{guard}
 import gleam/list.{fold, try_each}
 import gleam/option.{type Option, None, Some}
 import gleam/result.{replace, replace_error, try}
-import gleam/string.{byte_size}
+import gleam/string.{byte_size, contains}
 
 /// The `application_name` that the login sends when the caller gives none.
 pub const default_application_name = "dream_postgres"
@@ -179,7 +179,7 @@ pub fn new(
 }
 
 fn validate_password_text(text: String) -> Result(Nil, ConfigFault) {
-  use <- guard(string.contains(text, "\u{0000}"), Error(ZeroByteInPassword))
+  use <- guard(contains(text, "\u{0000}"), Error(ZeroByteInPassword))
   Ok(Nil)
 }
 
@@ -194,7 +194,7 @@ fn validate_parameter(
   parameter: #(String, String),
 ) -> Result(Nil, ConfigFault) {
   let #(name, value) = parameter
-  let zero_byte = string.contains(value, "\u{0000}")
+  let zero_byte = contains(value, "\u{0000}")
   use <- guard(zero_byte, Error(ZeroByteInParameter(name)))
   Ok(Nil)
 }

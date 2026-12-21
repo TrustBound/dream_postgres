@@ -332,6 +332,22 @@ pub fn tests() -> TestSuite {
           "Expected Unavailable with the message: the connection was reset",
         )
       }),
+      it("an unknown socket code keeps its original name", fn() {
+        // Arrange
+        let failure =
+          with_reason(ConnectionLost(OsError(posix.Unlisted("errno_999"))))
+
+        // Act
+        let found = run_refused_query(failure)
+
+        // Assert
+        found
+        |> should
+        |> be_equal(Unavailable("the connection failed (errno_999)", failure))
+        |> or_fail_with(
+          "Expected Unavailable with the message: the connection failed (errno_999)",
+        )
+      }),
       it("an OS error on the socket is Unavailable", fn() {
         // Arrange
         let failure = with_reason(ConnectionLost(OsError(Ehostunreach)))
@@ -3444,6 +3460,28 @@ pub fn tests() -> TestSuite {
           ))
           |> or_fail_with(
             "Expected Failed with the message: the pool did not start: the pool process refused to start: no supervisor",
+          )
+        },
+      ),
+      it(
+        "the pool did not start: the pool process exited during its start: normal",
+        fn() {
+          // Arrange
+          let failure =
+            with_reason(PoolStartFailed(PoolProcessExited("normal")))
+
+          // Act
+          let found = run_refused_query(failure)
+
+          // Assert
+          found
+          |> should
+          |> be_equal(Failed(
+            "the pool did not start: the pool process exited during its start: normal",
+            failure,
+          ))
+          |> or_fail_with(
+            "Expected Failed with the message: the pool did not start: the pool process exited during its start: normal",
           )
         },
       ),

@@ -3,37 +3,34 @@
 //// each driver call mapped to the client reason that says the same thing.
 
 import dream_postgres/error.{
-  type CatalogFault, type CertificateFault, type ConfigFault,
-  type ConnectFailure, type ListenerStartFailure, type LostReason,
-  type MessageFault, type PoolStartFailure, type ProtocolStep, type Reason,
-  type ScramFault, type ServerError, type ServerMessageKind,
-  AuthenticationCleartextPassword, AuthenticationGss, AuthenticationGssContinue,
-  AuthenticationKerberosV5, AuthenticationMd5Password, AuthenticationOk,
-  AuthenticationSasl, AuthenticationSaslContinue, AuthenticationSaslFinal,
-  AuthenticationSspi, BackendKeyData, BindComplete, BytesBeforeTlsHandshake,
-  CatalogProcessDown, CertificateHostMismatch, ClientEncodingChanged,
-  CloseComplete, ClosedByServer, CommandComplete, ConnectionBroke,
-  ConnectionRefused, CopyBothResponse, CopyData, CopyDone, CopyInResponse,
-  CopyNotRunning, CopyOutResponse, CopyStatementRefused, DataRow,
+  type CatalogFault, type ConfigFault, type ConnectFailure,
+  type ListenerStartFailure, type LostReason, type MessageFault,
+  type PoolStartFailure, type ProtocolStep, type Reason, type ScramFault,
+  type ServerError, type ServerMessageKind, AuthenticationCleartextPassword,
+  AuthenticationGss, AuthenticationGssContinue, AuthenticationKerberosV5,
+  AuthenticationMd5Password, AuthenticationOk, AuthenticationSasl,
+  AuthenticationSaslContinue, AuthenticationSaslFinal, AuthenticationSspi,
+  BackendKeyData, BindComplete, BytesBeforeTlsHandshake, CatalogProcessDown,
+  CertificateHostMismatch, ClientEncodingChanged, CloseComplete, CommandComplete,
+  ConnectionBroke, ConnectionRefused, CopyBothResponse, CopyData, CopyDone,
+  CopyInResponse, CopyNotRunning, CopyOutResponse, CopyStatementRefused, DataRow,
   EmptyQueryResponse, ErrorResponse, FunctionCallResponse, HostNotFound,
   InvalidConfig, InvalidMessageBody, InvalidMessageLength, InvalidPoolSize,
   InvalidReportNumber, InvalidSecretKeyLength, InvalidUtf8, ListenerInitFailed,
   ListenerProcessExited, ListenerStartFailed, ListenerStartTimedOut,
   ListenerStopped, MissingReportField, NegotiateProtocolVersion, NoConnection,
-  NoData, NotificationResponse, OsError, OsRefused, ParameterDescription,
-  ParameterStatus, ParseComplete, PoolHasNoDatabase, PoolInitFailed,
-  PoolProcessExited, PoolStartFailed, PoolStartTimedOut, PortalSuspended,
-  QueryTimeout, ReadingSqlRows, ReadyForQuery, RequestNotWritable, Reset,
-  RowDescription, ScramFailed, Server, ServerHasNoTls, SetupProcessExited,
-  SqlStatementFailed, TlsAlert, UndecodableLoginMessage,
-  UndecodableServerMessage, UnexpectedCatalogAnswer, UnexpectedListenAnswer,
-  UnexpectedLoginMessage, UnknownAuthenticationRequest, UnknownFormatCode,
-  UnknownMessageType, UnknownTransactionStatus, UnknownType, UnreadableCatalog,
-  ZeroByteInString,
+  NoData, NotificationResponse, OsRefused, ParameterDescription, ParameterStatus,
+  ParseComplete, PoolHasNoDatabase, PoolInitFailed, PoolProcessExited,
+  PoolStartFailed, PoolStartTimedOut, PortalSuspended, QueryTimeout,
+  ReadingSqlRows, ReadyForQuery, RequestNotWritable, RowDescription, ScramFailed,
+  Server, ServerHasNoTls, SetupProcessExited, SqlStatementFailed, TlsAlert,
+  UndecodableLoginMessage, UndecodableServerMessage, UnexpectedCatalogAnswer,
+  UnexpectedListenAnswer, UnexpectedLoginMessage, UnknownAuthenticationRequest,
+  UnknownFormatCode, UnknownMessageType, UnknownTransactionStatus, UnknownType,
+  UnreadableCatalog, ZeroByteInString,
 }
 import dream_postgres/internal/driver/catalog.{type Catalog, type CatalogError}
 import dream_postgres/internal/driver/catalog_table.{type RowError}
-import dream_postgres/internal/driver/channel_binding.{type CertificateError}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/connection/event.{
   type ConnectError, type ConnectionEnd, type LossReason, LoginSocketFailed,
@@ -89,10 +86,9 @@ import dream_postgres/internal/driver/scram.{
   type ServerFinalError, type ServerFirstError,
 }
 import dream_postgres/internal/driver/transport.{
-  type AddressError, type SendError, type SocketError, type TlsFailure,
-  type TransportError, BytesBeforeTls, ConnectRefused, ConnectUnlisted,
-  ConnectionReset, DnsLookupFailed, HostNameMismatch, OtherTlsFailure,
-  SendFailed, ServerRefusedTls, SocketClosed,
+  type AddressError, type SendError, type TlsFailure, type TransportError,
+  BytesBeforeTls, ConnectSocketFailed, HostNameMismatch, OtherTlsFailure,
+  SendFailed, ServerRefusedTls,
 }
 import dream_postgres/internal/error/failure.{create_queryless_failure}
 import dream_postgres/internal/error/report.{report_to_server_error}
@@ -103,14 +99,14 @@ import dream_postgres/internal/query/runner.{
   type Executor, type RunFailure, Executor, RunFailed, StatementChanged,
 }
 import dream_postgres/internal/recorder/secrets.{type Secrets}
-import dream_postgres/posix.{type Posix, get_codes, get_name}
+import dream_postgres/posix.{get_name}
 import gleam/erlang/process.{type ExitReason, Abnormal, Killed, Normal}
 import gleam/function.{identity}
-import gleam/list.{find}
+import gleam/list.{key_find}
 import gleam/option.{type Option, None, Some, is_some}
 import gleam/otp/actor.{InitExited, InitFailed, InitTimeout}
 import gleam/result.{map, map_error, try, unwrap}
-import gleam/string.{inspect, join}
+import gleam/string.{inspect, join, lowercase}
 
 /// The executor that runs each call on the connection, and describes each
 /// type with the catalog. All the calls of the executor share one
@@ -414,8 +410,7 @@ pub fn get_connect_failure_of(
   case connect_error {
     TransportRefused(error: transport_error) ->
       create_transport_connect_failure(transport_error, host, port)
-    LoginSocketFailed(error: socket_error) ->
-      ConnectionBroke(socket_lost_reason(socket_error))
+    LoginSocketFailed(error: socket_error) -> ConnectionBroke(socket_error)
     connection_event.LoginSendFailed(error: send_error) ->
       error.LoginSendFailed(send_lost_reason(send_error))
     connection_event.LoginRefused(error: login_error) ->
@@ -439,34 +434,17 @@ fn create_server_error(
 
 fn loss_reason(loss: LossReason) -> LostReason {
   case loss {
-    SocketFailed(error: socket_error) -> socket_lost_reason(socket_error)
+    SocketFailed(error: socket_error) -> socket_error
     ServerStoppedReading -> error.SendTimedOut
     connection_event.ClosedAfterDeadline -> error.ClosedAfterDeadline
-  }
-}
-
-fn socket_lost_reason(socket_error: SocketError) -> LostReason {
-  case socket_error {
-    SocketClosed -> ClosedByServer
-    ConnectionReset -> Reset
-    transport.TlsAlertRaised(alert:) -> error.TlsAlertRaised(alert:)
-    transport.Unlisted(reason:) -> OsError(create_posix_error(reason))
   }
 }
 
 fn send_lost_reason(send_error: SendError) -> LostReason {
   case send_error {
     transport.SendTimedOut -> error.SendTimedOut
-    SendFailed(error: socket_error) -> socket_lost_reason(socket_error)
+    SendFailed(error: socket_error) -> socket_error
   }
-}
-
-// The posix error of an error name, for example `ehostunreach`. A name
-// that the type does not list is `Unlisted(name)`.
-fn create_posix_error(name: String) -> Posix {
-  get_codes()
-  |> find(has_posix_name(_, name))
-  |> unwrap(posix.Unlisted(name:))
 }
 
 fn tls_failure(failure: TlsFailure) -> error.TlsFailure {
@@ -601,8 +579,7 @@ fn pool_start_failure(start_error: actor.StartError) -> PoolStartFailure {
 
 fn format_exit_reason_text(exit_reason: ExitReason) -> String {
   case exit_reason {
-    Normal -> "normal"
-    Killed -> "killed"
+    Normal | Killed -> lowercase(inspect(exit_reason))
     Abnormal(reason:) -> inspect(reason)
   }
 }
@@ -624,9 +601,8 @@ fn create_transport_connect_failure(
   port: Int,
 ) -> ConnectFailure {
   case transport_error {
-    ConnectRefused -> ConnectionRefused(host:, port:)
+    ConnectSocketFailed(reason:) -> create_tcp_failure(reason, host, port)
     transport.ConnectTimedOut -> error.ConnectTimedOut(host:, port:)
-    DnsLookupFailed(host: unresolved) -> HostNotFound(host: unresolved)
     transport.TlsFailed(reason:) -> error.TlsFailed(tls_failure(reason))
     ServerRefusedTls -> error.TlsFailed(ServerHasNoTls)
     transport.TlsRequestAnsweredWithError ->
@@ -635,9 +611,22 @@ fn create_transport_connect_failure(
       error.TlsFailed(error.UnexpectedTlsAnswer(answer_byte:))
     BytesBeforeTls -> error.TlsFailed(BytesBeforeTlsHandshake)
     transport.ConnectClosed -> error.ConnectClosed(host:, port:)
-    transport.ConnectReset -> error.ConnectReset(host:, port:)
-    ConnectUnlisted(reason:) -> OsRefused(create_posix_error(reason))
   }
+}
+
+// Known connect failures add the destination. Other OS failures keep
+// the original typed Posix value, including names unknown to this OTP.
+fn create_tcp_failure(reason, host, port) {
+  let closed = error.ConnectClosed(host:, port:)
+  let meanings = [
+    #("nxdomain", HostNotFound(host:)),
+    #("econnrefused", ConnectionRefused(host:, port:)),
+    #("closed", closed),
+    #("enotconn", closed),
+    #("einval", closed),
+    #("econnreset", error.ConnectReset(host:, port:)),
+  ]
+  key_find(meanings, get_name(reason)) |> unwrap(OsRefused(reason))
 }
 
 fn create_login_failure(
@@ -657,7 +646,7 @@ fn create_login_failure(
     login.ChannelBindingOfferedWithoutTls ->
       error.ChannelBindingOfferedWithoutTls
     login.CertificateHashFailed(error: certificate_error) ->
-      error.CertificateHashFailed(certificate_fault(certificate_error))
+      error.CertificateHashFailed(certificate_error)
     ScramServerFirstFailed(error: server_first_error) ->
       ScramFailed(server_first_fault(server_first_error))
     ScramServerFinalFailed(error: server_final_error) ->
@@ -676,14 +665,6 @@ fn format_login_method_name(method: LoginMethod) -> String {
     KerberosV5Login -> "Kerberos V5"
     GssLogin -> "GSSAPI"
     SspiLogin -> "SSPI"
-  }
-}
-
-fn certificate_fault(certificate_error: CertificateError) -> CertificateFault {
-  case certificate_error {
-    channel_binding.InvalidCertificate -> error.InvalidCertificate
-    channel_binding.UnsupportedSignatureAlgorithm(object_identifier:) ->
-      error.UnsupportedSignatureAlgorithm(object_identifier:)
   }
 }
 
@@ -754,8 +735,4 @@ fn run_statement(
   )
   |> map(get_statement_result)
   |> map_error(run_failure)
-}
-
-fn has_posix_name(code, name) -> Bool {
-  get_name(code) == name
 }

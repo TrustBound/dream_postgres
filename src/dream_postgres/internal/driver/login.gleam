@@ -20,8 +20,9 @@
 ////
 //// This module is internal to Dream Postgres.
 
+import dream_postgres/error.{type CertificateFault}
 import dream_postgres/internal/driver/channel_binding.{
-  type CertificateError, create_server_end_point_hash,
+  create_server_end_point_hash,
 }
 import dream_postgres/internal/driver/crypto.{Md5, create_random_bytes, hash}
 import dream_postgres/internal/driver/login/login_config.{
@@ -108,7 +109,7 @@ pub type LoginError(text) {
   /// may have removed the TLS.
   ChannelBindingOfferedWithoutTls
   /// The server certificate gives no channel binding data.
-  CertificateHashFailed(error: CertificateError)
+  CertificateHashFailed(error: CertificateFault)
   /// The server-first-message of SCRAM is not valid, for example a server
   /// nonce that does not extend the client's nonce.
   ScramServerFirstFailed(error: ServerFirstError)

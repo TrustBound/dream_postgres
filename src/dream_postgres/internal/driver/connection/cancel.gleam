@@ -1,5 +1,6 @@
 //// The CancelRequest of a request that passed its deadline.
 
+import dream_postgres/error.{ClosedByServer}
 import dream_postgres/internal/driver/connection/event.{
   ClosedAfterDeadline, ConnectionLost,
 }
@@ -19,7 +20,7 @@ import dream_postgres/internal/driver/message.{
   type BackendEvent, ErrorResponse, Reply,
 }
 import dream_postgres/internal/driver/transport.{
-  type Connection, ReceiveFailed, SocketClosed, close, connect, receive,
+  type Connection, ReceiveFailed, close, connect, receive,
 }
 import gleam/bit_array.{byte_size}
 import gleam/erlang/process.{type Subject, send_after, spawn_unlinked}
@@ -131,7 +132,7 @@ fn run_cancel(
   close(socket)
   use Nil <- try(sent |> map_error(CancelNotSent))
   case closed {
-    Ok(_bytes) | Error(ReceiveFailed(SocketClosed)) -> Ok(Nil)
+    Ok(_bytes) | Error(ReceiveFailed(ClosedByServer)) -> Ok(Nil)
     Error(error) -> Error(CancelNotAnswered(error))
   }
 }

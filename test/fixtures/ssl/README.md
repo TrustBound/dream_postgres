@@ -80,3 +80,5 @@ computed certificate digest. No new signing key is stored.
 OpenSSL 4.1.0 signed a request for the test server key with the test RSA CA
 or an ephemeral P-256 or Ed25519 issuer. The RSA-PSS fixture uses the digest
 length for the salt length. These peers serve only on an IPv4 loopback port.
+
+The malformed authority lists exercise local configuration errors. `broken_entry.pem` contains the existing public test CA followed by a certificate block with three invalid DER bytes. `broken_base64.pem` contains an invalid base64 block. Neither contains a private key.

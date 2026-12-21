@@ -31,14 +31,14 @@ import dream_postgres/error.{
   InvalidServerFinalMessage, InvalidServerFirstMessage, InvalidUtf8,
   LoginSendFailed, MandatoryExtension, MessageTooLong, MissingPart,
   MissingReportField, NegotiateProtocolVersion, NoConnection, NoData,
-  NotificationResponse, NumberOutOfRange, OsError, OsRefused,
-  ParameterDescription, ParameterStatus, ParameterTypeMismatch, ParseComplete,
-  PasswordRequired, PasswordTooLong, PoolHasNoDatabase, PoolInitFailed,
-  PoolProcessExited, PoolStartFailed, PoolStartTimedOut, PoolStopped,
-  PortalSuspended, PostgresError, QueryTimeout, ReadingCopyOut,
-  ReadingExecuteRows, ReadingSqlRows, ReadyForQuery, RequestNotWritable, Reset,
-  RowDescription, ScramFailed, SecretKeyLengthOutOfRange, SendTimedOut, Server,
-  ServerHasNoTls, ServerNonceMismatch, ServerNonceTooLong, ServerReportedError,
+  NotificationResponse, NumberOutOfRange, ParameterDescription, ParameterStatus,
+  ParameterTypeMismatch, ParseComplete, PasswordRequired, PasswordTooLong,
+  PoolHasNoDatabase, PoolInitFailed, PoolProcessExited, PoolStartFailed,
+  PoolStartTimedOut, PoolStopped, PortalSuspended, PostgresError, QueryTimeout,
+  ReadingCopyOut, ReadingExecuteRows, ReadingSqlRows, ReadyForQuery,
+  RequestNotWritable, Reset, RowDescription, ScramFailed,
+  SecretKeyLengthOutOfRange, SendTimedOut, Server, ServerHasNoTls,
+  ServerNonceMismatch, ServerNonceTooLong, ServerReportedError,
   ServerSignatureMismatch, SetupProcessExited, SetupTimedOut, SqlStatementFailed,
   StatementChangedDuringRun, TlsAlert, TlsAlertRaised, TlsFailed,
   TlsRequestAnsweredWithError, TooManyItems, TooManyRows,
@@ -51,19 +51,6 @@ import dream_postgres/error.{
   UnsupportedSignatureAlgorithm, ZeroByteInParameter, ZeroByteInPassword,
   ZeroByteInString,
 }
-import dream_postgres/internal/driver/channel_binding
-import dream_postgres/internal/driver/connection/event.{
-  SocketFailed, TransportRefused,
-} as connection_event
-import dream_postgres/internal/driver/connection/request_failure.{
-  ConnectionEnded,
-}
-
-import dream_postgres/internal/driver/login
-
-import dream_postgres/internal/driver/pool/pool_failure.{PoolProcessStartFailed}
-import dream_postgres/internal/driver/transport.{ConnectUnlisted}
-import dream_postgres/posix.{Ehostunreach}
 import dream_postgres/query.{
   affected, all, load_optional_row, one, parameter, query, run_sql,
 }
@@ -131,10 +118,8 @@ import fixtures/statement_outcomes.{
   read_repeated_change, read_slow_parameter, read_stalled_query,
 }
 import fixtures/switch_pools.{read_switch}
-import gleam/erlang/process.{Normal}
 import gleam/list.{map}
 import gleam/option.{None, Some}
-import gleam/otp/actor.{InitExited}
 import gleam/result.{try}
 import gleam/string.{repeat}
 import matchers/be_equal_parts.{be_equal_parts}
@@ -142,9 +127,6 @@ import matchers/have_cause.{have_cause}
 import matchers/have_kind_and_sql_state.{have_kind_and_sql_state}
 import matchers/have_reason.{have_reason}
 import matchers/have_sql_state_message_position.{have_sql_state_message_position}
-import matchers/map_connect_failure.{map_connect_failure}
-import matchers/map_pool_start_error.{map_pool_start_error}
-import matchers/map_request_failure.{map_request_failure}
 import matchers/run_on_configured_pool.{run_on_configured_pool}
 
 /// The runners on the executor of a driver connection to each server.
@@ -845,40 +827,6 @@ pub fn mapping_tests() -> TestSuite {
         |> be_equal(error.ConnectionLost(TlsAlertRaised("bad_record_mac")))
         |> or_fail_with(
           "Expected ConnectionLost(TlsAlertRaised(\"bad_record_mac\"))",
-        )
-      }),
-      unit.it("a listed OS error is ConnectionLost", fn() {
-        // Act
-        let actual_value =
-          ConnectionEnded(
-            connection_event.ConnectionLost(
-              SocketFailed(transport.Unlisted("ehostunreach")),
-            ),
-          )
-          |> should
-          |> map_request_failure()
-
-        // Assert
-        actual_value
-        |> be_equal(error.ConnectionLost(OsError(Ehostunreach)))
-        |> or_fail_with("Expected ConnectionLost(OsError(Ehostunreach))")
-      }),
-      unit.it("an OS error that is not listed is ConnectionLost", fn() {
-        // Act
-        let actual_value =
-          ConnectionEnded(
-            connection_event.ConnectionLost(
-              SocketFailed(transport.Unlisted("errno_999")),
-            ),
-          )
-          |> should
-          |> map_request_failure()
-
-        // Assert
-        actual_value
-        |> be_equal(error.ConnectionLost(OsError(posix.Unlisted("errno_999"))))
-        |> or_fail_with(
-          "Expected ConnectionLost(OsError(Unlisted(\"errno_999\")))",
         )
       }),
     ]),
@@ -2450,20 +2398,6 @@ pub fn mapping_tests() -> TestSuite {
           "Expected PoolStartFailed(PoolInitFailed(\"the catalog did not start\"))",
         )
       }),
-      unit.it("a normal exit", fn() {
-        // Act
-        let actual_value =
-          PoolProcessStartFailed(InitExited(Normal))
-          |> should
-          |> map_pool_start_error()
-
-        // Assert
-        actual_value
-        |> be_equal(PoolStartFailed(PoolProcessExited("normal")))
-        |> or_fail_with(
-          "Expected PoolStartFailed(PoolProcessExited(\"normal\"))",
-        )
-      }),
       unit.it("a kill", fn() {
         // Act
         let actual_value = read_pool_exit() |> should |> be_ok
@@ -2683,18 +2617,6 @@ pub fn mapping_tests() -> TestSuite {
         |> or_fail_with("Expected LoginSendFailed(SendTimedOut)")
       })
         |> set_pool_deadline,
-      unit.it("an error of the operating system", fn() {
-        // Act
-        let actual_value =
-          TransportRefused(ConnectUnlisted("ehostunreach"))
-          |> should
-          |> map_connect_failure("db", 5432)
-
-        // Assert
-        actual_value
-        |> be_equal(OsRefused(Ehostunreach))
-        |> or_fail_with("Expected OsRefused(Ehostunreach)")
-      }),
       unit.it("a failed send during the login", fn() {
         // Act
         let actual_value =
@@ -2916,20 +2838,6 @@ pub fn mapping_tests() -> TestSuite {
         actual_value
         |> be_equal(ConnectFailed(ChannelBindingOfferedWithoutTls))
         |> or_fail_with("Expected ChannelBindingOfferedWithoutTls")
-      }),
-      unit.it("an invalid certificate", fn() {
-        // Act
-        let actual_value =
-          connection_event.LoginRefused(login.CertificateHashFailed(
-            channel_binding.InvalidCertificate,
-          ))
-          |> should
-          |> map_connect_failure("db", 5432)
-
-        // Assert
-        actual_value
-        |> be_equal(error.CertificateHashFailed(error.InvalidCertificate))
-        |> or_fail_with("Expected CertificateHashFailed(InvalidCertificate)")
       }),
       unit.it("an unsupported signature algorithm", fn() {
         // Act

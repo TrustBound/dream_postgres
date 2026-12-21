@@ -25,10 +25,13 @@
 //// Every failure of the connect is a typed `TransportError`, and every
 //// failed setup step closes the socket before it returns. A call on an
 //// open connection fails with a typed `SendError`, `ReceiveError` or
-//// `SocketError`.
+//// `LostReason`.
 ////
 //// This module is internal to Dream Postgres.
 
+import dream_postgres/error.{
+  type LostReason, ClosedByServer, OsError, Reset, TlsAlertRaised,
+}
 import dream_postgres/internal/driver/deadline.{type Deadline, get_bounded_wait}
 import dream_postgres/internal/driver/decode.{deserialize_ssl_answer}
 import dream_postgres/internal/driver/encode.{ssl_request}
@@ -36,13 +39,14 @@ import dream_postgres/internal/driver/message.{
   Decoded, EncryptionAccepted, EncryptionErrorResponse, EncryptionRefused,
   NeedMoreBytes, UnknownAnswer,
 }
+import dream_postgres/posix.{type Posix, get_name}
 import gleam/bool.{guard}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
-import gleam/list.{all}
+import gleam/list.{all, key_find}
 import gleam/option.{type Option, None, from_result}
 import gleam/pair.{new}
-import gleam/result.{map, map_error, try}
+import gleam/result.{map, map_error, try, unwrap}
 import gleam/string.{to_utf_codepoints, utf_codepoint_to_int}
 
 /// A host and a port that a TCP connect can take. Make one with `address`.
@@ -139,12 +143,10 @@ pub type TlsFailure {
 
 /// Why the transport failed.
 pub type TransportError {
-  /// Nothing listens on the port.
-  ConnectRefused
+  /// A failed TCP connection or initial SSLRequest, with the original code.
+  ConnectSocketFailed(reason: Posix)
   /// The TCP connect took longer than the timeout.
   ConnectTimedOut
-  /// The host name has no address.
-  DnsLookupFailed(host: String)
   /// The TLS handshake failed.
   TlsFailed(reason: TlsFailure)
   /// The server answered `N` to the SSLRequest, and the settings require
@@ -161,24 +163,6 @@ pub type TransportError {
   BytesBeforeTls
   /// The server closed the connection during the connect.
   ConnectClosed
-  /// The connection was reset during the connect, for example by a proxy
-  /// or a firewall.
-  ConnectReset
-  /// Any other OS error of the connect: its name, for example
-  /// `ehostunreach`.
-  ConnectUnlisted(reason: String)
-}
-
-/// Why a socket of an open connection failed.
-pub type SocketError {
-  /// The server or the network closed the connection.
-  SocketClosed
-  /// The connection was reset, for example by a proxy or a firewall.
-  ConnectionReset
-  /// The TLS layer sent or got an alert, for example `bad_record_mac`.
-  TlsAlertRaised(alert: String)
-  /// Any other OS error: its name, for example `ehostunreach`.
-  Unlisted(reason: String)
 }
 
 /// Why `send` failed.
@@ -186,7 +170,7 @@ pub type SendError {
   /// The server read nothing for the send timeout. The socket is closed.
   SendTimedOut
   /// The socket failed.
-  SendFailed(error: SocketError)
+  SendFailed(error: LostReason)
 }
 
 /// Why `receive` failed.
@@ -194,7 +178,7 @@ pub type ReceiveError {
   /// No bytes came within the timeout.
   ReceiveTimedOut
   /// The socket failed.
-  ReceiveFailed(error: SocketError)
+  ReceiveFailed(error: LostReason)
 }
 
 /// An open connection, plain or over TLS.
@@ -207,16 +191,10 @@ type TcpSocket
 
 type TlsSocket
 
-/// The reason of a failed socket call, as the FFI reads it.
-pub type SocketFailure {
-  /// A reason atom of `gen_tcp`, `inet` or `ssl`, for example
-  /// `econnreset`, `closed` or `timeout`.
-  ReasonAtom(reason: Atom)
-  /// A TLS alert that the `ssl` application sent or got, for example
-  /// `bad_record_mac`.
-  TlsAlert(alert: Atom)
-  /// A reason of any other shape, as the VM prints it.
-  OtherReason(text: String)
+/// Normalize the operating system reason once at the OTP boundary.
+type SocketFailure {
+  OsReason(reason: Posix)
+  TlsAlert(name: String)
 }
 
 /// What the FFI checks of the certificate.
@@ -248,7 +226,7 @@ pub type SocketEvent {
   /// The server or the network closed the connection.
   SocketEnded
   /// The socket failed, for example with a reset.
-  SocketFailed(error: SocketError)
+  SocketFailed(error: LostReason)
   /// The message is not about this connection: another socket's, or no
   /// socket's.
   NotThisSocket
@@ -347,7 +325,8 @@ pub fn connect(
 /// - `Error(SendFailed(error))`: the socket failed
 pub fn send(bytes: BitArray, connection: Connection) -> Result(Nil, SendError) {
   case connection {
-    PlainConnection(socket:) -> run_tcp_send(socket, bytes)
+    PlainConnection(socket:) ->
+      run_tcp_send(socket, bytes) |> map_error(OsReason)
     TlsConnection(socket:) -> run_tls_send(socket, bytes)
   }
   |> map_error(send_error)
@@ -370,7 +349,8 @@ pub fn receive(
   connection: Connection,
 ) -> Result(BitArray, ReceiveError) {
   case connection {
-    PlainConnection(socket:) -> run_tcp_receive(socket, timeout_milliseconds)
+    PlainConnection(socket:) ->
+      run_tcp_receive(socket, timeout_milliseconds) |> map_error(OsReason)
     TlsConnection(socket:) -> run_tls_receive(socket, timeout_milliseconds)
   }
   |> map_error(receive_error)
@@ -409,64 +389,6 @@ pub fn get_server_certificate(connection: Connection) -> Option(BitArray) {
   }
 }
 
-/// Turns the reason of a failed step of the connect into a typed error:
-/// the TCP connect, the send of the SSLRequest, or the wait for its
-/// answer.
-///
-/// ## Parameters
-///
-/// - `reason`: the failure of `gen_tcp`
-/// - `host`: the host of the connect, for a failed DNS lookup
-///
-/// ## Returns
-///
-/// The typed error. A timeout is `ConnectTimedOut`, because the connect
-/// timeout bounds each of these steps.
-///
-/// It is public so that its tests can give it each reason directly. No
-/// portable real path gives these fallback cases: `enotconn` and `einval`
-/// (the spellings of `closed` on some systems only), a reason atom with
-/// no case of its own such as `ehostunreach`, a TLS alert (no step of the
-/// connect uses TLS), and a reason of another shape. Each of them is
-/// `ConnectClosed` or `ConnectUnlisted`.
-pub fn connect_error(reason: SocketFailure, host: String) -> TransportError {
-  case format_reason_name(reason) {
-    "nxdomain" -> DnsLookupFailed(host)
-    "timeout" -> ConnectTimedOut
-    "econnrefused" -> ConnectRefused
-    // A call on a socket that is closed already gives einval or enotconn
-    // on some systems, and closed on others.
-    "closed" | "enotconn" | "einval" -> ConnectClosed
-    "econnreset" -> ConnectReset
-    name -> ConnectUnlisted(name)
-  }
-}
-
-/// Turns the reason of a failed call on an open socket into a typed
-/// error.
-///
-/// ## Parameters
-///
-/// - `reason`: the failure of `gen_tcp`, `inet` or `ssl`
-///
-/// ## Returns
-///
-/// The typed error. A TLS alert is `TlsAlertRaised` with the alert's
-/// name, and a reason with no variant of its own is `Unlisted`.
-///
-/// It is public so that its tests can give it each reason directly. No
-/// portable real path gives these fallback cases: `enotconn` and `einval`
-/// (the spellings of `closed` on some systems only, `SocketClosed`), a
-/// reason atom with no case of its own such as `ehostunreach` (a route
-/// that goes away), and a reason of another shape (`Unlisted`).
-pub fn create_socket_error(reason: SocketFailure) -> SocketError {
-  case reason {
-    ReasonAtom(atom) -> format_socket_error_of_name(atom.to_string(atom))
-    TlsAlert(alert) -> TlsAlertRaised(atom.to_string(alert))
-    OtherReason(text) -> Unlisted(text)
-  }
-}
-
 /// Asks the socket to send its next bytes to the process that owns the
 /// connection, as one message, which `socket_event` reads. After that one
 /// message the socket waits for the next call. The owner gets a message
@@ -479,19 +401,19 @@ pub fn create_socket_error(reason: SocketFailure) -> SocketError {
 /// ## Returns
 ///
 /// - `Ok(Nil)`: the next bytes, the close or the error comes as a message
-/// - `Error(SocketError)`: the socket failed, for example `SocketClosed`
+/// - `Error(LostReason)`: the socket failed, for example `ClosedByServer`
 ///   when it is closed already
 ///
 /// A reset by the peer is never an error of this call, also when it came
 /// before the call: the socket gives it as a message, which `socket_event`
-/// reads as `SocketFailed(ConnectionReset)`. The call only sets the option
+/// reads as `SocketFailed(Reset)`. The call only sets the option
 /// `{active, once}`. On a socket that is closed already it fails with
 /// `einval` for TCP (`prim_inet:ctl_cmd`, which gives `einval` when the
 /// port is gone) and `closed` for TLS (`ssl_gen_statem:call`), both
-/// `SocketClosed`. The type stays `SocketError` because another reply of
+/// `ClosedByServer`. The type stays `LostReason` because another reply of
 /// the inet driver to the option, which `prim_inet` passes on as an
 /// atom, has no proof that it cannot come.
-pub fn load_next_message(connection: Connection) -> Result(Nil, SocketError) {
+pub fn load_next_message(connection: Connection) -> Result(Nil, LostReason) {
   case connection {
     PlainConnection(socket:) -> run_tcp_receive_next(socket)
     TlsConnection(socket:) -> run_tls_receive_next(socket)
@@ -543,19 +465,13 @@ fn run_tcp_connect(
   port: Int,
   timeout: Int,
   send_timeout: Int,
-) -> Result(TcpSocket, SocketFailure)
+) -> Result(TcpSocket, Posix)
 
 @external(erlang, "dream_postgres_transport_ffi", "tcp_send")
-fn run_tcp_send(
-  socket: TcpSocket,
-  bytes: BitArray,
-) -> Result(Nil, SocketFailure)
+fn run_tcp_send(socket: TcpSocket, bytes: BitArray) -> Result(Nil, Posix)
 
 @external(erlang, "dream_postgres_transport_ffi", "tcp_receive")
-fn run_tcp_receive(
-  socket: TcpSocket,
-  timeout: Int,
-) -> Result(BitArray, SocketFailure)
+fn run_tcp_receive(socket: TcpSocket, timeout: Int) -> Result(BitArray, Posix)
 
 @external(erlang, "dream_postgres_transport_ffi", "tcp_close")
 fn run_tcp_close(socket: TcpSocket) -> Nil
@@ -603,7 +519,7 @@ fn run_tls_received_bytes(socket: TlsSocket) -> BitArray
 fn get_socket_event_of(message: Dynamic, socket: socket) -> FfiSocketEvent
 
 @external(erlang, "dream_postgres_transport_ffi", "read_authority_file")
-fn load_authority_file(path: String) -> Result(List(BitArray), Atom)
+fn load_authority_file(path: String) -> Result(List(BitArray), SocketFailure)
 
 fn is_valid_host(host: String) -> Bool {
   host != "" && all(to_utf_codepoints(host), is_printable_ascii)
@@ -633,7 +549,7 @@ fn start_tcp(opening: Opening) -> Result(TcpSocket, TransportError) {
     handle_timeout(opening),
     opening.config.send_timeout_milliseconds,
   )
-  |> map_error(connect_error(_, host))
+  |> map_error(connect_error)
 }
 
 /// libpq's `prefer`: TLS without a check when the server accepts it, and a
@@ -664,7 +580,7 @@ fn run_preferred_handshake(
     Ok(secure) -> Ok(TlsConnection(secure))
     // Only Prefer retries a failed handshake. Open a new connection
     // so TLS bytes can never become part of a plaintext session.
-    Error(ReasonAtom(..)) | Error(TlsAlert(..)) | Error(OtherReason(..)) ->
+    Error(OsReason(..)) | Error(TlsAlert(..)) ->
       start_plain_connection(socket, opening)
   }
 }
@@ -699,9 +615,8 @@ fn run_tls_request(
 ) -> Result(TlsAnswer, TransportError) {
   // The 8 bytes of the SSLRequest on a new socket fit in its send buffer,
   // so this send cannot wait for its send timeout.
-  let host = opening.config.address.host
   use Nil <- try(
-    run_tcp_send(socket, ssl_request()) |> map_error(connect_error(_, host)),
+    run_tcp_send(socket, ssl_request()) |> map_error(connect_error),
   )
   parse_tls_answer(socket, <<>>, opening)
 }
@@ -729,7 +644,7 @@ fn load_tls_answer(
 ) -> Result(TlsAnswer, TransportError) {
   use more <- try(
     run_tcp_receive(socket, handle_timeout(opening))
-    |> map_error(connect_error(_, opening.config.address.host)),
+    |> map_error(connect_error),
   )
   parse_tls_answer(socket, <<bytes:bits, more:bits>>, opening)
 }
@@ -787,7 +702,9 @@ fn get_authority_file(path: String) -> Result(AuthorityList, TransportError) {
     Ok([]) -> Error(TlsFailed(AuthorityFileEmpty(path)))
     Ok(certificates) -> Ok(Certificates(certificates))
     Error(reason) ->
-      Error(TlsFailed(AuthorityFileUnreadable(path, atom.to_string(reason))))
+      Error(
+        TlsFailed(AuthorityFileUnreadable(path, format_reason_name(reason))),
+      )
   }
 }
 
@@ -799,22 +716,36 @@ fn stop_with_error(
   Error(error)
 }
 
-/// The name of a reason: the atom, the TLS alert, or the printed form of
-/// a reason of another shape.
 fn format_reason_name(reason: SocketFailure) -> String {
   case reason {
-    ReasonAtom(name) | TlsAlert(name) -> atom.to_string(name)
-    OtherReason(text) -> text
+    OsReason(code) -> get_name(code)
+    TlsAlert(name) -> name
   }
 }
 
-fn format_socket_error_of_name(name: String) -> SocketError {
-  case name {
-    // A call on a socket that is closed already gives einval or enotconn
-    // on some systems, and closed on others.
-    "closed" | "enotconn" | "einval" -> SocketClosed
-    "econnreset" -> ConnectionReset
-    name -> Unlisted(name)
+// The connect and SSLRequest steps are plain TCP. Distinguish their
+// timeout here because a setup deadline can expire during either step.
+fn connect_error(code: Posix) -> TransportError {
+  case get_name(code) {
+    "timeout" -> ConnectTimedOut
+    _ -> ConnectSocketFailed(code)
+  }
+}
+
+// Different systems report a call on an already closed socket as
+// closed, enotconn or einval. Preserve every other code verbatim.
+const socket_errors = [
+  #("closed", ClosedByServer),
+  #("enotconn", ClosedByServer),
+  #("einval", ClosedByServer),
+  #("econnreset", Reset),
+]
+
+fn create_socket_error(reason: SocketFailure) -> LostReason {
+  case reason {
+    OsReason(code) ->
+      key_find(socket_errors, get_name(code)) |> unwrap(OsError(code))
+    TlsAlert(name) -> TlsAlertRaised(name)
   }
 }
 

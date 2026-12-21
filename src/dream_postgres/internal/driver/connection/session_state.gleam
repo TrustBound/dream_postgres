@@ -1,5 +1,6 @@
 //// The state of a connection process after its login.
 
+import dream_postgres/error.{ClosedByServer}
 import dream_postgres/internal/driver/connection/event.{
   ConnectionLost, SocketFailed,
 }
@@ -17,7 +18,6 @@ import dream_postgres/internal/driver/connection/state.{
 }
 import dream_postgres/internal/driver/statement_cache.{type StatementCache}
 import dream_postgres/internal/driver/transaction.{new_tracker, track}
-import dream_postgres/internal/driver/transport.{SocketClosed}
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/list.{fold}
@@ -30,7 +30,7 @@ pub fn new_state(
   State(
     config:,
     subject:,
-    link: Lost(ConnectionEnded(ConnectionLost(SocketFailed(SocketClosed)))),
+    link: Lost(ConnectionEnded(ConnectionLost(SocketFailed(ClosedByServer)))),
     parameters: dict.new(),
     tracker: new_tracker(),
     running: None,

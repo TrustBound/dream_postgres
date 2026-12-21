@@ -1,7 +1,6 @@
 //// Tests for `dream_postgres/internal/driver/transport`: each TLS setting against the
 //// driver servers of PostgreSQL 16 to 19, each failure against a fake
-//// server or a port with no listener, and the mapping of each OS and TLS
-//// error.
+//// server or a port with no listener, and errors reported by OTP and TLS.
 
 import dream_errors.{get_cause}
 import dream_postgres/config.{
@@ -10,12 +9,6 @@ import dream_postgres/config.{
   get_connection_settings, set_connect_timeout, set_setup_timeout,
 }
 import dream_postgres/error
-import dream_postgres/internal/driver/transport.{
-  type SocketError, type SocketFailure, type TransportError, ConnectClosed,
-  ConnectRefused, ConnectTimedOut, ConnectUnlisted, ConnectionReset,
-  DnsLookupFailed, OtherReason, ReasonAtom, SocketClosed, TlsAlert, Unlisted,
-  connect_error, create_socket_error,
-}
 import dream_postgres/server_text.{start_connection, stop_connection}
 import dream_test/context.{setup}
 import dream_test/matchers.{
@@ -32,19 +25,15 @@ import driver/servers.{
   type Server, driver_servers, first_driver_server, server_without_tls,
 }
 import driver/test_files.{read_pem_certificate}
-import driver/transport_reason.{socket_failure}
 import fixtures/driver_tls.{certificate_authority}
 import fixtures/endpoint_faults.{run_interrupted_query}
 import fixtures/login_probe.{
   type LoginProbe, Direct, Negotiated, Plain, check_login, der_settings,
 }
 import fixtures/server_pools
-import gleam/dynamic.{array}
-import gleam/erlang/atom.{create}
 import gleam/int.{to_string}
 import gleam/list.{map}
 import gleam/result.{map_error, try}
-import gleam/string.{inspect}
 import matchers/be_equal_parts.{be_equal_parts}
 import matchers/extract_client_closed.{extract_client_closed}
 
@@ -60,7 +49,7 @@ pub fn tests() -> TestSuite {
       group("servers that refuse or misbehave", refusal_tests()),
       group("connect failures", connect_failure_tests()),
       group("reading and writing", socket_tests()),
-      group("the error of each OS reason", reason_tests()),
+      group("certificate and authority failures", reason_tests()),
     ]),
     suite.group(
       "a login with each TLS setting on each driver server",
@@ -734,72 +723,21 @@ fn reason_tests() {
       TlsRequired(CheckAuthority(AuthorityCertificates([<<1, 2>>])), False),
       fn(_port) { error.TlsFailed(error.UnknownAuthority) },
     ),
-    it("keeps the printed form of a reason of another shape", fn() {
-      // Arrange
-      let reason = array([dynamic.int(1), dynamic.int(2)])
-
-      // Act
-      let failure = socket_failure(reason)
-
-      // Assert
-      failure
-      |> should
-      |> be_equal(OtherReason("{1,2}"))
-      |> or_fail_with("Expected the printed reason")
-    }),
-    connect_reason_test(ReasonAtom(create("nxdomain")), DnsLookupFailed("db")),
-    connect_reason_test(
-      TlsAlert(create("bad_record_mac")),
-      ConnectUnlisted("bad_record_mac"),
+    authority_test(
+      "test/fixtures/ssl/broken_entry.pem",
+      error.AuthorityFileUnreadable(
+        "test/fixtures/ssl/broken_entry.pem",
+        "{invalid_certificate,2}",
+      ),
     ),
-    connect_reason_test(
-      OtherReason("{some,reason}"),
-      ConnectUnlisted("{some,reason}"),
-    ),
-    connect_reason_test(ReasonAtom(create("enotconn")), ConnectClosed),
-    connect_reason_test(ReasonAtom(create("einval")), ConnectClosed),
-    connect_reason_test(
-      ReasonAtom(create("ehostunreach")),
-      ConnectUnlisted("ehostunreach"),
-    ),
-    socket_reason_test(ReasonAtom(create("einval")), SocketClosed),
-    socket_reason_test(OtherReason("{some,reason}"), Unlisted("{some,reason}")),
-    connect_reason_test(ReasonAtom(create("timeout")), ConnectTimedOut),
-    connect_reason_test(ReasonAtom(create("econnrefused")), ConnectRefused),
-    socket_reason_test(ReasonAtom(create("closed")), SocketClosed),
-    socket_reason_test(ReasonAtom(create("enotconn")), SocketClosed),
-    socket_reason_test(ReasonAtom(create("econnreset")), ConnectionReset),
-    socket_reason_test(
-      ReasonAtom(create("ehostunreach")),
-      Unlisted("ehostunreach"),
+    authority_test(
+      "test/fixtures/ssl/broken_base64.pem",
+      error.AuthorityFileUnreadable(
+        "test/fixtures/ssl/broken_base64.pem",
+        "invalid_pem",
+      ),
     ),
   ]
-}
-
-fn connect_reason_test(reason: SocketFailure, expected: TransportError) {
-  it("maps the reason " <> inspect(reason) <> " of a connect", fn() {
-    // Act
-    let error = connect_error(reason, "db")
-
-    // Assert
-    error
-    |> should
-    |> be_equal(expected)
-    |> or_fail_with("Expected the typed error")
-  })
-}
-
-fn socket_reason_test(reason: SocketFailure, expected: SocketError) {
-  it("maps the reason " <> inspect(reason) <> " of a socket call", fn() {
-    // Act
-    let error = create_socket_error(reason)
-
-    // Assert
-    error
-    |> should
-    |> be_equal(expected)
-    |> or_fail_with("Expected the typed error")
-  })
 }
 
 fn get_reason(failure: dream_errors.Error(error.PostgresError)) {
