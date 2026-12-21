@@ -143,7 +143,7 @@ codec.custom(
 | 113 | type_support_SUITE (group non_finite) | `polygon_infinity` | new test | codec_parity_test.gleam: `geometric values that are not finite › gives OutOfRange for a polygon with a vertex at Infinity` |
 | 114 | type_support_SUITE (group non_finite) | `circle_infinity` | new test | codec_parity_test.gleam: `geometric values that are not finite › gives OutOfRange for a circle of radius Infinity` |
 | 115 | type_support_SUITE (group non_finite) | `array_of_points_nan` | new test | codec_parity_test.gleam: `geometric values that are not finite › gives OutOfRange for a point array with a NaN coordinate` |
-| 116 | type_support_SUITE (group non_finite) | `column_name_as_atom` | covered | row_reader_test.gleam: `the read › gives DecodeFailed for bytes the codec cannot read` |
+| 116 | type_support_SUITE (group non_finite) | `column_name_as_atom` | covered | row_test.gleam: `the read › gives DecodeFailed for bytes the codec cannot read` |
 | 117 | type_support_SUITE (group non_finite) | `finite_values_unchanged` | covered | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `reads point (1.5,-2)`; `reads line {1,-1,0}`; `reads lseg [(0,0),(1,1)]`; `reads box (2,3),(0,1)`; `reads path [(0,0),(1,1),(2,0)]`; `reads polygon ((0,0),(1,1),(1,0))`; `reads circle <(0.5,0),1.5>` |
 | 118 | type_support_SUITE (group versions) | `random_vector` | covered | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes vector [1,2.5,-3]`; `reads vector [1,2.5,-3]` / fixed values on each version |
 | 119 | type_support_SUITE (group versions) | `random_halfvec` | covered | codec_probe_test.gleam (each of PostgreSQL 16 to 19): `writes halfvec [1,2.5,-3]`; `reads halfvec [65504]` / fixed values on each version |
