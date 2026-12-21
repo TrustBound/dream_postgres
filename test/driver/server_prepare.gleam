@@ -1,43 +1,39 @@
-//// A prepare of one statement before a schema change, and a
-//// `describe_current` or a prepare after it, on a connection of its own.
+//// Use one public pool session for the table, ALTER and prepared SQL.
+//// A command interceptor sees the actual description of each execution.
 
-import dream_postgres/internal/driver/connection.{stop}
-import dream_postgres/internal/driver/connection/call.{type Connection}
-import dream_postgres/internal/driver/connection/extended_query.{
-  load_current_type, prepare, run,
+import dream_errors.{get_cause}
+import dream_postgres/boot_check.{command_check, validate_queries}
+import dream_postgres/codec.{int}
+import dream_postgres/config.{set_pool_size}
+import dream_postgres/error.{type Reason, ColumnCountMismatch}
+import dream_postgres/interceptor.{StatementAnswer}
+import dream_postgres/pool.{
+  type Connection, add_connection_interceptor, start_pool, stop_pool,
 }
-import dream_postgres/internal/driver/connection/outcome.{type Outcome}
-import dream_postgres/internal/driver/connection/request_failure.{
-  type PrepareError, type RunError,
-}
-import dream_postgres/internal/driver/connection/statement.{statement}
-import dream_postgres/internal/driver/deadline.{Within}
+import dream_postgres/query.{affected, all, query, run_sql}
 import dream_postgres/raw.{type StatementDescription}
-import driver/server_connection.{run_control_simple_query, start_connection}
+import dream_postgres/row.{column, row}
+import dream_postgres/server_text.{describe, start_connection, stop_connection}
+import fixtures/server_pools.{config}
+import gleam/bit_array.{from_string}
+import gleam/erlang/process.{new_subject, receive, send}
 import gleam/result.{map_error, replace, try}
 import gleam/string.{inspect}
 
-/// What a prepare and a run of `select_all_sql` gave after a schema
-/// change, when the cache held the statement from before it.
+/// The cached description before the change and the server's replacement.
 pub type StaleOutcome {
   StaleOutcome(
     prepared: StatementDescription(String),
-    ran: Result(Outcome(String), RunError(String)),
+    ran: StatementDescription(String),
   )
 }
 
-/// The table of the tests: a temporary table of three integer columns, so
-/// each connection has its own.
 const create_table_sql =
   "CREATE TEMPORARY TABLE prepared_after_change (a int, b int, c int)"
 
-/// The statement that each test prepares and runs.
-pub const select_all_sql = "SELECT * FROM prepared_after_change"
+const select_all_sql = "SELECT * FROM prepared_after_change"
 
-/// Makes the table on a connection to `port`, prepares `select_all_sql`,
-/// runs `change_sql`, and gives the server's description of the same SQL
-/// now, with `describe_current`. Gives the two descriptions, first and
-/// second.
+/// Check the changed schema with a fresh boot check before executing again.
 pub fn prepare_around_change(
   port: Int,
   change_sql: String,
@@ -45,79 +41,113 @@ pub fn prepare_around_change(
   #(StatementDescription(String), StatementDescription(String)),
   String,
 ) {
-  use connection <- try(start_connection(port))
-  let descriptions = {
-    use Nil <- try(run_control_simple_query(create_table_sql, connection))
-    use first <- try(prepare_select_all(connection))
-    use Nil <- try(run_control_simple_query(change_sql, connection))
-    use second <- try(describe_select_all(connection))
-    Ok(#(first, second))
-  }
-  stop(connection)
-  descriptions
+  use pool, first <- with_change(port, change_sql)
+  use Nil <- try(refresh(pool))
+  use second <- try(read_description(pool))
+  Ok(#(first, second))
 }
 
-/// Makes the table on a connection to `port`, prepares `select_all_sql`,
-/// runs `change_sql`, describes the same SQL with `describe_current`, and
-/// then runs it. Gives `Ok(Nil)` when the run worked.
+/// The new two-column reader must work on the first run after validation.
 pub fn run_after_changed_prepare(
   port: Int,
   change_sql: String,
 ) -> Result(Nil, String) {
-  use connection <- try(start_connection(port))
-  let ran = {
-    use Nil <- try(run_control_simple_query(create_table_sql, connection))
-    use _first <- try(prepare_select_all(connection))
-    use Nil <- try(run_control_simple_query(change_sql, connection))
-    use _second <- try(describe_select_all(connection))
-    run(statement(select_all_sql), [], [], Within(5000), connection)
-    |> replace(Nil)
-    |> map_error(inspect)
-  }
-  stop(connection)
-  ran
+  use pool, _first <- with_change(port, change_sql)
+  use Nil <- try(refresh(pool))
+  all(query(select_all_sql), two_columns(), pool)
+  |> replace(Nil)
+  |> map_error(inspect)
 }
 
-/// Makes the table on a connection to `port`, prepares `select_all_sql`,
-/// runs `change_sql`, prepares the same SQL again, from the cache, and
-/// runs it.
+/// First prove the cache still requires three columns. Then run without
+/// a fixed reader so the server can reject the old plan and replace it.
 pub fn prepare_and_run_after_change(
   port: Int,
   change_sql: String,
 ) -> Result(StaleOutcome, String) {
-  use connection <- try(start_connection(port))
-  let outcome = {
-    use Nil <- try(run_control_simple_query(create_table_sql, connection))
-    use _first <- try(prepare_select_all(connection))
-    use Nil <- try(run_control_simple_query(change_sql, connection))
-    use prepared <- try(prepare_select_all(connection))
-    let ran = run(statement(select_all_sql), [], [], Within(5000), connection)
-    Ok(StaleOutcome(prepared:, ran:))
+  use pool, prepared <- with_change(port, change_sql)
+  use Nil <- try(check_cached_reader(pool))
+  use ran <- try(read_description(pool))
+  Ok(StaleOutcome(prepared:, ran:))
+}
+
+/// The public server-text connection describes SQL on precisely the
+/// session we stopped. A pool would detect the stopped pool instead.
+pub fn describe_on_stopped_connection(port: Int) -> Result(Reason, String) {
+  use session <- try(
+    start_connection(config(port), options: "") |> map_error(inspect),
+  )
+  stop_connection(session)
+  case describe(session, from_string(select_all_sql)) {
+    Error(failure) -> Ok(get_cause(failure).reason)
+    Ok(description) ->
+      Error("Stopped connection described SQL: " <> inspect(description))
   }
-  stop(connection)
+}
+
+fn with_change(port, sql, run) {
+  use pool <- try(
+    config(port) |> set_pool_size(1) |> start_pool |> map_error(inspect),
+  )
+  let outcome = change_schema(pool, sql, run)
+  stop_pool(pool)
   outcome
 }
 
-/// Starts a connection to `port`, stops it, and asks it for the server's
-/// description of `select_all_sql`.
-pub fn describe_on_stopped_connection(
-  port: Int,
-) -> Result(Result(StatementDescription(String), PrepareError(String)), String) {
-  use connection <- try(start_connection(port))
-  stop(connection)
-  Ok(load_current_type(statement(select_all_sql), Within(5000), connection))
+fn change_schema(pool, sql, run) {
+  use Nil <- try(run_sql(create_table_sql, pool) |> map_error(inspect))
+  use first <- try(read_description(pool))
+  use Nil <- try(run_sql(sql, pool) |> map_error(inspect))
+  run(pool, first)
 }
 
-fn prepare_select_all(
-  connection: Connection(String),
-) -> Result(StatementDescription(String), String) {
-  prepare(statement(select_all_sql), Within(5000), connection)
+fn refresh(pool) {
+  validate_queries([[command_check(query(select_all_sql))]], pool)
   |> map_error(inspect)
 }
 
-fn describe_select_all(
-  connection: Connection(String),
-) -> Result(StatementDescription(String), String) {
-  load_current_type(statement(select_all_sql), Within(5000), connection)
-  |> map_error(inspect)
+fn two_columns() {
+  use a <- column(int)
+  use b <- column(int)
+  row(#(a, b))
+}
+
+fn check_cached_reader(pool) {
+  case all(query(select_all_sql), two_columns(), pool) {
+    Error(failure) -> check_mismatch(get_cause(failure).reason)
+    Ok(rows) ->
+      Error(
+        "A two-column reader accepted the cached three-column plan: "
+        <> inspect(rows),
+      )
+  }
+}
+
+fn check_mismatch(reason) {
+  case reason {
+    ColumnCountMismatch(expected: 2, got: 3) -> Ok(Nil)
+    other -> Error(inspect(other))
+  }
+}
+
+fn read_description(pool: Connection) {
+  let descriptions = new_subject()
+  let observed =
+    add_connection_interceptor(pool, using: fn(request, next) {
+      record_answer(descriptions, request, next)
+    })
+  use _count <- try(
+    affected(query(select_all_sql), observed) |> map_error(inspect),
+  )
+  receive(descriptions, 0)
+  |> map_error(fn(_missing) { "The command returned no statement description" })
+}
+
+fn record_answer(descriptions, request, next) {
+  let result = next(request)
+  case result {
+    Ok(StatementAnswer(description:, ..)) -> send(descriptions, description)
+    _ -> Nil
+  }
+  result
 }
