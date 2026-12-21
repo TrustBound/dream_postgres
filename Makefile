@@ -22,21 +22,24 @@ test-playback:
 
 # Build the package
 build:
-	@gleam build
+	@gleam build --warnings-as-errors
 
 # Format code
 format:
-	@gleam format src test
+	@gleam format src test dev
 
 # Run everything CI runs: format check, build, tests, docs build and the
 # docs checks
 check:
-	@gleam format --check src test
-	@gleam build
+	@gleam format --check src test dev
+	@gleam build --warnings-as-errors
+	@gleam export package-interface --out build/interface.json
+	@sh .github/scripts/check-hidden-types.sh build/interface.json
 	@gleam test
 	@gleam docs build
 	@sh .github/scripts/check-docs-internal.sh
 	@gleam run -m dream_snippets
+	@gleam run -m our_standards -- check --all --exceptions
 
 # Check that each code block in the docs matches a tested snippet
 check-snippets:
