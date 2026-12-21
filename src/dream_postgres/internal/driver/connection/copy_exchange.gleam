@@ -1,6 +1,7 @@
 //// The COPY types that the caller and the connection process share, and the
 //// pushes of the process to the caller.
 
+import dream_postgres/error.{type RequestFault}
 import dream_postgres/internal/driver/connection/outcome.{type Outcome}
 import dream_postgres/internal/driver/connection/reply.{
   type CallFailure, type ReplyTo,
@@ -10,7 +11,7 @@ import dream_postgres/internal/driver/connection/request_failure.{
 }
 import dream_postgres/internal/driver/deadline.{type RequestDeadline}
 import dream_postgres/internal/driver/message.{
-  type EncodeError, type ServerReport, type TransactionStatus,
+  type ServerReport, type TransactionStatus,
 }
 import gleam/erlang/process.{type Monitor, type Pid}
 import gleam/erlang/reference.{type Reference}
@@ -32,7 +33,7 @@ pub type CopyStartError(text) {
   /// The process refused the request before it ran.
   StartRefused(refusal: RequestFailure(text))
   /// The statement cannot be written.
-  StartUnencodable(error: EncodeError)
+  StartUnencodable(error: RequestFault)
   /// The COPY ended before it started.
   StartEnded(fault: CopyFault(text))
 }

@@ -6,7 +6,7 @@ import dream_postgres/error.{
   type CatalogFault, type CertificateFault, type ConfigFault,
   type ConnectFailure, type ListenerStartFailure, type LostReason,
   type MessageFault, type PoolStartFailure, type ProtocolStep, type Reason,
-  type RequestFault, type ScramFault, type ServerError, type ServerMessageKind,
+  type ScramFault, type ServerError, type ServerMessageKind,
   AuthenticationCleartextPassword, AuthenticationGss, AuthenticationGssContinue,
   AuthenticationKerberosV5, AuthenticationMd5Password, AuthenticationOk,
   AuthenticationSasl, AuthenticationSaslContinue, AuthenticationSaslFinal,
@@ -19,18 +19,17 @@ import dream_postgres/error.{
   InvalidConfig, InvalidMessageBody, InvalidMessageLength, InvalidPoolSize,
   InvalidReportNumber, InvalidSecretKeyLength, InvalidUtf8, ListenerInitFailed,
   ListenerProcessExited, ListenerStartFailed, ListenerStartTimedOut,
-  ListenerStopped, MessageTooLong, MissingReportField, NegotiateProtocolVersion,
-  NoConnection, NoData, NotificationResponse, NumberOutOfRange, OsError,
-  OsRefused, ParameterDescription, ParameterStatus, ParseComplete,
-  PoolHasNoDatabase, PoolInitFailed, PoolProcessExited, PoolStartFailed,
-  PoolStartTimedOut, PortalSuspended, QueryTimeout, ReadingSqlRows,
-  ReadyForQuery, RequestNotWritable, Reset, RowDescription, ScramFailed,
-  SecretKeyLengthOutOfRange, Server, ServerHasNoTls, SetupProcessExited,
-  SqlStatementFailed, StatementChangedDuringRun, TlsAlert, TooManyItems,
-  UndecodableLoginMessage, UndecodableServerMessage, UnexpectedCatalogAnswer,
-  UnexpectedListenAnswer, UnexpectedLoginMessage, UnknownAuthenticationRequest,
-  UnknownFormatCode, UnknownMessageType, UnknownTransactionStatus, UnknownType,
-  UnreadableCatalog, ZeroByteInString,
+  ListenerStopped, MissingReportField, NegotiateProtocolVersion, NoConnection,
+  NoData, NotificationResponse, OsError, OsRefused, ParameterDescription,
+  ParameterStatus, ParseComplete, PoolHasNoDatabase, PoolInitFailed,
+  PoolProcessExited, PoolStartFailed, PoolStartTimedOut, PortalSuspended,
+  QueryTimeout, ReadingSqlRows, ReadyForQuery, RequestNotWritable, Reset,
+  RowDescription, ScramFailed, Server, ServerHasNoTls, SetupProcessExited,
+  SqlStatementFailed, TlsAlert, UndecodableLoginMessage,
+  UndecodableServerMessage, UnexpectedCatalogAnswer, UnexpectedListenAnswer,
+  UnexpectedLoginMessage, UnknownAuthenticationRequest, UnknownFormatCode,
+  UnknownMessageType, UnknownTransactionStatus, UnknownType, UnreadableCatalog,
+  ZeroByteInString,
 }
 import dream_postgres/internal/driver/catalog.{type Catalog, type CatalogError}
 import dream_postgres/internal/driver/catalog_table.{type RowError}
@@ -78,7 +77,7 @@ import dream_postgres/internal/driver/login.{
 }
 import dream_postgres/internal/driver/login/login_config.{type ConfigError}
 import dream_postgres/internal/driver/message.{
-  type BackendMessage, type EncodeError, type ProtocolError, type ServerReport,
+  type BackendMessage, type ProtocolError, type ServerReport,
   get_report_with_string_texts,
 }
 import dream_postgres/internal/driver/pool/pool_failure.{
@@ -172,10 +171,12 @@ pub fn statement(
 pub fn run_failure(run_error: RunError(String)) -> RunFailure {
   case run_error {
     RunStatementChanged(description:) -> StatementChanged(description:)
-    connection_request_failure.RunFailed(..)
-    | RunUnencodable(..)
-    | RunRefused(..)
-    | RunCopyRefused -> RunFailed(run_error_reason(run_error))
+    connection_request_failure.RunFailed(failure:) ->
+      RunFailed(create_request_failure_reason(failure, identity))
+    RunUnencodable(error: fault) -> RunFailed(RequestNotWritable(fault))
+    RunRefused(report:, transaction_status: _) ->
+      RunFailed(Server(report_to_server_error(report)))
+    RunCopyRefused -> RunFailed(CopyStatementRefused(statements_run: 0))
   }
 }
 
@@ -213,24 +214,9 @@ pub fn create_prepare_error_reason(
 ) -> Reason {
   case prepare_error {
     PrepareFailed(failure:) -> create_request_failure_reason(failure, read_text)
-    PrepareUnencodable(error: encode_error) ->
-      RequestNotWritable(request_fault(encode_error))
+    PrepareUnencodable(error: encode_error) -> RequestNotWritable(encode_error)
     PrepareRefused(report:, transaction_status: _) ->
       Server(create_server_error(report, read_text))
-  }
-}
-
-/// The client reason of a failed `run`.
-pub fn run_error_reason(run_error: RunError(String)) -> Reason {
-  case run_error {
-    connection_request_failure.RunFailed(failure:) ->
-      create_request_failure_reason(failure, identity)
-    RunUnencodable(error: encode_error) ->
-      RequestNotWritable(request_fault(encode_error))
-    RunRefused(report:, transaction_status: _) ->
-      Server(report_to_server_error(report))
-    RunCopyRefused -> CopyStatementRefused(statements_run: 0)
-    RunStatementChanged(description: _) -> StatementChangedDuringRun
   }
 }
 
@@ -242,7 +228,7 @@ pub fn create_simple_query_error_reason(
     SimpleQueryRequestFailed(failure:) ->
       create_request_failure_reason(failure, identity)
     SimpleQueryUnencodable(error: encode_error) ->
-      RequestNotWritable(request_fault(encode_error))
+      RequestNotWritable(encode_error)
     SimpleQueryRefused(report:, transaction_status: _) ->
       Server(report_to_server_error(report))
     SimpleQueryFailed(completed:, report:, transaction_status: _) ->
@@ -262,8 +248,7 @@ pub fn copy_error_reason(copy_error: CopyError(Reason, String)) -> Reason {
   case copy_error {
     AppFailed(reason:) -> reason
     CopyFailed(failure:) -> create_request_failure_reason(failure, identity)
-    CopyUnencodable(error: encode_error) ->
-      RequestNotWritable(request_fault(encode_error))
+    CopyUnencodable(error: encode_error) -> RequestNotWritable(encode_error)
     CopyRefused(report:, transaction_status: _) ->
       Server(report_to_server_error(report))
     connection_request_failure.CopyNotStarted(completed:) ->
@@ -525,17 +510,6 @@ fn create_violation_reason(violation: Violation(text)) -> Reason {
       )
     connection_outcome.UnexpectedIdleMessage(message:) ->
       error.UnexpectedIdleMessage(server_message_kind(message))
-  }
-}
-
-fn request_fault(encode_error: EncodeError) -> RequestFault {
-  case encode_error {
-    message.ZeroByteInString(field:) -> ZeroByteInString(field:)
-    message.TooManyItems(field:, count:) -> TooManyItems(field:, count:)
-    message.NumberOutOfRange(field:, value:) -> NumberOutOfRange(field:, value:)
-    message.SecretKeyLengthOutOfRange(length:) ->
-      SecretKeyLengthOutOfRange(length:)
-    message.MessageTooLong(length:) -> MessageTooLong(length:)
   }
 }
 

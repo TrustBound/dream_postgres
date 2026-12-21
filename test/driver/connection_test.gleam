@@ -8,6 +8,7 @@
 //// The setups and teardowns of `driver/server_connection` start and stop
 //// every connection.
 
+import dream_postgres/error.{TooManyItems, ZeroByteInString}
 import dream_postgres/internal/driver/connection.{start, stop, supervised}
 import dream_postgres/internal/driver/connection/backoff.{Backoff}
 import dream_postgres/internal/driver/connection/call.{type Connection}
@@ -45,7 +46,7 @@ import dream_postgres/internal/driver/connection/status.{
 import dream_postgres/internal/driver/deadline.{Unbounded, Within}
 import dream_postgres/internal/driver/message.{
   type TransactionStatus, BinaryFormat, BindComplete, Idle, InFailedTransaction,
-  InTransaction, Protocol32, TooManyItems, UnknownMessageType, ZeroByteInString,
+  InTransaction, Protocol32, UnknownMessageType,
 }
 import dream_postgres/internal/driver/transport.{
   ConnectRefused, ConnectionReset, SendFailed, SendTimedOut, SocketClosed,

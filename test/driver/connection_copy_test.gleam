@@ -8,6 +8,7 @@
 //// setups and teardowns start and stop every connection, proxy and
 //// caller.
 
+import dream_postgres/error.{ZeroByteInString}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/connection/copy_caller.{
   copy_from, copy_to, run_chunk_write,
@@ -28,8 +29,8 @@ import dream_postgres/internal/driver/connection/status.{get_transaction_status}
 import dream_postgres/internal/driver/deadline.{Unbounded, Within}
 import dream_postgres/internal/driver/message.{
   type TransactionStatus, Idle, InFailedTransaction, InTransaction,
-  ZeroByteInString,
 }
+
 import dream_postgres/internal/driver/transport.{SocketClosed}
 import dream_postgres/raw.{CommandResult, Text}
 import dream_test/context.{type Context}

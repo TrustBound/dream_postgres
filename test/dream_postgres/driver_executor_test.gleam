@@ -1,10 +1,11 @@
 //// Public queries against PostgreSQL 16 to 19 and typed driver failures.
 //// Each test that writes rows has its own session and temporary table.
 
+import dream_errors.{get_cause, get_kind_name}
 import dream_postgres/codec.{array, int, nullable, numeric, text}
 import dream_postgres/config.{
-  TimeoutAfter, host, password, set_health_check_interval, set_pool_size,
-  set_query_timeout, user,
+  NoTimeout, TimeoutAfter, host, password, set_health_check_interval,
+  set_pool_size, set_query_timeout, user,
 }
 import dream_postgres/error.{
   AuthenticationCleartextPassword, AuthenticationGss, AuthenticationGssContinue,
@@ -54,11 +55,9 @@ import dream_postgres/internal/driver/connection/event.{
 import dream_postgres/internal/driver/connection/outcome as connection_outcome
 import dream_postgres/internal/driver/connection/request_failure.{
   AppFailed, ChunkCopyNotRunning, ChunkFailed, ConnectionEnded, CopyFailed,
-  CopyUnencodable, DeadlinePassed, NoAnswerInTime, ProcessGone,
-  RunStatementChanged, RunUnencodable, SimpleQueryRequestFailed,
+  CopyUnencodable, DeadlinePassed, SimpleQueryRequestFailed,
 } as connection_request_failure
 
-import dream_postgres/internal/driver/deadline.{Unbounded}
 import dream_postgres/internal/driver/login.{
   CleartextLogin, Md5Login, ScramLogin, TrustLogin,
 }
@@ -69,15 +68,11 @@ import dream_postgres/internal/driver/pool/pool_failure.{PoolProcessStartFailed}
 import dream_postgres/internal/driver/transport.{
   ConnectUnlisted, ConnectionReset, OtherTlsFailure, SendFailed, SocketClosed,
 }
-import dream_postgres/internal/query/query_end.{
-  EndsAt, NoEnd, get_next_call_deadline, monotonic_milliseconds,
-}
-import dream_postgres/internal/query/runner.{StatementChanged}
 import dream_postgres/posix.{Ehostunreach}
 import dream_postgres/query.{
   affected, all, load_optional_row, one, parameter, query, run_sql,
 }
-import dream_postgres/raw.{StatementDescription, Text}
+import dream_postgres/raw.{Text}
 import dream_postgres/row.{column, row, single}
 import dream_postgres/sql_state.{SyntaxError, UniqueViolation}
 import dream_test/context.{setup}
@@ -98,6 +93,9 @@ import fixtures/catalog_peer.{
 }
 import fixtures/catalog_race.{BuiltIns, expire_lookup}
 import fixtures/catalog_restart.{restart_catalog}
+import fixtures/pool_faults.{
+  read_lost_commit, read_lost_statement, read_stalled_commit,
+}
 import fixtures/postgres_failure.{run_refused_query}
 import fixtures/protocol_peer.{
   authority_failure, challenge_failure, close_failure, closed_login,
@@ -117,6 +115,10 @@ import fixtures/refused_endpoint.{
 import fixtures/reported_errors.{duplicate_error, shutdown_error}
 import fixtures/server_pools.{choose_version, config, start, stop}
 import fixtures/server_versions.{group_name}
+import fixtures/statement_outcomes.{
+  read_cancellation, read_new_binding, read_oversized_binding,
+  read_repeated_change, read_slow_parameter, read_stalled_query,
+}
 import fixtures/switch_pools.{read_switch}
 import gleam/dynamic.{string}
 import gleam/erlang/process.{Abnormal, Killed, Normal}
@@ -132,13 +134,10 @@ import matchers/have_reason.{have_reason}
 import matchers/have_sql_state_message_position.{have_sql_state_message_position}
 import matchers/map_chunk_error.{map_chunk_error}
 import matchers/map_connect_failure.{map_connect_failure}
-import matchers/map_connection_state_error.{map_connection_state_error}
 import matchers/map_copy_error.{map_copy_error}
 import matchers/map_login_config_fault.{map_login_config_fault}
 import matchers/map_pool_start_error.{map_pool_start_error}
 import matchers/map_request_failure.{map_request_failure}
-import matchers/map_run_error.{map_run_error}
-import matchers/map_run_failure.{map_run_failure}
 import matchers/map_simple_query_error.{map_simple_query_error}
 import matchers/run_on_configured_pool.{run_on_configured_pool}
 
@@ -611,54 +610,49 @@ pub fn mapping_tests() -> TestSuite {
         |> or_fail_with("Expected the report of the end as a Server reason")
       }),
       unit.it(
-        "a statement that changed where the client cannot check it again is StatementChangedDuringRun",
+        "a statement that changed twice yields StatementChangedDuringRun",
         fn() {
           // Act
-          let actual_value =
-            RunStatementChanged(StatementDescription([], []))
-            |> should
-            |> map_run_error()
+          let actual = read_repeated_change()
 
           // Assert
-          actual_value
+          actual
+          |> should
+          |> be_ok
           |> be_equal(StatementChangedDuringRun)
           |> or_fail_with("Expected StatementChangedDuringRun")
         },
       ),
       unit.it("no call starts after the deadline of the query", fn() {
-        // Arrange
-        let ended = EndsAt(at_milliseconds: monotonic_milliseconds())
-
         // Act
-        let call_deadline = get_next_call_deadline(ended)
+        let actual = read_slow_parameter(TimeoutAfter(300))
 
         // Assert
-        call_deadline
+        actual
         |> should
-        |> be_error()
-        |> be_equal(QueryTimeout(stopped_on_server: True))
+        |> be_ok
+        |> be_equal(Error(QueryTimeout(stopped_on_server: True)))
         |> or_fail_with("Expected QueryTimeout at the deadline")
       }),
       unit.it("each call of a query with no timeout has no deadline", fn() {
         // Act
-        let actual_value = get_next_call_deadline(NoEnd)
+        let actual = read_slow_parameter(NoTimeout)
 
         // Assert
-        actual_value
+        actual
         |> should
-        |> be_ok()
-        |> be_equal(Unbounded)
+        |> be_ok
+        |> be_equal(Ok(17))
         |> or_fail_with("Expected no deadline for the call")
       }),
       unit.it("a passed deadline is QueryTimeout", fn() {
         // Act
-        let actual_value =
-          DeadlinePassed(True)
-          |> should
-          |> map_request_failure()
+        let actual = read_cancellation()
 
         // Assert
-        actual_value
+        actual
+        |> should
+        |> be_ok
         |> be_equal(QueryTimeout(stopped_on_server: True))
         |> or_fail_with("Expected QueryTimeout")
       }),
@@ -690,13 +684,12 @@ pub fn mapping_tests() -> TestSuite {
         "a passed deadline with no confirmed cancel is QueryTimeout",
         fn() {
           // Act
-          let actual_value =
-            DeadlinePassed(False)
-            |> should
-            |> map_request_failure()
+          let actual = read_stalled_query()
 
           // Assert
-          actual_value
+          actual
+          |> should
+          |> be_ok
           |> be_equal(QueryTimeout(stopped_on_server: False))
           |> or_fail_with("Expected QueryTimeout(stopped_on_server: False)")
         },
@@ -971,13 +964,12 @@ pub fn mapping_tests() -> TestSuite {
     unit.group("run errors", [
       unit.it("a failed request is its reason", fn() {
         // Act
-        let actual_value =
-          connection_request_failure.RunFailed(DeadlinePassed(True))
-          |> should
-          |> map_run_error()
+        let actual = read_cancellation()
 
         // Assert
-        actual_value
+        actual
+        |> should
+        |> be_ok
         |> be_equal(QueryTimeout(stopped_on_server: True))
         |> or_fail_with("Expected QueryTimeout")
       }),
@@ -1005,31 +997,27 @@ pub fn mapping_tests() -> TestSuite {
       }),
     ]),
     unit.group("run failures for the runner", [
-      unit.it("a changed statement goes back to the runner", fn() {
+      unit.it("a changed statement uses the new parameter type", fn() {
         // Act
-        let actual_value =
-          RunStatementChanged(StatementDescription([], []))
-          |> should
-          |> map_run_failure()
+        let actual = read_new_binding()
 
         // Assert
-        actual_value
-        |> be_equal(StatementChanged(StatementDescription([], [])))
-        |> or_fail_with("Expected StatementChanged with the new description")
+        actual
+        |> should
+        |> be_ok
+        |> be_equal(Ok([9]))
+        |> or_fail_with("Expected the new int8 binding to return the row")
       }),
-      unit.it("a failed request is RunFailed", fn() {
+      unit.it("a held request reports its stopped connection", fn() {
         // Act
-        let actual_value =
-          connection_request_failure.RunFailed(
-            connection_request_failure.ConnectionProcessDown,
-          )
-          |> should
-          |> map_run_failure()
+        let actual_value = read_lost_statement()
 
         // Assert
         actual_value
-        |> be_equal(runner.RunFailed(error.ConnectionProcessDown))
-        |> or_fail_with("Expected RunFailed(ConnectionProcessDown)")
+        |> should
+        |> be_ok
+        |> be_equal(error.ConnectionProcessDown)
+        |> or_fail_with("Expected ConnectionProcessDown on the original handle")
       }),
       unit.it("reports a refused endpoint before FetchRow", fn() {
         // Act
@@ -1041,21 +1029,16 @@ pub fn mapping_tests() -> TestSuite {
         |> be_equal_parts
         |> or_fail_with("Expected the original host, port and refusal")
       }),
-      unit.it("an unwritable statement is RunFailed", fn() {
+      unit.it("an unwritable statement fails before execution", fn() {
         // Act
-        let actual_value =
-          RunUnencodable(message.ZeroByteInString("query"))
-          |> should
-          |> map_run_failure()
+        let actual = invalid_query()
 
         // Assert
-        actual_value
-        |> be_equal(
-          runner.RunFailed(RequestNotWritable(error.ZeroByteInString("query"))),
-        )
-        |> or_fail_with(
-          "Expected RunFailed(RequestNotWritable(ZeroByteInString(\"query\")))",
-        )
+        actual
+        |> should
+        |> be_ok
+        |> be_equal(RequestNotWritable(error.ZeroByteInString("query")))
+        |> or_fail_with("Expected a typed refusal before sending the statement")
       }),
       unit.it("a refused statement is RunFailed", fn() {
         // Act
@@ -1170,7 +1153,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("an unwritable COPY is RequestNotWritable", fn() {
         // Act
         let actual_value =
-          CopyUnencodable(message.ZeroByteInString("query"))
+          CopyUnencodable(error.ZeroByteInString("query"))
           |> should
           |> map_copy_error()
 
@@ -1217,26 +1200,24 @@ pub fn mapping_tests() -> TestSuite {
     unit.group("connection state errors", [
       unit.it("a process that is gone is ConnectionProcessDown", fn() {
         // Act
-        let actual_value =
-          ProcessGone
-          |> should
-          |> map_connection_state_error()
+        let actual_value = read_lost_commit()
 
         // Assert
         actual_value
-        |> be_equal(error.ConnectionProcessDown)
+        |> should
+        |> be_ok
+        |> be_equal(#(Some("COMMIT"), error.ConnectionProcessDown))
         |> or_fail_with("Expected ConnectionProcessDown")
       }),
       unit.it("no answer in time is QueryTimeout", fn() {
         // Act
-        let actual_value =
-          NoAnswerInTime
-          |> should
-          |> map_connection_state_error()
+        let actual_value = read_stalled_commit()
 
         // Assert
         actual_value
-        |> be_equal(QueryTimeout(stopped_on_server: False))
+        |> should
+        |> be_ok
+        |> be_equal(#(Some("COMMIT"), QueryTimeout(stopped_on_server: False)))
         |> or_fail_with("Expected QueryTimeout")
       }),
     ]),
@@ -2159,75 +2140,116 @@ pub fn mapping_tests() -> TestSuite {
         )
       }),
     ]),
-    unit.group("encode errors", [
+    unit.it("rejects a Bind one byte beyond the signed length limit", fn() {
+      // Act
+      let answer = read_oversized_binding()
+
+      // Assert
+      answer
+      |> should
+      |> be_equal(Ok(RequestNotWritable(error.MessageTooLong(2_147_483_648))))
+      |> or_fail_with("Expected the full frame size without building the frame")
+    }),
+    // The encoder uses RequestFault directly. An interceptor can also
+    // report any of these faults. Preserve both its invalid classification
+    // and the exact cause with the application query name and text.
+    unit.group("request faults on a named query", [
       unit.it("ZeroByteInString(\"query\") is RequestNotWritable", fn() {
+        // Arrange
+        let fault =
+          PostgresError(
+            query_name: Some("orders"),
+            sql: Some("SELECT 1"),
+            reason: RequestNotWritable(error.ZeroByteInString("query")),
+          )
+
         // Act
-        let actual_value =
-          RunUnencodable(message.ZeroByteInString("query"))
-          |> should
-          |> map_run_error()
+        let reported = run_refused_query(fault)
 
         // Assert
-        actual_value
-        |> be_equal(RequestNotWritable(error.ZeroByteInString("query")))
+        #(get_kind_name(reported), get_cause(reported))
+        |> should
+        |> be_equal(#("invalid", fault))
         |> or_fail_with(
           "Expected RequestNotWritable(ZeroByteInString(\"query\"))",
         )
       }),
       unit.it("TooManyItems(\"parameters\", 70000) is RequestNotWritable", fn() {
+        // Arrange
+        let fault =
+          PostgresError(
+            query_name: Some("orders"),
+            sql: Some("SELECT 1"),
+            reason: RequestNotWritable(error.TooManyItems("parameters", 70_000)),
+          )
+
         // Act
-        let actual_value =
-          RunUnencodable(message.TooManyItems("parameters", 70_000))
-          |> should
-          |> map_run_error()
+        let reported = run_refused_query(fault)
 
         // Assert
-        actual_value
-        |> be_equal(
-          RequestNotWritable(error.TooManyItems("parameters", 70_000)),
-        )
+        #(get_kind_name(reported), get_cause(reported))
+        |> should
+        |> be_equal(#("invalid", fault))
         |> or_fail_with(
           "Expected RequestNotWritable(TooManyItems(\"parameters\", 70000))",
         )
       }),
       unit.it("NumberOutOfRange(\"type OID\", -1) is RequestNotWritable", fn() {
+        // Arrange
+        let fault =
+          PostgresError(
+            query_name: Some("orders"),
+            sql: Some("SELECT 1"),
+            reason: RequestNotWritable(error.NumberOutOfRange("type OID", -1)),
+          )
+
         // Act
-        let actual_value =
-          RunUnencodable(message.NumberOutOfRange("type OID", -1))
-          |> should
-          |> map_run_error()
+        let reported = run_refused_query(fault)
 
         // Assert
-        actual_value
-        |> be_equal(RequestNotWritable(error.NumberOutOfRange("type OID", -1)))
+        #(get_kind_name(reported), get_cause(reported))
+        |> should
+        |> be_equal(#("invalid", fault))
         |> or_fail_with(
           "Expected RequestNotWritable(NumberOutOfRange(\"type OID\", -1))",
         )
       }),
       unit.it("SecretKeyLengthOutOfRange(2) is RequestNotWritable", fn() {
+        // Arrange
+        let fault =
+          PostgresError(
+            query_name: Some("orders"),
+            sql: Some("SELECT 1"),
+            reason: RequestNotWritable(error.SecretKeyLengthOutOfRange(2)),
+          )
+
         // Act
-        let actual_value =
-          RunUnencodable(message.SecretKeyLengthOutOfRange(2))
-          |> should
-          |> map_run_error()
+        let reported = run_refused_query(fault)
 
         // Assert
-        actual_value
-        |> be_equal(RequestNotWritable(error.SecretKeyLengthOutOfRange(2)))
+        #(get_kind_name(reported), get_cause(reported))
+        |> should
+        |> be_equal(#("invalid", fault))
         |> or_fail_with(
           "Expected RequestNotWritable(SecretKeyLengthOutOfRange(2))",
         )
       }),
       unit.it("MessageTooLong(5000000000) is RequestNotWritable", fn() {
+        // Arrange
+        let fault =
+          PostgresError(
+            query_name: Some("orders"),
+            sql: Some("SELECT 1"),
+            reason: RequestNotWritable(error.MessageTooLong(5_000_000_000)),
+          )
+
         // Act
-        let actual_value =
-          RunUnencodable(message.MessageTooLong(5_000_000_000))
-          |> should
-          |> map_run_error()
+        let reported = run_refused_query(fault)
 
         // Assert
-        actual_value
-        |> be_equal(RequestNotWritable(error.MessageTooLong(5_000_000_000)))
+        #(get_kind_name(reported), get_cause(reported))
+        |> should
+        |> be_equal(#("invalid", fault))
         |> or_fail_with(
           "Expected RequestNotWritable(MessageTooLong(5000000000))",
         )

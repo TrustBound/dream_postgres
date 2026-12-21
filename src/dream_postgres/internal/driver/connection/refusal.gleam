@@ -1,5 +1,6 @@
 //// A request that the process does not run: why, and what the caller gets.
 
+import dream_postgres/error.{type RequestFault}
 import dream_postgres/internal/driver/connection/copy_exchange.{
   CopyFaultFailed, StartRefused,
 }
@@ -25,9 +26,7 @@ import dream_postgres/internal/driver/connection/state.{
   RunningNamedPrepare, RunningPrepare, RunningRun, RunningSimpleQuery,
 }
 import dream_postgres/internal/driver/encode.{encode}
-import dream_postgres/internal/driver/message.{
-  type EncodeError, type FrontendMessage,
-}
+import dream_postgres/internal/driver/message.{type FrontendMessage}
 import dream_postgres/internal/driver/session_text.{type SessionText}
 import gleam/bit_array.{concat}
 import gleam/list.{try_map}
@@ -70,14 +69,14 @@ pub fn handle_running_refusal(
 
 pub fn handle_query_encoding_error(
   reply_to: ReplyTo(Result(List(Outcome(text)), SimpleQueryError(text))),
-  error: EncodeError,
+  error: RequestFault,
 ) -> Nil {
   reply(reply_to, Error(SimpleQueryUnencodable(error)))
 }
 
 pub fn handle_statement_encoding_error(
   statement: StatementRequest(text),
-  error: EncodeError,
+  error: RequestFault,
 ) -> Nil {
   case statement {
     PrepareStatement(reply: reply_to, ..) ->
@@ -89,7 +88,7 @@ pub fn handle_statement_encoding_error(
 pub fn serialize_all(
   messages: List(FrontendMessage(text)),
   session_text: SessionText(text),
-) -> Result(BitArray, EncodeError) {
+) -> Result(BitArray, RequestFault) {
   try_map(messages, encode(_, session_text)) |> map(concat)
 }
 

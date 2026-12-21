@@ -2,6 +2,7 @@
 //// the server message by message, and goes on to the next step, or to the next
 //// request.
 
+import dream_postgres/error.{type RequestFault}
 import dream_postgres/internal/driver/connection/cancel.{handle_cancel_answer}
 import dream_postgres/internal/driver/connection/copy_exchange.{
   type CopyPush, type CopySession, type CopyStartError, CopySession,
@@ -67,8 +68,8 @@ import dream_postgres/internal/driver/decode.{deserialize_backend}
 import dream_postgres/internal/driver/fixed_statement.{type FixedStatement}
 import dream_postgres/internal/driver/login/login_config.{session_text}
 import dream_postgres/internal/driver/message.{
-  type BackendEvent, type EncodeError, type ServerReport, type TransactionStatus,
-  Decoded, Idle, NeedMoreBytes,
+  type BackendEvent, type ServerReport, type TransactionStatus, Decoded, Idle,
+  NeedMoreBytes,
 }
 import dream_postgres/internal/driver/query/copy_step.{
   type CopyState, type CopyStep, CopyConnectionEnded, CopyFinished, CopyRow,
@@ -860,7 +861,7 @@ fn start_step(
   start: Start(step_state, text),
   running: fn(step_state) -> Running(text),
   socket: Connection,
-  run fail: fn(EncodeError) -> Nil,
+  run fail: fn(RequestFault) -> Nil,
 ) -> State(text) {
   case serialize_all(start.messages, session_text(state.config.login)) {
     Ok(bytes) ->

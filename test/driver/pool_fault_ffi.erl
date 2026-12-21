@@ -1,10 +1,31 @@
 -module(pool_fault_ffi).
--export([interrupt/2, swap/3, run_checkout/2]).
+-export([with_session/2, interrupt/2, swap/3, run_checkout/2]).
 
 %% Use only the OTP tree owned by this test process. Do not inspect a
 %% connection, driver record, process dictionary or private protocol.
 %% Every step requires a unique live child whose parent is the previous
 %% process. Fail closed on a different topology.
+with_session(Root, Run) ->
+    maybe
+        true ?= child_of(Root, self()),
+        [Manager] ?= workers(Root),
+        [Supervisor] ?= [Pid || Pid <- children(Manager), supervisor_process(Pid)],
+        [Worker] ?= workers(Supervisor),
+        [Session] ?= children(Worker),
+        {ok, run_guarded(Session, Run)}
+    else
+        _ -> {error, <<"Expected one linked test session">>}
+    end.
+
+run_guarded(Pid, Run) ->
+    try Run(Pid)
+    after
+        case process_info(Pid, status) of
+            {status, suspended} -> erlang:resume_process(Pid);
+            _ -> ok
+        end
+    end.
+
 interrupt(Root, Target) ->
     maybe
         true ?= child_of(Root, self()),

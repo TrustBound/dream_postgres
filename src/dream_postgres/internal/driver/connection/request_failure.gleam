@@ -1,9 +1,10 @@
 //// Why a request to a connection process failed, for each kind of request.
 
+import dream_postgres/error.{type RequestFault}
 import dream_postgres/internal/driver/connection/event.{type ConnectionEnd}
 import dream_postgres/internal/driver/connection/outcome.{type Outcome}
 import dream_postgres/internal/driver/message.{
-  type EncodeError, type ServerReport, type TransactionStatus,
+  type ServerReport, type TransactionStatus,
 }
 import dream_postgres/raw.{type StatementDescription}
 import gleam/option.{type Option}
@@ -44,7 +45,7 @@ pub type PrepareError(text) {
   PrepareFailed(failure: RequestFailure(text))
   /// The statement cannot be written, for example SQL with a zero byte.
   /// No byte went to the server.
-  PrepareUnencodable(error: EncodeError)
+  PrepareUnencodable(error: RequestFault)
   /// The server refused the statement. The connection stays usable.
   PrepareRefused(
     report: ServerReport(text),
@@ -58,7 +59,7 @@ pub type RunError(text) {
   RunFailed(failure: RequestFailure(text))
   /// The statement cannot be written, for example SQL with a zero byte.
   /// No byte went to the server.
-  RunUnencodable(error: EncodeError)
+  RunUnencodable(error: RequestFault)
   /// The server refused the statement. The connection stays usable.
   RunRefused(report: ServerReport(text), transaction_status: TransactionStatus)
   /// The statement is a COPY. COPY goes through `copy_from` and `copy_to`.
@@ -78,7 +79,7 @@ pub type SimpleQueryError(text) {
   SimpleQueryRequestFailed(failure: RequestFailure(text))
   /// The simple query cannot be written, for example SQL with a zero byte. No
   /// byte went to the server.
-  SimpleQueryUnencodable(error: EncodeError)
+  SimpleQueryUnencodable(error: RequestFault)
   /// The server refused the first statement of the simple query, so no
   /// statement ran. The connection stays usable.
   SimpleQueryRefused(
@@ -127,7 +128,7 @@ pub type CopyError(reason, text) {
   CopyFailed(failure: RequestFailure(text))
   /// The statement cannot be written, for example SQL with a zero byte.
   /// No byte went to the server.
-  CopyUnencodable(error: EncodeError)
+  CopyUnencodable(error: RequestFault)
   /// The server refused the COPY or a row of it, for example a row that
   /// is not valid. The connection stays usable.
   CopyRefused(report: ServerReport(text), transaction_status: TransactionStatus)

@@ -1,19 +1,26 @@
 //// Crash only processes in a dedicated OTP tree. Observe recovery through
 //// queries made on the same application handle and through OTP exit reports.
 
+import dream_errors.{get_cause}
 import dream_postgres/codec.{int}
-import dream_postgres/config.{set_pool_size}
+import dream_postgres/config.{
+  set_cancel_timeout, set_pool_size, set_setup_timeout,
+}
 import dream_postgres/pool.{
   create_named_connection, create_pool_child, create_pool_name,
   run_with_connection,
 }
 import dream_postgres/query.{one, query}
 import dream_postgres/row.{single}
+import dream_postgres/transaction.{
+  create_rollback_failure, run_transaction, transaction,
+}
 import driver/servers.{first_driver_server}
 import fixtures/server_pools.{config}
 import fixtures/supervisors.{stop_supervisor, wait_for_restarts}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Pid}
+import gleam/function.{identity}
 import gleam/otp/static_supervisor.{OneForOne, add, new, start}
 import gleam/result.{flatten, map_error, try}
 import gleam/string.{inspect}
@@ -46,9 +53,89 @@ pub fn read_branch_exit() {
   supervised(stop_branch)
 }
 
+/// The session stops after BEGIN and before the callback returns.
+pub fn read_lost_commit() {
+  supervised(fn(root, pool) { run_commit(stop_session, root, pool) })
+}
+
+/// The callback finishes while the worker is suspended. No COMMIT can
+/// reach PostgreSQL before the transaction state check times out.
+pub fn read_stalled_commit() {
+  let settings =
+    config(first_driver_server.port)
+    |> set_setup_timeout(1200)
+    |> set_cancel_timeout(300)
+  supervised_with(settings, fn(root, pool) {
+    run_commit(pause_session, root, pool)
+  })
+}
+
+/// A request on the same held handle after its worker exits must fail.
+pub fn read_lost_statement() {
+  supervised(query_after_shutdown)
+}
+
+fn query_after_shutdown(root, pool) {
+  run_with_connection(pool, run: read_stopped(root, _))
+  |> map_error(inspect)
+  |> flatten
+}
+
+fn read_stopped(root, held) {
+  use _initial <- try(backend(held))
+  use _exit <- try(interrupt(root, Shutdown))
+  case one(query("SELECT pg_backend_pid()"), single(int), held) {
+    Error(failure) -> Ok(get_cause(failure).reason)
+    Ok(_) -> Error("A held connection silently changed backends")
+  }
+}
+
+fn run_commit(interrupt_session, root, pool) {
+  use _ready <- try(backend(pool))
+  use response <- try(
+    with_session(root, fn(session) {
+      let plan =
+        transaction(
+          pool,
+          database: identity,
+          rollback_also_failed: create_rollback_failure,
+        )
+      run_transaction(plan, fn(_held) {
+        interrupt_session(session)
+        Ok(Nil)
+      })
+    }),
+  )
+  case response {
+    Error(failure) -> {
+      let cause = get_cause(failure)
+      Ok(#(cause.sql, cause.reason))
+    }
+    Ok(_) -> Error("Unexpected COMMIT after session interruption")
+  }
+}
+
+@external(erlang, "pool_fault_ffi", "with_session")
+fn with_session(root: Pid, run: fn(Pid) -> a) -> Result(a, String)
+
+@external(erlang, "erlang", "suspend_process")
+fn pause(pid: Pid) -> Bool
+
+fn pause_session(pid) {
+  let _suspended = pause(pid)
+  Nil
+}
+
+@external(erlang, "driver_listener_test_ffi", "stop_connection_process")
+fn stop_session(pid: Pid) -> Nil
+
 fn supervised(run) {
+  supervised_with(config(first_driver_server.port), run)
+}
+
+fn supervised_with(options, run) {
   let name = create_pool_name("owned_tree")
-  let settings = config(first_driver_server.port) |> set_pool_size(1)
+  let settings = options |> set_pool_size(1)
   use child <- try(create_pool_child(settings, name:) |> map_error(inspect))
   use supervisor <- try(
     new(OneForOne) |> add(child) |> start |> map_error(inspect),

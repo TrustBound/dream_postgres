@@ -313,20 +313,6 @@ pub type ProtocolError {
   InvalidReportNumber(type_byte: Int, field_code: Int, value: String)
 }
 
-/// Why a frontend message cannot be written.
-pub type EncodeError {
-  /// A string field holds a zero byte, which would end it early.
-  ZeroByteInString(field: String)
-  /// A list has more items than a 16-bit count can give (65535).
-  TooManyItems(field: String, count: Int)
-  /// A number is outside the range of its field in the message.
-  NumberOutOfRange(field: String, value: Int)
-  /// A cancel secret key shorter than 4 or longer than 256 bytes.
-  SecretKeyLengthOutOfRange(length: Int)
-  /// A value or a message is longer than a 32-bit length can give.
-  MessageTooLong(length: Int)
-}
-
 /// The report with each text of the session made a `String` by
 /// `read_text`.
 pub fn get_report_with_string_texts(

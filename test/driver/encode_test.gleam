@@ -4,14 +4,15 @@
 //// hold.
 
 import dream_postgres/error.{
-  ConnectFailed, TlsFailed, UnexpectedTlsAnswer, UnsupportedLoginMethod,
+  type RequestFault, ConnectFailed, NumberOutOfRange, SecretKeyLengthOutOfRange,
+  TlsFailed, TooManyItems, UnexpectedTlsAnswer, UnsupportedLoginMethod,
+  ZeroByteInString,
 }
 import dream_postgres/internal/driver/encode.{encode, serialize_length_field}
 import dream_postgres/internal/driver/message.{
-  type EncodeError, type FrontendMessage, BinaryFormat, Bind, CancelRequest,
-  Close, CopyData, CopyDone, CopyFail, Describe, Execute, Flush, FunctionCall,
-  NumberOutOfRange, Parse, Portal, Query, SecretKeyLengthOutOfRange, Statement,
-  Sync, Terminate, TextFormat, TooManyItems, ZeroByteInString,
+  type FrontendMessage, BinaryFormat, Bind, CancelRequest, Close, CopyData,
+  CopyDone, CopyFail, Describe, Execute, Flush, FunctionCall, Parse, Portal,
+  Query, Statement, Sync, Terminate, TextFormat,
 }
 import dream_postgres/internal/driver/session_text.{utf8_text}
 import dream_postgres/raw.{Binary, Null, Text}
@@ -27,7 +28,7 @@ type MessageCase {
 }
 
 type ErrorCase {
-  ErrorCase(name: String, message: FrontendMessage(String), error: EncodeError)
+  ErrorCase(name: String, message: FrontendMessage(String), error: RequestFault)
 }
 
 /// The tests of the encoder.
