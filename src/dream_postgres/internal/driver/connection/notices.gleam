@@ -33,10 +33,12 @@ pub fn add_asynchronous_messages(
 ) -> State(text) {
   case message, state.config.notifications {
     query_step.Notification(process_id:, channel:, payload:), Some(subscriber)
-    -> {
-      send(subscriber, Notification(process_id:, channel:, payload:))
-      state
-    }
+    ->
+      send_notification(
+        state,
+        subscriber,
+        Notification(process_id:, channel:, payload:),
+      )
     Notice(report:), _subscriber -> handle_notice(state, report, message)
     query_step.Notification(..), None | ParameterChanged(..), _subscriber ->
       State(..state, pending: [message, ..state.pending])
@@ -108,6 +110,11 @@ pub fn handle_step(
   messages: List(AsynchronousMessage(text)),
 ) -> State(text) {
   fold(messages, state, handle_message)
+}
+
+fn send_notification(state, subscriber, notification) {
+  send(subscriber, notification)
+  state
 }
 
 /// A notices sink whose delivery failed is dropped.

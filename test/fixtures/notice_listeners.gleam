@@ -142,10 +142,16 @@ fn wait_for_unlisten(channel, held, deadline) {
     |> one(single(bool), held)
     |> map_error(inspect),
   )
-  case seen, now_milliseconds() >= deadline {
-    True, _ -> Ok(Nil)
-    False, True -> Error("Server did not observe " <> expected)
-    False, False -> {
+  case seen {
+    True -> Ok(Nil)
+    False -> retry_unlisten(channel, held, deadline, expected)
+  }
+}
+
+fn retry_unlisten(channel, held, deadline, expected) {
+  case now_milliseconds() >= deadline {
+    True -> Error("Server did not observe " <> expected)
+    False -> {
       sleep(10)
       wait_for_unlisten(channel, held, deadline)
     }

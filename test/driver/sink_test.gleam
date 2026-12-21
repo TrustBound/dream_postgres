@@ -3,7 +3,7 @@
 
 import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite, group}
-import dream_test/unit
+import dream_test/unit.{describe, it}
 import driver/public_delivery_test
 import fixtures/subscribers.{read_later_events, warn_without_receiver}
 import matchers/be_equal_parts.{be_equal_parts}
@@ -11,8 +11,8 @@ import matchers/be_equal_parts.{be_equal_parts}
 /// The tests of the sinks.
 pub fn tests() -> TestSuite {
   group("dream_postgres/internal/driver/sink", [
-    unit.describe("named recipients", [
-      unit.it(
+    describe("named recipients", [
+      it(
         "does not resume a failed pool subscription on the next checkout",
         fn() {
           // Act
@@ -25,7 +25,7 @@ pub fn tests() -> TestSuite {
           |> or_fail_with("Expected no events after the name returned")
         },
       ),
-      unit.it("keeps the same backend when a notice has no receiver", fn() {
+      it("keeps the same backend when a notice has no receiver", fn() {
         // Act
         let result = warn_without_receiver()
 
