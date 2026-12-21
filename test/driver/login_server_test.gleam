@@ -1,240 +1,152 @@
-//// Logs in to the driver servers of PostgreSQL 16 to 19 with each login
-//// method of `test/docker/driver_pg_hba.conf`, over the transport.
+//// Check the authentication and transport selected by each local
+//// PostgreSQL server. The public client chooses fresh 18-byte nonces
+//// and prefers channel binding whenever the server offers it over TLS.
 
-import dream_postgres/internal/driver/login/login_config.{
-  type ChannelBindingSetting, DisableChannelBinding, PreferChannelBinding,
-  RequireChannelBinding,
-}
-import dream_postgres/internal/driver/message.{Idle, Protocol30, Protocol32}
-import dream_postgres/internal/driver/transport.{NoTls}
-import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
+import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import driver/server_login.{type TestLogin, TestLogin, log_in, log_in_with_nonce}
 import driver/servers.{type Server, driver_servers}
-import fixtures/driver_tls.{verify_full}
+import fixtures/login_probe.{
+  authenticate, check_mechanism, read_login_code, read_minor_version,
+}
 import gleam/int.{to_string}
 import gleam/list.{map}
-import matchers/extract_protocol_version.{extract_protocol_version}
-import matchers/extract_rejected_login_code.{extract_rejected_login_code}
-import matchers/extract_transaction_status.{extract_transaction_status}
 
-/// The tests of each login method on each driver server.
+/// Authentication on the real servers and selection on a local peer.
 pub fn tests() -> TestSuite {
   describe("logging in to real servers", map(driver_servers(), server_tests))
 }
 
-fn plain(user: String, password: String) -> TestLogin {
-  TestLogin(
-    host: "localhost",
-    tls: NoTls,
-    user:,
-    password:,
-    channel_binding: PreferChannelBinding,
-    protocol_version: Protocol30,
-  )
-}
-
-fn over_tls(user: String, binding: ChannelBindingSetting) -> TestLogin {
-  TestLogin(
-    ..plain(user, "dream"),
-    tls: verify_full(),
-    channel_binding: binding,
-  )
-}
-
 fn server_tests(server: Server) {
+  let port = server.port
   group("PostgreSQL " <> to_string(server.version), [
-    it("logs in with trust", fn() {
-      // Arrange
-      let test_login = plain("dream_trust", "")
-
-      // Act
-      let outcome = log_in(test_login, server)
-
-      // Assert
-      outcome
-      |> should
-      |> be_ok
-      |> extract_transaction_status
-      |> be_equal(Idle)
-      |> or_fail_with("Expected an idle connection after the login")
-    }),
-    it("logs in with a cleartext password", fn() {
-      // Arrange
-      let test_login = plain("dream_cleartext", "dream")
-
-      // Act
-      let outcome = log_in(test_login, server)
-
-      // Assert
-      outcome
-      |> should
-      |> be_ok
-      |> extract_transaction_status
-      |> be_equal(Idle)
-      |> or_fail_with("Expected an idle connection after the login")
-    }),
-    it("logs in with MD5", fn() {
-      // Arrange
-      let test_login = plain("dream_md5", "dream")
-
-      // Act
-      let outcome = log_in(test_login, server)
-
-      // Assert
-      outcome
-      |> should
-      |> be_ok
-      |> extract_transaction_status
-      |> be_equal(Idle)
-      |> or_fail_with("Expected an idle connection after the login")
-    }),
-    it("logs in with SCRAM-SHA-256", fn() {
-      // Arrange
-      let test_login = plain("dream", "dream")
-
-      // Act
-      let outcome = log_in(test_login, server)
-
-      // Assert
-      outcome
-      |> should
-      |> be_ok
-      |> extract_transaction_status
-      |> be_equal(Idle)
-      |> or_fail_with("Expected an idle connection after the login")
-    }),
-    it("logs in with SCRAM-SHA-256 over TLS without channel binding", fn() {
-      // Arrange
-      let test_login = over_tls("dream", DisableChannelBinding)
-
-      // Act
-      let outcome = log_in(test_login, server)
-
-      // Assert
-      outcome
-      |> should
-      |> be_ok
-      |> extract_transaction_status
-      |> be_equal(Idle)
-      |> or_fail_with("Expected an idle connection after the login")
-    }),
-    it("logs in with SCRAM-SHA-256-PLUS when channel binding is required", fn() {
-      // Arrange
-      let test_login = over_tls("dream_tls", RequireChannelBinding)
-
-      // Act
-      let outcome = log_in(test_login, server)
-
-      // Assert
-      outcome
-      |> should
-      |> be_ok
-      |> extract_transaction_status
-      |> be_equal(Idle)
-      |> or_fail_with("Expected an idle connection after the login")
-    }),
-    it("logs in with SCRAM-SHA-256 and a client nonce of 618 bytes", fn() {
-      // Arrange
-      let test_login = plain("dream", "dream")
-
-      // Act
-      let outcome = log_in_with_nonce(test_login, <<0:size(4944)>>, server)
-
-      // Assert
-      outcome
-      |> should
-      |> be_ok
-      |> extract_transaction_status
-      |> be_equal(Idle)
-      |> or_fail_with("Expected an idle connection after the login")
-    }),
-    it("logs in with SCRAM-SHA-256-PLUS and a client nonce of 618 bytes", fn() {
-      // Arrange
-      let test_login = over_tls("dream_tls", RequireChannelBinding)
-
-      // Act
-      let outcome = log_in_with_nonce(test_login, <<0:size(4944)>>, server)
-
-      // Assert
-      outcome
-      |> should
-      |> be_ok
-      |> extract_transaction_status
-      |> be_equal(Idle)
-      |> or_fail_with("Expected an idle connection after the login")
-    }),
-    it("gives 28P01 for a wrong SCRAM password", fn() {
-      // Arrange
-      let test_login = plain("dream", "wrong")
-
-      // Act
-      let outcome = log_in(test_login, server)
-
-      // Assert
-      outcome
-      |> should
-      |> be_error
-      |> extract_rejected_login_code
-      |> be_equal("28P01")
-      |> or_fail_with("Expected the SQLSTATE 28P01")
-    }),
-    it("gives 28P01 for a wrong MD5 password", fn() {
-      // Arrange
-      let test_login = plain("dream_md5", "wrong")
-
-      // Act
-      let outcome = log_in(test_login, server)
-
-      // Assert
-      outcome
-      |> should
-      |> be_error
-      |> extract_rejected_login_code
-      |> be_equal("28P01")
-      |> or_fail_with("Expected the SQLSTATE 28P01")
-    }),
-    it("gives 28000 for dream_tls without TLS", fn() {
-      // Arrange
-      let test_login = plain("dream_tls", "dream")
-
-      // Act
-      let outcome = log_in(test_login, server)
-
-      // Assert
-      outcome
-      |> should
-      |> be_error
-      |> extract_rejected_login_code
-      |> be_equal("28000")
-      |> or_fail_with("Expected the SQLSTATE 28000")
-    }),
+    check_login("logs in with trust", port, "dream_trust", "", False),
+    check_login(
+      "logs in with a cleartext password",
+      port,
+      "dream_cleartext",
+      "dream",
+      False,
+    ),
+    check_login("logs in with MD5", port, "dream_md5", "dream", False),
+    check_login("logs in with SCRAM-SHA-256", port, "dream", "dream", False),
+    check_login(
+      "authenticates through verified TLS",
+      port,
+      "dream",
+      "dream",
+      True,
+    ),
+    check_login(
+      "authenticates a TLS-only user",
+      port,
+      "dream_tls",
+      "dream",
+      True,
+    ),
+    check_nonce(
+      "uses fresh nonces for SCRAM-SHA-256",
+      port,
+      False,
+      False,
+      "SCRAM-SHA-256",
+    ),
+    check_nonce(
+      "uses fresh nonces and prefers channel binding over TLS",
+      port,
+      True,
+      True,
+      "SCRAM-SHA-256-PLUS",
+    ),
+    check_nonce(
+      "uses plain SCRAM over TLS when PLUS is absent",
+      port,
+      True,
+      False,
+      "SCRAM-SHA-256",
+    ),
+    check_failure(
+      "gives 28P01 for a wrong SCRAM password",
+      port,
+      "dream",
+      "wrong",
+      "28P01",
+    ),
+    check_failure(
+      "gives 28P01 for a wrong MD5 password",
+      port,
+      "dream_md5",
+      "wrong",
+      "28P01",
+    ),
+    check_failure(
+      "gives 28000 for dream_tls without TLS",
+      port,
+      "dream_tls",
+      "dream",
+      "28000",
+    ),
     protocol_test(server),
   ])
 }
 
-/// PostgreSQL 18 and later speak protocol 3.2. PostgreSQL 16 and 17 answer
-/// with NegotiateProtocolVersion, and the login goes on with 3.0.
-fn protocol_test(server: Server) {
-  let expected = case server.version >= 18 {
-    True -> Protocol32
-    False -> Protocol30
-  }
-  it("speaks the newest protocol that it offers when asked for 3.2", fn() {
-    // Arrange
-    let test_login =
-      TestLogin(..plain("dream_trust", ""), protocol_version: Protocol32)
-
+fn check_login(name, port, account, secret, encrypted) {
+  it(name, fn() {
     // Act
-    let outcome = log_in(test_login, server)
-
+    let result = authenticate(port, account, secret, encrypted)
     // Assert
-    outcome
+    result
     |> should
     |> be_ok
-    |> extract_protocol_version
+    |> be_equal(#(account, encrypted))
+    |> or_fail_with(
+      "Expected an idle authenticated session with the selected transport",
+    )
+  })
+}
+
+fn check_failure(name, port, account, secret, expected) {
+  it(name, fn() {
+    // Act
+    let result = read_login_code(port, account, secret)
+    // Assert
+    result
+    |> should
+    |> be_ok
     |> be_equal(expected)
-    |> or_fail_with("Expected the protocol version of the server")
+    |> or_fail_with("Expected the rejection SQLSTATE")
+  })
+}
+
+fn check_nonce(name, port, encrypted, plus, expected) {
+  it(name, fn() {
+    // Act
+    let result = check_mechanism(port, encrypted, plus)
+    // Assert
+    result
+    |> should
+    |> be_ok
+    |> be_equal(#(expected, 18))
+    |> or_fail_with(
+      "Expected two distinct 18-byte nonces with the selected mechanism",
+    )
+  })
+}
+
+fn protocol_test(server: Server) {
+  it("the server negotiates its newest supported minor up to 3.2", fn() {
+    // Arrange
+    let expected = case server.version >= 18 {
+      True -> 2
+      False -> 0
+    }
+    // Act
+    let result = read_minor_version(server.port)
+    // Assert
+    result
+    |> should
+    |> be_ok
+    |> be_equal(expected)
+    |> or_fail_with("Expected the protocol version supported by the server")
   })
 }

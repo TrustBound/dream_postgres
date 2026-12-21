@@ -1,7 +1,7 @@
 -module(driver_fake_server_ffi).
 %% Process entry points for this test server.
 -export([listen/3]).
--export([start_recording/2, start_prefixes/1, start/1, client_closed/1, start_silent/0, start_deaf/1,
+-export([start_challenge/2, check_exchange/1, start_recording/2, start_prefixes/1, start/1, client_closed/1, start_silent/0, start_deaf/1,
          start_deaf_then_reset/1, start_fault/1]).
 
 %% A fake PostgreSQL server for the transport tests: it does one thing a
@@ -35,6 +35,16 @@
 %% A public client starts a plain or TLS session. Wait for its first
 %% request before breaking the socket to avoid a race with startup.
 start_fault(Fault) -> open_port_only({fault, Fault}).
+
+%% Observe the mechanism and compare two fresh client-first messages.
+%% Close before asking for any proof. Never return authentication data.
+start_challenge(Tls, Methods) ->
+    open(self(), make_ref(), {challenge, Tls, Methods}).
+
+check_exchange(Ref) ->
+    receive {Ref, Result} -> Result
+    after ?WAIT -> {error, <<"No mechanism selected">>}
+    end.
 
 start_recording(Bytes, Steps) -> open_port_only({recording, Bytes, Steps}).
 start_prefixes(Bytes) -> open_port_only({prefixes, Bytes}).
@@ -72,6 +82,10 @@ start_deaf(Bytes) ->
 start_deaf_then_reset(Bytes) ->
     open_port_only({deaf_reset, Bytes}).
 
+run_server(Listen, Caller, Reference, {challenge, Tls, Methods}) ->
+    Result = check_exchanges(Listen, Tls, Methods),
+    gen_tcp:close(Listen),
+    Caller ! {Reference, Result};
 run_server(Listen, _Caller, _Reference, {prefixes, Bytes}) ->
     serve_prefixes(Listen, Bytes, 0),
     gen_tcp:close(Listen);
@@ -90,6 +104,52 @@ run_server(Listen, _Caller, _Reference, Behavior) ->
     serve(Listen, Behavior),
     gen_tcp:close(Listen).
 
+
+check_exchanges(Listen, Tls, Methods) ->
+    maybe
+        {ok, Name, First} ?= read_exchange(Listen, Tls, Methods),
+        {ok, Name, Second} ?= read_exchange(Listen, Tls, Methods),
+        true ?= First =/= Second,
+        true ?= byte_size(First) =:= byte_size(Second),
+        {ok, {Name, byte_size(First)}}
+    else
+        _ -> {error, <<"Expected two distinct nonces and the same mechanism">>}
+    end.
+
+read_exchange(Listen, Tls, Methods) ->
+    maybe
+        {ok, Socket} ?= gen_tcp:accept(Listen, ?WAIT),
+        try challenge_client(Socket, Tls, Methods)
+        after gen_tcp:close(Socket)
+        end
+    end.
+
+challenge_client(Socket, false, Methods) -> challenge(gen_tcp, Socket, Methods);
+challenge_client(Socket, true, Methods) ->
+    Options = [{certfile, "test/fixtures/ssl/server.crt"},
+               {keyfile, "test/fixtures/ssl/server.key"}, {log_level, none}],
+    maybe
+        {ok, <<8:32,80877103:32>>} ?= gen_tcp:recv(Socket, 8, ?WAIT),
+        ok ?= gen_tcp:send(Socket, <<"S">>),
+        {ok, Session} ?= ssl:handshake(Socket, Options, ?WAIT),
+        try challenge(ssl, Session, Methods)
+        after ssl:close(Session)
+        end
+    end.
+
+challenge(Module, Socket, Methods) ->
+    maybe
+        {ok, <<Size:32, 3:16, 0:16>>} ?= Module:recv(Socket, 8, ?WAIT),
+        true ?= Size > 8 andalso Size < 65536,
+        {ok, _Startup} ?= Module:recv(Socket, Size - 8, ?WAIT),
+        ok ?= Module:send(Socket, <<"R", (8 + byte_size(Methods)):32, 10:32, Methods/binary>>),
+        {ok, <<$p, Length:32>>} ?= Module:recv(Socket, 5, ?WAIT),
+        true ?= Length > 4 andalso Length < 2048,
+        {ok, Data} ?= Module:recv(Socket, Length - 4, ?WAIT),
+        [Name, <<Count:32, Message:Count/binary>>] ?= binary:split(Data, <<0>>),
+        [_Header, Nonce] ?= binary:split(Message, <<",r=">>),
+        {ok, Name, base64:decode(Nonce)}
+    end.
 
 %% Accept one real login per prefix. End the stream at exactly the cut.
 %% A single listening endpoint avoids allocating hundreds of listeners.
