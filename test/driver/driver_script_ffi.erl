@@ -51,6 +51,37 @@ read_copy({_Owner, Reference}) ->
     after ?WAIT -> {error, <<"No COPY response">>}
     end.
 
+exchange({quiet_copy, Reply}, _Frames, Client, _Listen) ->
+    maybe
+        ok ?= expect_quiet(Client),
+        {ok, Reply}
+    end;
+exchange({copy_cancel, Before, After},
+         [{$P, _}, {$B, _}, {$E, _}, {$S, _}], Client, Listen) ->
+    maybe
+        ok ?= gen_tcp:send(Client, Before),
+        {ok, Socket} ?= gen_tcp:accept(Listen, ?WAIT),
+        Result = wait_for_cancel(Socket, Client),
+        gen_tcp:close(Socket),
+        ok ?= Result,
+        %% A late start is separated from the cancel connection close.
+        %% The client may only send CopyFail after CopyInResponse.
+        ok ?= before_late_start(Before, Client),
+        {ok, After}
+    end;
+exchange({reject_write, Caller, Ready, Error},
+         [{$P, _}, {$B, _}, {$E, _}, {$S, _}], Client, _Listen) ->
+    maybe
+        ok ?= gen_tcp:send(Client, Ready),
+        {ok, <<$d, Size:32>>} ?= gen_tcp:recv(Client, 5, ?WAIT),
+        {ok, _First} ?= read_payload(Client, Size),
+        ok ?= interrupt_write(Caller, Client, Error),
+        ok ?= expect_quiet(Client),
+        {ok, <<$Z, 5:32, $I>>}
+    else
+        {error, Reason} -> {error, Reason};
+        _ -> {error, expected_data}
+    end;
 exchange({export, {Owner, Ref}, Reply},
          [{$P, <<0, Query/binary>>}, {$B, _}, {$E, _}, {$S, _}], _Client, _Listen) ->
     [Sql, _Types] = binary:split(Query, <<0>>),
@@ -65,6 +96,44 @@ exchange({import, Watch, Ready, Reply},
     end;
 exchange(Step, Frames, _Client, Listen) ->
     answer(Step, Frames, Listen).
+
+before_late_start(<<"1", 4:32, "2", 4:32>>, Client) ->
+    expect_quiet(Client);
+before_late_start(_Before, _Client) -> ok.
+
+%% The public API caller is waiting for the last write. Keep it there
+%% while the peer rejects the first frame and drains the queued data.
+%% Only the test caller is paused. The connection runs normally.
+interrupt_write(Caller, Client, Error) ->
+    true = erlang:suspend_process(Caller),
+    try
+        maybe
+            ok ?= gen_tcp:send(Client, Error),
+            {ok, Frames} ?= receive_batch(Client, []),
+            check_interrupted_data(Frames)
+        end
+    after
+        erlang:resume_process(Caller)
+    end.
+
+check_interrupted_data([{$d, <<65535:16>>}, {$S, <<>>}]) -> ok;
+check_interrupted_data([{$d, _} | Frames]) -> check_interrupted_data(Frames);
+check_interrupted_data([{$S, <<>>}]) -> {error, missing_trailer};
+check_interrupted_data(Rest) -> {error, {expected_one_sync,[Tag || {Tag,_} <- Rest]}}.
+
+%% Reject a CopyFail that would race a cancellation on its own socket.
+wait_for_cancel(Socket, Client) ->
+    maybe
+        ok ?= receive_cancel(Socket),
+        ok ?= expect_quiet(Client)
+    end.
+
+expect_quiet(Client) ->
+    case gen_tcp:recv(Client, 1, 40) of
+        {error, timeout} -> ok;
+        {error, Reason} -> {error, Reason};
+        {ok, _Byte} -> {error, premature_copy_data}
+    end.
 
 finish_copy({Owner, Ref}, [{$S, <<>>}, {$c, <<>>} | Chunks], Reply) ->
     Owner ! {Ref, iolist_to_binary([Data || {$d, Data} <- lists:reverse(Chunks)])},

@@ -4,6 +4,8 @@
 //// place of the server, stops listening, sends the client bytes as if
 //// the server sent them, or keeps the client's bytes from the server.
 
+import gleam/erlang/process.{type Pid}
+
 /// An observer of the next COPY through the proxy.
 pub type CopyWatch
 
@@ -17,6 +19,12 @@ pub type Exchange {
   Simple(BitArray)
   /// Send an error while a COPY is still in progress.
   CopyReply(BitArray)
+  /// Reject bytes sent before the peer authorizes the next stage.
+  QuietCopy(BitArray)
+  /// Receive the CancelRequest separately before the next COPY reply.
+  CopyCancel(BitArray, BitArray)
+  /// Reply with an error after the first data frame of a blocked write.
+  RejectWrite(Pid, BitArray, BitArray)
   /// Close an evicted statement before parsing a replacement.
   Closing(BitArray)
   /// A statement run through an unnamed portal.
