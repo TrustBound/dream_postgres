@@ -24,9 +24,14 @@ import gleam/string.{inspect}
 
 /// Check both the in-flight failure and the restarted child's first query.
 pub fn restart_catalog() -> Result(#(Reason, Int), String) {
+  restart_catalog_on(first_driver_server.port)
+}
+
+/// Observe loss of the old catalog and a successful query on this server.
+pub fn restart_catalog_on(port) {
   let name = create_pool_name("catalog_restart")
   use child <- try(
-    config(first_driver_server.port)
+    config(port)
     |> set_pool_size(1)
     |> create_pool_child(name:)
     |> map_error(inspect),

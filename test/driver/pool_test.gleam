@@ -10,7 +10,6 @@
 //// teardowns of `driver/server_pool` start and stop every pool, connection
 //// and proxy.
 
-import dream_postgres/internal/driver/catalog.{CatalogProcessDown}
 import dream_postgres/internal/driver/connection/event.{
   type ConnectionEvent, Connected, ConnectionLost, Disconnected, SocketFailed,
 }
@@ -19,21 +18,18 @@ import dream_postgres/internal/driver/connection/outcome.{type Outcome}
 import dream_postgres/internal/driver/connection/request_failure.{
   type SimpleQueryError, ConnectionProcessDown, SimpleQueryRequestFailed,
 }
-import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/message.{
   type TransactionStatus, Idle, InTransaction,
 }
-import dream_postgres/internal/driver/pool.{create_from_name, start, stop}
-import dream_postgres/internal/driver/pool/holds.{hold} as pool_holds
+import dream_postgres/internal/driver/pool.{stop}
+import dream_postgres/internal/driver/pool/holds.{hold}
 import dream_postgres/internal/driver/pool/pool_event.{
   type PoolEvent, HoldRefused, HoldWaiting, MemberConnected, MemberDisconnected,
   MemberFree, MemberHeld, MemberReplacing, MemberReturned, PoolStopping,
 }
 import dream_postgres/internal/driver/pool/pool_failure.{
-  type HoldError, type PoolNotRunning, HoldDeadlinePassed,
-  InvalidHealthCheckInterval, InvalidSize, PoolNotRunning, PoolStopped,
+  type HoldError, HoldDeadlinePassed, PoolStopped,
 }
-import dream_postgres/internal/driver/pool/pool_message.{type Pool}
 import dream_postgres/internal/driver/pool/pool_settings.{type PoolConfig}
 import dream_postgres/internal/driver/transport.{SocketClosed}
 import dream_test/context.{setup}
@@ -45,77 +41,38 @@ import dream_test/unit_context.{
   type ContextNode, after_each, before_each, describe, group, it,
 }
 import driver/pool_capacity_test
+import driver/pool_lifetime_test
 import driver/proxy.{
-  type Proxy, client_end, close_client, freeze, next_kept, start_proxy,
-  stop_proxy, watch_client_end,
+  client_end, close_client, freeze, next_kept, watch_client_end,
 }
 import driver/server_connection.{
   type ActOutcome, advisory_lock_sql, backend_pid, caller_answer, query_text,
-  start_caller, start_in_ended_owner, terminate_backend, wait_for_lock_waiter,
+  start_caller, terminate_backend, wait_for_lock_waiter,
 }
 import driver/server_pool.{
-  type NamedPool, type PoolSession, type ProxiedPool, backend_pid_and_time,
-  begin_on_backend, begin_transaction, connection_events_until_connected,
-  connection_events_until_disconnected, dream_pool_config, end_owner,
+  type PoolSession, type ProxiedPool, backend_pid_and_time, begin_on_backend,
+  begin_transaction, connection_events_until_connected,
+  connection_events_until_disconnected, dream_pool_config,
   exit_after_supervisor_kill, exit_holder_in_transaction, health_check_config,
   held_backend_pid, held_transaction_status, hold_connection, hold_pool_lock,
-  kill_and_hold_again, kill_holder, kill_member, kill_named_manager,
-  leave_transaction_open, named_pool_setup, next_pool_event, pool_act_setup,
-  pool_events_until_free, pool_session_setup, proxied_pool_act_setup,
-  proxied_pool_setup, release_holder, release_pool_lock,
+  kill_and_hold_again, kill_holder, kill_member, leave_transaction_open,
+  next_pool_event, pool_act_setup, pool_events_until_free, pool_session_setup,
+  proxied_pool_act_setup, proxied_pool_setup, release_holder, release_pool_lock,
   rollback_deadline_config, simple_query_in_hold, slow_reconnect_config,
-  start_holder, start_idle_holder, start_named_pool, start_owned_pool,
-  start_pool, start_supervised_pool, start_test_named_pool, start_test_pool,
-  start_test_pool_configured, start_test_proxied_pool,
-  start_test_proxied_pool_configured, stop_named_pool,
-  stop_named_pool_after_error, stop_on_backend, stop_pool_after_error,
-  stop_pool_session, stop_proxied_pool, user_pool_config, wait_for_disconnect,
-  wait_for_last_query, wait_for_pool_event,
+  start_holder, start_idle_holder, start_test_pool, start_test_pool_configured,
+  start_test_proxied_pool, start_test_proxied_pool_configured, stop_on_backend,
+  stop_pool_session, stop_proxied_pool, wait_for_disconnect, wait_for_last_query,
+  wait_for_pool_event,
 }
-import driver/servers.{
-  type Server, driver_servers, first_driver_server, password,
-}
+import driver/servers.{type Server, driver_servers, first_driver_server}
 import gleam/dynamic
-import gleam/erlang/process.{Abnormal, kill, new_name}
+import gleam/erlang/process.{Abnormal, kill}
 import gleam/int.{to_string}
 import gleam/list.{append, map}
 import gleam/result.{flatten, map_error, try}
 import gleam/string.{inspect}
 import matchers/be_different_parts.{be_different_parts}
 import matchers/be_equal_parts.{be_equal_parts}
-import matchers/extract_type_name.{extract_type_name}
-
-// Starting --------------------------------------------------------------------
-
-/// The settings of the start tests: a pool to the first driver server,
-/// and a pool through a proxy.
-type StartInputs {
-  StartInputs(
-    config: PoolConfig(Nil),
-    proxy: Proxy,
-    proxied_config: PoolConfig(Nil),
-  )
-}
-
-// Two pools -------------------------------------------------------------------
-
-/// Two pools with other users on the first driver server.
-type TwoPools {
-  TwoPools(first: Pool(Nil), second: Pool(Nil))
-}
-
-// A pool under a name that its supervisor started again ------------------------
-
-/// A pool under a name whose manager was killed and started again by its
-/// supervisor, with the backends of a hold before and after, through the
-/// same handle.
-type RestartedPool {
-  RestartedPool(
-    named: NamedPool,
-    backends: Result(#(String, String), String),
-    attachment: Result(String, PoolNotRunning),
-  )
-}
 
 // A rollback past its deadline: one act for two tests -------------------------
 
@@ -175,16 +132,14 @@ type HoldsAndStop {
 pub fn tests() -> TestSuite {
   suite.group("dream_postgres/internal/driver/pool", [
     pool_capacity_test.tests(),
+    pool_lifetime_test.tests(),
     pool_tests(),
     proxied_tests(),
     start_tests(),
-    two_pool_tests(),
-    named_tests(),
     late_rollback_tests(),
     drain_tests(),
     replacement_tests(),
     hold_event_tests(),
-    restarted_tests(),
   ])
 }
 
@@ -312,63 +267,6 @@ fn server_tests(server: Server) -> ContextNode(PoolSession) {
           },
         ),
       ]),
-      it(
-        "gives a catalog that describes the server's types",
-        fn(session: PoolSession) {
-          // Act
-          let described = {
-            use types <- try(
-              pool_holds.catalog(session.pool) |> map_error(inspect),
-            )
-            hold(session.pool, 5000, catalog.describe(
-              types,
-              23,
-              Within(5000),
-              _,
-            ))
-            |> map_error(inspect)
-          }
-
-          // Assert
-          described
-          |> should
-          |> be_ok
-          |> be_ok
-          |> extract_type_name
-          |> be_equal("int4")
-          |> or_fail_with("Expected int4")
-        },
-      ),
-      it("stops its catalog with the pool", fn(session: PoolSession) {
-        // Act
-        let after_stop = {
-          use types <- try(
-            pool_holds.catalog(session.pool) |> map_error(inspect),
-          )
-          stop(session.pool, 1000)
-          Ok(catalog.describe(types, 23, Within(5000), session.control))
-        }
-
-        // Assert
-        after_stop
-        |> should
-        |> be_ok
-        |> be_error
-        |> be_equal(CatalogProcessDown)
-        |> or_fail_with("Expected no catalog process after the stop")
-      }),
-      it("gives no catalog after it stopped", fn(session: PoolSession) {
-        // Act
-        stop(session.pool, 1000)
-        let answer = pool_holds.catalog(session.pool)
-
-        // Assert
-        answer
-        |> should
-        |> be_error
-        |> be_equal(PoolNotRunning)
-        |> or_fail_with("Expected PoolNotRunning for the catalog")
-      }),
     ]),
   ])
 }
@@ -672,75 +570,19 @@ fn checked_and_slow_config(config: PoolConfig(Nil)) -> PoolConfig(Nil) {
   config |> health_check_config(10, 5000) |> slow_reconnect_config
 }
 
-fn build_start_inputs() -> Result(StartInputs, String) {
-  use #(port, proxy) <- try(start_proxy(first_driver_server.port))
-  {
-    use config <- try(dream_pool_config(first_driver_server.port))
-    use proxied_config <- try(dream_pool_config(port))
-    Ok(StartInputs(config:, proxy:, proxied_config:))
-  }
-  |> map_error(fn(error) {
-    stop_proxy(proxy)
-    error
-  })
-}
-
-fn stop_start_inputs(inputs: StartInputs) -> Result(Nil, String) {
-  Ok(stop_proxy(inputs.proxy))
-}
-
 fn start_tests() -> TestSuite {
   describe(
     "starting",
-    setup(setup: build_start_inputs, teardown: stop_start_inputs),
+    setup(
+      setup: fn() { dream_pool_config(first_driver_server.port) },
+      teardown: fn(_config) { Ok(Nil) },
+    ),
     [
-      it("refuses a size below 1", fn(inputs: StartInputs) {
-        // Act
-        let started = start(inputs.config, 0)
-
-        // Assert
-        started
-        |> should
-        |> be_error
-        |> be_equal(InvalidSize(0))
-        |> or_fail_with("Expected InvalidSize(0)")
-      }),
-      it("refuses a health check interval below 1", fn(inputs: StartInputs) {
-        // Act
-        let started = start(health_check_config(inputs.config, 0, 5000), 1)
-
-        // Assert
-        started
-        |> should
-        |> be_error
-        |> be_equal(InvalidHealthCheckInterval(0))
-        |> or_fail_with("Expected InvalidHealthCheckInterval(0)")
-      }),
-      it(
-        "stops when the process that started it exits",
-        fn(inputs: StartInputs) {
-          // Act
-          let last_bytes = {
-            use owned <- try(start_owned_pool(inputs.proxied_config, 1))
-            use _backend <- try(held_backend_pid(owned.pool))
-            let watch = watch_client_end(inputs.proxy)
-            end_owner(owned)
-            Ok(client_end(watch))
-          }
-
-          // Assert
-          last_bytes
-          |> should
-          |> be_ok
-          |> be_equal(<<"X", 4:32>>)
-          |> or_fail_with("Expected a Terminate when the owner exits")
-        },
-      ),
       it(
         "stops with an error when the supervisor of its members stops",
-        fn(inputs: StartInputs) {
+        fn(settings: PoolConfig(Nil)) {
           // Act
-          let reason = exit_after_supervisor_kill(inputs.config)
+          let reason = exit_after_supervisor_kill(settings)
 
           // Assert
           reason
@@ -748,256 +590,6 @@ fn start_tests() -> TestSuite {
           |> be_ok
           |> be_equal(Abnormal(dynamic.string("a process of the pool stopped")))
           |> or_fail_with("Expected the pool to stop with an error")
-        },
-      ),
-      it(
-        "gives PoolNotRunning for the attachment of a name that no pool has",
-        fn(_inputs) {
-          // Arrange
-          let handle: Pool(String) =
-            create_from_name(new_name("pool_test_unused"))
-
-          // Act
-          let answer = pool_holds.attachment(handle)
-
-          // Assert
-          answer
-          |> should
-          |> be_error
-          |> be_equal(PoolNotRunning)
-          |> or_fail_with("Expected PoolNotRunning")
-        },
-      ),
-      it("gives PoolStopped for a name that no pool has", fn(_inputs) {
-        // Arrange
-        let handle = create_from_name(new_name("pool_test_unused"))
-
-        // Act
-        let answer = hold(handle, 5000, backend_pid)
-
-        // Assert
-        answer
-        |> should
-        |> be_error
-        |> be_equal(PoolStopped)
-        |> or_fail_with("Expected PoolStopped")
-      }),
-      it("refuses a size below 1 under a supervisor", fn(inputs: StartInputs) {
-        // Arrange
-        let name = new_name("pool_test_size")
-
-        // Act
-        let started =
-          start_in_ended_owner(fn() {
-            start_supervised_pool(inputs.config, 0, name)
-          })
-
-        // Assert
-        started
-        |> should
-        |> be_ok
-        |> be_error
-        |> or_fail_with("Expected the supervisor not to start")
-      }),
-    ],
-  )
-}
-
-fn start_two_pools() -> Result(TwoPools, String) {
-  let port = first_driver_server.port
-  use first <- try(dream_pool_config(port) |> try(start_pool(_, 1)))
-  {
-    use second_config <- try(user_pool_config(port, "dream_trust", password))
-    use second <- try(start_pool(second_config, 1))
-    Ok(TwoPools(first:, second:))
-  }
-  |> map_error(stop_pool_after_error(first, _))
-}
-
-fn stop_two_pools(pools: TwoPools) -> Result(Nil, String) {
-  stop(pools.first, 1000)
-  Ok(stop(pools.second, 1000))
-}
-
-fn two_pool_tests() -> TestSuite {
-  describe(
-    "two pools",
-    setup(setup: start_two_pools, teardown: stop_two_pools),
-    [
-      it(
-        "keeps the settings and the catalog of each pool apart",
-        fn(pools: TwoPools) {
-          // Act
-          let actual_value = #(
-            pool_holds.catalog(pools.first),
-            pool_holds.catalog(pools.second),
-          )
-
-          // Assert
-          actual_value
-          |> should
-          |> be_different_parts
-          |> or_fail_with("Expected each pool to have its own catalog")
-        },
-      ),
-      it("logs in with the user of the first pool", fn(pools: TwoPools) {
-        // Act
-        let actual_value =
-          hold_connection(pools.first, query_text(
-            "SELECT current_user::text",
-            _,
-          ))
-
-        // Assert
-        actual_value
-        |> should
-        |> be_ok
-        |> be_equal("dream")
-        |> or_fail_with("Expected the user of the first pool")
-      }),
-      it("logs in with the user of the second pool", fn(pools: TwoPools) {
-        // Act
-        let actual_value =
-          hold_connection(pools.second, query_text(
-            "SELECT current_user::text",
-            _,
-          ))
-
-        // Assert
-        actual_value
-        |> should
-        |> be_ok
-        |> be_equal("dream_trust")
-        |> or_fail_with("Expected the user of the second pool")
-      }),
-    ],
-  )
-}
-
-// Under a name ----------------------------------------------------------------
-
-fn named_tests() -> TestSuite {
-  describe("under a name", named_pool_setup(first_driver_server), [
-    before_each(start_test_named_pool(first_driver_server)),
-    after_each(stop_named_pool),
-    it(
-      "gives its attachment through a handle of its name",
-      fn(named: NamedPool) {
-        // Act
-        let actual_value = pool_holds.attachment(named.handle)
-
-        // Assert
-        actual_value
-        |> should
-        |> be_ok
-        |> be_equal("the settings of a named pool")
-        |> or_fail_with("Expected the attachment of the pool's settings")
-      },
-    ),
-    it("refuses a name that another pool has", fn(named: NamedPool) {
-      // Act
-      let second =
-        start_in_ended_owner(fn() {
-          start_supervised_pool(named.config, 1, named.name)
-        })
-
-      // Assert
-      second
-      |> should
-      |> be_ok
-      |> be_error
-      |> or_fail_with("Expected the second supervisor not to start")
-    }),
-  ])
-}
-
-fn start_restarted_pool() -> Result(RestartedPool, String) {
-  use named <- try(start_named_pool(1, first_driver_server))
-  restart_named_pool(named)
-  |> map_error(stop_named_pool_after_error(named, _))
-}
-
-/// Holds once, waits for the reset after the hold, kills the manager, and
-/// holds again once the new pool's member is free. Each wait is a pool
-/// event, so no step polls.
-fn restart_named_pool(named: NamedPool) -> Result(RestartedPool, String) {
-  use Nil <- try(wait_for_pool_event(named.pool_events, MemberFree(0)))
-  use first <- try(held_backend_pid(named.handle))
-  use Nil <- try(wait_for_pool_event(named.pool_events, MemberFree(0)))
-  use Nil <- try(kill_named_manager(named.name))
-  use Nil <- try(wait_for_pool_event(named.pool_events, MemberFree(0)))
-  let backends =
-    held_backend_pid(named.handle)
-    |> result.map(fn(second) { #(first, second) })
-  Ok(RestartedPool(
-    named:,
-    backends:,
-    attachment: pool_holds.attachment(named.handle),
-  ))
-}
-
-fn stop_restarted_pool(restarted: RestartedPool) -> Result(Nil, String) {
-  stop_named_pool(restarted.named)
-}
-
-fn restarted_tests() -> TestSuite {
-  describe(
-    "a pool under a name that its supervisor started again",
-    setup(setup: start_restarted_pool, teardown: stop_restarted_pool),
-    [
-      it(
-        "holds a new connection through the same handle",
-        fn(restarted: RestartedPool) {
-          // Act
-          let actual_value = restarted.backends
-
-          // Assert
-          actual_value
-          |> should
-          |> be_ok
-          |> be_different_parts
-          |> or_fail_with("Expected a new connection through the same handle")
-        },
-      ),
-      it(
-        "gives the attachment of its child spec again",
-        fn(restarted: RestartedPool) {
-          // Act
-          let actual_value = restarted.attachment
-
-          // Assert
-          actual_value
-          |> should
-          |> be_ok
-          |> be_equal("the settings of a named pool")
-          |> or_fail_with("Expected the attachment after the restart")
-        },
-      ),
-      it(
-        "gives the catalog of the new pool through the same handle",
-        fn(restarted: RestartedPool) {
-          // Act
-          let actual_value = {
-            use types <- try(
-              pool_holds.catalog(restarted.named.handle) |> map_error(inspect),
-            )
-            hold(restarted.named.handle, 5000, catalog.describe(
-              types,
-              23,
-              Within(5000),
-              _,
-            ))
-            |> map_error(inspect)
-          }
-
-          // Assert
-          actual_value
-          |> should
-          |> be_ok
-          |> be_ok
-          |> extract_type_name
-          |> be_equal("int4")
-          |> or_fail_with("Expected int4 through the handle after the restart")
         },
       ),
     ],

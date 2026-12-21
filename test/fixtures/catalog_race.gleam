@@ -67,6 +67,14 @@ type Gate
 
 pub const absent_id = 4_294_967_000
 
+/// Count catalog requests at a shared local endpoint during a pool lifetime test.
+pub fn observe_catalogs(run) {
+  use #(port, gate) <- try(start(first_driver_server.port, <<>>))
+  let answer = run(port, fn() { loads(gate) })
+  stop(gate)
+  answer
+}
+
 /// Start with an empty or warmed built-in catalog and race two callers.
 pub fn run_race(warm, first, second) {
   with_gate(2, fn(gate, pool) { race(gate, pool, warm, first, second) })

@@ -44,7 +44,7 @@ import dream_test/context.{type Context, setup}
 import driver/proxy.{type Proxy, start_proxy, stop_proxy}
 import driver/server_connection.{
   type ActOutcome, act_setup, advisory_lock_sql, backend_pid, connection_config,
-  pid_of, query_text, run_control_simple_query, start_connection, user_config,
+  pid_of, query_text, run_control_simple_query, start_connection,
 }
 import driver/servers.{type Server}
 import fixtures/backoff_strategies.{capped_delay}
@@ -60,8 +60,7 @@ import gleam/erlang/process.{
 import gleam/int.{to_string}
 import gleam/list.{reverse}
 import gleam/option.{None, Some}
-import gleam/otp/actor.{type StartError, type Started}
-import gleam/otp/static_supervisor.{type Supervisor, OneForOne, add, new, start}
+import gleam/otp/static_supervisor.{OneForOne, add, new, start}
 import gleam/otp/supervision.{type ChildSpecification}
 import gleam/result.{flatten, map, map_error, replace, try}
 import gleam/string.{inspect}
@@ -112,15 +111,6 @@ pub type Holder(prepared) {
   )
 }
 
-// A pool that another process owns ---------------------------------------------
-
-/// A pool that a process, not linked to the test, started and owns, and
-/// the subject that ends the owner. The owner ends after 10 seconds at
-/// most.
-pub type OwnedPool {
-  OwnedPool(pool: Pool(Nil), owner: Subject(Nil))
-}
-
 // A pool under a name ---------------------------------------------------------
 
 /// A pool under a name and a supervisor, a handle of the name, the config
@@ -160,16 +150,6 @@ pub fn pool_config(
 /// `port`.
 pub fn dream_pool_config(port: Int) -> Result(PoolConfig(Nil), String) {
   connection_config(port) |> map(pool_config)
-}
-
-/// The settings of a pool of connections as `user` with `password` to
-/// localhost on `port`.
-pub fn user_pool_config(
-  port: Int,
-  user: String,
-  password: String,
-) -> Result(PoolConfig(Nil), String) {
-  user_config(port, user, password) |> map(pool_config)
 }
 
 /// The config with a health check every `interval` milliseconds, whose
@@ -589,24 +569,6 @@ pub fn release_pool_lock(session: PoolSession) -> Result(Nil, String) {
   )
 }
 
-/// Starts a pool of `size` connections with `config` in a new owner
-/// process. An error after 5 seconds.
-pub fn start_owned_pool(
-  config: PoolConfig(Nil),
-  size: Int,
-) -> Result(OwnedPool, String) {
-  let started = new_subject()
-  spawn_unlinked(fn() { own_pool(config, size, started) })
-  receive(started, 5000)
-  |> map_error(fn(_timeout) { "the owner gave no pool within 5 seconds" })
-  |> flatten
-}
-
-/// Ends the owner of the pool, so the pool stops with it.
-pub fn end_owner(owned: OwnedPool) -> Nil {
-  send(owned.owner, Nil)
-}
-
 /// Starts a pool of one connection with `config` in a process that traps
 /// exits, kills the supervisor of the pool's members, and gives the exit
 /// reason of the pool. An error after 5 seconds.
@@ -618,29 +580,6 @@ pub fn exit_after_supervisor_kill(
   receive(exits, 5000)
   |> map_error(fn(_timeout) { "the owner gave no exit within 5 seconds" })
   |> flatten
-}
-
-/// Starts a supervisor of a pool of `size` connections to `server` under
-/// a new name, in an owner process that is not linked to the test.
-pub fn start_named_pool(
-  size: Int,
-  server: Server,
-) -> Result(NamedPool, String) {
-  use config <- try(dream_pool_config(server.port))
-  let pool_events = new_subject()
-  let name = new_name("pool_test_named")
-  let config =
-    PoolConfig(
-      ..config,
-      events: Some(identity_sink(pool_events)),
-      attachment: "the settings of a named pool",
-    )
-  start_named_child(
-    pool.supervised(config, size, name),
-    name,
-    config,
-    pool_events,
-  )
 }
 
 /// Starts a supervisor of a pool with no database under a new name, in an
@@ -665,18 +604,6 @@ pub fn start_pool_without_database(port: Int) -> Result(NamedPool, String) {
   )
 }
 
-/// Starts a supervisor of a pool of `size` connections with `config` under
-/// `name`, linked to the process that calls it.
-pub fn start_supervised_pool(
-  config: PoolConfig(attachment),
-  size: Int,
-  name: Name(PoolMessage(attachment)),
-) -> Result(Started(Supervisor), StartError) {
-  new(OneForOne)
-  |> add(pool.supervised(config, size, name))
-  |> start
-}
-
 /// Ends the owner of the supervisor, and waits until the supervisor and
 /// its pool are down. A teardown for `after_each` and for the context
 /// setup.
@@ -688,40 +615,6 @@ pub fn stop_named_pool(named: NamedPool) -> Result(Nil, String) {
   |> selector_receive(20_000)
   |> replace(Nil)
   |> map_error(fn(_timeout) { "the supervisor did not stop in 20 seconds" })
-}
-
-/// Stops the named pool and gives `error`: for a setup that fails after it
-/// started the pool. A failed stop joins the error.
-pub fn stop_named_pool_after_error(named: NamedPool, error: String) -> String {
-  case stop_named_pool(named) {
-    Ok(Nil) -> error
-    Error(stop_error) -> error <> "; " <> stop_error
-  }
-}
-
-/// The context of a describe whose tests each get a pool under a name: one
-/// for the tree, which gives the context its first value.
-/// `start_test_named_pool` gives each test its own.
-pub fn named_pool_setup(server: Server) -> Context(NamedPool) {
-  setup(setup: fn() { start_named_pool(1, server) }, teardown: stop_named_pool)
-}
-
-/// A `before_each` hook that starts a pool under a new name for the test.
-pub fn start_test_named_pool(
-  server: Server,
-) -> fn(NamedPool) -> Result(NamedPool, String) {
-  fn(_tree_named) { start_named_pool(1, server) }
-}
-
-/// Kills the manager process of the name, and waits until it is down, so
-/// the name is free.
-pub fn kill_named_manager(
-  name: Name(PoolMessage(attachment)),
-) -> Result(Nil, String) {
-  use pid <- try(
-    process.named(name) |> map_error(fn(_nil) { "no process has the name" }),
-  )
-  kill_and_wait(pid)
 }
 
 // The processes inside a pool -------------------------------------------------
@@ -855,16 +748,6 @@ fn keep_held(
   let release = new_subject()
   send(ready, #(prepare(connection), release))
   receive(release, 10_000)
-}
-
-fn own_pool(
-  config: PoolConfig(Nil),
-  size: Int,
-  started: Subject(Result(OwnedPool, String)),
-) -> Result(Nil, Nil) {
-  let owner = new_subject()
-  send(started, start_pool(config, size) |> map(OwnedPool(_, owner)))
-  receive(owner, 10_000)
 }
 
 fn kill_supervisor(
