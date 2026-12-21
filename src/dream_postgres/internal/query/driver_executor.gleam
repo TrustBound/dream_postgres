@@ -12,14 +12,15 @@ import dream_postgres/error.{
   AuthenticationSaslContinue, AuthenticationSaslFinal, AuthenticationSspi,
   BackendKeyData, BindComplete, BytesBeforeTlsHandshake, CatalogProcessDown,
   CertificateHostMismatch, ClientEncodingChanged, CloseComplete, CommandComplete,
-  ConnectionBroke, ConnectionRefused, CopyBothResponse, CopyData, CopyDone,
-  CopyInResponse, CopyNotRunning, CopyOutResponse, CopyStatementRefused, DataRow,
-  EmptyQueryResponse, ErrorResponse, FunctionCallResponse, HostNotFound,
-  InvalidConfig, InvalidMessageBody, InvalidMessageLength, InvalidPoolSize,
-  InvalidReportNumber, InvalidSecretKeyLength, InvalidUtf8, ListenerInitFailed,
-  ListenerProcessExited, ListenerStartFailed, ListenerStartTimedOut,
-  ListenerStopped, MissingReportField, NegotiateProtocolVersion, NoConnection,
-  NoData, NotificationResponse, OsRefused, ParameterDescription, ParameterStatus,
+  ConnectReset, ConnectionBroke, ConnectionRefused, CopyBothResponse, CopyData,
+  CopyDone, CopyInResponse, CopyNotRunning, CopyOutResponse,
+  CopyStatementRefused, DataRow, EmptyQueryResponse, ErrorResponse,
+  FunctionCallResponse, HostNotFound, InvalidConfig, InvalidMessageBody,
+  InvalidMessageLength, InvalidPoolSize, InvalidReportNumber,
+  InvalidSecretKeyLength, InvalidUtf8, ListenerInitFailed, ListenerProcessExited,
+  ListenerStartFailed, ListenerStartTimedOut, ListenerStopped,
+  MissingReportField, NegotiateProtocolVersion, NoConnection, NoData,
+  NotificationResponse, OsRefused, ParameterDescription, ParameterStatus,
   ParseComplete, PoolHasNoDatabase, PoolInitFailed, PoolProcessExited,
   PoolStartFailed, PoolStartTimedOut, PortalSuspended, QueryTimeout,
   ReadingSqlRows, ReadyForQuery, RequestNotWritable, RowDescription, ScramFailed,
@@ -194,7 +195,7 @@ pub fn create_connection_end_reason(
 ) -> Reason {
   case end {
     connection_event.ConnectionLost(reason:) ->
-      error.ConnectionLost(loss_reason(reason))
+      error.ConnectionLost(create_loss_reason(reason))
     ServerEndedConnection(report:) ->
       Server(create_server_error(report, read_text))
     ProtocolViolation(violation:) -> create_violation_reason(violation)
@@ -412,7 +413,7 @@ pub fn get_connect_failure_of(
       create_transport_connect_failure(transport_error, host, port)
     LoginSocketFailed(error: socket_error) -> ConnectionBroke(socket_error)
     connection_event.LoginSendFailed(error: send_error) ->
-      error.LoginSendFailed(send_lost_reason(send_error))
+      error.LoginSendFailed(create_send_lost_reason(send_error))
     connection_event.LoginRefused(error: login_error) ->
       create_login_failure(login_error, read_text)
     LoginUndecodable(error: protocol_error) ->
@@ -432,7 +433,7 @@ fn create_server_error(
   |> report_to_server_error
 }
 
-fn loss_reason(loss: LossReason) -> LostReason {
+fn create_loss_reason(loss: LossReason) -> LostReason {
   case loss {
     SocketFailed(error: socket_error) -> socket_error
     ServerStoppedReading -> error.SendTimedOut
@@ -440,7 +441,7 @@ fn loss_reason(loss: LossReason) -> LostReason {
   }
 }
 
-fn send_lost_reason(send_error: SendError) -> LostReason {
+fn create_send_lost_reason(send_error: SendError) -> LostReason {
   case send_error {
     transport.SendTimedOut -> error.SendTimedOut
     SendFailed(error: socket_error) -> socket_error
@@ -624,7 +625,7 @@ fn create_tcp_failure(reason, host, port) {
     #("closed", closed),
     #("enotconn", closed),
     #("einval", closed),
-    #("econnreset", error.ConnectReset(host:, port:)),
+    #("econnreset", ConnectReset(host:, port:)),
   ]
   key_find(meanings, get_name(reason)) |> unwrap(OsRefused(reason))
 }

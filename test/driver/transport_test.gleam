@@ -8,7 +8,15 @@ import dream_postgres/config.{
   NoCertificateCheck, SystemAuthorities, TlsOff, TlsPreferred, TlsRequired,
   get_connection_settings, set_connect_timeout, set_setup_timeout,
 }
-import dream_postgres/error
+import dream_postgres/error.{
+  type ConnectFailure, type PostgresError, AuthorityFileEmpty,
+  AuthorityFileUnreadable, BytesBeforeTlsHandshake, CertificateExpired,
+  CertificateHostMismatch, ClosedByServer, ConnectClosed, ConnectFailed,
+  ConnectReset, ConnectTimedOut, ConnectionLost, ConnectionProcessDown,
+  ConnectionRefused, HostNotFound, InvalidConfig, InvalidHost, InvalidPort,
+  ServerHasNoTls, SetupTimedOut, TlsAlert, TlsAlertRaised, TlsFailed,
+  TlsRequestAnsweredWithError, UnexpectedTlsAnswer, UnknownAuthority,
+}
 import dream_postgres/server_text.{start_connection, stop_connection}
 import dream_test/context.{setup}
 import dream_test/matchers.{
@@ -75,32 +83,22 @@ pub fn tests() -> TestSuite {
 
 fn address_tests() {
   [
-    address_error_test("an empty host", "", 5432, error.InvalidHost("")),
+    address_error_test("an empty host", "", 5432, InvalidHost("")),
     address_error_test(
       "a host with a space",
       "db host",
       5432,
-      error.InvalidHost("db host"),
+      InvalidHost("db host"),
     ),
     address_error_test(
       "a host with a control character",
       "db\nhost",
       5432,
-      error.InvalidHost("db\nhost"),
+      InvalidHost("db\nhost"),
     ),
-    address_error_test(
-      "a host outside ASCII",
-      "dbé",
-      5432,
-      error.InvalidHost("dbé"),
-    ),
-    address_error_test("port 0", "localhost", 0, error.InvalidPort(0)),
-    address_error_test(
-      "port 65536",
-      "localhost",
-      65_536,
-      error.InvalidPort(65_536),
-    ),
+    address_error_test("a host outside ASCII", "dbé", 5432, InvalidHost("dbé")),
+    address_error_test("port 0", "localhost", 0, InvalidPort(0)),
+    address_error_test("port 65536", "localhost", 65_536, InvalidPort(65_536)),
     it("keeps the host and the port of a valid address", fn() {
       // Act
       let checked =
@@ -126,7 +124,7 @@ fn address_error_test(name: String, host: String, port: Int, expected) {
     checked
     |> should
     |> be_error
-    |> be_equal(error.InvalidConfig(expected))
+    |> be_equal(InvalidConfig(expected))
     |> or_fail_with("Expected the address error")
   })
 }
@@ -149,9 +147,7 @@ fn server_tests(server: Server) {
       connected
       |> should
       |> be_error
-      |> be_equal(
-        error.ConnectFailed(error.TlsFailed(error.CertificateHostMismatch)),
-      )
+      |> be_equal(ConnectFailed(TlsFailed(CertificateHostMismatch)))
       |> or_fail_with("Expected the host check to fail")
     }),
     it("refuses the test CA when only the system CAs are trusted", fn() {
@@ -170,7 +166,7 @@ fn server_tests(server: Server) {
       connected
       |> should
       |> be_error
-      |> be_equal(error.ConnectFailed(error.TlsFailed(error.UnknownAuthority)))
+      |> be_equal(ConnectFailed(TlsFailed(UnknownAuthority)))
       |> or_fail_with("Expected the test CA to be refused")
     }),
     it("the verified server presents the channel binding certificate", fn() {
@@ -214,9 +210,7 @@ fn direct_tls_refusal_tests(server: Server) {
         connected
         |> should
         |> be_error
-        |> be_equal(
-          error.ConnectFailed(error.ConnectClosed("localhost", server.port)),
-        )
+        |> be_equal(ConnectFailed(ConnectClosed("localhost", server.port)))
         |> or_fail_with("Expected the connect error")
       }),
     ]
@@ -372,7 +366,7 @@ fn refusal_tests() {
         connected
         |> should
         |> be_error
-        |> be_equal(error.ConnectFailed(error.TlsFailed(error.ServerHasNoTls)))
+        |> be_equal(ConnectFailed(TlsFailed(ServerHasNoTls)))
         |> or_fail_with("Expected ServerHasNoTls")
       },
     ),
@@ -380,31 +374,31 @@ fn refusal_tests() {
       "gives the typed error for an unknown answer byte",
       Answer(<<"X">>),
       verified_tls(),
-      fn(_port) { error.TlsFailed(error.UnexpectedTlsAnswer(88)) },
+      fn(_port) { TlsFailed(UnexpectedTlsAnswer(88)) },
     ),
     fake_error_test(
       "gives the typed error for bytes after the S",
       Answer(<<"S", "R":utf8>>),
       verified_tls(),
-      fn(_port) { error.TlsFailed(error.BytesBeforeTlsHandshake) },
+      fn(_port) { TlsFailed(BytesBeforeTlsHandshake) },
     ),
     fake_error_test(
       "gives the typed error for an ErrorResponse to the SSLRequest",
       Answer(<<"E", 0, 0, 0, 5, 0>>),
       verified_tls(),
-      fn(_port) { error.TlsFailed(error.TlsRequestAnsweredWithError) },
+      fn(_port) { TlsFailed(TlsRequestAnsweredWithError) },
     ),
     fake_error_test(
       "gives a TLS failure for an expired certificate",
       Tls("test/fixtures/ssl/expired.crt", "test/fixtures/ssl/expired.key"),
       verified_tls(),
-      fn(_port) { error.TlsFailed(error.CertificateExpired) },
+      fn(_port) { TlsFailed(CertificateExpired) },
     ),
     fake_error_test(
       "gives the typed error for a reset after the SSLRequest",
       Reset,
       verified_tls(),
-      error.ConnectReset("localhost", _),
+      ConnectReset("localhost", _),
     ),
     fake_closed_test("an unknown answer byte", Answer(<<"X">>)),
     fake_closed_test("bytes after the S", Answer(<<"S", "R":utf8>>)),
@@ -416,13 +410,13 @@ fn refusal_tests() {
       "gives the typed error for an unknown answer byte with PreferTls",
       Answer(<<"X">>),
       TlsPreferred,
-      fn(_port) { error.TlsFailed(error.UnexpectedTlsAnswer(88)) },
+      fn(_port) { TlsFailed(UnexpectedTlsAnswer(88)) },
     ),
     fake_error_test(
       "gives a TLS failure for a handshake that gets bytes that are not TLS",
       NotTls,
       verified_tls(),
-      fn(_port) { error.TlsFailed(error.TlsAlert("unexpected_message")) },
+      fn(_port) { TlsFailed(TlsAlert("unexpected_message")) },
     ),
     fake_error_test(
       "gives a TLS failure for a certificate with an unknown critical extension",
@@ -431,7 +425,7 @@ fn refusal_tests() {
         "test/fixtures/ssl/unknown_extension.key",
       ),
       verified_tls(),
-      fn(_port) { error.TlsFailed(error.TlsAlert("unsupported_certificate")) },
+      fn(_port) { TlsFailed(TlsAlert("unsupported_certificate")) },
     ),
   ]
 }
@@ -454,14 +448,14 @@ fn fake_error_test(
   name: String,
   behavior: FakeBehavior,
   tls: config.Tls,
-  expected: fn(Int) -> error.ConnectFailure,
+  expected: fn(Int) -> ConnectFailure,
 ) {
   it(name, fn() {
     // Act
     let observed = {
       use #(port, _server) <- result.map(start_fake_server(behavior))
       let actual = server_pools.config(port) |> config.tls(tls) |> open_session
-      #(actual, Error(error.ConnectFailed(expected(port))))
+      #(actual, Error(ConnectFailed(expected(port))))
     }
 
     // Assert
@@ -527,9 +521,7 @@ fn connect_failure_tests() {
       connected
       |> should
       |> be_error
-      |> be_equal(
-        error.ConnectFailed(error.ConnectionRefused("localhost", port)),
-      )
+      |> be_equal(ConnectFailed(ConnectionRefused("localhost", port)))
       |> or_fail_with("Expected ConnectionRefused")
     }),
     it("gives ConnectTimedOut for a TLS handshake that never ends", fn() {
@@ -541,10 +533,7 @@ fn connect_failure_tests() {
           |> config.tls(TlsRequired(NoCertificateCheck, False))
           |> set_connect_timeout(100)
           |> open_session
-        #(
-          actual,
-          Error(error.ConnectFailed(error.ConnectTimedOut("localhost", port))),
-        )
+        #(actual, Error(ConnectFailed(ConnectTimedOut("localhost", port))))
       }
 
       // Assert
@@ -566,18 +555,16 @@ fn connect_failure_tests() {
       connected
       |> should
       |> be_error
-      |> be_equal(
-        error.ConnectFailed(error.HostNotFound("no-such-host.invalid")),
-      )
+      |> be_equal(ConnectFailed(HostNotFound("no-such-host.invalid")))
       |> or_fail_with("Expected the unresolvable host")
     }),
     authority_test(
       "test/fixtures/ssl/missing.crt",
-      error.AuthorityFileUnreadable("test/fixtures/ssl/missing.crt", "enoent"),
+      AuthorityFileUnreadable("test/fixtures/ssl/missing.crt", "enoent"),
     ),
     authority_test(
       "test/fixtures/ssl/no_certificate.pem",
-      error.AuthorityFileEmpty("test/fixtures/ssl/no_certificate.pem"),
+      AuthorityFileEmpty("test/fixtures/ssl/no_certificate.pem"),
     ),
   ]
 }
@@ -597,7 +584,7 @@ fn authority_test(path, expected) {
     connected
     |> should
     |> be_error
-    |> be_equal(error.ConnectFailed(error.TlsFailed(expected)))
+    |> be_equal(ConnectFailed(TlsFailed(expected)))
     |> or_fail_with("Expected the authority file error and path")
   })
 }
@@ -620,7 +607,7 @@ fn socket_tests() {
       |> should
       |> be_ok()
       |> be_error()
-      |> be_equal(error.ConnectFailed(error.SetupTimedOut))
+      |> be_equal(ConnectFailed(SetupTimedOut))
       |> or_fail_with("Expected the login receive to time out")
     }),
     stopped_test("a request after closing a plain connection", TlsOff),
@@ -641,7 +628,7 @@ fn socket_tests() {
       |> should
       |> be_ok
       |> be_error
-      |> be_equal(error.ConnectionLost(error.TlsAlertRaised("bad_record_mac")))
+      |> be_equal(ConnectionLost(TlsAlertRaised("bad_record_mac")))
       |> or_fail_with("Expected the TLS alert as a typed error")
     }),
     it("gives a reset when the server resets during a request", fn() {
@@ -653,7 +640,7 @@ fn socket_tests() {
       |> should
       |> be_ok
       |> be_error
-      |> be_equal(error.ConnectionLost(error.Reset))
+      |> be_equal(ConnectionLost(error.Reset))
       |> or_fail_with("Expected the query to report a reset")
     }),
     it("a closed TLS connection reports the peer close during a receive", fn() {
@@ -672,7 +659,7 @@ fn socket_tests() {
       |> should
       |> be_ok()
       |> be_error()
-      |> be_equal(error.ConnectionLost(error.ClosedByServer))
+      |> be_equal(ConnectionLost(ClosedByServer))
       |> or_fail_with("Expected an orderly TLS shutdown from the server")
     }),
   ]
@@ -696,7 +683,7 @@ fn stopped_test(name, tls) {
     |> should
     |> be_ok()
     |> be_error()
-    |> be_equal(error.ConnectionProcessDown)
+    |> be_equal(ConnectionProcessDown)
     |> or_fail_with("Expected the stopped client to refuse the request")
   })
 }
@@ -709,30 +696,30 @@ fn reason_tests() {
       "accepts no server certificate restricted to client authentication",
       Tls("test/fixtures/ssl/client.crt", "test/fixtures/ssl/server.key"),
       verified_tls(),
-      fn(_port) { error.TlsFailed(error.TlsAlert("invalid_ext_keyusage")) },
+      fn(_port) { TlsFailed(TlsAlert("invalid_ext_keyusage")) },
     ),
     fake_error_test(
       "rejects a certificate without a trusted authority",
       Tls("test/fixtures/ssl/server.crt", "test/fixtures/ssl/server.key"),
       TlsRequired(CheckAuthority(AuthorityCertificates([])), False),
-      fn(_port) { error.TlsFailed(error.UnknownAuthority) },
+      fn(_port) { TlsFailed(UnknownAuthority) },
     ),
     fake_error_test(
       "rejects a malformed certificate authority",
       Tls("test/fixtures/ssl/server.crt", "test/fixtures/ssl/server.key"),
       TlsRequired(CheckAuthority(AuthorityCertificates([<<1, 2>>])), False),
-      fn(_port) { error.TlsFailed(error.UnknownAuthority) },
+      fn(_port) { TlsFailed(UnknownAuthority) },
     ),
     authority_test(
       "test/fixtures/ssl/broken_entry.pem",
-      error.AuthorityFileUnreadable(
+      AuthorityFileUnreadable(
         "test/fixtures/ssl/broken_entry.pem",
         "{invalid_certificate,2}",
       ),
     ),
     authority_test(
       "test/fixtures/ssl/broken_base64.pem",
-      error.AuthorityFileUnreadable(
+      AuthorityFileUnreadable(
         "test/fixtures/ssl/broken_base64.pem",
         "invalid_pem",
       ),
@@ -740,6 +727,6 @@ fn reason_tests() {
   ]
 }
 
-fn get_reason(failure: dream_errors.Error(error.PostgresError)) {
+fn get_reason(failure: dream_errors.Error(PostgresError)) {
   get_cause(failure).reason
 }

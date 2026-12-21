@@ -17,19 +17,20 @@ import dream_postgres/error.{
   AwaitingReadyForQuery, AwaitingReadyForQueryAfterError,
   AwaitingStatementColumns, AwaitingStatementResult, BackendKeyData,
   BindComplete, BytesBeforeTlsHandshake, CatalogProcessDown, CertificateExpired,
-  CertificateHostMismatch, ChannelBindingOfferedWithoutTls, CircularDomain,
-  CloseComplete, ClosedAfterDeadline, ClosedByServer, ColumnCountMismatch,
-  ColumnTypeMismatch, CommandComplete, ConnectClosed, ConnectFailed,
-  ConnectReset, ConnectTimedOut, ConnectionBroke, ConnectionProcessDown,
-  CopyBothResponse, CopyData, CopyDone, CopyInResponse, CopyNotRunning,
-  CopyNotStarted, CopyOutResponse, CopyQueryHasParameters, CopyStatementRefused,
-  CopyingIn, DataRow, EmptyQueryResponse, EmptyUser, EncodeFailed, ErrorResponse,
+  CertificateHashFailed, CertificateHostMismatch,
+  ChannelBindingOfferedWithoutTls, CircularDomain, CloseComplete,
+  ClosedAfterDeadline, ClosedByServer, ColumnCountMismatch, ColumnTypeMismatch,
+  CommandComplete, ConnectClosed, ConnectFailed, ConnectReset, ConnectTimedOut,
+  ConnectionBroke, ConnectionLost, ConnectionProcessDown, CopyBothResponse,
+  CopyData, CopyDone, CopyInResponse, CopyNotRunning, CopyNotStarted,
+  CopyOutResponse, CopyQueryHasParameters, CopyStatementRefused, CopyingIn,
+  DataRow, EmptyQueryResponse, EmptyUser, EncodeFailed, ErrorResponse,
   ErrorSeverity, FunctionCallResponse, HostNotFound, InvalidConfig,
   InvalidHealthCheckInterval, InvalidHost, InvalidIterationCount,
   InvalidMessageBody, InvalidMessageLength, InvalidPoolSize, InvalidPort,
   InvalidReportNumber, InvalidSalt, InvalidSecretKeyLength,
   InvalidServerFinalMessage, InvalidServerFirstMessage, InvalidUtf8,
-  LoginSendFailed, MandatoryExtension, MessageTooLong, MissingPart,
+  LoginRefused, LoginSendFailed, MandatoryExtension, MessageTooLong, MissingPart,
   MissingReportField, NegotiateProtocolVersion, NoConnection, NoData,
   NotificationResponse, NumberOutOfRange, ParameterDescription, ParameterStatus,
   ParameterTypeMismatch, ParseComplete, PasswordRequired, PasswordTooLong,
@@ -784,7 +785,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(error.ConnectionLost(ClosedAfterDeadline))
+        |> be_equal(ConnectionLost(ClosedAfterDeadline))
         |> or_fail_with("Expected ConnectionLost(ClosedAfterDeadline)")
       }),
       unit.it("a server that stopped reading is ConnectionLost", fn() {
@@ -794,7 +795,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(error.ConnectionLost(SendTimedOut))
+        |> be_equal(ConnectionLost(SendTimedOut))
         |> or_fail_with("Expected ConnectionLost(SendTimedOut)")
       })
         |> set_pool_deadline,
@@ -805,7 +806,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(error.ConnectionLost(ClosedByServer))
+        |> be_equal(ConnectionLost(ClosedByServer))
         |> or_fail_with("Expected ConnectionLost(ClosedByServer)")
       }),
       unit.it("a reset is ConnectionLost", fn() {
@@ -814,7 +815,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(error.ConnectionLost(Reset))
+        |> be_equal(ConnectionLost(Reset))
         |> or_fail_with("Expected ConnectionLost(Reset)")
       }),
       unit.it("a TLS alert is ConnectionLost", fn() {
@@ -824,7 +825,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(error.ConnectionLost(TlsAlertRaised("bad_record_mac")))
+        |> be_equal(ConnectionLost(TlsAlertRaised("bad_record_mac")))
         |> or_fail_with(
           "Expected ConnectionLost(TlsAlertRaised(\"bad_record_mac\"))",
         )
@@ -2751,7 +2752,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(ConnectFailed(error.LoginRefused(shutdown_error())))
+        |> be_equal(ConnectFailed(LoginRefused(shutdown_error())))
         |> or_fail_with(
           "Expected LoginRefused(server_error_from_report(report()))",
         )
@@ -2849,7 +2850,7 @@ pub fn mapping_tests() -> TestSuite {
         |> be_equal(
           Ok(
             ConnectFailed(
-              error.CertificateHashFailed(
+              CertificateHashFailed(
                 UnsupportedSignatureAlgorithm([1, 3, 101, 112]),
               ),
             ),
