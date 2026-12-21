@@ -1,7 +1,7 @@
 //// One wait before a connection tries to connect again, and the default
 //// strategy that picks it.
 
-import dream_postgres/internal/driver/connection/backoff.{BackoffStep} as connection_backoff
+import gleam/int.{random}
 
 /// One wait before a connection tries to connect again.
 pub type ReconnectStep {
@@ -36,9 +36,5 @@ pub type ReconnectStep {
 /// }
 /// ```
 pub fn get_jitter_delay(step: ReconnectStep) -> Int {
-  connection_backoff.get_jitter_delay(BackoffStep(
-    attempt: step.attempt,
-    capped_delay_milliseconds: step.capped_delay_milliseconds,
-    previous_wait_milliseconds: step.previous_wait_milliseconds,
-  ))
+  random(step.capped_delay_milliseconds + 1)
 }

@@ -5,9 +5,9 @@
 
 import dream_errors.{get_cause}
 import dream_postgres/config.{
-  AuthorityFile, CheckAuthority, CheckAuthorityAndHost, NoCertificateCheck,
-  SystemAuthorities, TlsOff, TlsPreferred, TlsRequired, get_connection_settings,
-  set_connect_timeout, set_setup_timeout,
+  AuthorityCertificates, AuthorityFile, CheckAuthority, CheckAuthorityAndHost,
+  NoCertificateCheck, SystemAuthorities, TlsOff, TlsPreferred, TlsRequired,
+  get_connection_settings, set_connect_timeout, set_setup_timeout,
 }
 import dream_postgres/error
 import dream_postgres/internal/driver/transport.{
@@ -725,16 +725,13 @@ fn reason_tests() {
     fake_error_test(
       "rejects a certificate without a trusted authority",
       Tls("test/fixtures/ssl/server.crt", "test/fixtures/ssl/server.key"),
-      TlsRequired(CheckAuthority(config.AuthorityCertificates([])), False),
+      TlsRequired(CheckAuthority(AuthorityCertificates([])), False),
       fn(_port) { error.TlsFailed(error.UnknownAuthority) },
     ),
     fake_error_test(
       "rejects a malformed certificate authority",
       Tls("test/fixtures/ssl/server.crt", "test/fixtures/ssl/server.key"),
-      TlsRequired(
-        CheckAuthority(config.AuthorityCertificates([<<1, 2>>])),
-        False,
-      ),
+      TlsRequired(CheckAuthority(AuthorityCertificates([<<1, 2>>])), False),
       fn(_port) { error.TlsFailed(error.UnknownAuthority) },
     ),
     it("keeps the printed form of a reason of another shape", fn() {

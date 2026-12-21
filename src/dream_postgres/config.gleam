@@ -15,9 +15,7 @@ import dream_postgres/error.{
 import dream_postgres/internal/error/report.{parse_severity}
 
 import dream_postgres/interceptor.{type Interceptor}
-import dream_postgres/internal/driver/connection/backoff.{
-  type BackoffStep, Backoff,
-}
+import dream_postgres/internal/driver/connection/backoff.{Backoff}
 import dream_postgres/internal/driver/connection/settings.{
   type ConnectionConfig, type StatementCaching, ConnectionConfig,
   UnnamedStatements,
@@ -51,9 +49,7 @@ import dream_postgres/internal/recorder/replay.{type Replay}
 import dream_postgres/internal/recorder/secrets.{
   type Secrets, column, secrets, text,
 }
-import dream_postgres/reconnect.{
-  type ReconnectStep, ReconnectStep, get_jitter_delay,
-}
+import dream_postgres/reconnect.{type ReconnectStep, get_jitter_delay}
 import dream_postgres/recorder.{type Attachment, type Recorder, PlainPool}
 import dream_postgres/sql_state.{type SqlState, parse_sql_state}
 import gleam/erlang/process.{type Subject}
@@ -1304,7 +1300,7 @@ fn create_connection_config(
     reconnect: Backoff(
       first_delay_milliseconds: config.reconnect_first_delay_milliseconds,
       longest_delay_milliseconds: config.reconnect_longest_delay_milliseconds,
-      strategy: get_reconnect_strategy(config),
+      strategy: config.reconnect_strategy,
     ),
     events: None,
     notifications: None,
@@ -1457,16 +1453,6 @@ fn pool_event(
         create_checkout_error_reason(hold_error, host, port),
       ))
     pool_event.PoolStopping -> Stopping
-  }
-}
-
-fn get_reconnect_strategy(config: Config) -> fn(BackoffStep) -> Int {
-  fn(step: BackoffStep) {
-    config.reconnect_strategy(ReconnectStep(
-      attempt: step.attempt,
-      capped_delay_milliseconds: step.capped_delay_milliseconds,
-      previous_wait_milliseconds: step.previous_wait_milliseconds,
-    ))
   }
 }
 
