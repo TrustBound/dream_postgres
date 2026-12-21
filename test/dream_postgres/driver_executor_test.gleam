@@ -51,10 +51,8 @@ import dream_postgres/error.{
 }
 import dream_postgres/internal/driver/channel_binding
 import dream_postgres/internal/driver/connection/event.{
-  LoginRequiresTls, ProtocolViolation, ServerStoppedReading, SetupExited,
-  SocketFailed, TransportRefused,
+  LoginRequiresTls, SocketFailed, TransportRefused,
 } as connection_event
-import dream_postgres/internal/driver/connection/outcome as connection_outcome
 import dream_postgres/internal/driver/connection/request_failure.{
   AppFailed, ChunkCopyNotRunning, ChunkFailed, ConnectionEnded, CopyFailed,
   CopyUnencodable, DeadlinePassed, SimpleQueryRequestFailed,
@@ -65,11 +63,8 @@ import dream_postgres/internal/driver/login.{
 }
 
 import dream_postgres/internal/driver/login/login_config
-import dream_postgres/internal/driver/message
 import dream_postgres/internal/driver/pool/pool_failure.{PoolProcessStartFailed}
-import dream_postgres/internal/driver/transport.{
-  ConnectUnlisted, ConnectionReset, OtherTlsFailure, SendFailed, SocketClosed,
-}
+import dream_postgres/internal/driver/transport.{ConnectUnlisted}
 import dream_postgres/posix.{Ehostunreach}
 import dream_postgres/query.{
   affected, all, load_optional_row, one, parameter, query, run_sql,
@@ -85,16 +80,21 @@ import dream_test/suite.{type TestSuite}
 import dream_test/unit
 import dream_test/unit_context.{before_all, describe, group, it}
 import driver/fake_server.{
-  Answer, Reset as ResetPeer, Tls, start_closing_server, start_fake_server,
+  Answer, RejectHandshake, Reset as ResetPeer, Tls, start_closing_server,
+  start_deaf_server, start_deaf_then_reset_server, start_fake_server,
 }
 import driver/proxy.{Portal}
 import driver/server_prepare.{describe_on_stopped_connection}
 import driver/servers.{first_driver_server}
 import fixtures/catalog_peer.{
-  circular_domain, invalid_kind, missing_part, rejected_lookup,
+  circular_domain, interrupt_lookup, invalid_kind, missing_part, rejected_lookup,
 }
 import fixtures/catalog_race.{BuiltIns, expire_lookup}
 import fixtures/catalog_restart.{restart_catalog}
+import fixtures/endpoint_faults.{
+  read_blocked_login, read_blocked_send, read_closed_query, read_invalid_record,
+  read_reset,
+}
 import fixtures/pool_deadline.{set_pool_deadline}
 import fixtures/pool_faults.{
   read_lost_commit, read_lost_statement, read_stalled_commit,
@@ -111,6 +111,7 @@ import fixtures/protocol_peer.{
   untrusted_connection, write_failure,
 }
 import fixtures/query_peer.{catalog_rows}
+import fixtures/reconnect.{read_deadline_loss}
 import fixtures/refused_endpoint.{
   CopyRows, ExecuteQuery, FetchRow, InspectTypes, PrepareQuery, SimpleStatement,
   read_refused_endpoint,
@@ -120,6 +121,7 @@ import fixtures/server_pools.{choose_version, config, start, stop}
 import fixtures/server_versions.{group_name}
 import fixtures/start_gate.{
   read_abnormal_exit, read_pool_exit, read_pool_failure, read_pool_timeout,
+  read_start_loss,
 }
 import fixtures/statement_outcomes.{
   read_cancellation, read_new_binding, read_oversized_binding,
@@ -786,14 +788,7 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("a message between requests is UnexpectedIdleMessage", fn() {
         // Act
-        let actual_value =
-          ConnectionEnded(
-            ProtocolViolation(connection_outcome.UnexpectedIdleMessage(
-              message.BindComplete,
-            )),
-          )
-          |> should
-          |> map_request_failure()
+        let actual_value = interrupt_lookup() |> should |> be_ok()
 
         // Assert
         actual_value
@@ -804,12 +799,7 @@ pub fn mapping_tests() -> TestSuite {
     unit.group("loss reasons", [
       unit.it("a close after a deadline is ConnectionLost", fn() {
         // Act
-        let actual_value =
-          ConnectionEnded(connection_event.ConnectionLost(
-            connection_event.ClosedAfterDeadline,
-          ))
-          |> should
-          |> map_request_failure()
+        let actual_value = read_deadline_loss() |> should |> be_ok()
 
         // Assert
         actual_value
@@ -819,23 +809,18 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("a server that stopped reading is ConnectionLost", fn() {
         // Act
         let actual_value =
-          ConnectionEnded(connection_event.ConnectionLost(ServerStoppedReading))
-          |> should
-          |> map_request_failure()
+          read_blocked_send() |> should |> be_ok() |> be_error()
 
         // Assert
         actual_value
         |> be_equal(error.ConnectionLost(error.SendTimedOut))
         |> or_fail_with("Expected ConnectionLost(SendTimedOut)")
-      }),
+      })
+        |> set_pool_deadline,
       unit.it("a closed socket is ConnectionLost", fn() {
         // Act
         let actual_value =
-          ConnectionEnded(
-            connection_event.ConnectionLost(SocketFailed(SocketClosed)),
-          )
-          |> should
-          |> map_request_failure()
+          read_closed_query() |> should |> be_ok() |> be_error()
 
         // Assert
         actual_value
@@ -844,12 +829,7 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("a reset is ConnectionLost", fn() {
         // Act
-        let actual_value =
-          ConnectionEnded(
-            connection_event.ConnectionLost(SocketFailed(ConnectionReset)),
-          )
-          |> should
-          |> map_request_failure()
+        let actual_value = read_reset() |> should |> be_ok() |> be_error()
 
         // Assert
         actual_value
@@ -859,13 +839,7 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("a TLS alert is ConnectionLost", fn() {
         // Act
         let actual_value =
-          ConnectionEnded(
-            connection_event.ConnectionLost(
-              SocketFailed(transport.TlsAlertRaised("bad_record_mac")),
-            ),
-          )
-          |> should
-          |> map_request_failure()
+          read_invalid_record() |> should |> be_ok() |> be_error()
 
         // Assert
         actual_value
@@ -2763,15 +2737,14 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("a send timeout during the login", fn() {
         // Act
         let actual_value =
-          connection_event.LoginSendFailed(transport.SendTimedOut)
-          |> should
-          |> map_connect_failure("db", 5432)
+          read_blocked_login(start_deaf_server) |> should |> be_ok()
 
         // Assert
         actual_value
-        |> be_equal(error.LoginSendFailed(error.SendTimedOut))
+        |> be_equal(ConnectFailed(error.LoginSendFailed(error.SendTimedOut)))
         |> or_fail_with("Expected LoginSendFailed(SendTimedOut)")
-      }),
+      })
+        |> set_pool_deadline,
       unit.it("an error of the operating system", fn() {
         // Act
         let actual_value =
@@ -2787,13 +2760,11 @@ pub fn mapping_tests() -> TestSuite {
       unit.it("a failed send during the login", fn() {
         // Act
         let actual_value =
-          connection_event.LoginSendFailed(SendFailed(ConnectionReset))
-          |> should
-          |> map_connect_failure("db", 5432)
+          read_blocked_login(start_deaf_then_reset_server) |> should |> be_ok()
 
         // Assert
         actual_value
-        |> be_equal(error.LoginSendFailed(Reset))
+        |> be_equal(ConnectFailed(error.LoginSendFailed(Reset)))
         |> or_fail_with("Expected LoginSendFailed(Reset)")
       }),
       unit.it("channel binding with no TLS", fn() {
@@ -2871,16 +2842,13 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("another TLS failure", fn() {
         // Act
-        let actual_value =
-          TransportRefused(
-            transport.TlsFailed(OtherTlsFailure("handshake_failure")),
-          )
-          |> should
-          |> map_connect_failure("db", 5432)
+        let actual_value = tls_failure(RejectHandshake) |> should |> be_ok()
 
         // Assert
         actual_value
-        |> be_equal(error.TlsFailed(TlsAlert("handshake_failure")))
+        |> be_equal(
+          ConnectFailed(error.TlsFailed(TlsAlert("handshake_failure"))),
+        )
         |> or_fail_with("Expected TlsFailed(TlsAlert(\"handshake_failure\"))")
       }),
       unit.it("an undecodable login message", fn() {
@@ -2909,14 +2877,11 @@ pub fn mapping_tests() -> TestSuite {
       }),
       unit.it("an exit during the setup", fn() {
         // Act
-        let actual_value =
-          SetupExited
-          |> should
-          |> map_connect_failure("db", 5432)
+        let actual_value = read_start_loss() |> should |> be_ok()
 
         // Assert
         actual_value
-        |> be_equal(SetupProcessExited)
+        |> be_equal(ConnectFailed(SetupProcessExited))
         |> or_fail_with("Expected SetupProcessExited")
       }),
     ]),

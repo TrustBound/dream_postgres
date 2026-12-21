@@ -26,8 +26,7 @@ import dream_test/unit.{describe, group, it}
 import dream_test/unit_context
 import driver/fake_server.{
   type FakeBehavior, Answer, CloseTlsAfterQuery, CorruptRecord, NotTls, Reset,
-  ResetAfterQuery, Tls, free_port, start_fake_server, start_fault,
-  start_silent_server,
+  ResetAfterQuery, Tls, free_port, start_fake_server, start_silent_server,
 }
 import driver/servers.{
   type Server, driver_servers, first_driver_server, server_without_tls,
@@ -35,6 +34,7 @@ import driver/servers.{
 import driver/test_files.{read_pem_certificate}
 import driver/transport_reason.{socket_failure}
 import fixtures/driver_tls.{certificate_authority}
+import fixtures/endpoint_faults.{run_interrupted_query}
 import fixtures/login_probe.{
   type LoginProbe, Direct, Negotiated, Plain, check_login, der_settings,
 }
@@ -800,17 +800,6 @@ fn socket_reason_test(reason: SocketFailure, expected: SocketError) {
     |> be_equal(expected)
     |> or_fail_with("Expected the typed error")
   })
-}
-
-fn run_interrupted_query(fault, tls) {
-  use port <- try(start_fault(fault))
-  let settings = server_pools.config(port) |> config.tls(tls)
-  use session <- try(
-    start_connection(settings, options: "") |> map_error(inspect),
-  )
-  let response = server_text.describe(session, <<"SELECT 1":utf8>>)
-  stop_connection(session)
-  Ok(response |> map_error(get_reason))
 }
 
 fn get_reason(failure: dream_errors.Error(error.PostgresError)) {

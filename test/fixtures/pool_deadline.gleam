@@ -1,4 +1,4 @@
-//// The public health and shutdown deadlines are each five seconds.
+//// The public send, health and shutdown deadlines are each five seconds.
 //// Only tests waiting out one of those deadlines need extra runner time.
 
 import dream_test/types.{Test}

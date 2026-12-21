@@ -20,6 +20,8 @@ pub type FakeBehavior {
   Reset
   /// Answers `S`, then sends bytes that are not TLS.
   NotTls
+  /// Reject the TLS handshake with the standard fatal handshake_failure alert.
+  RejectHandshake
   /// Answers `S` and does a TLS handshake with this certificate and key.
   Tls(String, String)
 }

@@ -37,6 +37,9 @@ import driver/servers.{first_driver_server, server_without_tls}
 import driver/test_files.{read_pem_certificate}
 import fixtures/driver_tls.{certificate_authority}
 import fixtures/postgres_failure.{without_query}
+import fixtures/reconnect.{
+  expect_failed_checkout, lose_query, observe_reconnect, run_checkout,
+}
 import fixtures/server_pools
 import gleam/erlang/process.{new_subject, receive}
 import gleam/list.{reverse}
@@ -783,10 +786,6 @@ fn observe_checkout() {
   read_events(server_pools.config(first_driver_server.port), run_checkout)
 }
 
-fn run_checkout(connection) {
-  one(query("SELECT 1"), single(int), connection) |> map_error(inspect)
-}
-
 fn observe_wait() {
   let settings =
     server_pools.config(first_driver_server.port) |> set_checkout_timeout(200)
@@ -813,13 +812,6 @@ fn observe_login() {
     |> set_setup_timeout(100)
     |> set_checkout_timeout(500)
   read_events(settings, expect_failed_checkout)
-}
-
-fn expect_failed_checkout(connection) {
-  case run_checkout(connection) {
-    Error(reason) -> Ok(reason)
-    Ok(number) -> Error("Unexpected query response: " <> inspect(number))
-  }
 }
 
 fn observe_network(work) {
@@ -866,66 +858,6 @@ fn close_session(proxy, _connection) {
   Ok(Nil)
 }
 
-fn observe_reconnect(disrupt) {
-  use #(endpoint, proxy) <- try(start_proxy(first_driver_server.port))
-  let events = new_subject()
-  let settings =
-    server_pools.config(endpoint)
-    |> set_pool_size(1)
-    |> set_reconnect_delays(
-      first_delay_milliseconds: 10,
-      longest_delay_milliseconds: 25,
-    )
-    |> set_pool_events(events)
-    |> set_query_timeout(TimeoutAfter(milliseconds: 200))
-    |> set_cancel_timeout(50)
-  let outcome = await_reconnect(settings, proxy, events, disrupt)
-  stop_proxy(proxy)
-  outcome
-}
-
-fn await_reconnect(settings, proxy, events, disrupt) {
-  use connection <- try(start_pool(settings) |> map_error(inspect))
-  let observed = read_reconnected(proxy, events, connection, disrupt)
-  stop_pool(connection)
-  observed
-}
-
-fn read_reconnected(proxy, events, connection, disrupt) {
-  use _answer <- try(run_checkout(connection))
-  use Nil <- try(wait_for_return(events, False, 20))
-  use _stopped <- try(disrupt(proxy, connection))
-  use changes <- try(wait_for_reconnect(events, [], 20))
-  use _answer <- try(run_checkout(connection))
-  Ok(changes)
-}
-
-// Returning the result and releasing the session are distinct operations.
-// Closing during the rollback would deliberately replace the member.
-fn wait_for_return(events, returned, remaining) {
-  case receive(events, 2000), returned {
-    Ok(Returned(0)), False -> wait_for_return(events, True, remaining - 1)
-    Ok(Free(0)), True -> Ok(Nil)
-    Ok(_event), _ if remaining > 0 ->
-      wait_for_return(events, returned, remaining - 1)
-    other, _ ->
-      Error(
-        "Waiting for the returned session to become free: " <> inspect(other),
-      )
-  }
-}
-
-fn wait_for_reconnect(events, seen, remaining) {
-  case receive(events, 2000), seen {
-    Ok(Connected(_) as event), [Replacing(_), ..] ->
-      Ok(reverse([event, ..seen]))
-    Ok(Reconnected(_) as event), _ -> Ok(reverse([event, ..seen]))
-    Ok(event), _ if remaining > 0 ->
-      wait_for_reconnect(events, [event, ..seen], remaining - 1)
-    other, _ -> Error("No reconnect after " <> inspect(#(reverse(seen), other)))
-  }
-}
-
 fn delay_rollback(proxy, connection) {
   use kept <- try(
     run_with_connection(connection, run: begin_and_freeze(proxy, _))
@@ -939,13 +871,6 @@ fn delay_rollback(proxy, connection) {
 fn begin_and_freeze(proxy, held) {
   use Nil <- try(run_sql("BEGIN", held) |> map_error(inspect))
   Ok(freeze(proxy))
-}
-
-fn lose_query(proxy, connection) {
-  let frozen = freeze(proxy)
-  use failure <- try(expect_failed_checkout(connection))
-  use _query <- try(next_kept(frozen))
-  Ok(failure)
 }
 
 fn tls_tests() {

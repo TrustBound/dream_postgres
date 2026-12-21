@@ -8,16 +8,15 @@
 //// The setups and teardowns of `driver/server_connection` start and stop
 //// every connection.
 
-import dream_postgres/error.{TooManyItems, ZeroByteInString}
+import dream_postgres/error.{ConnectFailed, TooManyItems, ZeroByteInString}
 import dream_postgres/internal/driver/connection.{start, stop, supervised}
 import dream_postgres/internal/driver/connection/backoff.{Backoff}
 import dream_postgres/internal/driver/connection/call.{type Connection}
 import dream_postgres/internal/driver/connection/copy_caller.{copy_from}
 import dream_postgres/internal/driver/connection/event.{
   type ConnectionEnd, type ConnectionEvent, ClosedAfterDeadline, ConnectionLost,
-  LoginRequiresTls, LoginSendFailed, LoginSocketFailed, LoginUndecodable,
-  ProtocolViolation, Reconnected, ServerStoppedReading, SetupTimedOut,
-  SocketFailed, TransportRefused,
+  LoginRequiresTls, LoginSocketFailed, LoginUndecodable, ProtocolViolation,
+  Reconnected, SetupTimedOut, SocketFailed, TransportRefused,
 }
 import dream_postgres/internal/driver/connection/extended_query.{
   load_built_in_types, prepare, run,
@@ -49,7 +48,7 @@ import dream_postgres/internal/driver/message.{
   InTransaction, Protocol32, UnknownMessageType,
 }
 import dream_postgres/internal/driver/transport.{
-  ConnectRefused, ConnectionReset, SendFailed, SendTimedOut, SocketClosed,
+  ConnectRefused, ConnectionReset, SocketClosed,
 }
 import dream_postgres/raw.{
   Binary, ColumnDescription, CommandResult, Null, ParameterDescription,
@@ -73,8 +72,8 @@ import driver/fake_server.{
   start_deaf_then_reset_server, start_fake_server, start_silent_server,
 }
 import driver/proxy.{
-  type Proxy, answer_next_request, client_end, close_client, inject,
-  reset_client, start_proxy, stop_listening, stop_proxy, watch_client_end,
+  type Proxy, client_end, close_client, inject, reset_client, start_proxy,
+  stop_listening, stop_proxy, watch_client_end,
 }
 import driver/server_connection.{
   type ProxiedConnection, type ProxiedOutcome, advisory_lock_sql,
@@ -87,26 +86,28 @@ import driver/server_connection.{
   run_control_setup_simple_query, run_control_simple_query,
   run_failing_simple_query, run_failing_statement, run_failing_statement_within,
   run_setup_simple_query, run_setup_statement, send_stray_message,
-  send_timeout_config, setup_timeout_config, start_announced_caller,
-  start_caller, start_configured, start_connection, start_in_ended_owner,
-  start_test_caching, start_test_configured, start_test_connection,
-  start_test_proxied, start_test_proxied_with_caching, start_watched,
-  stop_after_error, stop_connection, stop_proxied, suspend_connection,
-  terminate_backend, terminate_session, tls_config, user_config,
-  wait_for_lock_waiter, wait_for_mailbox_length, wait_for_message,
-  wait_for_table_waiter, watched_config,
+  setup_timeout_config, start_announced_caller, start_caller, start_configured,
+  start_connection, start_in_ended_owner, start_test_caching,
+  start_test_configured, start_test_connection, start_test_proxied,
+  start_test_proxied_with_caching, start_watched, stop_after_error,
+  stop_connection, stop_proxied, suspend_connection, terminate_backend,
+  terminate_session, tls_config, user_config, wait_for_lock_waiter,
+  wait_for_mailbox_length, wait_for_message, wait_for_table_waiter,
+  watched_config,
 }
 import driver/servers.{type Server, driver_servers, first_driver_server}
 import fixtures/backoff_strategies.{capped_delay}
 import fixtures/copy_callbacks.{send_nothing}
 import fixtures/driver_tls.{verify_full}
+import fixtures/endpoint_faults.{read_blocked_login, read_blocked_send}
+import fixtures/pool_deadline.{set_pool_deadline}
 import gleam/bit_array.{byte_size, concat}
 import gleam/erlang/process.{kill, new_subject}
 import gleam/int.{to_string}
 import gleam/list.{map}
 import gleam/otp/static_supervisor.{OneForOne, add, new}
 import gleam/result.{map_error, try}
-import gleam/string.{inspect, repeat}
+import gleam/string.{inspect}
 import matchers/extract_changed_column_names.{extract_changed_column_names}
 import matchers/extract_client_end.{extract_client_end}
 import matchers/extract_column_origins.{extract_column_origins}
@@ -160,9 +161,6 @@ const notice_and_notify_simple_query =
 const copy_simple_query = "SELECT 1; COPY (SELECT 1) TO STDOUT"
 
 // Starting --------------------------------------------------------------------
-
-/// An AuthenticationCleartextPassword request.
-const cleartext_password_request = <<"R", 8:32, 3:32>>
 
 /// The configs that the start tests start with, built once. The teardown
 /// stops the proxy; a start that fails leaves no process, and each start
@@ -1096,65 +1094,30 @@ fn start_tests() -> TestSuite {
       it(
         "gives LoginSendFailed when the server reads no password message",
         fn(_inputs: StartInputs) {
-          // Arrange
-          // The StartupMessage of 4 MB fills the socket's queue, so the
-          // send of the PasswordMessage waits. The server reads nothing,
-          // so the wait never ends, and the shortest send timeout gives
-          // the same result as a longer one.
-          let large_name = repeat("x", 4_000_000)
-
           // Act
-          let started = {
-            use port <- try(start_deaf_server(cleartext_password_request))
-            use config <- try(parameter_config(
-              port,
-              "application_name",
-              large_name,
-            ))
-            Ok(start(send_timeout_config(config, 10)))
-          }
+          let started = read_blocked_login(start_deaf_server)
 
           // Assert
           started
           |> should
-          |> be_ok
-          |> be_error
-          |> be_equal(LoginSendFailed(SendTimedOut))
+          |> be_equal(
+            Ok(ConnectFailed(error.LoginSendFailed(error.SendTimedOut))),
+          )
           |> or_fail_with("Expected LoginSendFailed(SendTimedOut)")
         },
-      ),
+      )
+        |> set_pool_deadline,
       it(
         "gives LoginSendFailed when the server resets during a blocked send",
         fn(_inputs: StartInputs) {
-          // Arrange
-          // As in the test above, the send of the PasswordMessage waits
-          // behind the StartupMessage of 4 MB. The server resets the
-          // connection once that send began, and the send timeout is
-          // longer than any test, so the reset ends the send.
-          let large_name = repeat("x", 4_000_000)
-
           // Act
-          let started = {
-            use port <- try(start_deaf_then_reset_server(
-              cleartext_password_request,
-            ))
-            use config <- try(parameter_config(
-              port,
-              "application_name",
-              large_name,
-            ))
-            Ok(start(send_timeout_config(config, 60_000)))
-          }
+          let started = read_blocked_login(start_deaf_then_reset_server)
 
           // Assert
           started
           |> should
-          |> be_ok
-          |> be_error
-          |> be_equal(LoginSendFailed(SendFailed(ConnectionReset)))
-          |> or_fail_with(
-            "Expected LoginSendFailed(SendFailed(ConnectionReset))",
-          )
+          |> be_equal(Ok(ConnectFailed(error.LoginSendFailed(error.Reset))))
+          |> or_fail_with("Expected LoginSendFailed(Reset)")
         },
       ),
       it(
@@ -1531,34 +1494,20 @@ fn lost_session_tests() -> ContextNode(ProxiedConnection) {
         },
       ),
     ]),
-    // The proxy reads the first bytes of a large simple query, answers them with
-    // a CopyInResponse as if the server did, and reads nothing more. The
-    // step answers with a CopyFail, whose send waits behind the rest of the
-    // simple query in the socket's queue and fails after the send timeout of 500
-    // milliseconds.
     it(
       "fails a send that the server never reads",
-      fn(proxied: ProxiedConnection) {
-        // Arrange
-        let large = "SELECT '" <> repeat("x", 64_000_000) <> "'"
-
+      fn(_proxied: ProxiedConnection) {
         // Act
-        answer_next_request(proxied.proxy, <<"G", 7:32, 0, 0:16>>)
-        let answer =
-          run_simple_query(statement(large), Within(5000), proxied.connection)
+        let answer = read_blocked_send()
 
         // Assert
         answer
         |> should
-        |> be_error
-        |> be_equal(
-          SimpleQueryRequestFailed(
-            ConnectionEnded(ConnectionLost(ServerStoppedReading)),
-          ),
-        )
+        |> be_equal(Ok(Error(error.ConnectionLost(error.SendTimedOut))))
         |> or_fail_with("Expected the loss by a send timeout")
       },
-    ),
+    )
+      |> set_pool_deadline,
   ])
 }
 

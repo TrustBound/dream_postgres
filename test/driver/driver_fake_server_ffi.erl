@@ -349,6 +349,13 @@ behave(Socket, reset) ->
         gen_tcp:close(Socket),
         {ok, closed}
     end;
+behave(Socket, reject_handshake) ->
+    maybe
+        ok ?= gen_tcp:send(Socket, <<"S">>),
+        {ok, _Hello} ?= gen_tcp:recv(Socket, 0, ?WAIT),
+        %% Fatal handshake_failure sent by the test TLS peer.
+        behave(Socket, {answer, <<21, 3, 3, 0, 2, 2, 40>>})
+    end;
 behave(Socket, not_tls) ->
     maybe
         ok ?= gen_tcp:send(Socket, <<"S">>),
