@@ -1,7 +1,7 @@
 -module(driver_fake_server_ffi).
 %% Process entry points for this test server.
 -export([listen/3]).
--export([start/1, client_closed/1, start_silent/0, start_deaf/1,
+-export([start_recording/2, start_prefixes/1, start/1, client_closed/1, start_silent/0, start_deaf/1,
          start_deaf_then_reset/1, start_fault/1]).
 
 %% A fake PostgreSQL server for the transport tests: it does one thing a
@@ -36,6 +36,9 @@
 %% request before breaking the socket to avoid a race with startup.
 start_fault(Fault) -> open_port_only({fault, Fault}).
 
+start_recording(Bytes, Steps) -> open_port_only({recording, Bytes, Steps}).
+start_prefixes(Bytes) -> open_port_only({prefixes, Bytes}).
+
 
 start(Behavior) ->
     open(self(), make_ref(), {report, Behavior}).
@@ -69,6 +72,17 @@ start_deaf(Bytes) ->
 start_deaf_then_reset(Bytes) ->
     open_port_only({deaf_reset, Bytes}).
 
+run_server(Listen, _Caller, _Reference, {prefixes, Bytes}) ->
+    serve_prefixes(Listen, Bytes, 0),
+    gen_tcp:close(Listen);
+run_server(Listen, _Caller, _Reference, {recording, Bytes, Steps}) ->
+    maybe
+        {ok, Socket} ?= receive_startup(Listen),
+        ok ?= gen_tcp:send(Socket, Bytes),
+        ok ?= driver_script_ffi:respond(Socket, Listen, Steps),
+        wait_for_close(gen_tcp, Socket)
+    end,
+    gen_tcp:close(Listen);
 run_server(Listen, Caller, Reference, {report, Behavior}) ->
     Caller ! {Reference, serve(Listen, Behavior)},
     second_connection(Listen);
@@ -76,6 +90,28 @@ run_server(Listen, _Caller, _Reference, Behavior) ->
     serve(Listen, Behavior),
     gen_tcp:close(Listen).
 
+
+%% Accept one real login per prefix. End the stream at exactly the cut.
+%% A single listening endpoint avoids allocating hundreds of listeners.
+serve_prefixes(_Listen, Bytes, Size) when Size =:= byte_size(Bytes) -> ok;
+serve_prefixes(Listen, Bytes, Size) ->
+    maybe
+        {ok, Socket} ?= receive_startup(Listen),
+        ok ?= gen_tcp:send(Socket, binary:part(Bytes, 0, Size)),
+        ok ?= gen_tcp:close(Socket),
+        serve_prefixes(Listen, Bytes, Size + 1)
+    end.
+
+receive_startup(Listen) ->
+    maybe
+        {ok, Socket} ?= gen_tcp:accept(Listen, ?WAIT),
+        {ok, <<Length:32, 3:16, 0:16>>} ?= gen_tcp:recv(Socket, 8, ?WAIT),
+        true ?= Length > 8 andalso Length < 65536,
+        {ok, _Settings} ?= gen_tcp:recv(Socket, Length - 8, ?WAIT),
+        {ok, Socket}
+    else
+        _ -> {error, bad_startup}
+    end.
 
 %% The client's socket: the port of this VM whose own address is the
 %% server's peer.

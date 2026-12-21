@@ -31,6 +31,8 @@ pub type Exchange {
   CloseHealth
   /// Verify parameter formats, bytes and result formats in Bind.
   Bind(BitArray, BitArray)
+  /// Check the exact process ID and secret sent on a fresh socket.
+  CancelKey(BitArray, BitArray)
   /// Wait for the separate CancelRequest before returning an error.
   Cancel(Int, BitArray)
   /// Verify Parse, Bind, Execute and Sync and return the COPY TO rows.

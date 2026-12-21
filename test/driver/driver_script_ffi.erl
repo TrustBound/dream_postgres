@@ -108,6 +108,18 @@ answer({bind, Expected, Reply}, [{$B, Payload}, {$E, _}, {$S, _}], _Listen) ->
     [_Portal, Statement] = binary:split(Payload, <<0>>),
     [_Name, Values] = binary:split(Statement, <<0>>),
     check_bind(Expected, Values, Reply);
+answer({cancel_key, Key, Reply}, [{$Q, _}], Listen) ->
+    maybe
+        {ok, Socket} ?= gen_tcp:accept(Listen, ?WAIT),
+        Size = 8 + byte_size(Key),
+        Packet = <<Size:32, 80877102:32, Key/binary>>,
+        Received = gen_tcp:recv(Socket, Size, ?WAIT),
+        gen_tcp:close(Socket),
+        {ok, Packet} ?= Received,
+        {ok, Reply}
+    else
+        _ -> {error, wrong_cancel_key}
+    end;
 answer({cancel, Tag, Reply}, [{Tag, _} | _], Listen) ->
     maybe
         {ok, Socket} ?= gen_tcp:accept(Listen, ?WAIT),
