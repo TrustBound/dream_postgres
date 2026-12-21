@@ -104,7 +104,7 @@ import fixtures/pool_deadline.{set_pool_deadline}
 import gleam/bit_array.{byte_size, concat}
 import gleam/erlang/process.{kill, new_subject}
 import gleam/int.{to_string}
-import gleam/list.{map}
+import gleam/list.{map, repeat}
 import gleam/otp/static_supervisor.{OneForOne, add, new}
 import gleam/result.{map_error, try}
 import gleam/string.{inspect}
@@ -2613,7 +2613,7 @@ fn cache_tests(server: Server) -> ContextNode(Connection(String)) {
             let refused =
               run(
                 statement("SELECT 1"),
-                list.repeat(Null, 65_536),
+                repeat(Null, 65_536),
                 [],
                 Within(5000),
                 connection,

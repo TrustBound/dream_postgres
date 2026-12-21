@@ -16,11 +16,11 @@ import dream_postgres/error.{
   AwaitingParameterDescription, AwaitingParseComplete, AwaitingPortalColumns,
   AwaitingReadyForQuery, AwaitingReadyForQueryAfterError,
   AwaitingStatementColumns, AwaitingStatementResult, BackendKeyData,
-  BytesBeforeTlsHandshake, CatalogProcessDown, CertificateExpired,
+  BindComplete, BytesBeforeTlsHandshake, CatalogProcessDown, CertificateExpired,
   CertificateHostMismatch, ChannelBindingOfferedWithoutTls,
-  ChannelBindingRequiresTls, CircularDomain, CloseComplete, ClosedByServer,
-  ColumnCountMismatch, ColumnTypeMismatch, CommandComplete, ConnectClosed,
-  ConnectFailed, ConnectReset, ConnectTimedOut, ConnectionBroke,
+  ChannelBindingRequiresTls, CircularDomain, CloseComplete, ClosedAfterDeadline,
+  ClosedByServer, ColumnCountMismatch, ColumnTypeMismatch, CommandComplete,
+  ConnectClosed, ConnectFailed, ConnectReset, ConnectTimedOut, ConnectionBroke,
   CopyBothResponse, CopyData, CopyDone, CopyInResponse, CopyNotRunning,
   CopyNotStarted, CopyOutResponse, CopyQueryHasParameters, CopyStatementRefused,
   CopyingIn, DataRow, EmptyQueryResponse, EmptyUser, ErrorResponse,
@@ -29,20 +29,21 @@ import dream_postgres/error.{
   InvalidMessageBody, InvalidMessageLength, InvalidPoolSize, InvalidPort,
   InvalidReportNumber, InvalidSalt, InvalidSecretKeyLength,
   InvalidServerFinalMessage, InvalidServerFirstMessage, InvalidUtf8,
-  MandatoryExtension, MessageTooLong, MissingPart, MissingReportField,
-  NegotiateProtocolVersion, NoConnection, NoData, NotificationResponse,
-  NumberOutOfRange, OsError, OsRefused, ParameterDescription, ParameterStatus,
-  ParameterTypeMismatch, ParseComplete, PasswordRequired, PasswordTooLong,
-  PoolHasNoDatabase, PoolInitFailed, PoolProcessExited, PoolStartFailed,
-  PoolStartTimedOut, PoolStopped, PortalSuspended, PostgresError, QueryTimeout,
-  ReadingCopyOut, ReadingExecuteRows, ReadingSqlRows, ReadyForQuery,
-  RequestNotWritable, Reset, RowDescription, ScramFailed,
-  SecretKeyLengthOutOfRange, Server, ServerHasNoTls, ServerNonceMismatch,
-  ServerNonceTooLong, ServerReportedError, ServerSignatureMismatch,
-  SetupProcessExited, SetupTimedOut, SqlStatementFailed,
-  StatementChangedDuringRun, TlsAlert, TlsRequestAnsweredWithError, TooManyItems,
-  TooManyRows, UndecodableLoginMessage, UndecodableServerMessage,
-  UnexpectedCatalogAnswer, UnexpectedLoginMessage, UnexpectedNull,
+  LoginSendFailed, MandatoryExtension, MessageTooLong, MissingPart,
+  MissingReportField, NegotiateProtocolVersion, NoConnection, NoData,
+  NotificationResponse, NumberOutOfRange, OsError, OsRefused,
+  ParameterDescription, ParameterStatus, ParameterTypeMismatch, ParseComplete,
+  PasswordRequired, PasswordTooLong, PoolHasNoDatabase, PoolInitFailed,
+  PoolProcessExited, PoolStartFailed, PoolStartTimedOut, PoolStopped,
+  PortalSuspended, PostgresError, QueryTimeout, ReadingCopyOut,
+  ReadingExecuteRows, ReadingSqlRows, ReadyForQuery, RequestNotWritable, Reset,
+  RowDescription, ScramFailed, SecretKeyLengthOutOfRange, SendTimedOut, Server,
+  ServerHasNoTls, ServerNonceMismatch, ServerNonceTooLong, ServerReportedError,
+  ServerSignatureMismatch, SetupProcessExited, SetupTimedOut, SqlStatementFailed,
+  StatementChangedDuringRun, TlsAlert, TlsAlertRaised, TlsFailed,
+  TlsRequestAnsweredWithError, TooManyItems, TooManyRows,
+  UndecodableLoginMessage, UndecodableServerMessage, UnexpectedCatalogAnswer,
+  UnexpectedIdleMessage, UnexpectedLoginMessage, UnexpectedNull,
   UnexpectedServerMessage, UnexpectedTlsAnswer, UnknownAuthenticationRequest,
   UnknownAuthority, UnknownFormatCode, UnknownMessageType,
   UnknownTransactionStatus, UnknownType, UnknownTypeKind, UnreadableCatalog,
@@ -792,7 +793,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(error.UnexpectedIdleMessage(error.BindComplete))
+        |> be_equal(UnexpectedIdleMessage(BindComplete))
         |> or_fail_with("Expected UnexpectedIdleMessage(BindComplete)")
       }),
     ]),
@@ -803,7 +804,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(error.ConnectionLost(error.ClosedAfterDeadline))
+        |> be_equal(error.ConnectionLost(ClosedAfterDeadline))
         |> or_fail_with("Expected ConnectionLost(ClosedAfterDeadline)")
       }),
       unit.it("a server that stopped reading is ConnectionLost", fn() {
@@ -813,7 +814,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(error.ConnectionLost(error.SendTimedOut))
+        |> be_equal(error.ConnectionLost(SendTimedOut))
         |> or_fail_with("Expected ConnectionLost(SendTimedOut)")
       })
         |> set_pool_deadline,
@@ -843,9 +844,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(
-          error.ConnectionLost(error.TlsAlertRaised("bad_record_mac")),
-        )
+        |> be_equal(error.ConnectionLost(TlsAlertRaised("bad_record_mac")))
         |> or_fail_with(
           "Expected ConnectionLost(TlsAlertRaised(\"bad_record_mac\"))",
         )
@@ -1556,7 +1555,7 @@ pub fn mapping_tests() -> TestSuite {
         // Assert
         actual_value
         |> be_equal(UnexpectedServerMessage(
-          message: error.BindComplete,
+          message: BindComplete,
           step: ReadingExecuteRows,
         ))
         |> or_fail_with(
@@ -2652,7 +2651,7 @@ pub fn mapping_tests() -> TestSuite {
         observed
         |> should
         |> be_ok()
-        |> be_equal(ConnectFailed(error.TlsFailed(UnknownAuthority)))
+        |> be_equal(ConnectFailed(TlsFailed(UnknownAuthority)))
         |> or_fail_with("Expected a failed TLS handshake")
       }),
       unit.it("a server with no TLS", fn() {
@@ -2663,7 +2662,7 @@ pub fn mapping_tests() -> TestSuite {
         observed
         |> should
         |> be_ok()
-        |> be_equal(ConnectFailed(error.TlsFailed(ServerHasNoTls)))
+        |> be_equal(ConnectFailed(TlsFailed(ServerHasNoTls)))
         |> or_fail_with("Expected a server with no TLS")
       }),
       unit.it("a TLS request answered with an error", fn() {
@@ -2674,7 +2673,7 @@ pub fn mapping_tests() -> TestSuite {
         observed
         |> should
         |> be_ok()
-        |> be_equal(ConnectFailed(error.TlsFailed(TlsRequestAnsweredWithError)))
+        |> be_equal(ConnectFailed(TlsFailed(TlsRequestAnsweredWithError)))
         |> or_fail_with("Expected a TLS request answered with an error")
       }),
       unit.it("an unexpected TLS answer", fn() {
@@ -2685,7 +2684,7 @@ pub fn mapping_tests() -> TestSuite {
         observed
         |> should
         |> be_ok()
-        |> be_equal(ConnectFailed(error.TlsFailed(UnexpectedTlsAnswer(88))))
+        |> be_equal(ConnectFailed(TlsFailed(UnexpectedTlsAnswer(88))))
         |> or_fail_with("Expected an unexpected TLS answer")
       }),
       unit.it("bytes before TLS", fn() {
@@ -2696,7 +2695,7 @@ pub fn mapping_tests() -> TestSuite {
         observed
         |> should
         |> be_ok()
-        |> be_equal(ConnectFailed(error.TlsFailed(BytesBeforeTlsHandshake)))
+        |> be_equal(ConnectFailed(TlsFailed(BytesBeforeTlsHandshake)))
         |> or_fail_with("Expected bytes before TLS")
       }),
       unit.it("a server that closed the connect", fn() {
@@ -2741,7 +2740,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(ConnectFailed(error.LoginSendFailed(error.SendTimedOut)))
+        |> be_equal(ConnectFailed(LoginSendFailed(SendTimedOut)))
         |> or_fail_with("Expected LoginSendFailed(SendTimedOut)")
       })
         |> set_pool_deadline,
@@ -2764,7 +2763,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(ConnectFailed(error.LoginSendFailed(Reset)))
+        |> be_equal(ConnectFailed(LoginSendFailed(Reset)))
         |> or_fail_with("Expected LoginSendFailed(Reset)")
       }),
       unit.it("channel binding with no TLS", fn() {
@@ -2787,7 +2786,7 @@ pub fn mapping_tests() -> TestSuite {
         observed
         |> should
         |> be_ok()
-        |> be_equal(ConnectFailed(error.TlsFailed(CertificateHostMismatch)))
+        |> be_equal(ConnectFailed(TlsFailed(CertificateHostMismatch)))
         |> or_fail_with("Expected a host name mismatch")
       }),
       unit.it("an expired certificate", fn() {
@@ -2802,7 +2801,7 @@ pub fn mapping_tests() -> TestSuite {
         observed
         |> should
         |> be_ok()
-        |> be_equal(ConnectFailed(error.TlsFailed(CertificateExpired)))
+        |> be_equal(ConnectFailed(TlsFailed(CertificateExpired)))
         |> or_fail_with("Expected an expired certificate")
       }),
       unit.it("an unreadable authority file", fn() {
@@ -2815,7 +2814,7 @@ pub fn mapping_tests() -> TestSuite {
         |> be_ok()
         |> be_equal(
           ConnectFailed(
-            error.TlsFailed(AuthorityFileUnreadable(
+            TlsFailed(AuthorityFileUnreadable(
               "test/fixtures/ssl/missing.crt",
               "enoent",
             )),
@@ -2833,9 +2832,7 @@ pub fn mapping_tests() -> TestSuite {
         |> be_ok()
         |> be_equal(
           ConnectFailed(
-            error.TlsFailed(AuthorityFileEmpty(
-              "test/fixtures/ssl/no_certificate.pem",
-            )),
+            TlsFailed(AuthorityFileEmpty("test/fixtures/ssl/no_certificate.pem")),
           ),
         )
         |> or_fail_with("Expected an empty authority file")
@@ -2846,9 +2843,7 @@ pub fn mapping_tests() -> TestSuite {
 
         // Assert
         actual_value
-        |> be_equal(
-          ConnectFailed(error.TlsFailed(TlsAlert("handshake_failure"))),
-        )
+        |> be_equal(ConnectFailed(TlsFailed(TlsAlert("handshake_failure"))))
         |> or_fail_with("Expected TlsFailed(TlsAlert(\"handshake_failure\"))")
       }),
       unit.it("an undecodable login message", fn() {

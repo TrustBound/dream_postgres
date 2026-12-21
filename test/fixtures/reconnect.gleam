@@ -24,15 +24,6 @@ pub fn read_deadline_loss() {
   read_loss(events)
 }
 
-fn read_loss(events) {
-  case events {
-    [Disconnected(slot: 0, reason: failure), ..] ->
-      Ok(get_cause(failure).reason)
-    [_, ..rest] -> read_loss(rest)
-    [] -> Error("Expected a disconnect for slot zero")
-  }
-}
-
 /// Run a round trip on the only available session.
 pub fn run_checkout(connection) {
   one(query("SELECT 1"), single(int), connection) |> map_error(inspect)
@@ -63,6 +54,23 @@ pub fn observe_reconnect(disrupt) {
   let outcome = await_reconnect(settings, proxy, events, disrupt)
   stop_proxy(proxy)
   outcome
+}
+
+/// Hold the response until the public query and cancellation deadlines expire.
+pub fn lose_query(proxy, connection) {
+  let frozen = freeze(proxy)
+  use failure <- try(expect_failed_checkout(connection))
+  use _query <- try(next_kept(frozen))
+  Ok(failure)
+}
+
+fn read_loss(events) {
+  case events {
+    [Disconnected(slot: 0, reason: failure), ..] ->
+      Ok(get_cause(failure).reason)
+    [_, ..rest] -> read_loss(rest)
+    [] -> Error("Expected a disconnect for slot zero")
+  }
 }
 
 fn await_reconnect(settings, proxy, events, disrupt) {
@@ -105,12 +113,4 @@ fn wait_for_reconnect(events, seen, remaining) {
       wait_for_reconnect(events, [event, ..seen], remaining - 1)
     other, _ -> Error("No reconnect after " <> inspect(#(reverse(seen), other)))
   }
-}
-
-/// Hold the response until the public query and cancellation deadlines expire.
-pub fn lose_query(proxy, connection) {
-  let frozen = freeze(proxy)
-  use failure <- try(expect_failed_checkout(connection))
-  use _query <- try(next_kept(frozen))
-  Ok(failure)
 }
