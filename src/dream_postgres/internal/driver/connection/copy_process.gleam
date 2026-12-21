@@ -94,11 +94,8 @@ pub fn get_answer_session(
   ended: Result(Int, CopyFault(text)),
   warning_code: Option(String),
 ) -> Nil {
-  let failure = case ended {
-    Error(fault) -> Some(fault)
-    Ok(_) -> None
-  }
-  each(session.waiting_chunks, reply(_, create_chunk_answer(failure)))
+  let answer = create_chunk_answer(get_copy_failure(ended))
+  each(session.waiting_chunks, reply(_, answer))
   case session.start {
     Some(start) ->
       reply(start, result.replace(ended, Nil) |> map_error(StartEnded))
@@ -165,4 +162,13 @@ fn handle_completed_copy(
   let #(state, completed) =
     get_pending(state, Outcome([], result, [], [], outcome.status))
   #(state, Error(CopyFaultNotStarted(Some(completed))))
+}
+
+fn get_copy_failure(
+  ended: Result(Int, CopyFault(text)),
+) -> Option(CopyFault(text)) {
+  case ended {
+    Error(fault) -> Some(fault)
+    Ok(_) -> None
+  }
 }
