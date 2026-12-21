@@ -15,20 +15,15 @@ import dream_postgres/error.{
   HostNotFound, InvalidConfig, InvalidPort, ServerHasNoTls, TlsFailed,
 }
 import dream_postgres/internal/driver/connection/call.{type Connection}
-import dream_postgres/internal/driver/connection/event.{
-  ConnectionLost, Disconnected, SocketFailed,
-}
 import dream_postgres/internal/driver/connection/extended_query.{run}
 import dream_postgres/internal/driver/connection/settings.{
-  type ConnectionConfig, type StatementCaching, CacheStatements,
-  UnnamedStatements,
+  type StatementCaching, CacheStatements, UnnamedStatements,
 }
 import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
 import dream_postgres/internal/driver/connection/statement.{statement}
 import dream_postgres/internal/driver/connection/status.{get_server_parameter}
 import dream_postgres/internal/driver/deadline.{Within}
 import dream_postgres/internal/driver/message.{BinaryFormat, TextFormat}
-import dream_postgres/internal/driver/transport.{ConnectionReset, SocketClosed}
 import dream_postgres/pool.{create_pool_child, create_pool_name}
 import dream_postgres/raw.{type Cell, Binary, Null, Text}
 import dream_test/context
@@ -42,31 +37,32 @@ import dream_test/unit_context.{
 import driver/fake_server.{
   Answer, start_closing_server, start_fake_server, start_login_refusing_server,
 }
-import driver/proxy.{close_client, reset_client}
 import driver/server_connection.{
-  type ProxiedConnection, backend_pid, caching_config, connection_setup,
-  next_event, on_proxied_connection, parameter_config, parameters_config, pid_of,
-  proxied_setup, run_failing_statement, run_failing_statement_with_parameters,
+  caching_config, connection_setup, parameter_config, parameters_config,
+  run_failing_statement, run_failing_statement_with_parameters,
   run_setup_simple_query, run_setup_statement, start_test_configured,
-  start_test_proxied, stop_connection, stop_proxied, supervised_connection_setup,
-  terminate_backend, user_config, wait_for_proxied_reconnect, wait_for_reconnect,
+  stop_connection,
 }
 import driver/servers.{
-  type Server, driver_servers, first_driver_server, password, server_without_tls,
+  type Server, driver_servers, first_driver_server, server_without_tls,
 }
 import fixtures/login_probe.{read_login_code}
 import fixtures/login_refusals.{
   read_closed, read_database_code, read_database_message, read_login_severity,
   read_refusal_code, read_refusal_severity,
 }
+import fixtures/member_health.{
+  ServerTerminated, SocketClosed, SocketReset, read_idle_loss,
+}
+import fixtures/pool_faults.{read_session_status, read_supervisor_status}
 import fixtures/protocol_peer.{observe_connection, tls_refusal}
+import fixtures/reconnect.{read_prepared, read_restart}
 import fixtures/server_pools.{config}
 import gleam/bit_array.{from_string}
 import gleam/int.{to_string}
 import gleam/list.{append, map, try_map}
-import gleam/result.{map_error, try}
-import gleam/string.{inspect, join}
-import matchers/be_different_parts.{be_different_parts}
+import gleam/result.{try}
+import gleam/string.{join}
 import matchers/be_equal_parts.{be_equal_parts}
 import matchers/extract_changed_column_names.{extract_changed_column_names}
 import matchers/extract_column_names.{extract_column_names}
@@ -75,9 +71,7 @@ import matchers/extract_command_rows.{extract_command_rows}
 import matchers/extract_command_tag.{extract_command_tag}
 import matchers/extract_connection_end.{extract_connection_end}
 import matchers/extract_ending_report.{extract_ending_report}
-import matchers/extract_first.{extract_first}
 import matchers/extract_outcome_tags.{extract_outcome_tags}
-import matchers/extract_printed_status.{extract_printed_status}
 import matchers/extract_report_code.{extract_report_code}
 import matchers/extract_result_columns.{extract_result_columns}
 import matchers/extract_run_failure.{extract_run_failure}
@@ -176,11 +170,6 @@ type AddedColumn {
 
 const transaction_select = "SELECT c FROM parity_in_transaction"
 
-/// The SQL of the prepared statements of the session. A simple query runs with
-/// the simple protocol, so it adds no statement of its own.
-const prepared_statements =
-  "SELECT statement FROM pg_prepared_statements ORDER BY statement"
-
 // Closed sockets ----------------------------------------------------------------
 
 const missing_authority_file = "test/fixtures/ssl/parity_missing_ca.crt"
@@ -218,13 +207,6 @@ fn dream_connection(
   )
 }
 
-/// The user `dream_md5` logs in with the password `dream`. Its own name
-/// prints as `<<"dream_md5">>`, so only the password prints as
-/// `<<"dream">>`.
-fn md5_config() -> Result(ConnectionConfig(String), String) {
-  user_config(first_driver_server.port, "dream_md5", password)
-}
-
 // With a connection of its own ------------------------------------------------
 
 fn connection_tests() -> TestSuite {
@@ -234,21 +216,6 @@ fn connection_tests() -> TestSuite {
     [
       after_each(stop_connection),
       group("on each driver server", map(driver_servers(), server_tests)),
-      group("the password", [
-        before_each(start_test_configured(md5_config())),
-        it("stays out of the status of the connection process", fn(connection) {
-          // Act
-          let actual_value =
-            pid_of(connection)
-            |> should
-            |> extract_printed_status
-
-          // Assert
-          actual_value
-          |> not_contain_text(printed_password)
-          |> or_fail_with("Expected no password in the status")
-        }),
-      ]),
     ],
   )
 }
@@ -1184,148 +1151,84 @@ fn transaction_tests() -> List(ContextNode(Connection(String))) {
 // With a proxied connection of its own --------------------------------------------
 
 fn proxied_tests() -> TestSuite {
-  describe(
-    "with a proxied connection of its own",
-    proxied_setup(10, first_driver_server),
-    [
-      after_each(stop_proxied),
-      group("on each driver server", map(driver_servers(), session_tests)),
-    ],
-  )
-}
-
-fn session_tests(server: Server) -> ContextNode(ProxiedConnection) {
-  group("PostgreSQL " <> to_string(server.version), [
-    before_each(start_test_proxied(10, server)),
-    group("sessions that the server ends", [
-      it(
-        "connects again when the server ends an idle session",
-        fn(proxied: ProxiedConnection) {
-          // Act
-          let backends = {
-            use old <- try(backend_pid(proxied.connection))
-            use _ended <- try(terminate_backend(old, proxied.control))
-            use _back <- try(wait_for_reconnect(proxied.events))
-            use new <- try(backend_pid(proxied.connection))
-            Ok(#(old, new))
-          }
-
-          // Assert
-          backends
-          |> should
-          |> be_ok
-          |> be_different_parts
-          |> or_fail_with("Expected a new backend after the reconnect")
-        },
-      ),
-      it(
-        "tells of a reset by the network as ConnectionReset",
-        fn(proxied: ProxiedConnection) {
-          // Act
-          reset_client(proxied.proxy)
-          let event = next_event(proxied.events)
-
-          // Assert
-          event
-          |> should
-          |> be_ok
-          |> be_equal(
-            Disconnected(ConnectionLost(SocketFailed(ConnectionReset))),
-          )
-          |> or_fail_with("Expected the loss with ConnectionReset")
-        },
-      ),
-      it(
-        "tells of a close by the network as SocketClosed",
-        fn(proxied: ProxiedConnection) {
-          // Act
-          close_client(proxied.proxy)
-          let event = next_event(proxied.events)
-
-          // Assert
-          event
-          |> should
-          |> be_ok
-          |> be_equal(Disconnected(ConnectionLost(SocketFailed(SocketClosed))))
-          |> or_fail_with("Expected the loss with SocketClosed")
-        },
-      ),
-      group("after the server ended the session during a run", [
-        before_each(on_proxied_connection(run_setup_statement("SELECT 42"))),
-        before_each(
-          on_proxied_connection(run_failing_statement(terminate_own_session)),
-        ),
-        before_each(wait_for_proxied_reconnect),
-        reconnected_tests(),
-      ]),
-    ]),
+  describe("with a proxied connection of its own", context.value(Nil), [
+    group("on each driver server", map(driver_servers(), session_tests)),
   ])
 }
 
-fn reconnected_tests() -> ContextNode(ProxiedConnection) {
-  group("and the reconnect", [
-    it(
-      "runs on a new session after the server ended the last one",
-      fn(proxied: ProxiedConnection) {
+fn session_tests(server: Server) -> ContextNode(Nil) {
+  group("PostgreSQL " <> to_string(server.version), [
+    group("sessions that the server ends", [
+      it("connects again when the server ends an idle session", fn(_context) {
         // Act
-        let actual_value =
-          run(statement("SELECT 1"), [], [], deadline, proxied.connection)
+        let answer = read_idle_loss(server.port, ServerTerminated)
 
         // Assert
-        actual_value
+        answer
         |> should
-        |> be_ok
-        |> extract_command_result
-        |> extract_command_rows
-        |> be_equal([[Text(<<"1">>)]])
-        |> or_fail_with("Expected the run on the new session")
-      },
-    ),
-    it(
-      "runs a statement again on the new session",
-      fn(proxied: ProxiedConnection) {
+        |> be_equal(Ok(#(ServerTerminated, True)))
+        |> or_fail_with("Expected a new backend after termination")
+      }),
+      it("tells of a reset by the network as ConnectionReset", fn(_context) {
         // Act
-        let actual_value =
-          run(statement("SELECT 42"), [], [], deadline, proxied.connection)
+        let answer = read_idle_loss(server.port, SocketReset)
 
         // Assert
-        actual_value
+        answer
         |> should
-        |> be_ok
-        |> extract_command_result
-        |> extract_command_rows
-        |> be_equal([[Text(<<"42">>)]])
-        |> or_fail_with("Expected the statement to run again")
-      },
-    ),
-    it(
-      "prepares its statements again on the new session",
-      fn(proxied: ProxiedConnection) {
+        |> be_equal(Ok(#(SocketReset, True)))
+        |> or_fail_with("Expected a reset and a new backend")
+      }),
+      it("tells of a close by the network as SocketClosed", fn(_context) {
         // Act
-        let outcomes = {
-          use _again <- try(
-            run(statement("SELECT 42"), [], [], deadline, proxied.connection)
-            |> map_error(inspect),
-          )
-          run_simple_query(
-            statement(prepared_statements),
-            deadline,
-            proxied.connection,
-          )
-          |> map_error(inspect)
-        }
+        let answer = read_idle_loss(server.port, SocketClosed)
 
         // Assert
-        outcomes
+        answer
         |> should
-        |> be_ok
-        |> extract_first
-        |> extract_command_result
-        |> extract_command_rows
-        |> be_equal([[Text(<<"SELECT 42">>)]])
-        |> or_fail_with("Expected one statement, prepared on the new session")
-      },
-    ),
+        |> be_equal(Ok(#(SocketClosed, True)))
+        |> or_fail_with("Expected an orderly close and a new backend")
+      }),
+      group("after the server ended the session during a run", [
+        group("and the reconnect", [
+          it(
+            "runs on a new session after the server ended the last one",
+            fn(_context) {
+              // Act
+              let answer = read_restart(server.port, "SELECT 1")
+
+              // Assert
+              answer
+              |> should
+              |> be_equal(Ok(1))
+              |> or_fail_with("Expected the first run on the new session")
+            },
+          ),
+          it("runs a statement again on the new session", fn(_context) {
+            // Act
+            let answer = read_restart(server.port, "SELECT 42")
+
+            // Assert
+            answer
+            |> should
+            |> be_equal(Ok(42))
+            |> or_fail_with("Expected the repeated statement to work")
+          }),
+          it("prepares its statements again on the new session", fn(_context) {
+            // Act
+            let answer = read_prepared(server.port)
+
+            // Assert
+            answer
+            |> should
+            |> be_equal(Ok([[Text(<<"SELECT 42">>)]]))
+            |> or_fail_with(
+              "Expected one statement prepared on the new session",
+            )
+          }),
+        ]),
+      ]),
+    ]),
   ])
 }
 
@@ -1586,24 +1489,30 @@ fn closing_tests() -> List(ContextNode(Nil)) {
 // With a supervised connection of its own ---------------------------------------
 
 fn supervisor_tests() -> TestSuite {
-  describe(
-    "with a supervised connection of its own",
-    supervised_connection_setup(md5_config()),
-    [
-      group("the password", [
-        it("stays out of the status of the supervisor", fn(supervisor) {
-          // Act
-          let actual_value =
-            supervisor
-            |> should
-            |> extract_printed_status
+  describe("with a supervised connection of its own", context.value(Nil), [
+    group("the password", [
+      it("stays out of the status of the connection process", fn(_context) {
+        // Act
+        let actual_value = read_session_status()
 
-          // Assert
-          actual_value
-          |> not_contain_text(printed_password)
-          |> or_fail_with("Expected no password in the status")
-        }),
-      ]),
-    ],
-  )
+        // Assert
+        actual_value
+        |> should
+        |> be_ok
+        |> not_contain_text(printed_password)
+        |> or_fail_with("Expected no password in the status")
+      }),
+      it("stays out of the status of the supervisor", fn(_context) {
+        // Act
+        let actual_value = read_supervisor_status()
+
+        // Assert
+        actual_value
+        |> should
+        |> be_ok
+        |> not_contain_text(printed_password)
+        |> or_fail_with("Expected no password in the status")
+      }),
+    ]),
+  ])
 }

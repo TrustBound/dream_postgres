@@ -442,6 +442,19 @@ pub fn read_messages(after_error) {
   Ok(#(event.message, map_error(result, reason)))
 }
 
+/// Collect simple query results through the public interceptor.
+pub fn observe_sql(sql_text, pool) {
+  let events = new_subject()
+  use Nil <- try(run_sql(sql_text, watch(events, pool)) |> map_error(inspect))
+  use answer <- try(
+    receive(events, 0) |> replace_error("Expected an SQL result"),
+  )
+  case answer {
+    SqlAnswer(results) -> Ok(results)
+    other -> Error("Expected simple SQL, got " <> inspect(other))
+  }
+}
+
 fn map_inner(response) {
   use result <- try(response)
   map_error(result, inspect)
@@ -522,18 +535,6 @@ fn pair() {
   use id <- column(int)
   use name <- column(nullable(text_codec()))
   row(#(id, name))
-}
-
-fn observe_sql(sql_text, pool) {
-  let events = new_subject()
-  use Nil <- try(run_sql(sql_text, watch(events, pool)) |> map_error(inspect))
-  use answer <- try(
-    receive(events, 0) |> replace_error("Expected an SQL result"),
-  )
-  case answer {
-    SqlAnswer(results) -> Ok(results)
-    other -> Error("Expected simple SQL, got " <> inspect(other))
-  }
 }
 
 fn watch(events, pool) {

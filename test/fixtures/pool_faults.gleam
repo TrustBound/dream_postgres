@@ -4,7 +4,7 @@
 import dream_errors.{type Error, get_cause}
 import dream_postgres/codec.{int}
 import dream_postgres/config.{
-  set_cancel_timeout, set_pool_size, set_setup_timeout,
+  set_cancel_timeout, set_pool_size, set_setup_timeout, user,
 }
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{
@@ -88,6 +88,32 @@ pub fn read_lost_command() {
     query_after_shutdown(root, pool, run_sql("SELECT 1", _))
   })
 }
+
+/// Read a live session's OTP status as an operator would see it.
+pub fn read_session_status() {
+  use root, pool <- supervised_with(status_settings(), _)
+  use _id <- try(backend(pool))
+  with_session(root, printed_status)
+}
+
+/// Read both OTP supervisors after a successful login.
+pub fn read_supervisor_status() {
+  use root, pool <- supervised_with(status_settings(), _)
+  use _id <- try(backend(pool))
+  read_supervisors(root)
+}
+
+// This account's user name differs from its password. Only the password
+// would produce the exact binary <<"dream">> in a status report.
+fn status_settings() {
+  config(first_driver_server.port) |> user("dream_md5")
+}
+
+@external(erlang, "driver_parity_ffi", "printed_status")
+fn printed_status(pid: Pid) -> String
+
+@external(erlang, "pool_fault_ffi", "read_supervisors")
+fn read_supervisors(root: Pid) -> Result(String, String)
 
 fn query_after_shutdown(root, pool, run) {
   run_with_connection(pool, run: read_stopped(root, run, _))

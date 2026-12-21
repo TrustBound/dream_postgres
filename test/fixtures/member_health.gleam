@@ -8,14 +8,16 @@ import dream_postgres/config.{
   set_health_check_interval, set_pool_events, set_pool_size,
   set_reconnect_delays,
 }
-import dream_postgres/error.{type Reason, ClosedByServer, ConnectionLost, Server}
+import dream_postgres/error.{
+  type Reason, ClosedByServer, ConnectionLost, Reset, Server,
+}
 import dream_postgres/pool.{run_with_connection, start_pool, stop_pool}
 import dream_postgres/query.{one, parameter, query}
 import dream_postgres/row.{single}
 import dream_postgres/sql_state.{AdminShutdown}
 import driver/proxy.{
-  client_end, close_client, freeze, next_kept, start_proxy, stop_proxy,
-  watch_client_end,
+  client_end, close_client, freeze, next_kept, reset_client, start_proxy,
+  stop_proxy, watch_client_end,
 }
 import driver/servers.{first_driver_server}
 import fixtures/now_milliseconds.{now_milliseconds}
@@ -48,6 +50,8 @@ pub type Replacement {
 pub type IdleLoss {
   /// A network peer closes its side of the socket.
   SocketClosed
+  /// A peer resets the socket without an orderly close.
+  SocketReset
   /// PostgreSQL terminates the session on a control connection.
   ServerTerminated
 }
@@ -185,6 +189,7 @@ fn lose_idle(events, proxy, port, loss, pool) {
 
 fn disrupt(loss, proxy, port, id) {
   case loss {
+    SocketReset -> Ok(reset_client(proxy))
     SocketClosed -> Ok(close_client(proxy))
     ServerTerminated -> with_pool(settings(port), end_session(id, _))
   }
@@ -216,6 +221,7 @@ fn watch_restart(events) {
 
 fn read_loss(reason) {
   case reason {
+    ConnectionLost(Reset) -> Ok(SocketReset)
     ConnectionLost(ClosedByServer) -> Ok(SocketClosed)
     Server(report) if report.sql_state == AdminShutdown -> Ok(ServerTerminated)
     other -> Error("Unexpected idle failure: " <> inspect(other))

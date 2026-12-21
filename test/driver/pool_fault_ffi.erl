@@ -1,5 +1,5 @@
 -module(pool_fault_ffi).
--export([with_session/2, interrupt/2, swap/3, run_checkout/2]).
+-export([with_session/2, read_supervisors/1, interrupt/2, swap/3, run_checkout/2]).
 
 %% Use only the OTP tree owned by this test process. Do not inspect a
 %% connection, driver record, process dictionary or private protocol.
@@ -15,6 +15,17 @@ with_session(Root, Run) ->
         {ok, run_guarded(Session, Run)}
     else
         _ -> {error, <<"Expected one linked test session">>}
+    end.
+
+read_supervisors(Root) ->
+    maybe
+        true ?= child_of(Root, self()),
+        [Manager] ?= workers(Root),
+        [Supervisor] ?= [Pid || Pid <- children(Manager), supervisor_process(Pid)],
+        {ok, iolist_to_binary([driver_parity_ffi:printed_status(Pid)
+                              || Pid <- [Root, Supervisor]])}
+    else
+        _ -> {error, <<"Expected test-owned OTP supervisors">>}
     end.
 
 run_guarded(Pid, Run) ->

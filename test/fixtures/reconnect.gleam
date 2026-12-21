@@ -1,17 +1,20 @@
 //// Observe the full pool event sequence around a network interruption.
 
 import dream_errors.{get_cause}
-import dream_postgres/codec.{int}
+import dream_postgres/codec.{bool, int}
 import dream_postgres/config.{
   Connected, Disconnected, Free, Reconnected, Replacing, Returned, TimeoutAfter,
   set_cancel_timeout, set_pool_events, set_pool_size, set_query_timeout,
   set_reconnect_delays,
 }
+import dream_postgres/error.{Server}
 import dream_postgres/pool.{start_pool, stop_pool}
 import dream_postgres/query.{one, query}
 import dream_postgres/row.{single}
+import dream_postgres/sql_state.{AdminShutdown}
 import driver/proxy.{freeze, next_kept, start_proxy, stop_proxy}
 import driver/servers.{first_driver_server}
+import fixtures/query_frames.{observe_sql}
 import fixtures/server_pools
 import gleam/erlang/process.{new_subject, receive}
 import gleam/list.{reverse}
@@ -62,6 +65,66 @@ pub fn lose_query(proxy, connection) {
   use failure <- try(expect_failed_checkout(connection))
   use _query <- try(next_kept(frozen))
   Ok(failure)
+}
+
+/// Repeat a statement through a new session after an active backend exits.
+pub fn read_restart(port, sql) {
+  use pool <- after_restart(port)
+  one(query(sql), single(int), pool) |> map_error(inspect)
+}
+
+/// Inspect the server cache without preparing the inspection query.
+pub fn read_prepared(port) {
+  use pool <- after_restart(port)
+  use Nil <- try(prepare(pool))
+  let sql = "SELECT statement FROM pg_prepared_statements ORDER BY statement"
+  use results <- try(observe_sql(sql, pool))
+  case results {
+    [result] -> Ok(result.rows)
+    other -> Error("Expected one result, got " <> inspect(other))
+  }
+}
+
+fn prepare(pool) {
+  case one(query("SELECT 42"), single(int), pool) {
+    Ok(42) -> Ok(Nil)
+    other -> Error("Expected the prepared value, got " <> inspect(other))
+  }
+}
+
+fn after_restart(port, run) {
+  let events = new_subject()
+  let config =
+    server_pools.config(port)
+    |> set_pool_size(1)
+    |> set_reconnect_delays(10, 50)
+    |> set_pool_events(events)
+  use pool <- try(start_pool(config) |> map_error(inspect))
+  let result = restart(events, pool, run)
+  stop_pool(pool)
+  result
+}
+
+fn restart(events, pool, run) {
+  use Nil <- try(prepare(pool))
+  use Nil <- try(end_active(pool))
+  use _events <- try(wait_for_reconnect(events, [], 20))
+  run(pool)
+}
+
+fn end_active(pool) {
+  let terminate = query("SELECT pg_terminate_backend(pg_backend_pid())")
+  case one(terminate, single(bool), pool) {
+    Error(error) -> check_shutdown(get_cause(error).reason)
+    Ok(value) -> Error("Unexpected termination response: " <> inspect(value))
+  }
+}
+
+fn check_shutdown(reason) {
+  case reason {
+    Server(report) if report.sql_state == AdminShutdown -> Ok(Nil)
+    other -> Error("Expected SQLSTATE 57P01, got " <> inspect(other))
+  }
 }
 
 fn read_loss(events) {
