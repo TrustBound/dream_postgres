@@ -20,6 +20,9 @@ import dream_postgres/internal/driver/catalog.{type Catalog}
 import dream_postgres/internal/driver/connection/call as connection_call
 import dream_postgres/internal/driver/connection/outcome
 import dream_postgres/internal/driver/connection/simple_query.{run_simple_query}
+import dream_postgres/internal/driver/connection/statement.{
+  set_span_text, statement,
+}
 import dream_postgres/internal/driver/connection/status.{get_abort_reason}
 import dream_postgres/internal/driver/deadline.{type RequestDeadline}
 import dream_postgres/internal/driver/pool as driver_pool
@@ -32,7 +35,7 @@ import dream_postgres/internal/error/failure.{failure}
 import dream_postgres/internal/error/report.{report_to_server_error}
 import dream_postgres/internal/query/driver_executor.{
   create_checkout_error_reason, create_connection_state_error_reason,
-  create_simple_query_error_reason, statement,
+  create_simple_query_error_reason,
 }
 import dream_postgres/internal/query/runner.{
   type LowestLayer, AnsweringLayer, DatabaseLayer, intercept,
@@ -458,13 +461,25 @@ fn sql_answer_from_session(session: Session, request: Request) -> Outcome {
   case session {
     DatabaseSession(connection:, catalog: _, settings:) ->
       run_simple_query(
-        statement(request.sql, None, settings.secrets),
+        simple_statement(request.sql, settings.secrets),
         settings.query_deadline,
         connection,
       )
       |> result.map(create_session_answer)
       |> map_error(create_simple_query_error_reason)
     ReplaySession(replay:, ..) -> replay.answer(request)
+  }
+}
+
+// A simple query carries its values in the SQL. Only attach caller-redacted
+// text to a span when a configured replacement changed the statement.
+// The original text always goes to PostgreSQL.
+fn simple_statement(sql, secrets) {
+  let original = statement(sql)
+  let redacted = secrets.apply_text_replacements(secrets, sql)
+  case redacted == sql {
+    True -> original
+    False -> set_span_text(original, redacted)
   }
 }
 

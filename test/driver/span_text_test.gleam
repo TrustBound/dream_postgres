@@ -17,7 +17,7 @@ import driver/test_tracer.{
   type RecordedSpan, install_test_tracer, record_spans_here, spans_now,
 }
 import fixtures/server_pools.{config}
-import gleam/list.{filter_map, key_find}
+import gleam/list.{filter_map, key_find, map}
 import gleam/result.{map_error, try}
 import gleam/string.{inspect}
 
@@ -54,6 +54,17 @@ pub fn tests() -> TestSuite {
       check_secret,
       [#(Error(Nil), hidden_sql)],
     ),
+    it("omits unmatched literals from a simple query span", fn() {
+      // Act
+      let result = with_session(read_simple)
+
+      // Assert
+      result
+      |> should
+      |> be_ok
+      |> be_equal([#(Ok("SELECT"), Error(Nil))])
+      |> or_fail_with("Expected the operation and no simple query text")
+    }),
     check_spans(
       "is the query text of the span of a simple query",
       run_sql(secret_sql, _),
@@ -130,6 +141,20 @@ fn read_spans(run, pool) {
 fn query_text(span: RecordedSpan) {
   use text <- try(key_find(span.attributes, "db.query.text"))
   Ok(#(key_find(span.attributes, "db.operation.name"), text))
+}
+
+fn read_simple(pool) {
+  install_test_tracer()
+  record_spans_here()
+  use Nil <- try(run_sql("SELECT 'unmatched-sample'", pool))
+  Ok(map(spans_now(), read_attributes))
+}
+
+fn read_attributes(span: RecordedSpan) {
+  #(
+    key_find(span.attributes, "db.operation.name"),
+    key_find(span.attributes, "db.query.text"),
+  )
 }
 
 fn read_secret(pool) {
