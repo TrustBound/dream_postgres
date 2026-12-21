@@ -1,4 +1,4 @@
-//// Tests for `dream_postgres/internal/driver/listener`, LISTEN and NOTIFY, on the
+//// Tests for `dream_postgres/listener`, LISTEN and NOTIFY, on the
 //// driver servers of PostgreSQL 16 to 19. A second connection controls
 //// the server: it sends the notifications, ends the listener's backend,
 //// and reads the listener's last statement from `pg_stat_activity`. A gate
@@ -8,21 +8,19 @@
 //// test sleeps. Setup hooks start each listener and stop it after the
 //// test.
 
-import dream_postgres/internal/driver/connection/backoff.{Backoff}
-import dream_postgres/internal/driver/connection/event.{TransportRefused}
-import dream_postgres/internal/driver/connection/outcome.{Notification}
-import dream_postgres/internal/driver/listener.{
-  ConnectFailed, ListenerGone, ListenerNotStarted, start, stop, subscribe,
-  supervised, unsubscribe,
+import dream_postgres/config.{type Config}
+import dream_postgres/error.{
+  ChannelTooLong, ConnectFailed, ConnectionProcessDown, ConnectionRefused,
+  ErrorSeverity, ListenerProcessExited, ListenerStartFailed, ListenerStopped,
+  QueryTimeout, RequestNotWritable, Server as ServerReason, ServerError,
+  SubscriberHasNoProcess, UnexpectedListenAnswer, ZeroByteInString,
 }
-import dream_postgres/internal/driver/listener/process_message.{
-  type ListenerConfig, type ListenerMessage, ChannelHasZeroByte, ChannelTooLong,
-  ListenAnswerUnexpected, ListenDeadlinePassed, ListenFailed, ListenRefused,
-  ListenerConnectionDown, ListenerProcessDown, Listening, NotListening,
-  NotificationArrived, SubscribeFailed, SubscriberHasNoProcess,
+import dream_postgres/listener.{
+  type ListenMessage, ListenFailed, Listening, NotListening, NotificationArrived,
+  create_listener_child, create_listener_name, listen, start_listener,
+  stop_listener, unlisten,
 }
-import dream_postgres/internal/driver/message.{Idle}
-import dream_postgres/internal/driver/transport.{ConnectRefused}
+import dream_postgres/sql_state.{InsufficientPrivilege}
 import dream_test/context.{setup}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -36,47 +34,41 @@ import driver/listener_gate.{
   wait_held, wait_refused,
 }
 import driver/proxy.{answer_next_request}
-import driver/reconnect_server.{
-  kill_linked_process, start_forwarder, start_watched_silent_server,
-  wait_for_connection,
-}
+import driver/reconnect_server.{start_forwarder}
 import driver/server_connection.{
   caller_answer, start_caller, start_in_ended_owner,
 }
 import driver/server_listener.{
   type GatedListener, type GatedOutcome, type ListenerOutcome,
   type ListenerSession, type ProxiedListener, type SubscribedListener,
-  end_session_backend, end_subscription, gated_act_setup, listener_act_setup,
-  listener_config, listener_connection_pid, listener_session_setup,
-  listener_statement, proxied_listener_setup, receive_message, refusal_bytes,
-  result_then_refusal_bytes, resume_listener_connection, send_notification,
+  end_session_backend, end_subscription, gated_act_setup, listen_while_paused,
+  listener_act_setup, listener_config, listener_session_setup,
+  listener_statement, proxied_listener_setup, read_start_exit, receive_message,
+  refusal_bytes, result_then_refusal_bytes, send_notification,
   short_gated_act_setup, start_test_listener, start_test_proxied_listener,
-  start_test_subscribed, stop_connection_process, stop_listener_connection,
-  stop_listener_session, stop_proxied_listener, stop_subscribed_listener,
+  start_test_subscribed, stop_connection_process, stop_listener_session,
+  stop_proxied_listener, stop_subscribed_listener,
   subscribe_and_unsubscribe_first, subscribe_first, subscribe_first_to,
   subscribe_second, subscribe_second_to_other, subscribe_to, subscribed_setup,
-  suspend_listener_connection, wait_for_first_message, wait_for_statement,
+  wait_for_first_message, wait_for_statement,
 }
 import driver/server_named_listener.{
   type NamedListener, start_configured_named_listener, stop_named_listener,
   stop_named_listener_after_error,
 }
 import driver/servers.{type Server, driver_servers, first_driver_server}
-import fixtures/backoff_strategies.{capped_delay}
-import fixtures/identity_sink.{identity_sink}
-import fixtures/server_report.{server_report}
-import gleam/erlang/process.{
-  Killed, named_subject, new_name, new_subject, receive, send, spawn_unlinked,
-  trap_exits,
-}
+import fixtures/postgres_failure.{without_query}
+import fixtures/reported_errors.{shutdown_error}
+import gleam/erlang/process.{named_subject, new_name, new_subject, receive}
 import gleam/int.{to_string}
 import gleam/list.{map}
-import gleam/otp/actor.{InitExited}
 import gleam/otp/static_supervisor.{OneForOne, add, new}
-import gleam/result.{flatten, map_error, replace_error, try}
-import gleam/string.{repeat}
+import gleam/result.{flatten, map_error, try}
+import gleam/string.{inspect, repeat}
 import matchers/extract_arrived_notification.{extract_arrived_notification}
 import matchers/extract_channel_and_payload.{extract_channel_and_payload}
+import matchers/have_cause.{have_cause}
+import matchers/have_reason.{have_reason}
 
 // Listening again after the backend ends: one act for three tests -------------
 
@@ -85,9 +77,9 @@ import matchers/extract_channel_and_payload.{extract_channel_and_payload}
 /// after it.
 type ListeningAgainOutcome {
   ListeningAgainOutcome(
-    lost: Result(ListenerMessage, String),
-    again: Result(ListenerMessage, String),
-    back: Result(ListenerMessage, String),
+    lost: Result(ListenMessage, String),
+    again: Result(ListenMessage, String),
+    back: Result(ListenMessage, String),
   )
 }
 
@@ -98,9 +90,9 @@ type ListeningAgainOutcome {
 /// reconnect. Both channels listen again when the gate opens.
 type GateOutcome {
   GateOutcome(
-    second_lost: Result(ListenerMessage, String),
-    first_again: Result(ListenerMessage, String),
-    second_again: Result(ListenerMessage, String),
+    second_lost: Result(ListenMessage, String),
+    first_again: Result(ListenMessage, String),
+    second_again: Result(ListenMessage, String),
   )
 }
 
@@ -109,7 +101,7 @@ type GateOutcome {
 /// The configs of the start tests: one to a port with no server, one to
 /// the first driver server.
 type StartInputs {
-  StartInputs(refused: ListenerConfig, served: ListenerConfig)
+  StartInputs(port: Int, refused: Config, served: Config)
 }
 
 // A supervised listener whose server is down at first: one act, four tests --
@@ -120,10 +112,10 @@ type StartInputs {
 type LateListener {
   LateListener(
     named: NamedListener,
-    plain_first: Result(ListenerMessage, String),
-    plain_after: Result(ListenerMessage, String),
-    zero_byte_first: Result(ListenerMessage, String),
-    zero_byte_after: Result(ListenerMessage, String),
+    plain_first: Result(ListenMessage, String),
+    plain_after: Result(ListenMessage, String),
+    zero_byte_first: Result(ListenMessage, String),
+    zero_byte_after: Result(ListenMessage, String),
   )
 }
 
@@ -132,13 +124,13 @@ type LateListener {
 /// The two messages that a subscriber gets after the gate cut its
 /// connection: the one of the loss, and the one after the reconnect.
 type ReconnectMessages {
-  ReconnectMessages(lost: ListenerMessage, next: ListenerMessage)
+  ReconnectMessages(lost: ListenMessage, next: ListenMessage)
 }
 
 /// The tests of the listener. The describes run one after the other; the
 /// tests of one group run at the same time.
 pub fn tests() -> TestSuite {
-  suite.group("dream_postgres/internal/driver/listener", [
+  suite.group("dream_postgres/listener", [
     session_tests(),
     suite.group(
       "listening again after the backend ends",
@@ -193,13 +185,11 @@ fn server_tests(server: Server) {
           message
           |> should
           |> be_ok
-          |> be_equal(
-            NotificationArrived(Notification(
-              session.control_process_id,
-              session.channel,
-              "hello",
-            )),
-          )
+          |> be_equal(NotificationArrived(
+            session.channel,
+            "hello",
+            session.control_process_id,
+          ))
           |> or_fail_with("Expected the notification of the control connection")
         },
       ),
@@ -236,8 +226,7 @@ fn server_tests(server: Server) {
         "sends UNLISTEN when the last subscriber unsubscribes",
         fn(session: ListenerSession) {
           // Act
-          let statement =
-            listener_statement(session.application_name, session.control)
+          let statement = listener_statement(session.backend, session.control)
 
           // Assert
           statement
@@ -262,11 +251,7 @@ fn server_tests(server: Server) {
               subscribe_to(session.listener, session.channel, new_subject())
             })
           use _subscription <- try(caller_answer(caller) |> flatten)
-          wait_for_statement(
-            session.application_name,
-            unlisten,
-            session.control,
-          )
+          wait_for_statement(session.backend, unlisten, session.control)
         }
 
         // Assert
@@ -369,13 +354,14 @@ fn subscribe_tests() {
         let channel = repeat("a", 64)
 
         // Act
-        let answer =
-          subscribe(session.listener, channel, identity_sink(new_subject()))
+        let answer = listen(session.listener, channel, new_subject())
 
         // Assert
         answer
         |> should
         |> be_error
+        |> have_cause
+        |> have_reason
         |> be_equal(ChannelTooLong(channel))
         |> or_fail_with("Expected ChannelTooLong")
       },
@@ -387,17 +373,14 @@ fn subscribe_tests() {
         let subscriber = named_subject(new_name("svc827"))
 
         // Act
-        let answer =
-          subscribe(
-            session.listener,
-            session.channel,
-            identity_sink(subscriber),
-          )
+        let answer = listen(session.listener, session.channel, subscriber)
 
         // Assert
         answer
         |> should
         |> be_error
+        |> have_cause
+        |> have_reason
         |> be_equal(SubscriberHasNoProcess)
         |> or_fail_with("Expected SubscriberHasNoProcess")
       },
@@ -406,19 +389,16 @@ fn subscribe_tests() {
       "refuses a channel that the LISTEN cannot carry",
       fn(session: ListenerSession) {
         // Act
-        let answer =
-          subscribe(
-            session.listener,
-            "svc827\u{0}zero",
-            identity_sink(new_subject()),
-          )
+        let answer = listen(session.listener, "svc827\u{0}zero", new_subject())
 
         // Assert
         answer
         |> should
         |> be_error
-        |> be_equal(SubscribeFailed(ChannelHasZeroByte))
-        |> or_fail_with("Expected SubscribeFailed with the zero byte")
+        |> have_cause
+        |> have_reason
+        |> be_equal(RequestNotWritable(ZeroByteInString("channel name")))
+        |> or_fail_with("Expected RequestNotWritable with the zero byte")
       },
     ),
   ]
@@ -685,7 +665,7 @@ fn subscription_tests() -> TestSuite {
         "ends a subscription that ended already without an error",
         fn(subscribed: SubscribedListener) {
           // Act
-          let answer = unsubscribe(subscribed.listener, subscribed.subscription)
+          let answer = unlisten(subscribed.listener, subscribed.subscription)
 
           // Assert
           answer
@@ -696,55 +676,67 @@ fn subscription_tests() -> TestSuite {
       ),
     ]),
     it(
-      "gives ListenerProcessDown to a subscribe after the stop",
+      "gives ListenerStopped to a subscribe after the stop",
       fn(subscribed: SubscribedListener) {
         // Act
-        stop(subscribed.listener)
+        stop_listener(subscribed.listener)
         let answer =
-          subscribe(
-            subscribed.listener,
-            "svc827_stopped",
-            identity_sink(subscribed.subscriber),
-          )
+          listen(subscribed.listener, "svc827_stopped", subscribed.subscriber)
 
         // Assert
         answer
         |> should
         |> be_error
-        |> be_equal(ListenerProcessDown)
-        |> or_fail_with("Expected ListenerProcessDown")
+        |> have_cause
+        |> have_reason
+        |> be_equal(ListenerStopped)
+        |> or_fail_with("Expected ListenerStopped")
       },
     ),
     it(
-      "gives ListenerGone to an unsubscribe after the stop",
+      "gives ListenerStopped to an unsubscribe after the stop",
       fn(subscribed: SubscribedListener) {
         // Act
-        stop(subscribed.listener)
-        let answer = unsubscribe(subscribed.listener, subscribed.subscription)
+        stop_listener(subscribed.listener)
+        let answer = unlisten(subscribed.listener, subscribed.subscription)
 
         // Assert
         answer
         |> should
         |> be_error
-        |> be_equal(ListenerGone)
-        |> or_fail_with("Expected ListenerGone")
+        |> have_cause
+        |> have_reason
+        |> be_equal(ListenerStopped)
+        |> or_fail_with("Expected ListenerStopped")
       },
     ),
   ])
 }
 
 fn build_start_inputs() -> Result(StartInputs, String) {
-  use refused <- try(listener_config(
-    free_port(),
-    "svc827_refused",
-    Backoff(10, 60_000, capped_delay),
-  ))
-  use served <- try(listener_config(
-    first_driver_server.port,
-    "svc827_supervised",
-    Backoff(10, 60_000, capped_delay),
-  ))
-  Ok(StartInputs(refused:, served:))
+  let port = free_port()
+  let refused = listener_config(port, 10, 60_000)
+  let served = listener_config(first_driver_server.port, 10, 60_000)
+  Ok(StartInputs(port:, refused:, served:))
+}
+
+fn permission_error() {
+  ServerReason(
+    ServerError(
+      ..shutdown_error(),
+      severity: ErrorSeverity,
+      localized_severity: "ERROR",
+      sql_state: InsufficientPrivilege,
+      message: "permission denied",
+    ),
+  )
+}
+
+fn start_supervised(options) {
+  let name = create_listener_name("listener_test_supervised")
+  use child <- try(create_listener_child(options, name:) |> map_error(inspect))
+  let supervisor = new(OneForOne) |> add(child)
+  static_supervisor.start(supervisor) |> map_error(inspect)
 }
 
 fn start_tests() -> TestSuite {
@@ -756,25 +748,26 @@ fn start_tests() -> TestSuite {
         "gives ConnectFailed for a port with no server",
         fn(inputs: StartInputs) {
           // Act
-          let started = start(inputs.refused)
+          let started = start_listener(inputs.refused)
 
           // Assert
           started
           |> should
           |> be_error
-          |> be_equal(ConnectFailed(TransportRefused(ConnectRefused)))
+          |> have_cause
+          |> have_reason
+          |> be_equal(
+            ConnectFailed(ConnectionRefused("localhost", inputs.port)),
+          )
           |> or_fail_with("Expected ConnectFailed")
         },
       ),
       it("starts under a supervisor", fn(inputs: StartInputs) {
         // Arrange
-        let supervisor =
-          new(OneForOne)
-          |> add(supervised(inputs.served, new_name("listener_test_supervised")))
+        let config = inputs.served
 
         // Act
-        let started =
-          start_in_ended_owner(fn() { static_supervisor.start(supervisor) })
+        let started = start_in_ended_owner(fn() { start_supervised(config) })
 
         // Assert
         started
@@ -789,11 +782,7 @@ fn start_tests() -> TestSuite {
 
 fn start_listener_before_server() -> Result(LateListener, String) {
   let port = free_port()
-  use config <- try(listener_config(
-    port,
-    "svc827_late",
-    Backoff(10, 100, capped_delay),
-  ))
+  let config = listener_config(port, 10, 100)
   use named <- try(start_configured_named_listener(config))
   watch_late_listener(named, port)
   |> map_error(stop_named_listener_after_error(named, _))
@@ -886,7 +875,7 @@ fn late_server_tests() -> TestSuite {
           |> be_ok
           |> be_equal(ListenFailed(
             "svc827_late\u{0000}zero",
-            ChannelHasZeroByte,
+            without_query(RequestNotWritable(ZeroByteInString("channel name"))),
           ))
           |> or_fail_with("Expected ListenFailed with the zero byte")
         },
@@ -964,7 +953,7 @@ fn stop_connection_in_listen_after_reconnect(
   gated: GatedListener,
 ) -> Result(ReconnectMessages, String) {
   use _first <- try(subscribe_to(gated.listener, "svc895_down", gated.first))
-  let connection = listener_connection_pid(gated.listener)
+  let connection = gated.worker
   hold_first_query(gated.gate)
   use lost <- try(receive_message(gated.first))
   wait_held(gated.gate)
@@ -998,7 +987,7 @@ fn reconnect_listen_failure_tests() -> TestSuite {
       [
         not_listening_at_loss_test(),
         it(
-          "gives ListenRefused with the report after the reconnect",
+          "gives a server refusal with the report after the reconnect",
           fn(shared: GatedOutcome(ReconnectMessages)) {
             // Act
             let actual_value = shared.outcome.next
@@ -1008,12 +997,9 @@ fn reconnect_listen_failure_tests() -> TestSuite {
             |> should
             |> be_equal(ListenFailed(
               "svc895_refused",
-              ListenRefused(
-                server_report("ERROR", "42501", "permission denied"),
-                Idle,
-              ),
+              without_query(permission_error()),
             ))
-            |> or_fail_with("Expected ListenRefused")
+            |> or_fail_with("Expected a server refusal")
           },
         ),
       ],
@@ -1027,7 +1013,7 @@ fn reconnect_listen_failure_tests() -> TestSuite {
       [
         not_listening_at_loss_test(),
         it(
-          "gives ListenDeadlinePassed after the reconnect",
+          "gives QueryTimeout after the reconnect",
           fn(shared: GatedOutcome(ReconnectMessages)) {
             // Act
             let actual_value = shared.outcome.next
@@ -1037,9 +1023,9 @@ fn reconnect_listen_failure_tests() -> TestSuite {
             |> should
             |> be_equal(ListenFailed(
               "svc895_held",
-              ListenDeadlinePassed(cancelled: False),
+              without_query(QueryTimeout(False)),
             ))
-            |> or_fail_with("Expected ListenDeadlinePassed")
+            |> or_fail_with("Expected QueryTimeout")
           },
         ),
       ],
@@ -1053,7 +1039,7 @@ fn reconnect_listen_failure_tests() -> TestSuite {
       [
         not_listening_at_loss_test(),
         it(
-          "gives ListenerConnectionDown after the reconnect",
+          "gives ConnectionProcessDown after the reconnect",
           fn(shared: GatedOutcome(ReconnectMessages)) {
             // Act
             let actual_value = shared.outcome.next
@@ -1061,8 +1047,11 @@ fn reconnect_listen_failure_tests() -> TestSuite {
             // Assert
             actual_value
             |> should
-            |> be_equal(ListenFailed("svc895_down", ListenerConnectionDown))
-            |> or_fail_with("Expected ListenerConnectionDown")
+            |> be_equal(ListenFailed(
+              "svc895_down",
+              without_query(ConnectionProcessDown),
+            ))
+            |> or_fail_with("Expected ConnectionProcessDown")
           },
         ),
       ],
@@ -1080,97 +1069,79 @@ fn listen_failure_tests() -> TestSuite {
       before_each(start_test_proxied_listener(first_driver_server)),
       after_each(stop_proxied_listener),
       it(
-        "gives ListenRefused when the server refuses the LISTEN",
+        "gives a server refusal when the server refuses the LISTEN",
         fn(proxied: ProxiedListener) {
           // Arrange
           answer_next_request(proxied.proxy, refusal_bytes())
 
           // Act
           let answer =
-            subscribe(
-              proxied.listener,
-              proxied.channel,
-              identity_sink(proxied.subscriber),
-            )
+            listen(proxied.listener, proxied.channel, proxied.subscriber)
 
           // Assert
           answer
           |> should
           |> be_error
-          |> be_equal(
-            SubscribeFailed(ListenRefused(
-              server_report("ERROR", "42501", "permission denied"),
-              Idle,
-            )),
-          )
-          |> or_fail_with("Expected ListenRefused with the report")
+          |> have_cause
+          |> have_reason
+          |> be_equal(permission_error())
+          |> or_fail_with("Expected a server refusal with the report")
         },
       ),
       it(
-        "gives ListenAnswerUnexpected when one LISTEN gets two answers",
+        "gives UnexpectedListenAnswer when one LISTEN gets two answers",
         fn(proxied: ProxiedListener) {
           // Arrange
           answer_next_request(proxied.proxy, result_then_refusal_bytes())
 
           // Act
           let answer =
-            subscribe(
-              proxied.listener,
-              proxied.channel,
-              identity_sink(proxied.subscriber),
-            )
+            listen(proxied.listener, proxied.channel, proxied.subscriber)
 
           // Assert
           answer
           |> should
           |> be_error
-          |> be_equal(SubscribeFailed(ListenAnswerUnexpected))
-          |> or_fail_with("Expected ListenAnswerUnexpected")
+          |> have_cause
+          |> have_reason
+          |> be_equal(UnexpectedListenAnswer)
+          |> or_fail_with("Expected UnexpectedListenAnswer")
         },
       ),
       it(
-        "gives ListenDeadlinePassed when the connection does not answer",
+        "gives QueryTimeout when the connection does not answer",
         fn(proxied: ProxiedListener) {
-          // Arrange
-          suspend_listener_connection(proxied.listener)
-
           // Act
-          let answer =
-            subscribe(
-              proxied.listener,
-              proxied.channel,
-              identity_sink(proxied.subscriber),
-            )
-          resume_listener_connection(proxied.listener)
+          let answer = listen_while_paused(proxied)
 
           // Assert
           answer
           |> should
           |> be_error
-          |> be_equal(SubscribeFailed(ListenDeadlinePassed(cancelled: False)))
-          |> or_fail_with("Expected ListenDeadlinePassed")
+          |> have_cause
+          |> have_reason
+          |> be_equal(QueryTimeout(False))
+          |> or_fail_with("Expected QueryTimeout")
         },
       ),
       it(
-        "gives ListenerConnectionDown when the connection process is gone",
+        "gives ConnectionProcessDown when the connection process is gone",
         fn(proxied: ProxiedListener) {
           // Arrange
-          stop_listener_connection(proxied.listener)
+          stop_connection_process(proxied.worker)
 
           // Act
           let answer =
-            subscribe(
-              proxied.listener,
-              proxied.channel,
-              identity_sink(proxied.subscriber),
-            )
+            listen(proxied.listener, proxied.channel, proxied.subscriber)
 
           // Assert
           answer
           |> should
           |> be_error
-          |> be_equal(SubscribeFailed(ListenerConnectionDown))
-          |> or_fail_with("Expected ListenerConnectionDown")
+          |> have_cause
+          |> have_reason
+          |> be_equal(ConnectionProcessDown)
+          |> or_fail_with("Expected ConnectionProcessDown")
         },
       ),
     ],
@@ -1181,34 +1152,19 @@ fn listen_failure_tests() -> TestSuite {
 
 fn killed_start_tests() -> TestSuite {
   unit.describe("a start that the listener's end cuts short", [
-    unit.it("gives ListenerNotStarted with the exit of the listener", fn() {
+    unit.it("gives ListenerProcessExited with the exit of the listener", fn() {
       // Act
-      let started = {
-        use #(port, server) <- try(start_watched_silent_server())
-        use config <- try(listener_config(
-          port,
-          "svc827_killed",
-          Backoff(10, 60_000, capped_delay),
-        ))
-        let answers = new_subject()
-        let starter =
-          spawn_unlinked(fn() {
-            trap_exits(True)
-            send(answers, start(config))
-          })
-        use Nil <- try(wait_for_connection(server))
-        use Nil <- try(kill_linked_process(starter))
-        receive(answers, 5000)
-        |> replace_error("no answer of the start")
-      }
+      let started = read_start_exit()
 
       // Assert
       started
       |> should
       |> be_ok
       |> be_error
-      |> be_equal(ListenerNotStarted(InitExited(Killed)))
-      |> or_fail_with("Expected ListenerNotStarted with the kill")
+      |> have_cause
+      |> have_reason
+      |> be_equal(ListenerStartFailed(ListenerProcessExited("killed")))
+      |> or_fail_with("Expected ListenerProcessExited with the kill")
     }),
   ])
 }

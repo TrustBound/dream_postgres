@@ -16,9 +16,6 @@ import dream_postgres/error.{
 import fixtures/reported_errors.{shutdown_error}
 
 import dream_postgres/internal/driver/listener
-import dream_postgres/internal/driver/listener/process_message.{
-  ListenerConnectionDown,
-}
 
 import dream_postgres/listener.{
   ListenFailed, Listening, NotListening, NotificationArrived,
@@ -39,21 +36,21 @@ import driver/listener_gate.{
   stop_gate, wait_refused,
 }
 import driver/proxy.{answer_next_request, inject, start_proxy, stop_proxy}
+import driver/server_listener.{read_start_exit, read_worker_loss}
 import driver/servers.{first_driver_server}
 import fixtures/listen_messages.{receive_messages, wait_for_down}
 import fixtures/postgres_failure.{without_query}
 import fixtures/server_pools.{choose_version, config, start, stop}
 import fixtures/server_versions.{all, group_name}
 import gleam/bit_array.{byte_size}
-import gleam/erlang/process.{Killed, named_subject, new_name, new_subject}
+import gleam/erlang/process.{named_subject, new_name, new_subject}
 import gleam/list.{append, flatten}
-import gleam/otp/actor.{InitExited, InitFailed, InitTimeout}
+import gleam/otp/actor.{InitFailed, InitTimeout}
 import gleam/result.{map_error, try}
 import matchers/collect_with_listener.{collect_with_listener}
 import matchers/extract_listen_payloads.{extract_listen_payloads}
 import matchers/have_cause.{have_cause}
 import matchers/have_reason.{have_reason}
-import matchers/map_listen_failure.{map_listen_failure}
 import matchers/map_listener_start_error.{map_listener_start_error}
 import matchers/read_subscription_channel.{read_subscription_channel}
 import matchers/run_with_listener.{run_with_listener}
@@ -614,13 +611,15 @@ fn listen_failure_tests() {
     }),
     unit.it("a connection process that is gone is ConnectionProcessDown", fn() {
       // Act
-      let actual_value =
-        ListenerConnectionDown
-        |> should
-        |> map_listen_failure()
+      let actual_value = read_worker_loss(first_driver_server)
 
       // Assert
       actual_value
+      |> should
+      |> be_ok
+      |> be_error
+      |> have_cause
+      |> have_reason
       |> be_equal(ConnectionProcessDown)
       |> or_fail_with("Expected ConnectionProcessDown")
     }),
@@ -744,13 +743,15 @@ fn listener_start_error_tests() {
     }),
     unit.it("an exit during the start is ListenerProcessExited", fn() {
       // Act
-      let actual_value =
-        listener.ListenerNotStarted(InitExited(Killed))
-        |> should
-        |> map_listener_start_error("db", 5432)
+      let actual_value = read_start_exit()
 
       // Assert
       actual_value
+      |> should
+      |> be_ok
+      |> be_error
+      |> have_cause
+      |> have_reason
       |> be_equal(ListenerStartFailed(ListenerProcessExited("killed")))
       |> or_fail_with("Expected ListenerProcessExited(killed)")
     }),

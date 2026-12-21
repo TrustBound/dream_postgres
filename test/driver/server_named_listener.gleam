@@ -2,29 +2,22 @@
 //// not linked to the test, the supervisor calls that restart it, and the
 //// acts that crash its session or its registry.
 
-import dream_postgres/internal/driver/connection.{stop}
-import dream_postgres/internal/driver/connection/backoff.{Backoff}
-import dream_postgres/internal/driver/connection/call.{type Connection}
-import dream_postgres/internal/driver/listener.{
-  type Listener, create_from_name, start_registry_monitor, supervised,
+import dream_postgres/config.{type Config}
+import dream_postgres/listener.{
+  type ListenMessage, type Listener, create_listener_child, create_listener_name,
+  named_listener, start_listener_monitor,
 }
-import dream_postgres/internal/driver/listener/process_message.{
-  type ListenerConfig, type ListenerMessage, type ListenerProcessMessage,
-}
+import dream_postgres/pool.{type Connection, stop_pool}
 import dream_test/context.{type Context, setup}
 import driver/listener_gate.{
   type Gate, break_gate, open_gate, start_gate, stop_gate, wait_refused,
 }
-import driver/server_connection.{start_connection}
 import driver/server_listener.{
-  listener_config, receive_message, send_notification, subscribe_to,
+  listener_config, receive_message, send_notification, start_control,
+  subscribe_to,
 }
 import driver/servers.{type Server}
-import fixtures/backoff_strategies.{capped_delay}
-import gleam/erlang/atom.{type Atom, create}
-import gleam/erlang/process.{
-  type Down, type ExitReason, type Name, type Pid, type Subject,
-}
+import gleam/erlang/process.{type Down, type ExitReason, type Pid, type Subject}
 import gleam/int.{to_string}
 import gleam/otp/static_supervisor.{OneForOne, add, new, start}
 import gleam/result.{flatten, map, map_error, replace_error, try}
@@ -33,7 +26,6 @@ import gleam/string.{inspect}
 /// A supervisor with one listener under a name, and the handle of the name.
 pub type NamedListener {
   NamedListener(
-    name: Name(ListenerProcessMessage),
     handle: Listener,
     supervisor: Pid,
     /// Stops the owner, and with it the supervisor and the listener.
@@ -51,8 +43,8 @@ pub type GatedNamedListener {
   GatedNamedListener(
     named: NamedListener,
     gate: Gate,
-    control: Connection(String),
-    subscriber: Subject(ListenerMessage),
+    control: Connection,
+    subscriber: Subject(ListenMessage),
     channel: String,
   )
 }
@@ -62,9 +54,9 @@ pub type GatedNamedListener {
 /// sent after that.
 pub type SessionCrash {
   SessionCrash(
-    lost: Result(ListenerMessage, String),
-    again: Result(ListenerMessage, String),
-    notified: Result(ListenerMessage, String),
+    lost: Result(ListenMessage, String),
+    again: Result(ListenMessage, String),
+    notified: Result(ListenMessage, String),
   )
 }
 
@@ -77,28 +69,24 @@ pub type CrashOutcome {
 /// Starts a supervisor of a listener to `server` under a new name, in an
 /// owner process that is not linked to the test.
 pub fn start_named_listener(server: Server) -> Result(NamedListener, String) {
-  listener_config(
-    server.port,
-    "svc_named_listener",
-    Backoff(10, 60_000, capped_delay),
-  )
-  |> try(start_configured_named_listener)
+  start_configured_named_listener(listener_config(server.port, 10, 60_000))
 }
 
 /// Starts a supervisor of a listener with `config` under a new name, in an
 /// owner process that is not linked to the test and traps exits.
 pub fn start_configured_named_listener(
-  config: ListenerConfig,
+  config: Config,
 ) -> Result(NamedListener, String) {
-  let name = process.new_name("listener_test_named")
+  let name = create_listener_name("listener_test_named")
+  use spec <- try(create_listener_child(config, name:) |> map_error(inspect))
   let started = process.new_subject()
-  process.spawn_unlinked(fn() { supervise_listener(config, name, started) })
+  process.spawn_unlinked(fn() { supervise_listener(spec, started) })
   use #(supervisor, owner) <- try(
     process.receive(started, 5000)
     |> map_error(fn(_timeout) { "the owner gave no supervisor in 5 seconds" })
     |> flatten,
   )
-  Ok(NamedListener(name:, handle: create_from_name(name), supervisor:, owner:))
+  Ok(NamedListener(handle: named_listener(name), supervisor:, owner:))
 }
 
 /// Stops the owner, which stops the supervisor and the listener.
@@ -126,21 +114,17 @@ pub fn restart_listener(supervisor: Pid) -> Result(Nil, String)
 @external(erlang, "driver_listener_test_ffi", "first_child_restart")
 pub fn listener_restart_type(supervisor: Pid) -> Result(String, String)
 
-/// The session process of the listener, read from the state of its
-/// registry. A registry that waits for its session does not answer this
-/// read.
-@external(erlang, "driver_listener_test_ffi", "session_pid")
-pub fn listener_session_pid(listener: Listener) -> Pid
+/// Locate the registered worker and its sibling under our supervisor.
+@external(erlang, "driver_listener_test_ffi", "workers")
+fn workers(supervisor: Pid) -> Result(#(Pid, Pid), String)
 
 // A crash of the registry -----------------------------------------------------
 
 /// Monitors the registry of the listener with `monitor_registry`, kills
 /// the registry, and gives the reason of the monitor's `Down`.
 pub fn crash_registry(named: NamedListener) -> Result(ExitReason, String) {
-  use monitor <- try(start_registry_monitor(named.handle) |> map_error(inspect))
-  use registry <- try(
-    process.named(named.name) |> replace_error("no registry has the name"),
-  )
+  use monitor <- try(start_listener_monitor(named.handle) |> map_error(inspect))
+  use #(registry, _session) <- try(workers(named.supervisor))
   process.kill(registry)
   process.new_selector()
   |> process.select_specific_monitor(monitor, down_reason)
@@ -201,7 +185,8 @@ pub fn crash_session(
   use _not_listening <- try(receive_message(gated.subscriber))
   open_gate(gated.gate)
   use _listening <- try(receive_message(gated.subscriber))
-  process.kill(listener_session_pid(handle))
+  use #(_registry, session) <- try(workers(gated.named.supervisor))
+  process.kill(session)
   let lost = receive_message(gated.subscriber)
   let again = receive_message(gated.subscriber)
   use Nil <- try(send_notification(gated.channel, "again", gated.control))
@@ -222,22 +207,24 @@ pub fn crash_session(
 /// handles the subscribe first.
 pub fn subscribe_before_up_report(
   gated: GatedNamedListener,
-) -> Result(#(ListenerMessage, ListenerMessage), String) {
+) -> Result(#(ListenMessage, ListenMessage), String) {
   wait_refused(gated.gate)
-  let registry = registry_pid(gated.named.handle)
-  watch_received(registry)
-  suspend_process(registry)
+  use #(registry, _session) <- try(workers(gated.named.supervisor))
   let answers = process.new_subject()
   let subscriber = process.new_subject()
   let channel = gated.channel
   let handle = gated.named.handle
-  process.spawn(fn() {
-    process.send(answers, subscribe_to(handle, channel, subscriber))
-  })
-  use Nil <- try(wait_received(registry, create("subscribe_request")))
-  open_gate(gated.gate)
-  use Nil <- try(wait_received(registry, create("session_up")))
-  resume_process(registry)
+  use Nil <- try(
+    schedule(
+      registry,
+      fn() {
+        process.spawn(fn() {
+          process.send(answers, subscribe_to(handle, channel, subscriber))
+        })
+      },
+      fn() { open_gate(gated.gate) },
+    ),
+  )
   use subscribed <- try(
     process.receive(answers, 5000)
     |> replace_error("the subscribe gave no answer within 5 seconds"),
@@ -260,26 +247,28 @@ pub fn subscribe_before_up_report(
 /// subscribe. The gate opens once the registry handled the subscribe.
 pub fn subscribe_during_unreported_loss(
   gated: GatedNamedListener,
-) -> Result(#(ListenerMessage, ListenerMessage), String) {
+) -> Result(#(ListenMessage, ListenMessage), String) {
   let handle = gated.named.handle
   let first = process.new_subject()
   use _first_subscription <- try(subscribe_to(handle, gated.channel, first))
   use _not_listening <- try(receive_message(first))
   open_gate(gated.gate)
   use _listening <- try(receive_message(first))
-  let registry = registry_pid(handle)
-  watch_received(registry)
-  suspend_process(registry)
+  use #(registry, _session) <- try(workers(gated.named.supervisor))
   let answers = process.new_subject()
   let second = process.new_subject()
   let channel = gated.channel <> "_second"
-  process.spawn(fn() {
-    process.send(answers, subscribe_to(handle, channel, second))
-  })
-  use Nil <- try(wait_received(registry, create("subscribe_request")))
-  break_gate(gated.gate)
-  use Nil <- try(wait_received(registry, create("session_lost")))
-  resume_process(registry)
+  use Nil <- try(
+    schedule(
+      registry,
+      fn() {
+        process.spawn(fn() {
+          process.send(answers, subscribe_to(handle, channel, second))
+        })
+      },
+      fn() { break_gate(gated.gate) },
+    ),
+  )
   use subscribed <- try(
     process.receive(answers, 5000)
     |> replace_error("the subscribe gave no answer within 5 seconds"),
@@ -292,8 +281,7 @@ pub fn subscribe_during_unreported_loss(
 }
 
 fn supervise_listener(
-  config: ListenerConfig,
-  name: Name(ListenerProcessMessage),
+  spec,
   started: Subject(Result(#(Pid, Subject(Nil)), String)),
 ) -> Result(Nil, Nil) {
   process.trap_exits(True)
@@ -301,7 +289,7 @@ fn supervise_listener(
   process.send(
     started,
     new(OneForOne)
-      |> add(supervised(config, name))
+      |> add(spec)
       |> start
       |> map(fn(supervisor) { #(supervisor.pid, owner) })
       |> map_error(fn(error) {
@@ -329,13 +317,9 @@ fn start_behind_gate(
   server: Server,
 ) -> Result(GatedNamedListener, String) {
   let number = to_string(unique_number())
-  use config <- try(listener_config(
-    port,
-    "svc895_crash_" <> number,
-    Backoff(10, 50, capped_delay),
-  ))
+  let config = listener_config(port, 10, 50)
   use named <- try(start_configured_named_listener(config))
-  start_connection(server.port)
+  start_control(server.port)
   |> map(GatedNamedListener(
     named,
     gate,
@@ -349,20 +333,14 @@ fn start_behind_gate(
 fn stop_gated(gated: GatedNamedListener) -> Nil {
   stop_owner(gated.named)
   stop_gate(gated.gate)
-  stop(gated.control)
+  stop_pool(gated.control)
 }
 
-@external(erlang, "driver_listener_test_ffi", "registry_pid")
-fn registry_pid(listener: Listener) -> Pid
-
-@external(erlang, "driver_listener_test_ffi", "watch_received")
-fn watch_received(process: Pid) -> Nil
-
-@external(erlang, "driver_listener_test_ffi", "suspend_process")
-fn suspend_process(process: Pid) -> Nil
-
-@external(erlang, "driver_listener_test_ffi", "resume_process")
-fn resume_process(process: Pid) -> Nil
-
-@external(erlang, "driver_listener_test_ffi", "wait_received")
-fn wait_received(process: Pid, tag: Atom) -> Result(Nil, String)
+/// Queue a public subscription before changing the proxy state. Inspect
+/// only queue lengths and resume the worker even on a timeout.
+@external(erlang, "driver_listener_test_ffi", "schedule")
+fn schedule(
+  worker: Pid,
+  subscribe: fn() -> Pid,
+  change: fn() -> Nil,
+) -> Result(Nil, String)

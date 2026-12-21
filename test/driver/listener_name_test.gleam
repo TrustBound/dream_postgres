@@ -1,14 +1,13 @@
 //// Proves a listener under a name: a handle of the name works, stays
 //// valid when the supervisor starts the listener again, and gives
-//// `ListenerProcessDown` while no listener has the name. A crash of the
+//// `ListenerStopped` while no listener has the name. A crash of the
 //// session keeps the subscriptions, and a crash of the registry reaches a
 //// monitor of it.
 
-import dream_postgres/internal/driver/listener.{
-  create_from_name, start_registry_monitor, subscribe,
-}
-import dream_postgres/internal/driver/listener/process_message.{
-  ListenerProcessDown, Listening, NotListening,
+import dream_postgres/error.{ListenerStopped}
+import dream_postgres/listener.{
+  Listening, NotListening, create_listener_name, listen, named_listener,
+  start_listener_monitor,
 }
 import dream_test/context.{setup}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
@@ -23,12 +22,13 @@ import driver/server_named_listener.{
   subscribe_during_unreported_loss,
 }
 import driver/servers.{first_driver_server}
-import fixtures/identity_sink.{identity_sink}
-import gleam/erlang/process.{Killed, new_name, new_subject}
+import gleam/erlang/process.{Killed, new_subject}
 import gleam/result.{map_error, replace, try}
 import gleam/string.{inspect}
 import matchers/extract_arrived_notification.{extract_arrived_notification}
 import matchers/extract_channel_and_payload.{extract_channel_and_payload}
+import matchers/have_cause.{have_cause}
+import matchers/have_reason.{have_reason}
 
 /// The tests of a listener under a name.
 pub fn tests() -> TestSuite {
@@ -40,35 +40,41 @@ pub fn tests() -> TestSuite {
     up_rule_tests(),
     unreported_loss_tests(),
     unit.describe("with no listener under the name", [
-      unit.it("gives ListenerProcessDown for a subscribe", fn() {
+      unit.it("gives ListenerStopped for a subscribe", fn() {
         // Arrange
-        let handle = create_from_name(new_name("listener_test_unused"))
+        let handle =
+          named_listener(create_listener_name("listener_test_unused"))
 
         // Act
         let answer =
-          subscribe(handle, "svc_unused", identity_sink(new_subject()))
+          listen(handle, "svc_unused", new_subject())
           |> replace(Nil)
 
         // Assert
         answer
         |> should
         |> be_error
-        |> be_equal(ListenerProcessDown)
-        |> or_fail_with("Expected ListenerProcessDown")
+        |> have_cause
+        |> have_reason
+        |> be_equal(ListenerStopped)
+        |> or_fail_with("Expected ListenerStopped")
       }),
-      unit.it("gives ListenerProcessDown for a monitor of the registry", fn() {
+      unit.it("gives ListenerStopped for a monitor of the registry", fn() {
         // Arrange
-        let handle = create_from_name(new_name("listener_test_unmonitored"))
+        let handle =
+          named_listener(create_listener_name("listener_test_unmonitored"))
 
         // Act
-        let answer = start_registry_monitor(handle) |> replace(Nil)
+        let answer = start_listener_monitor(handle) |> replace(Nil)
 
         // Assert
         answer
         |> should
         |> be_error
-        |> be_equal(ListenerProcessDown)
-        |> or_fail_with("Expected ListenerProcessDown")
+        |> have_cause
+        |> have_reason
+        |> be_equal(ListenerStopped)
+        |> or_fail_with("Expected ListenerStopped")
       }),
     ]),
   ])
@@ -85,11 +91,7 @@ fn named_tests() -> TestSuite {
       it("subscribes through a handle of its name", fn(named: NamedListener) {
         // Act
         let answer =
-          subscribe(
-            named.handle,
-            "svc_named_first",
-            identity_sink(new_subject()),
-          )
+          listen(named.handle, "svc_named_first", new_subject())
           |> replace(Nil)
           |> map_error(inspect)
 
@@ -130,11 +132,7 @@ fn restarted_tests() -> TestSuite {
           // Act
           let answer = {
             use Nil <- try(restart_listener(named.supervisor))
-            subscribe(
-              named.handle,
-              "svc_named_again",
-              identity_sink(new_subject()),
-            )
+            listen(named.handle, "svc_named_again", new_subject())
             |> replace(Nil)
             |> map_error(inspect)
           }

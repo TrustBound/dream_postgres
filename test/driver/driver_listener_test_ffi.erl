@@ -1,48 +1,89 @@
 -module(driver_listener_test_ffi).
--export([connection_pid/1, session_pid/1, stop_connection/1,
-         stop_connection_process/1, restart_first_child/1,
-         first_child_restart/1, registry_pid/1, suspend_process/1,
-         resume_process/1, watch_received/1, wait_received/2]).
+-export([observe_worker/2, workers/1, schedule/3, with_pause/2, stop_connection_process/1,
+         restart_first_child/1, first_child_restart/1]).
 
-%% The connection process of a listener, read from the state of its
-%% session.
-connection_pid(Listener) ->
-    session_connection(sys:get_state(session_pid(Listener))).
+%% Observe only a new, linked application subtree started by this test.
+%% Do not inspect the public handle, any private records or mailbox data.
+observe_worker(Start, Stop) ->
+    Before = children(self()),
+    case Start() of
+        {ok, Listener} ->
+            maybe
+                [Root] ?= children(self()) -- Before,
+                [Session] ?= children(Root),
+                [Worker] ?= children(Session),
+                {ok, {Listener, Worker}}
+            else
+                _ ->
+                    Stop(Listener),
+                    {error, <<"Expected a single test-owned listener worker">>}
+            end;
+        Error -> Error
+    end.
 
-%% The session process of a listener, read from the state of its registry.
-%% A Listener is the record {listener, Subject}, with the subject
-%% {subject, Pid, Tag}, or {named_subject, Name} for a listener under a
-%% name. The registry state is {registry_state, Session, Up, Starter,
-%% Subscriptions}, with Session {some, {session_link, Subject, Pid,
-%% Monitor}} once a session started.
-session_pid({listener, Subject}) ->
-    registry_session(sys:get_state(owner_of(Subject))).
+children(Parent) ->
+    {links, Links} = process_info(Parent, links),
+    [Pid || Pid <- Links, child_of(Pid, Parent)].
 
-owner_of({subject, Pid, _Tag}) -> Pid;
-owner_of({named_subject, Name}) -> erlang:whereis(Name).
+child_of(Pid, Parent) when is_pid(Pid), node(Pid) =:= node() ->
+    process_info(Pid, parent) =:= {parent, Parent};
+child_of(_, _) -> false.
 
-registry_session({registry_state, {some, {session_link, _Subject, Pid, _Monitor}},
-                  _Up, _Starter, _Subscriptions}) ->
-    Pid.
+%% The public child owns a pair of workers. Only one has a registered
+%% name. Require a unique pair before delivering any process signal.
+workers(Root) ->
+    maybe
+        [Sup] ?= supervised(Root),
+        [A, B] ?= supervised(Sup),
+        [Registry] ?= [Pid || Pid <- [A, B], is_registered(Pid)],
+        [Session] = [A, B] -- [Registry],
+        {ok, {Registry, Session}}
+    else
+        _ -> {error, <<"Expected one registered and one unnamed worker">>}
+    end.
 
-%% The session state is {session_state, Connection, Registry, Deadline},
-%% with Connection the record {connection, Subject, Pid, ReplyMargin,
-%% SpanTarget, SessionText}.
-session_connection({session_state,
-                    {connection, _Subject, Pid, _Margin, _Target, _SessionText},
-                    _Registry, _Deadline}) ->
-    Pid.
+is_registered(Pid) ->
+    case process_info(Pid, registered_name) of
+        {registered_name, _} -> true;
+        _ -> false
+    end.
 
-%% Sends the connection process of the listener an exit signal, as a
-%% supervisor that ends it does, and waits until it is gone. The process
-%% traps exits and stops with the reason normal, so the linked session
-%% stays.
-stop_connection(Listener) ->
-    stop_connection_process(connection_pid(Listener)).
+supervised(Root) ->
+    [Pid || {_, Pid, _, _} <- supervisor:which_children(Root), child_of(Pid, Root)].
 
-%% As stop_connection, for a connection process read before: the session
-%% answers no sys:get_state while it waits for its connection, and the
-%% registry none while it waits for its session.
+with_pause(Worker, Call) ->
+    erlang:suspend_process(Worker),
+    try Call()
+    after erlang:resume_process(Worker)
+    end.
+
+schedule(Worker, Subscribe, Change) ->
+    erlang:suspend_process(Worker),
+    try
+        {message_queue_len, Initial} = process_info(Worker, message_queue_len),
+        Subscribe(),
+        maybe
+            {ok, Size} ?= wait_for_new_message(Worker, Initial),
+            Change(),
+            {ok, _} ?= wait_for_new_message(Worker, Size),
+            {ok, nil}
+        end
+    after
+        erlang:resume_process(Worker)
+    end.
+
+wait_for_new_message(Worker, Size) ->
+    wait_until(Worker, Size, erlang:monotonic_time(millisecond) + 5000).
+
+wait_until(Worker, Size, Deadline) ->
+    Expired = erlang:monotonic_time(millisecond) >= Deadline,
+    case {process_info(Worker, message_queue_len), Expired} of
+        {{message_queue_len, N}, _} when N > Size -> {ok, N};
+        {{message_queue_len, _}, false} ->
+            receive after 1 -> wait_until(Worker, Size, Deadline) end;
+        _ -> {error, <<"Expected another message on the suspended worker">>}
+    end.
+
 stop_connection_process(Pid) ->
     Monitor = erlang:monitor(process, Pid),
     exit(Pid, shutdown),
@@ -72,48 +113,3 @@ first_child_restart(Supervisor) ->
         {error, Reason} ->
             {error, unicode:characters_to_binary(io_lib:format("~p", [Reason]))}
     end.
-
-%% The registry process of a listener.
-registry_pid({listener, Subject}) ->
-    owner_of(Subject).
-
-%% Suspends a process, as sys does: it keeps each new message in its
-%% mailbox, and handles none until resume_process.
-suspend_process(Pid) ->
-    sys:suspend(Pid),
-    nil.
-
-resume_process(Pid) ->
-    sys:resume(Pid),
-    nil.
-
-%% Makes the calling process the tracer of each message that Pid
-%% receives, so a test can wait for one without polling.
-watch_received(Pid) ->
-    erlang:trace(Pid, true, ['receive']),
-    nil.
-
-%% Waits until Pid received a message that holds a record whose tag is
-%% Tag, or the atom Tag itself (a record of no field), at most 5 seconds. Gives {ok, nil}, or {error, Text}.
-wait_received(Pid, Tag) ->
-    receive
-        {trace, Pid, 'receive', Message} ->
-            case holds_tag(Message, Tag) of
-                true -> {ok, nil};
-                false -> wait_received(Pid, Tag)
-            end
-    after 5000 ->
-        {error, <<"the process received no such message within 5 seconds">>}
-    end.
-
-holds_tag(Tag, Tag) ->
-    true;
-holds_tag(Message, Tag) when is_tuple(Message), tuple_size(Message) > 0 ->
-    element(1, Message) =:= Tag orelse
-        any_part_holds_tag(tl(tuple_to_list(Message)), Tag);
-holds_tag(_Message, _Tag) ->
-    false.
-
-any_part_holds_tag([], _Tag) -> false;
-any_part_holds_tag([Part | Rest], Tag) ->
-    holds_tag(Part, Tag) orelse any_part_holds_tag(Rest, Tag).

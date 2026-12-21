@@ -1,9 +1,6 @@
 //// Extracts the notification of a listener message.
 
-import dream_postgres/internal/driver/connection/outcome.{type Notification}
-import dream_postgres/internal/driver/listener/process_message.{
-  type ListenerMessage, NotificationArrived,
-}
+import dream_postgres/listener.{type ListenMessage, NotificationArrived}
 import dream_test/types.{
   type MatchResult, AssertionFailure, CustomMatcherFailure, MatchFailed, MatchOk,
 }
@@ -23,8 +20,8 @@ import gleam/string.{inspect}
 /// |> or_fail_with("Expected the notification on jobs")
 /// ```
 pub fn extract_arrived_notification(
-  result: MatchResult(ListenerMessage),
-) -> MatchResult(Notification(String)) {
+  result: MatchResult(ListenMessage),
+) -> MatchResult(#(String, String, Int)) {
   case result {
     MatchFailed(failure) -> MatchFailed(failure)
     MatchOk(message) -> notification_of(message)
@@ -32,10 +29,11 @@ pub fn extract_arrived_notification(
 }
 
 fn notification_of(
-  message: ListenerMessage,
-) -> MatchResult(Notification(String)) {
+  message: ListenMessage,
+) -> MatchResult(#(String, String, Int)) {
   case message {
-    NotificationArrived(notification) -> MatchOk(notification)
+    NotificationArrived(channel, payload, pid) ->
+      MatchOk(#(channel, payload, pid))
     _other ->
       MatchFailed(AssertionFailure(
         operator: "extract_arrived_notification",
