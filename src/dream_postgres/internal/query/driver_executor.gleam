@@ -697,7 +697,6 @@ fn create_login_failure(
       error.UnsupportedLoginMethod(name: format_login_method_name(method))
     login.PasswordRequired(method:) ->
       error.PasswordRequired(method: format_login_method_name(method))
-    login.PasswordHasZeroByte -> error.PasswordHasZeroByte
     login.PasswordTooLong(length:) -> error.PasswordTooLong(length:)
     login.ChannelBindingNotOffered(method:) ->
       error.ChannelBindingNotOffered(method: format_login_method_name(method))

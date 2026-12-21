@@ -29,7 +29,6 @@ import dream_postgres/internal/driver/login/login_config.{
   DisableChannelBinding, PreferChannelBinding, RequireChannelBinding,
   create_login_password, format_password_text, get_channel_binding,
   longest_password, parameters, protocol_version, session_text, user,
-  validate_password_text,
 }
 import dream_postgres/internal/driver/message.{
   type BackendEvent, type BackendMessage, type ProtocolVersion,
@@ -56,7 +55,7 @@ import gleam/dict.{type Dict, insert, new}
 import gleam/int.{min}
 import gleam/list.{contains, map as map_list, reverse}
 import gleam/option.{type Option, None, Some}
-import gleam/result.{map, map_error, replace_error, try}
+import gleam/result.{map, map_error, try}
 import gleam/string.{lowercase}
 
 /// The fewest random bytes of a SCRAM client nonce. libpq uses 18
@@ -138,9 +137,6 @@ pub type LoginError(text) {
   /// The server asks for a password, and the settings have none, or an
   /// empty one.
   PasswordRequired(method: LoginMethod)
-  /// The password function gave a password with a zero byte, which would
-  /// end it early. No password went to the server.
-  PasswordHasZeroByte
   /// The server asks for a cleartext password, and the password has
   /// `length` bytes, more than `longest_password`. No password went to the
   /// server.
@@ -613,9 +609,6 @@ fn validate_supplied_password(
   method: LoginMethod,
 ) -> Result(String, LoginError(text)) {
   use <- guard(text == "", Error(PasswordRequired(method)))
-  use _ <- try(
-    validate_password_text(text) |> replace_error(PasswordHasZeroByte),
-  )
   Ok(text)
 }
 

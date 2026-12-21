@@ -3032,18 +3032,6 @@ pub fn mapping_tests() -> TestSuite {
         |> be_equal(ConnectFailed(PasswordRequired("MD5")))
         |> or_fail_with("Expected PasswordRequired(\"MD5\")")
       }),
-      unit.it("a password with a zero byte", fn() {
-        // Act
-        let actual_value =
-          connection_event.LoginRefused(login.PasswordHasZeroByte)
-          |> should
-          |> map_connect_failure("db", 5432)
-
-        // Assert
-        actual_value
-        |> be_equal(error.PasswordHasZeroByte)
-        |> or_fail_with("Expected PasswordHasZeroByte")
-      }),
       unit.it("channel binding not offered", fn() {
         // Act
         let actual_value =

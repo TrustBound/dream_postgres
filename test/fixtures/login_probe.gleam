@@ -12,6 +12,7 @@ import dream_postgres/pool.{start_pool, stop_pool}
 import dream_postgres/query.{one, query, run_sql}
 import dream_postgres/row.{column, row}
 import dream_postgres/sql_state.{NoActiveSqlTransaction, sql_state_to_string}
+import dream_postgres/url.{parse_database_url}
 import driver/raw_socket.{first_message}
 import driver/servers.{database, server_without_tls}
 import driver/test_files.{read_pem_certificate}
@@ -19,6 +20,7 @@ import fixtures/driver_tls.{certificate_authority}
 import fixtures/login_message_bytes.{startup_message_bytes}
 import fixtures/protocol_peer.{observe_connection}
 import fixtures/server_pools.{config}
+import gleam/int.{to_string}
 import gleam/option.{Some}
 import gleam/result.{map_error, try}
 import gleam/string.{inspect}
@@ -106,6 +108,23 @@ pub fn authenticate(port, account, secret, encrypted) {
   result
 }
 
+/// Exercise percent decoding and login on the public URL path.
+pub fn read_url_login(port) {
+  use settings <- try(url_settings(port, "dr%65am"))
+  use pool <- try(
+    settings |> set_pool_size(1) |> start_pool |> map_error(inspect),
+  )
+  let result = read_login(pool)
+  stop_pool(pool)
+  result
+}
+
+/// A decoded zero byte must be rejected before the server is contacted.
+pub fn read_invalid_password(port) {
+  use settings <- try(url_settings(port, "dr%00eam"))
+  observe_connection(settings, "")
+}
+
 /// Expose only SQLSTATE for a failed public login.
 pub fn read_login_code(port, account, secret) {
   let settings = config(port) |> user(account) |> password(secret)
@@ -173,6 +192,18 @@ fn session_settings(port, encrypted) {
     True -> der_settings(port)
     False -> Ok(config(port))
   }
+}
+
+fn url_settings(port, secret) {
+  let url =
+    "postgres://dream:"
+    <> secret
+    <> "@localhost:"
+    <> to_string(port)
+    <> "/"
+    <> database
+    <> "?sslmode=disable"
+  parse_database_url(url) |> map_error(inspect)
 }
 
 fn read_login(pool) {

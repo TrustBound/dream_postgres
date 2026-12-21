@@ -39,7 +39,9 @@ pub const default_application_name = "dream_postgres"
 /// SASLprep). So the limit applies to the cleartext login alone.
 pub const longest_password = 65_530
 
-/// A password, or none, kept in a function so that no value prints it.
+/// The config captures an immutable value. The closure only keeps the
+/// password out of printed settings. Validation sees exactly the value
+/// that the login will read.
 pub opaque type Password {
   Password(read: fn() -> String)
   NoPassword
@@ -106,20 +108,6 @@ pub type ConfigError {
 /// The password, in a function.
 pub fn password(text: String) -> Password {
   Password(read: fn() { get_password(text) })
-}
-
-/// Makes a password that a function gives each time the server asks for
-/// it, for example from a secret store.
-///
-/// ## Parameters
-///
-/// - `read`: the function that gives the password
-///
-/// ## Returns
-///
-/// The password function.
-pub fn get_password_function(read: fn() -> String) -> Password {
-  Password(read:)
 }
 
 /// Gives no password: the login fails if the server asks for one.
@@ -254,7 +242,7 @@ pub fn new(
   ))
 }
 
-pub fn validate_password_text(text: String) -> Result(Nil, ConfigError) {
+fn validate_password_text(text: String) -> Result(Nil, ConfigError) {
   use <- guard(string.contains(text, "\u{0000}"), Error(ZeroByteInPassword))
   Ok(Nil)
 }

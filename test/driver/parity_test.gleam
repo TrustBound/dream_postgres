@@ -43,12 +43,12 @@ import driver/proxy.{close_client, reset_client}
 import driver/server_connection.{
   type ProxiedConnection, backend_pid, caching_config, connection_config,
   connection_setup, database_config, host_config, next_event,
-  on_proxied_connection, parameter_config, parameters_config,
-  password_function_config, pid_of, proxied_setup, run_failing_statement,
-  run_failing_statement_with_parameters, run_setup_simple_query,
-  run_setup_statement, start_test_configured, start_test_proxied,
-  stop_connection, stop_proxied, supervised_connection_setup, terminate_backend,
-  tls_config, user_config, wait_for_proxied_reconnect, wait_for_reconnect,
+  on_proxied_connection, parameter_config, parameters_config, pid_of,
+  proxied_setup, run_failing_statement, run_failing_statement_with_parameters,
+  run_setup_simple_query, run_setup_statement, start_test_configured,
+  start_test_proxied, stop_connection, stop_proxied, supervised_connection_setup,
+  terminate_backend, tls_config, user_config, wait_for_proxied_reconnect,
+  wait_for_reconnect,
 }
 import driver/server_pool.{
   type ProxiedPool, held_backend_pid, proxied_pool_setup,
@@ -258,22 +258,6 @@ fn connection_tests() -> TestSuite {
 
 fn server_tests(server: Server) -> ContextNode(Connection(String)) {
   group("PostgreSQL " <> to_string(server.version), [
-    group("login errors", [
-      before_each(start_test_configured(password_function_config(server.port))),
-      it("logs in with a password from a function", fn(connection) {
-        // Act
-        let outcome = run(statement("SELECT 1"), [], [], deadline, connection)
-
-        // Assert
-        outcome
-        |> should
-        |> be_ok
-        |> extract_command_result
-        |> extract_command_rows
-        |> be_equal([[Text(<<"1">>)]])
-        |> or_fail_with("Expected the login to work and the query to run")
-      }),
-    ]),
     group("startup parameters", map(setting_cases(), setting_test(_, server))),
     group("sessions that the server ends", [
       before_each(dream_connection(CacheStatements(512), server)),

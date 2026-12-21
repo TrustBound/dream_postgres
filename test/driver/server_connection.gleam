@@ -186,19 +186,6 @@ pub fn database_config(
   )
 }
 
-/// The config of a connection as `dream` whose password comes from a
-/// function.
-pub fn password_function_config(
-  port: Int,
-) -> Result(ConnectionConfig(String), String) {
-  login_settings_config(
-    port,
-    servers.database,
-    login_config.get_password_function(fn() { servers.password }),
-    [],
-  )
-}
-
 /// The config of a connection as `dream` to `host` on `port`.
 pub fn host_config(
   host: String,

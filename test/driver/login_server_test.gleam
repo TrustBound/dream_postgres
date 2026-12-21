@@ -2,12 +2,14 @@
 //// PostgreSQL server. The public client chooses fresh 18-byte nonces
 //// and prefers channel binding whenever the server offers it over TLS.
 
+import dream_postgres/error.{InvalidConfig, ZeroByteInPassword}
 import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import driver/servers.{type Server, driver_servers}
 import fixtures/login_probe.{
-  authenticate, check_mechanism, read_login_code, read_minor_version,
+  authenticate, check_mechanism, read_invalid_password, read_login_code,
+  read_minor_version, read_url_login,
 }
 import gleam/int.{to_string}
 import gleam/list.{map}
@@ -20,6 +22,26 @@ pub fn tests() -> TestSuite {
 fn server_tests(server: Server) {
   let port = server.port
   group("PostgreSQL " <> to_string(server.version), [
+    it("uses the password from the decoded URL", fn() {
+      // Act
+      let answer = read_url_login(port)
+
+      // Assert
+      answer
+      |> should
+      |> be_equal(Ok(#("dream", False)))
+      |> or_fail_with("Expected a session for the URL user")
+    }),
+    it("rejects a zero byte in a decoded password", fn() {
+      // Act
+      let reason = read_invalid_password(port)
+
+      // Assert
+      reason
+      |> should
+      |> be_equal(Ok(InvalidConfig(ZeroByteInPassword)))
+      |> or_fail_with("Expected rejection before starting a login")
+    }),
     check_login("logs in with trust", port, "dream_trust", "", False),
     check_login(
       "logs in with a cleartext password",

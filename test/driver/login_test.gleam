@@ -16,8 +16,8 @@ import dream_postgres/internal/driver/login.{
   CertificateHashFailed, ChannelBindingNotOffered,
   ChannelBindingOfferedWithoutTls, ChannelBindingRequiresTls, CleartextLogin,
   ClientNonceTooLong, ClientNonceTooShort, GssLogin, KerberosV5Login,
-  LoginOutcome, Md5Login, PasswordHasZeroByte, PasswordRequired, PasswordTooLong,
-  SaslLogin, ScramLogin, ScramServerFinalFailed, ScramServerFirstFailed,
+  LoginOutcome, Md5Login, PasswordRequired, PasswordTooLong, SaslLogin,
+  ScramLogin, ScramServerFinalFailed, ScramServerFirstFailed,
   ServerRejectedLogin, SspiLogin, TrustLogin, UnexpectedMessage,
   UnsupportedLoginMethod, UnsupportedProtocolVersion, get_client_nonce,
 }
@@ -25,8 +25,8 @@ import dream_postgres/internal/driver/login/login_config.{
   type ChannelBindingSetting, type ConfigError, type LoginConfig,
   DisableChannelBinding, DuplicateParameter, EmptyParameterName, EmptyUser,
   PreferChannelBinding, RequireChannelBinding, StartupMessageTooLong,
-  UnsupportedClientEncoding, ZeroByteInParameter, ZeroByteInPassword,
-  get_password_function, new, no_password, password,
+  UnsupportedClientEncoding, ZeroByteInParameter, ZeroByteInPassword, new,
+  no_password, password,
 }
 import dream_postgres/internal/driver/message.{
   type BackendEvent, type ProtocolVersion, AuthenticationCleartextPassword,
@@ -43,7 +43,6 @@ import dream_postgres/internal/driver/session_text.{utf8_text}
 import dream_test/matchers.{be_equal, be_error, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import driver/stored_password.{store_password, stored_password}
 import fixtures/login_message_bytes.{
   password_message_bytes, sasl_initial_response_bytes, sasl_response_bytes,
   startup_message_bytes,
@@ -154,7 +153,6 @@ type Settings {
 /// The password of a test login.
 type PasswordSetting {
   TextPassword(text: String)
-  FunctionPassword(read: fn() -> String)
   NoPasswordGiven
 }
 
@@ -265,9 +263,6 @@ pub fn tests() -> TestSuite {
     group("messages that a step does not expect", {
       map(unexpected_cases(), login_test)
     }),
-    group("the password function", [
-      password_read_again_test(),
-    ]),
     group("the password never prints", [
       printed_config_test(),
       ..map(state_cases(), state_test)
@@ -465,15 +460,6 @@ fn config_error_cases() -> List(ConfigCase) {
       "a zero byte in the password",
       config_with(
         TextPassword("pen\u{0000}cil"),
-        PreferChannelBinding,
-        Protocol30,
-      ),
-      ZeroByteInPassword,
-    ),
-    ConfigCase(
-      "a zero byte from the password function",
-      config_with(
-        FunctionPassword(fn() { "pen\u{0000}cil" }),
         PreferChannelBinding,
         Protocol30,
       ),
@@ -1093,35 +1079,6 @@ fn unexpected_cases() -> List(LoginCase) {
   ]
 }
 
-// The password function -------------------------------------------------------
-
-fn password_read_again_test() {
-  it("is checked again when the server asks", fn() {
-    // Arrange
-    store_password("password", "pencil")
-    let config =
-      build(config_with(
-        FunctionPassword(fn() { stored_password("password") }),
-        PreferChannelBinding,
-        Protocol30,
-      ))
-    store_password("password", "pen\u{0000}cil")
-
-    // Act
-    let actual_value = config
-
-    // Assert
-    actual_value
-    |> should
-    |> be_ok
-    |> extract_login_start(nonce:, certificate_file: None)
-    |> extract_login_run([Reply(AuthenticationCleartextPassword)])
-    |> be_error
-    |> be_equal(PasswordHasZeroByte)
-    |> or_fail_with("Expected the zero byte of the second read to fail")
-  })
-}
-
 fn printed_config_test() {
   it("the config", fn() {
     // Act
@@ -1188,7 +1145,6 @@ fn state_cases() -> List(StateCase) {
 fn create_password(settings: Settings) {
   case settings.password {
     TextPassword(text:) -> password(text)
-    FunctionPassword(read:) -> get_password_function(read)
     NoPasswordGiven -> no_password()
   }
 }
