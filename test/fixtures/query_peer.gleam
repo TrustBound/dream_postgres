@@ -15,8 +15,8 @@ import dream_postgres/raw.{
 }
 import dream_postgres/row.{single}
 import driver/proxy.{
-  type Exchange, Bind, Cancel, Execute, Prepare, finish_script, read_bind,
-  start_proxy, start_script, stop_proxy, watch_bind,
+  type Exchange, Bind, Cancel, Execute, Portal, Prepare, finish_script,
+  read_bind, start_proxy, start_script, stop_proxy, watch_bind,
 }
 import driver/servers.{first_driver_server}
 import driver/test_tracer.{
@@ -102,6 +102,44 @@ pub fn read_command_formats() -> Result(#(Int, BitArray), String) {
   let result = run_command(port, proxy)
   stop_proxy(proxy)
   result
+}
+
+/// An unnamed catalog query has one format per field. Send the format
+/// with its data, so even an unexpected binary value reaches the client.
+pub fn catalog_rows(rows: List(List(Cell))) -> Exchange {
+  let columns = case rows {
+    [] -> []
+    [first, ..] -> map(first, format_column)
+  }
+  let fields = frame(84, <<{ length(columns) }:16, { concat(columns) }:bits>>)
+  let data = concat(map(rows, serialize_row))
+  let count = to_string(length(rows))
+  let complete = frame(67, <<"SELECT ", count:utf8, 0>>)
+  Portal(<<
+    "1",
+    4:32,
+    "2",
+    4:32,
+    fields:bits,
+    data:bits,
+    complete:bits,
+    "Z",
+    5:32,
+    "I",
+  >>)
+}
+
+/// Bind and execute the statement after the column check passed.
+pub fn empty_result() -> Exchange {
+  Execute(reply([]))
+}
+
+fn format_column(cell) {
+  let format = case cell {
+    Binary(_) -> 1
+    _ -> 0
+  }
+  <<"value", 0, 0:32, 0:16, 25:32, -1:16, -1:32, format:16>>
 }
 
 fn run_command(port, proxy) {

@@ -1,23 +1,23 @@
-//// Tests for `dream_postgres/internal/driver/catalog_table`, the pure table of type
-//// descriptions, with rows in the shape of the catalog query.
+//// Check descriptions and failures received through a public statement.
+//// The proxy only supplies PostgreSQL wire responses.
 
-import dream_postgres/internal/driver/catalog_table.{
-  type CatalogTable, CircularDomain, MissingPart, UnknownTypeKind, UnreadableRow,
-  create_catalog, empty, find,
+import dream_postgres/codec.{int, range}
+import dream_postgres/error.{
+  CircularDomain, MissingPart, UnknownType, UnknownTypeKind, UnreadableCatalog,
+  UnreadableRow,
 }
 import dream_postgres/raw.{
   type Cell, type TypeDescription, type TypeKind, Array, Base, Binary, Composite,
   Domain, Enum, Multirange, Null, Pseudo, Range, Text, TypeDescription,
 }
-import dream_test/matchers.{
-  be_equal, be_error, be_none, be_ok, be_some, or_fail_with, should,
-}
+import dream_test/matchers.{be_equal, be_ok, be_some, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
+import fixtures/catalog_peer.{read_types, read_with_codec, rejected_lookup}
+import fixtures/query_peer.{catalog_rows}
 import gleam/bit_array.{from_string}
 import gleam/int.{to_string}
 import matchers/extract_catalog_type.{extract_catalog_type}
-import matchers/extract_underlying_catalog_type.{extract_underlying_catalog_type}
 
 /// The tests of the table of type descriptions.
 pub fn tests() -> TestSuite {
@@ -126,7 +126,7 @@ fn kind_tests() {
       let rows = [int4_row()]
 
       // Act
-      let table = create_catalog(rows)
+      let table = read_types(23, rows)
 
       // Assert
       table
@@ -145,7 +145,7 @@ fn kind_tests() {
       ]
 
       // Act
-      let table = create_catalog(rows)
+      let table = read_types(1007, rows)
 
       // Assert
       table
@@ -166,7 +166,7 @@ fn kind_tests() {
         ]
 
         // Act
-        let table = create_catalog(rows)
+        let table = read_types(600, rows)
 
         // Assert
         table
@@ -189,7 +189,7 @@ fn kind_tests() {
       ]
 
       // Act
-      let table = create_catalog(rows)
+      let table = read_types(900, rows)
 
       // Assert
       table
@@ -209,7 +209,7 @@ fn kind_tests() {
       let rows = [type_row(901, "nothing", "c", "C")]
 
       // Act
-      let table = create_catalog(rows)
+      let table = read_types(901, rows)
 
       // Assert
       table
@@ -230,7 +230,7 @@ fn kind_tests() {
       ]
 
       // Act
-      let table = create_catalog(rows)
+      let table = read_types(902, rows)
 
       // Assert
       table
@@ -249,7 +249,7 @@ fn kind_tests() {
       ]
 
       // Act
-      let table = create_catalog(rows)
+      let table = read_types(903, rows)
 
       // Assert
       table
@@ -268,7 +268,7 @@ fn kind_tests() {
       ]
 
       // Act
-      let table = create_catalog(rows)
+      let table = read_types(3904, rows)
 
       // Assert
       table
@@ -288,7 +288,7 @@ fn kind_tests() {
       ]
 
       // Act
-      let table = create_catalog(rows)
+      let table = read_types(4451, rows)
 
       // Assert
       table
@@ -304,7 +304,7 @@ fn kind_tests() {
       let rows = [type_row(2278, "void", "p", "P")]
 
       // Act
-      let table = create_catalog(rows)
+      let table = read_types(2278, rows)
 
       // Assert
       table
@@ -332,75 +332,61 @@ fn domain_chain_rows() -> List(List(Cell)) {
 fn lookup_tests() {
   [
     it("finds no type in an empty table", fn() {
-      // Arrange
-      let table: CatalogTable = empty()
-
       // Act
-      let description = find(table, 23)
-
+      let reason = rejected_lookup(23, catalog_rows([]))
       // Assert
-      description
+      reason
       |> should
-      |> be_none
-      |> or_fail_with("Expected no type")
+      |> be_ok
+      |> be_equal(UnknownType(23))
+      |> or_fail_with("Expected the absent type")
     }),
     it("finds no type for an OID that the rows do not have", fn() {
       // Act
-      let table = create_catalog([int4_row()])
-
+      let reason = rejected_lookup(25, catalog_rows([int4_row()]))
       // Assert
-      table
+      reason
       |> should
       |> be_ok
-      |> extract_catalog_type(type_id: 25)
-      |> be_none
-      |> or_fail_with("Expected no type for 25")
+      |> be_equal(UnknownType(25))
+      |> or_fail_with("Expected the missing text type")
     }),
     it("follows a chain of domains to the range at its end", fn() {
       // Act
-      let table = create_catalog(domain_chain_rows())
-
+      let types = read_with_codec(911, domain_chain_rows(), range(int))
       // Assert
-      table
+      types
       |> should
       |> be_ok
-      |> extract_underlying_catalog_type(type_id: 911)
+      |> extract_catalog_type(type_id: 3904)
       |> be_some
       |> be_equal(pg_catalog_type(3904, "int4range", Range(23)))
       |> or_fail_with("Expected int4range at the end of the chain")
     }),
-    it(
-      "gives the type itself as the underlying type of a type that is not a domain",
-      fn() {
-        // Act
-        let table = create_catalog(domain_chain_rows())
-
-        // Assert
-        table
-        |> should
-        |> be_ok
-        |> extract_underlying_catalog_type(type_id: 23)
-        |> be_some
-        |> be_equal(pg_catalog_type(23, "int4", Base))
-        |> or_fail_with("Expected int4 itself")
-      },
-    ),
-    it("finds no underlying type for an OID that the rows do not have", fn() {
+    it("reads the underlying type itself when it is not a domain", fn() {
       // Act
-      let table = create_catalog(domain_chain_rows())
-
+      let types = read_with_codec(23, domain_chain_rows(), int)
       // Assert
-      table
+      types
       |> should
       |> be_ok
-      |> extract_underlying_catalog_type(type_id: 25)
-      |> be_none
+      |> extract_catalog_type(type_id: 23)
+      |> be_some
+      |> be_equal(pg_catalog_type(23, "int4", Base))
+      |> or_fail_with("Expected int4 itself")
+    }),
+    it("finds no underlying type for an OID that the rows do not have", fn() {
+      // Act
+      let reason = rejected_lookup(25, catalog_rows(domain_chain_rows()))
+      // Assert
+      reason
+      |> should
+      |> be_ok
+      |> be_equal(UnknownType(25))
       |> or_fail_with("Expected no type for 25")
     }),
   ]
 }
-
-// Errors ----------------------------------------------------------------------
 
 fn error_tests() {
   [
@@ -409,13 +395,13 @@ fn error_tests() {
       let row = [text("type"), number(23)]
 
       // Act
-      let outcome = create_catalog([row])
+      let outcome = rejected_lookup(23, catalog_rows([row]))
 
       // Assert
       outcome
       |> should
-      |> be_error
-      |> be_equal(UnreadableRow(row))
+      |> be_ok
+      |> be_equal(UnreadableCatalog(UnreadableRow(row)))
       |> or_fail_with("Expected the row back in the error")
     }),
     it("refuses a binary cell", fn() {
@@ -423,13 +409,13 @@ fn error_tests() {
       let row = [Binary(<<"type">>), number(23)]
 
       // Act
-      let outcome = create_catalog([row])
+      let outcome = rejected_lookup(23, catalog_rows([row]))
 
       // Assert
       outcome
       |> should
-      |> be_error
-      |> be_equal(UnreadableRow(row))
+      |> be_ok
+      |> be_equal(UnreadableCatalog(UnreadableRow(row)))
       |> or_fail_with("Expected the row back in the error")
     }),
     it("refuses a type OID that is not a number", fn() {
@@ -449,13 +435,13 @@ fn error_tests() {
       ]
 
       // Act
-      let outcome = create_catalog([row])
+      let outcome = rejected_lookup(23, catalog_rows([row]))
 
       // Assert
       outcome
       |> should
-      |> be_error
-      |> be_equal(UnreadableRow(row))
+      |> be_ok
+      |> be_equal(UnreadableCatalog(UnreadableRow(row)))
       |> or_fail_with("Expected the row back in the error")
     }),
     it("refuses a name that is not UTF-8", fn() {
@@ -475,13 +461,13 @@ fn error_tests() {
       ]
 
       // Act
-      let outcome = create_catalog([row])
+      let outcome = rejected_lookup(23, catalog_rows([row]))
 
       // Assert
       outcome
       |> should
-      |> be_error
-      |> be_equal(UnreadableRow(row))
+      |> be_ok
+      |> be_equal(UnreadableCatalog(UnreadableRow(row)))
       |> or_fail_with("Expected the row back in the error")
     }),
     it("refuses a label row with more facts", fn() {
@@ -501,13 +487,13 @@ fn error_tests() {
       ]
 
       // Act
-      let outcome = create_catalog([row])
+      let outcome = rejected_lookup(23, catalog_rows([row]))
 
       // Assert
       outcome
       |> should
-      |> be_error
-      |> be_equal(UnreadableRow(row))
+      |> be_ok
+      |> be_equal(UnreadableCatalog(UnreadableRow(row)))
       |> or_fail_with("Expected the row back in the error")
     }),
     it("refuses a field row whose field type is not a number", fn() {
@@ -527,51 +513,62 @@ fn error_tests() {
       ]
 
       // Act
-      let outcome = create_catalog([row])
+      let outcome = rejected_lookup(23, catalog_rows([row]))
 
       // Assert
       outcome
       |> should
-      |> be_error
-      |> be_equal(UnreadableRow(row))
+      |> be_ok
+      |> be_equal(UnreadableCatalog(UnreadableRow(row)))
       |> or_fail_with("Expected the row back in the error")
     }),
     it("refuses a type kind that PostgreSQL does not have", fn() {
       // Act
-      let outcome = create_catalog([type_row(920, "strange", "x", "X")])
+      let outcome =
+        rejected_lookup(23, catalog_rows([type_row(920, "strange", "x", "X")]))
 
       // Assert
       outcome
       |> should
-      |> be_error
-      |> be_equal(UnknownTypeKind(920, "x"))
+      |> be_ok
+      |> be_equal(UnreadableCatalog(UnknownTypeKind(920, "x")))
       |> or_fail_with("Expected the kind x back in the error")
     }),
     it("refuses a part that is not a type of the rows", fn() {
       // Act
       let outcome =
-        create_catalog([type_row_with(1007, "_int4", "b", "A", #(23, 0, 0, 0))])
+        rejected_lookup(
+          23,
+          catalog_rows([type_row_with(1007, "_int4", "b", "A", #(23, 0, 0, 0))]),
+        )
 
       // Assert
       outcome
       |> should
-      |> be_error
-      |> be_equal(MissingPart(type_id: 1007, part_type_id: 23))
+      |> be_ok
+      |> be_equal(
+        UnreadableCatalog(MissingPart(type_id: 1007, part_type_id: 23)),
+      )
       |> or_fail_with("Expected the missing element int4")
     }),
     it("refuses a composite field of a type that the rows do not have", fn() {
       // Act
       let outcome =
-        create_catalog([
-          type_row(900, "pair", "c", "C"),
-          field_row(900, "1", "a", 23),
-        ])
+        rejected_lookup(
+          23,
+          catalog_rows([
+            type_row(900, "pair", "c", "C"),
+            field_row(900, "1", "a", 23),
+          ]),
+        )
 
       // Assert
       outcome
       |> should
-      |> be_error
-      |> be_equal(MissingPart(type_id: 900, part_type_id: 23))
+      |> be_ok
+      |> be_equal(
+        UnreadableCatalog(MissingPart(type_id: 900, part_type_id: 23)),
+      )
       |> or_fail_with("Expected the missing field type int4")
     }),
     it("refuses domains whose chain comes back to itself", fn() {
@@ -582,13 +579,13 @@ fn error_tests() {
       ]
 
       // Act
-      let outcome = create_catalog(rows)
+      let outcome = rejected_lookup(23, catalog_rows(rows))
 
       // Assert
       outcome
       |> should
-      |> be_error
-      |> be_equal(CircularDomain(930))
+      |> be_ok
+      |> be_equal(UnreadableCatalog(CircularDomain(930)))
       |> or_fail_with("Expected the first domain of the circle")
     }),
   ]
