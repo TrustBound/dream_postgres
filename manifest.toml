@@ -30,16 +30,16 @@ packages = [
 
 [requirements]
 dream_errors = { version = ">= 2.0.0 and < 3.0.0" }
-dream_quality = { version = "1.0.0" }
+dream_quality = { version = ">= 1.0.0 and < 2.0.0" }
 dream_snippets = { version = ">= 1.0.0 and < 2.0.0" }
-dream_standards = { version = "1.0.0" }
+dream_standards = { version = ">= 1.0.0 and < 2.0.0" }
 dream_test = { version = ">= 3.0.0 and < 4.0.0" }
 dream_uuid = { version = ">= 1.0.0 and < 2.0.0" }
-gleam_erlang = { version = ">= 1.0.0 and < 2.0.0" }
-gleam_json = { version = ">= 3.0.0 and < 4.0.0" }
-gleam_otp = { version = ">= 1.0.0 and < 2.0.0" }
+gleam_erlang = { version = ">= 1.1.0 and < 2.0.0" }
+gleam_json = { version = ">= 3.0.2 and < 4.0.0" }
+gleam_otp = { version = ">= 1.1.0 and < 2.0.0" }
 gleam_regexp = { version = ">= 1.0.0 and < 2.0.0" }
 gleam_stdlib = { version = ">= 1.0.0 and < 2.0.0" }
-gleam_time = { version = ">= 1.0.0 and < 2.0.0" }
+gleam_time = { version = ">= 1.6.0 and < 2.0.0" }
 opentelemetry_api = { version = ">= 1.5.0 and < 2.0.0" }
-simplifile = { version = ">= 2.3.0 and < 3.0.0" }
+simplifile = { version = ">= 2.7.0 and < 3.0.0" }
