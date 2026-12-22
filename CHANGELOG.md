@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Run the release checks on main in a separate verification job. The publishing job checks the tag and commit again and records the checksum returned by Hex.
 - Raise the minimum versions of `gleam_erlang` and `gleam_otp` to 1.1.0, `gleam_json` to 3.0.2, `gleam_time` to 1.6.0 and the development dependency `simplifile` to 2.7.0. Allow 1.x of both development checkers. [Rangefinder](COMPATIBILITY.md) tested all 14 minimums together.
 - The [TLS guide](docs/guides/tls.md) explains certificate checks and how to diagnose each TLS failure. [Pool tuning](docs/guides/pool-tuning.md) covers the statement cache, transaction poolers and shutdown.
 
@@ -24,7 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A completed COPY now retains the original backend when the caller still holds the result after cancellation. A late timer cannot close that settled session.
 - Standalone server-text sessions and listeners report invalid timeouts as typed configuration errors before starting. A negative setup timeout could previously raise an Erlang exception.
 
+### Testing
+
+- On a Mac13,1 with Gleam 1.19.2, the full suite passed all 5,656 tests in 3 minutes 27 seconds against PostgreSQL 16 through 19. All 8,073 executable source lines were covered.
+
 ### Documentation
+
+- The [upgrade guide for applications using Pog through 2.x](docs/guides/upgrading-to-3.md) explains the move to the new driver.
 
 - The doc of each of these readers has a tested example.
 - `releases/release-3.0.0.md` describes all of 3.0.0.
