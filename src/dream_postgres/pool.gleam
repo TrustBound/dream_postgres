@@ -282,7 +282,8 @@ pub fn add_connection_interceptor(
 /// in it runs on the same connection: for example a temporary table and
 /// the queries on it. On a connection that is held already, the callback
 /// gets that connection. A transaction that the callback leaves open is
-/// rolled back when the hold ends.
+/// rolled back when the hold ends. If the callback raises, the pool takes
+/// the connection back and the original exception continues to the caller.
 ///
 /// ### Hold one connection with a temporary table <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/with_api_keys_table.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///

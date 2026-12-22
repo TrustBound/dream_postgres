@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Run the release checks on main in a separate verification job. The publishing job checks the tag and commit again and records the checksum returned by Hex.
+- Reduce work during type lookups, pool checkouts, prepared statement caching and decoding of replies that contain several messages.
 - Raise the minimum versions of `gleam_erlang` and `gleam_otp` to 1.1.0, `gleam_json` to 3.0.2, `gleam_time` to 1.6.0 and the development dependency `simplifile` to 2.7.0. Allow 1.x of both development checkers. [Rangefinder](COMPATIBILITY.md) tested all 14 minimums together.
 - The [TLS guide](docs/guides/tls.md) explains certificate checks and how to diagnose each TLS failure. [Pool tuning](docs/guides/pool-tuning.md) covers the statement cache, transaction poolers and shutdown.
 
@@ -22,11 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A callback that raises returns its connection even when the caller catches the exception and stays alive. The pool rolls back an open transaction before the next checkout.
 - A completed COPY now retains the original backend when the caller still holds the result after cancellation. A late timer cannot close that settled session.
 - Standalone server-text sessions and listeners report invalid timeouts as typed configuration errors before starting. A negative setup timeout could previously raise an Erlang exception.
 
 ### Testing
 
+- With the checkout recovery tests, all 5,660 tests passed on PostgreSQL 16 through 19. The suite covered all 8,076 executable source lines.
 - On a Mac13,1 with Gleam 1.19.2, the full suite passed all 5,656 tests in 3 minutes 27 seconds against PostgreSQL 16 through 19. All 8,073 executable source lines were covered.
 
 ### Documentation

@@ -22,7 +22,7 @@ pub fn run_process_call(
 ) -> Result(reply, CallFailure)
 
 /// Waits for the answer of the process, or for its end, with no timer.
-/// Only for a request that the process answers by a deadline of its own.
+/// For a local reply without I/O or a request with its own deadline.
 @external(erlang, "dream_postgres_connection_ffi", "call_until_answer")
 pub fn run_process_call_until_answer(
   pid: Pid,

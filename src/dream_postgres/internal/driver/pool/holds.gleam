@@ -18,7 +18,7 @@ import gleam/result.{flatten, map, map_error, replace_error, try}
 
 /// Holds one connection for the callback, which may send it any number of
 /// commands, for example the commands of a transaction. The hold ends when
-/// the callback returns, or when the caller's process exits. A transaction
+/// the callback returns or raises, or the caller's process exits. A transaction
 /// that the callback leaves open is rolled back before the pool hands the
 /// connection out again.
 ///
@@ -45,9 +45,7 @@ pub fn hold(
   callback: fn(Connection(String)) -> value,
 ) -> Result(value, HoldError) {
   use lease <- map(run_check_out(pool, selected, deadline_milliseconds))
-  let value = callback(lease.connection)
-  run_check_in(lease)
-  value
+  run_with_check_in(lease, run_check_in, callback, lease.connection)
 }
 
 /// Read the settings and catalog in a single request and retain their
@@ -99,6 +97,16 @@ pub fn ask(
   demonitor_process(monitor)
   answer
 }
+
+// A caller can catch an exception without exiting. Only the runtime can
+// guarantee cleanup on that path while preserving the original exception.
+@external(erlang, "dream_postgres_pool_ffi", "run_with_check_in")
+fn run_with_check_in(
+  lease: Lease,
+  check_in: fn(Lease) -> Nil,
+  callback: fn(Connection(String)) -> value,
+  connection: Connection(String),
+) -> value
 
 /// Ends the hold at the manager that gave the lease. When that manager is
 /// gone, the message is dropped, and there is nothing to end.

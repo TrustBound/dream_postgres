@@ -47,7 +47,9 @@ pub fn handle_message(
 fn check_manager(state: State(attachment), selected, caller, deadline, reply) {
   case state.settings.has_database, selected == self() {
     True, False -> refuse_stale(state, reply)
-    _, _ -> handle_checkout(state, caller, deadline, reply) |> next
+    // A checkout has already settled the queue before reporting its wait.
+    // It cannot end a hold, including when a draining pool refuses it.
+    _, _ -> handle_checkout(state, caller, deadline, reply) |> continue
   }
 }
 

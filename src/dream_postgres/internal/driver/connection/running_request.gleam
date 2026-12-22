@@ -108,6 +108,16 @@ import gleam/list.{filter, fold, reverse}
 import gleam/option.{None, Some, is_some, map}
 import gleam/result.{map_error}
 
+/// Keep whole deliveries and buffered frames intact. A partial frame
+/// needs a new binary only when the socket supplies more bytes.
+pub fn join_bytes(buffer: BitArray, more: BitArray) -> BitArray {
+  case buffer, more {
+    <<>>, _ -> more
+    _, <<>> -> buffer
+    _, _ -> <<buffer:bits, more:bits>>
+  }
+}
+
 /// Decodes and handles each whole message of the buffer.
 pub fn handle_messages(state: State(text)) -> State(text) {
   handle_messages_with(state, <<>>)
@@ -764,6 +774,13 @@ fn prepared(
   }
 }
 
+fn handle_buffer(state: State(text), bytes: BitArray, socket: Connection) {
+  case bytes {
+    <<>> -> state
+    _ -> parse_message(state, bytes, socket)
+  }
+}
+
 fn parse_message(
   state: State(text),
   bytes: BitArray,
@@ -786,7 +803,7 @@ fn handle_messages_with(state: State(text), received: BitArray) -> State(text) {
   use <- guard(paused(state), state)
   case state.link {
     Open(socket:, bytes:) ->
-      parse_message(state, <<bytes:bits, received:bits>>, socket)
+      handle_buffer(state, join_bytes(bytes, received), socket)
     Lost(..) -> state
   }
 }

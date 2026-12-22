@@ -7,8 +7,9 @@ import dream_test/unit.{describe, group, it}
 import driver/servers.{type Server, driver_servers}
 import fixtures/pool_deadline.{set_pool_deadline}
 import fixtures/pool_rollback.{
-  AfterDeadline, BeforeDeadline, BlockedCallerDied, CallerDied, Drain, Recovery,
-  ReturnedNormally, read_drain, read_recovery, read_stop_events, read_timeout,
+  AfterDeadline, BeforeDeadline, BlockedCallerDied, CallerDied, CaughtError,
+  Drain, Recovery, ReturnedNormally, read_drain, read_recovery, read_stop_events,
+  read_timeout,
 }
 import gleam/int.{to_string}
 import gleam/list.{map}
@@ -70,6 +71,11 @@ fn server_tests(server: Server) {
       "rolls back an unfinished transaction before reusing its backend",
       server.port,
       ReturnedNormally,
+    ),
+    recovery_test(
+      "rolls back and returns the session when the caller catches an error",
+      server.port,
+      CaughtError,
     ),
     recovery_test(
       "reuses the same session after the holder exits in a transaction",

@@ -8,7 +8,7 @@ import dream_postgres/internal/driver/connection/event.{
 }
 import dream_postgres/internal/driver/connection/reconnection.{lose}
 import dream_postgres/internal/driver/connection/running_request.{
-  handle_messages, handle_socket_error,
+  handle_messages, handle_socket_error, join_bytes,
 }
 import dream_postgres/internal/driver/connection/state.{
   type State, Lost, Open, State,
@@ -56,7 +56,7 @@ fn get_socket_event(
 ) -> State(text) {
   case event {
     BytesReceived(more) ->
-      State(..state, link: Open(socket, <<bytes:bits, more:bits>>))
+      State(..state, link: Open(socket, join_bytes(bytes, more)))
       |> handle_messages
       |> load_next_message
     SocketEnded ->

@@ -19,7 +19,7 @@ import gleam/dict.{insert, to_list, values}
 import gleam/erlang/process.{
   type Pid, type Subject, cancel_timer, monitor, self, send, send_after,
 }
-import gleam/list.{any, append, count, find_map, fold, length, partition}
+import gleam/list.{any, append, find_map, fold, length, partition}
 import gleam/option.{type Option, None, Some}
 import gleam/result.{is_ok, map}
 
@@ -58,10 +58,9 @@ pub fn handle_waiters_refusal(
 /// Hands free connections to the waiters, oldest first. When none is
 /// connected and the last connect failed, every waiter gets that error.
 pub fn settle(state: State(attachment)) -> State(attachment) {
-  let state = serve(state)
-  case create_unreachable_error(state) {
-    Some(error) -> handle_waiters_refusal(state, ConnectFailed(error))
-    None -> state
+  case state.waiters {
+    [] -> state
+    [oldest, ..others] -> handle_oldest_waiter(state, oldest, others)
   }
 }
 
@@ -124,13 +123,24 @@ fn handle_waiter_refusal(
   fn(state, waiter) { handle_refused_waiter(state, waiter, error) }
 }
 
-fn serve(state: State(attachment)) -> State(attachment) {
-  case state.waiters, find_map(to_list(state.slots), create_free_entry) {
-    [oldest, ..others], Ok(#(slot_id, slot, connection)) ->
+fn handle_oldest_waiter(
+  state: State(attachment),
+  oldest: Waiter,
+  others: List(Waiter),
+) -> State(attachment) {
+  case find_map(to_list(state.slots), create_free_entry) {
+    Ok(#(slot_id, slot, connection)) ->
       State(..state, waiters: others)
       |> run_handoff(oldest, slot_id, slot, connection)
-      |> serve
-    _, _ -> state
+      |> settle
+    Error(Nil) -> handle_unavailable_pool(state)
+  }
+}
+
+fn handle_unavailable_pool(state: State(attachment)) -> State(attachment) {
+  case create_unreachable_error(state) {
+    Some(error) -> handle_waiters_refusal(state, ConnectFailed(error))
+    None -> state
   }
 }
 
@@ -181,9 +191,9 @@ fn run_handoff(
 fn create_unreachable_error(
   state: State(attachment),
 ) -> Option(ConnectError(String)) {
-  case count(values(state.slots), is_connected) {
-    0 -> state.last_connect_error
-    _connected -> None
+  case any(values(state.slots), is_connected) {
+    True -> None
+    False -> state.last_connect_error
   }
 }
 

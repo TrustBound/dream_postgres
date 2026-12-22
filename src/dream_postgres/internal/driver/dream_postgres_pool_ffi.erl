@@ -1,5 +1,5 @@
 -module(dream_postgres_pool_ffi).
--export([deliver/2, request_of/1]).
+-export([deliver/2, request_of/1, run_with_check_in/4]).
 
 %% Requests to the manager process of a pool, sent to its process ID.
 %%
@@ -17,3 +17,10 @@ deliver(Pid, Message) ->
     nil.
 
 request_of({dream_postgres_pool_request, Message}) -> Message.
+
+%% Return this lease even if code outside the pool catches the exception
+%% in the same process. The manager still monitors abrupt process death.
+run_with_check_in(Lease, CheckIn, Callback, Connection) ->
+    try Callback(Connection)
+    after CheckIn(Lease)
+    end.
