@@ -14,6 +14,7 @@ links = [
 pages = [
     { title = "Getting started", path = "guides/getting-started.html", source = "./docs/guides/getting-started.md" },
     { title = "Connecting to PostgreSQL", path = "guides/connecting.html", source = "./docs/guides/connecting.md" },
+    { title = "Connect with TLS", path = "guides/tls.html", source = "./docs/guides/tls.md" },
     { title = "Pool tuning", path = "guides/pool-tuning.html", source = "./docs/guides/pool-tuning.md" },
     { title = "Queries", path = "guides/queries.html", source = "./docs/guides/queries.md" },
     { title = "Transactions", path = "guides/transactions.html", source = "./docs/guides/transactions.md" },

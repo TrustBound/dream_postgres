@@ -1,5 +1,7 @@
 # Trace queries with OpenTelemetry
 
+[README](../../README.md) > [Guides](../../README.md#guides) > Trace queries with OpenTelemetry
+
 Dream Postgres makes an OpenTelemetry span for each call that your app makes to the database. This guide shows the name and the attributes of each span, what a span never holds, and what your app adds to export the spans. The code blocks are files that the tests of this package run against PostgreSQL, with a test tracer that records the spans.
 
 ## Table of Contents

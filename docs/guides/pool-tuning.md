@@ -1,5 +1,7 @@
 # Pool tuning
 
+[README](../../README.md) > [Guides](../../README.md#guides) > Pool tuning
+
 This guide explains how the pool hands out connections, and how the pool size and the two timeouts change that. It also shows the other times of the pool, and the times that you cannot change.
 
 ## Table of Contents
@@ -9,6 +11,8 @@ This guide explains how the pool hands out connections, and how the pool size an
 - [The pool size](#the-pool-size)
 - [The checkout timeout](#the-checkout-timeout)
 - [The query timeout](#the-query-timeout)
+- [Size the statement cache](#size-the-statement-cache)
+- [Shut down the pool](#shut-down-the-pool)
 - [What the pool does between calls](#what-the-pool-does-between-calls)
 - [Set the other times](#set-the-other-times)
 - [The reconnect delays](#the-reconnect-delays)
@@ -83,6 +87,18 @@ pub fn migration_config(config: Config) -> Config {
 A `TimeoutAfter` below 1 is an `InvalidConfig` error at `start_pool` and at `create_pool_child`, with the fault `InvalidQueryTimeout`. Nothing starts.
 
 A cancel that takes more than the cancel timeout, 2 seconds by default, stops, and the pool closes and replaces the connection. Each statement of a transaction has its own query timeout.
+
+## Size the statement cache
+
+Each connection keeps its own prepared statements. With the defaults of 10 connections and 512 entries per connection, a full pool can hold 5,120 entries. A statement that runs on several connections occupies an entry on each. Different SQL text also takes a separate entry. Bind values as parameters so the SQL stays the same between calls.
+
+Compare the number of frequently reused statements per connection with the space available on the server. When the cache fills, the driver closes the least recently used statement to make room. If the same queries keep getting prepared, check for SQL that changes with each request before raising the size. Set the per-connection size with `set_statement_cache(CacheStatements(limit: n))`. A value below one gives `InvalidStatementCacheLimit`.
+
+A pooler in transaction mode can route the next transaction to a different server session. Use [the tested PgBouncer config](connecting.md#pgbouncer-and-the-statement-cache) with `NoStatementCache` to prepare an unnamed statement on each run. A [listener](listen-notify.md) needs a persistent session of its own.
+
+## Shut down the pool
+
+Stop accepting work and let active transactions finish before stopping the pool. Pass the original pooled connection to `stop_pool`. A connection borrowed inside a callback cannot stop its owner. The pool gives active calls up to five seconds to finish, closes its connections and stops its recorder if it has one. Stop independent listeners separately.
 
 ## What the pool does between calls
 
