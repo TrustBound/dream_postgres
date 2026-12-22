@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Raise the minimum versions of `gleam_erlang` and `gleam_otp` to 1.1.0, `gleam_json` to 3.0.2, `gleam_time` to 1.6.0 and the development dependency `simplifile` to 2.7.0. Allow 1.x of both development checkers. [Rangefinder](COMPATIBILITY.md) tested all 14 minimums together.
 - The [TLS guide](docs/guides/tls.md) explains certificate checks and how to diagnose each TLS failure. [Pool tuning](docs/guides/pool-tuning.md) covers the statement cache, transaction poolers and shutdown.
 
 - The 3.0 driver uses client-last boot checks, named pool and listener operations, and explicit recording policies. The [migration table](docs/guides/upgrading-to-3.md#update-an-earlier-30-checkout) covers the 46 revised calls for early adopters.
