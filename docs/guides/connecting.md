@@ -184,60 +184,7 @@ pub fn database_target(
 
 ## TLS
 
-`tls` sets how each connection uses TLS. The `Tls` type has three values:
-
-| Value | What it does |
-|---|---|
-| `TlsOff` | Plain TCP. Use it only on a network that nobody else can read. |
-| `TlsPreferred` | TLS when the server has it, and plain TCP when the server refuses it. The certificate is not checked. |
-| `TlsRequired(check:, direct:)` | TLS, or no connection. `check` says how to check the certificate. |
-
-`check` is a `CertificateCheck`:
-
-| Value | What it checks |
-|---|---|
-| `NoCertificateCheck` | Nothing. Only the traffic is encrypted. |
-| `CheckAuthority(authorities)` | One of the authorities signed the certificate. |
-| `CheckAuthorityAndHost(authorities)` | One of the authorities signed the certificate, and the certificate names the host of the config. |
-
-The authorities are `SystemAuthorities` (the authorities of the operating system), `AuthorityFile(path)` (a PEM file), or `AuthorityCertificates(certificates)` (DER certificates as bit arrays).
-
-With `direct: True`, the connection starts TLS at once and does not ask the server first. PostgreSQL 17 and later accept this.
-
-These settings follow the `sslmode` and `sslnegotiation` settings of libpq:
-
-| libpq | Dream Postgres |
-|---|---|
-| `sslmode=disable` | `TlsOff` |
-| `sslmode=prefer` | `TlsPreferred` |
-| `sslmode=require` | `TlsRequired(check: NoCertificateCheck, direct: False)` |
-| `sslmode=verify-ca` | `TlsRequired(check: CheckAuthority(..), direct: False)` |
-| `sslmode=verify-full` | `TlsRequired(check: CheckAuthorityAndHost(..), direct: False)` |
-| `sslnegotiation=direct` | `TlsRequired(.., direct: True)` |
-
-The default is `TlsRequired(check: CheckAuthorityAndHost(SystemAuthorities), direct: False)`, the same as `verify-full`. A server with no TLS, or with a certificate that the system does not trust, gives no connection.
-
-When your server has a certificate from your own authority, give the PEM file of that authority:
-
-### Check the certificate against your own authority <a href="https://github.com/TrustBound/dream_postgres/blob/3.0.0/test/snippets/verified_tls.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-
-```gleam
-import dream_postgres/config.{
-  type Config, AuthorityFile, CheckAuthorityAndHost, TlsRequired, tls,
-}
-
-/// Requires TLS, and checks the certificate of the server: an authority of
-/// the file must sign it, and it must name the host of the config.
-pub fn verified_tls(config: Config, authority_file: String) -> Config {
-  config
-  |> tls(TlsRequired(
-    check: CheckAuthorityAndHost(AuthorityFile(authority_file)),
-    direct: False,
-  ))
-}
-```
-
-The test of this example connects to a test server with a certificate from a test authority. The other examples of the guides use `TlsOff`, because the local test server of most tests has no certificate.
+The default verifies the server certificate and host name against the system authorities. See [Connect with TLS](tls.md) to choose a mode, use a private authority or diagnose a failure.
 
 ## Run the pool under a supervisor
 

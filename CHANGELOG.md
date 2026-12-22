@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The [TLS guide](docs/guides/tls.md) explains certificate checks and how to diagnose each TLS failure. [Pool tuning](docs/guides/pool-tuning.md) covers the statement cache, transaction poolers and shutdown.
+
 - The 3.0 driver uses client-last boot checks, named pool and listener operations, and explicit recording policies. The [migration table](docs/guides/upgrading-to-3.md#update-an-earlier-30-checkout) covers the 46 revised calls for early adopters.
 - A dependent transaction step receives the preceding value before the connection. Existing deployments on 2.x should follow the full upgrade guide.
 - Dream Postgres depends on `dream_errors` 2.0.0 (`>= 2.0.0 and < 3.0.0`). In that version `NotFound` carries a cause, like every other kind.

@@ -147,6 +147,7 @@ gleam add dream_postgres dream_errors
 
 - [Getting started](https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/getting-started.md): start a pool, make tables, store a user and read users back
 - [Connecting to PostgreSQL](https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/connecting.md): the config, TLS, a supervised pool, reconnects, PgBouncer, notices and pool events
+- [Connect with TLS](https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/tls.md) covers modes, private authorities and connection errors
 - [Pool tuning](https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/pool-tuning.md): the pool size, the checkout timeout, the query timeout and the other times of the pool
 - [Queries](https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/queries.md): build a query, read its rows, run it, and handle its errors
 - [Transactions](https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/transactions.md): steps, checks, isolation, savepoints, a commit that rolls back, and a rollback that fails
