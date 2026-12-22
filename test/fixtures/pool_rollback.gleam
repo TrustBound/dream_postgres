@@ -27,6 +27,8 @@ import gleam/string.{inspect}
 pub type End {
   /// The caller returns without committing.
   ReturnedNormally
+  /// The caller catches a raised error without exiting.
+  CaughtError
   /// The caller dies after opening a savepoint.
   CallerDied
   /// The caller dies with an in-flight query waiting on a real lock.
@@ -91,6 +93,12 @@ pub fn read_timeout() {
   answer
 }
 
+@external(erlang, "pool_fault_ffi", "raise_checkout_error")
+fn raise_checkout_error(backend: Int) -> Result(Int, String)
+
+@external(erlang, "pool_fault_ffi", "catch_checkout_error")
+fn catch_checkout_error(run: fn() -> Result(Int, String)) -> Result(Int, String)
+
 fn settings(port) {
   config(port) |> set_pool_size(1)
 }
@@ -125,9 +133,28 @@ fn check_recovery(port, events, ending, pool) {
 fn leave_open(port, events, ending, pool) {
   case ending {
     ReturnedNormally -> with_hold(pool, begin_session)
+    CaughtError -> recover_from_checkout_error(pool, events)
     CallerDied -> interrupt(pool, events)
     BlockedCallerDied -> with_pool(settings(port), block(pool, events, _))
   }
+}
+
+// The same process has to survive the error and acquire the only slot again.
+// A monitor for a dead caller cannot return this lease.
+fn recover_from_checkout_error(pool, events) {
+  use Nil <- try(expect(events, Connected(0)))
+  use Nil <- try(expect(events, Free(0)))
+  use initial <- try(
+    catch_checkout_error(fn() { with_hold(pool, raise_in_session) }),
+  )
+  use Nil <- try(expect(events, Held(0)))
+  use Nil <- try(expect(events, Returned(0)))
+  Ok(initial)
+}
+
+fn raise_in_session(held) {
+  use initial <- try(begin_session(held))
+  raise_checkout_error(initial)
 }
 
 fn check_session(initial, held) {

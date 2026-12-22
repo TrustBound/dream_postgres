@@ -1,5 +1,19 @@
 -module(pool_fault_ffi).
--export([with_session/2, read_supervisors/1, interrupt/2, swap/3, run_checkout/2]).
+-export([raise_checkout_error/1, catch_checkout_error/1,
+         with_session/2, read_supervisors/1, interrupt/2, swap/3, run_checkout/2]).
+
+%% Recover only the error raised by this test after the transaction began.
+%% Returning normally would hide the loss of the caller's original error.
+raise_checkout_error(Backend) ->
+    erlang:error({checkout_interrupted, Backend}).
+
+catch_checkout_error(Run) ->
+    try Run() of
+        {error, Reason} -> {error, Reason};
+        {ok, _} -> {error, <<"Expected the original checkout error">>}
+    catch
+        error:{checkout_interrupted, Backend} -> {ok, Backend}
+    end.
 
 %% Use only the OTP tree owned by this test process. Do not inspect a
 %% connection, driver record, process dictionary or private protocol.

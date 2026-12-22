@@ -100,6 +100,10 @@ A pooler in transaction mode can route the next transaction to a different serve
 
 Stop accepting work and let active transactions finish before stopping the pool. Pass the original pooled connection to `stop_pool`. A connection borrowed inside a callback cannot stop its owner. The pool gives active calls up to five seconds to finish, closes its connections and stops its recorder if it has one. Stop independent listeners separately.
 
+When a callback raises and the caller catches that exception, the pool still takes the connection back. It rolls back any open transaction before another caller can use the session. The original exception reaches the caller.
+
+A network interruption can prevent the server from seeing a client close its socket. PostgreSQL can then show an idle session waiting for client input after the local process has exited. Compare the session’s backend ID and last state change with the outage and the client’s open sockets. Check the server’s TCP keepalive settings when investigating how long that session remains visible. A query timeout does not tell you when the server detects a lost connection.
+
 ## What the pool does between calls
 
 When a call gives back a connection, the pool rolls back a transaction that the call left open, before it hands the connection out again.

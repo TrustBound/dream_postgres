@@ -45,6 +45,9 @@ import dream_postgres/internal/driver/connection/extended_query.{
   find_type, load_built_in_types,
 }
 import dream_postgres/internal/driver/connection/outcome.{type Outcome}
+import dream_postgres/internal/driver/connection/reply.{
+  type ReplyTo, reply as send_reply, run_process_call_until_answer,
+}
 import dream_postgres/internal/driver/connection/request_failure.{
   type FixedStatementError,
 }
@@ -52,9 +55,8 @@ import dream_postgres/internal/driver/deadline.{type RequestDeadline}
 import dream_postgres/raw.{type TypeDescription}
 import gleam/dict.{type Dict, delete, get, insert, new}
 import gleam/erlang/process.{
-  type Down, type Monitor, type Pid, type Subject, demonitor_process,
-  new_selector, new_subject, select, select_map, select_monitors,
-  select_specific_monitor, selector_receive_forever, send,
+  type Down, type Monitor, type Pid, type Subject, new_selector, select,
+  select_monitors, send,
 }
 import gleam/option.{type Option, None, Some, to_result}
 import gleam/otp/actor.{
@@ -62,7 +64,7 @@ import gleam/otp/actor.{
   initialised, new_with_initialiser, on_message, returning, selecting, start,
 }
 import gleam/otp/supervision.{type ChildSpecification, worker}
-import gleam/result.{map, map_error, try, unwrap}
+import gleam/result.{map, map_error, replace_error, try, unwrap}
 
 // Types -----------------------------------------------------------------------
 
@@ -100,21 +102,21 @@ type LookupAnswer {
 }
 
 type Message {
-  Lookup(connection: Pid, type_id: Int, reply: Subject(LookupAnswer))
+  Lookup(connection: Pid, type_id: Int, reply: ReplyTo(LookupAnswer))
   InstallBuiltInAndFind(
     load_number: Int,
     table: CatalogTable,
     type_id: Int,
-    reply: Subject(Option(TypeDescription)),
+    reply: ReplyTo(Option(TypeDescription)),
   )
   RememberAndFind(
     connection: Pid,
     table: CatalogTable,
     type_id: Int,
-    reply: Subject(Option(TypeDescription)),
+    reply: ReplyTo(Option(TypeDescription)),
   )
   ConnectionDown(monitor: Monitor)
-  Stop(reply: Subject(Nil))
+  Stop(reply: ReplyTo(Nil))
 }
 
 type State {
@@ -285,22 +287,16 @@ fn parse_table(outcome: Outcome(String)) -> Result(CatalogTable, CatalogError) {
 /// input or output, so the wait has no timeout.
 fn ask(
   catalog: Catalog,
-  make: fn(Subject(reply)) -> Message,
+  make: fn(ReplyTo(reply)) -> Message,
 ) -> Result(reply, CatalogError) {
-  let answers = new_subject()
-  let monitor = process.monitor(catalog.pid)
-  send(catalog.subject, make(answers))
-  let answer =
-    new_selector()
-    |> select_map(answers, Ok)
-    |> select_specific_monitor(monitor, handle_catalog_down)
-    |> selector_receive_forever
-  demonitor_process(monitor)
-  answer
+  // A single monitored alias receives either the reply or the exit.
+  // Only the catalog process owns this subject. It performs no I/O.
+  run_process_call_until_answer(catalog.pid, send_request(catalog, make, _))
+  |> replace_error(CatalogProcessDown)
 }
 
-fn handle_catalog_down(_down: Down) -> Result(reply, CatalogError) {
-  Error(CatalogProcessDown)
+fn send_request(catalog: Catalog, make, target) {
+  send(catalog.subject, make(target))
 }
 
 // The process -----------------------------------------------------------------
@@ -323,17 +319,17 @@ fn find_catalog_type(
   state: State,
   connection: Pid,
   type_id: Int,
-  reply: Subject(LookupAnswer),
+  reply: ReplyTo(LookupAnswer),
 ) -> State {
   let #(table, load) = get_table_for(state, connection, type_id)
   case find(table, type_id) {
     Some(description) -> {
-      send(reply, Found(description))
+      send_reply(reply, Found(description))
       state
     }
     None -> {
       let load_number = state.started_load + 1
-      send(reply, LoadNeeded(load, load_number))
+      send_reply(reply, LoadNeeded(load, load_number))
       State(..state, started_load: load_number)
     }
   }
@@ -424,11 +420,11 @@ fn handle_loaded_catalog(
   state: State,
   load_number: Int,
   table: CatalogTable,
-  reply: Subject(Option(TypeDescription)),
+  reply: ReplyTo(Option(TypeDescription)),
   type_id: Int,
 ) {
   let state = add_built_in_types(state, load_number, table)
-  send(reply, find(state.built_in, type_id))
+  send_reply(reply, find(state.built_in, type_id))
   continue(state)
 }
 
@@ -437,15 +433,15 @@ fn handle_loaded_type(
   connection: Pid,
   table: CatalogTable,
   type_id: Int,
-  reply: Subject(Option(TypeDescription)),
+  reply: ReplyTo(Option(TypeDescription)),
 ) {
   let state = remember(state, connection, table)
   let found = find(get_user_types_of(state, connection), type_id)
-  send(reply, found)
+  send_reply(reply, found)
   continue(state)
 }
 
-fn stop_catalog(reply: Subject(Nil)) {
-  send(reply, Nil)
+fn stop_catalog(reply: ReplyTo(Nil)) {
+  send_reply(reply, Nil)
   actor.stop()
 }

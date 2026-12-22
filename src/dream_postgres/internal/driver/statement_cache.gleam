@@ -142,13 +142,12 @@ pub fn insert(
 pub fn remove_oldest_entry(
   cache: StatementCache(text),
 ) -> StatementCache(text) {
-  let full = size(cache.entries) >= cache.limit
-  case full, to_list(cache.entries) {
-    True, [first, ..others] -> {
+  case get_eviction_candidates(cache) {
+    [first, ..others] -> {
       let #(sql, entry) = fold(others, first, get_older_entry)
       forget(cache, cached(sql, entry))
     }
-    _, _ -> cache
+    [] -> cache
   }
 }
 
@@ -188,6 +187,13 @@ pub fn remove_stale_entries(
   cache: StatementCache(text),
 ) -> #(StatementCache(text), List(String)) {
   #(StatementCache(..cache, stale: []), cache.stale)
+}
+
+fn get_eviction_candidates(cache: StatementCache(text)) {
+  case size(cache.entries) >= cache.limit {
+    True -> to_list(cache.entries)
+    False -> []
+  }
 }
 
 fn touch(
