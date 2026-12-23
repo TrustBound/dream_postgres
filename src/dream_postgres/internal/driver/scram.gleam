@@ -22,7 +22,9 @@ import dream_postgres/internal/driver/crypto.{
 import dream_postgres/internal/driver/saslprep.{
   EmptyAfterMapping, InvalidBidirectionalText, ProhibitedCodePoint, saslprep,
 }
-import gleam/bit_array.{base64_decode, base64_encode, byte_size, to_string}
+import gleam/bit_array.{
+  base64_decode, base64_encode, byte_size, from_string, to_string,
+}
 import gleam/bool.{guard}
 import gleam/int.{parse}
 import gleam/result.{map, replace_error, try}
@@ -169,13 +171,13 @@ const proof_attribute = ",p="
 /// nonce goes back to the server.
 pub fn longest_server_nonce() -> Int {
   let channel_binding_input =
-    string.byte_size(server_end_point_header) + longest_certificate_hash
+    byte_size(from_string(server_end_point_header)) + longest_certificate_hash
   longest_sasl_message
   - length_field_bytes
-  - string.byte_size(channel_binding_attribute)
+  - byte_size(from_string(channel_binding_attribute))
   - get_base64_length(channel_binding_input)
-  - string.byte_size(nonce_attribute)
-  - string.byte_size(proof_attribute)
+  - byte_size(from_string(nonce_attribute))
+  - byte_size(from_string(proof_attribute))
   - get_base64_length(key_length)
 }
 
@@ -396,7 +398,7 @@ fn parse_iteration_count(text: String) -> Result(Int, ServerFirstError) {
 fn validate_nonce_length(
   server_nonce: String,
 ) -> Result(Nil, ServerFirstError) {
-  let length = string.byte_size(server_nonce)
+  let length = byte_size(from_string(server_nonce))
   use <- guard(length > longest_server_nonce(), {
     Error(ServerNonceTooLong(length))
   })
@@ -409,7 +411,8 @@ fn validate_nonce(
 ) -> Result(Nil, ServerFirstError) {
   let extends_client_nonce =
     starts_with(server_nonce, client_nonce)
-    && string.byte_size(server_nonce) > string.byte_size(client_nonce)
+    && byte_size(from_string(server_nonce))
+    > byte_size(from_string(client_nonce))
   use <- guard(!extends_client_nonce, Error(ServerNonceMismatch(server_nonce)))
   Ok(Nil)
 }

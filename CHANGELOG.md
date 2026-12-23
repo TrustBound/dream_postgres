@@ -5,10 +5,11 @@ All notable changes to Dream Postgres will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.0.0] - Unreleased
 
 ### Changed
 
+- Count UTF-8 bytes with the supported bit array functions in login messages and COPY tests. This removes warnings on Gleam standard library 1.3.2 and preserves the protocol lengths.
 - Run the release checks on main in a separate verification job. The publishing job checks the tag and commit again and records the checksum returned by Hex.
 - Reduce work during type lookups, pool checkouts, prepared statement caching and decoding of replies that contain several messages.
 - Raise the minimum versions of `gleam_erlang` and `gleam_otp` to 1.1.0, `gleam_json` to 3.0.2, `gleam_time` to 1.6.0 and the development dependency `simplifile` to 2.7.0. Allow 1.x of both development checkers. [Rangefinder](COMPATIBILITY.md) tested all 14 minimums together.
@@ -29,8 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Testing
 
-- With the checkout recovery tests, all 5,660 tests passed on PostgreSQL 16 through 19. The suite covered all 8,076 executable source lines.
-- On a Mac13,1 with Gleam 1.19.2, the full suite passed all 5,656 tests in 3 minutes 27 seconds against PostgreSQL 16 through 19. All 8,073 executable source lines were covered.
+- On a Mac13,1 with Gleam 1.19.2, all 5,660 tests passed in 2 minutes 38 seconds across PostgreSQL 16 through 19. They covered all 8,076 executable lines in 165 source files.
 
 ### Documentation
 

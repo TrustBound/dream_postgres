@@ -16,11 +16,12 @@ import dream_postgres/internal/driver/encode.{serialize_length_field}
 import dream_postgres/internal/driver/session_text.{
   type SessionText, get_client_encoding,
 }
+import gleam/bit_array.{byte_size, from_string}
 import gleam/bool.{guard}
 import gleam/list.{fold, try_each}
 import gleam/option.{type Option, None, Some}
 import gleam/result.{replace, replace_error, try}
-import gleam/string.{byte_size, contains}
+import gleam/string.{contains}
 
 /// The `application_name` that the login sends when the caller gives none.
 pub const default_application_name = "dream_postgres"
@@ -234,7 +235,10 @@ fn add_parameter_length(total: Int, parameter: #(String, String)) -> Int {
 
 /// A name and a value, each with its zero byte.
 fn get_parameter_length(parameter: #(String, String)) -> Int {
-  byte_size(parameter.0) + 1 + byte_size(parameter.1) + 1
+  byte_size(from_string(parameter.0))
+  + 1
+  + byte_size(from_string(parameter.1))
+  + 1
 }
 
 fn get_password(text) {
