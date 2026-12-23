@@ -19,11 +19,12 @@ import driver/servers.{first_driver_server}
 import fixtures/copy_users.{id_fields, ids}
 import fixtures/pool_faults.{run_observed_session}
 import fixtures/server_pools.{config}
+import gleam/bit_array.{byte_size, from_string}
 import gleam/erlang/process.{type Pid, self}
 import gleam/int.{max}
 import gleam/list.{prepend, reverse}
 import gleam/result.{flatten, map, map_error, try}
-import gleam/string.{byte_size, inspect}
+import gleam/string.{inspect}
 
 /// Peak process and queue sizes while rows are in flight.
 pub type MemoryPeak {
@@ -281,7 +282,7 @@ fn write_bytes(value) {
 }
 
 fn collect_size(sizes, value) {
-  [byte_size(value), ..sizes]
+  [byte_size(from_string(value)), ..sizes]
 }
 
 fn read_fault(result: Result(a, Error(PostgresError))) {

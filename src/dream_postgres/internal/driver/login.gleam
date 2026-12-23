@@ -44,7 +44,7 @@ import dream_postgres/internal/driver/scram.{
   format_client_first_message, get_client_final, validate_server_final,
 }
 import dream_postgres/internal/driver/session_text.{type SessionText}
-import gleam/bit_array.{base16_encode, byte_size, concat}
+import gleam/bit_array.{base16_encode, byte_size, concat, from_string}
 import gleam/bool.{guard}
 import gleam/dict.{type Dict, insert, new}
 import gleam/list.{contains, map as map_list, reverse}
@@ -413,7 +413,7 @@ fn authenticate_cleartext(
 fn validate_password_length(
   password: String,
 ) -> Result(String, LoginError(text)) {
-  let length = string.byte_size(password)
+  let length = byte_size(from_string(password))
   use <- guard(length > longest_password, Error(PasswordTooLong(length)))
   Ok(password)
 }

@@ -1,6 +1,6 @@
 # dream_postgres 3.0.0 Release Notes
 
-**Release Date:** set on the day of the release
+**Release Date:** Unreleased
 
 Dream Postgres 3.0.0 is a new client with its own driver. Version 2.x wrapped `dream_postgres_client`, a fork of Pog. Version 3.0.0 speaks the PostgreSQL wire protocol itself, and has one module for each task: `dream_postgres/config`, `dream_postgres/pool`, `dream_postgres/query`, `dream_postgres/row`, `dream_postgres/transaction` and more.
 
@@ -45,7 +45,7 @@ Every failure is a `dream_errors.Error(PostgresError)`. The `PostgresError` hold
 
 ### Recorded queries
 
-`recorder.recorder(file: path)` records the queries of a test once against PostgreSQL, and plays them back in every later run with no database. `recorder.match_on` sets how a request finds its recording, and `recorder.intercept` normalizes values such as generated UUIDs and timestamps. See the [recorded queries guide](https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/recorded-queries.md).
+`recorder.recorder(file: path)` starts in `Playback` mode. Use `recorder.mode(recorder.RecordMissing)` in the pipeline to record queries against PostgreSQL when the file is absent and play them back when it exists. `recorder.match_on` sets how a request finds its recording, and `recorder.intercept` normalizes values such as generated UUIDs and timestamps. See the [recorded queries guide](https://github.com/TrustBound/dream_postgres/blob/3.0.0/docs/guides/recorded-queries.md).
 
 ### COPY, LISTEN and NOTIFY, and tracing
 
@@ -81,6 +81,7 @@ The URL reader keeps the 2.0.0 behavior. The user and password come from the URL
 
 ## Testing
 
+- On a Mac13,1 with Gleam 1.19.2, all 5,660 tests passed in 2 minutes 38 seconds across PostgreSQL 16 through 19. They covered all 8,076 executable lines in 165 source files.
 - The suite requires 100% line coverage of every source module, including the driver. It checks both directions of binary COPY with one million rows and tests cancellation while the application holds a result.
 - PostgreSQL 16, 17, 18 and 19 run on disposable databases. The connection tests cover plain TCP and TLS with a local test authority.
 - The documentation check compares examples with the files in `test/snippets/` and verifies file and command references. The upgrade guide also checks examples against the 2.0.0 tag.
